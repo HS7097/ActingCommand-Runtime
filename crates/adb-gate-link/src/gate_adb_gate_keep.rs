@@ -39,6 +39,7 @@ fn wanted() -> GateStart {
 fn rules() -> Rules {
     Rules {
         mode: Mode::Observe,
+        check_device_registration: false,
         allow: vec![AllowedProgram {
             program: PathBuf::from(r"C:\neutral apps\speaker.exe"),
             sha256: "12".repeat(32),
@@ -63,6 +64,7 @@ fn status(start: &GateStart, process_id: u32) -> Status {
         protected_sha256: start.protected_sha256.clone(),
         began_ms: 1,
         mode: Mode::Enforce,
+        check_device_registration: true,
         allow: Vec::new(),
         stand: Place::Held { process_id },
         server: Place::Held { process_id: 25 },
@@ -116,6 +118,7 @@ impl Gates for FakeGates {
         }
         self.there.clone().map(|status| Status {
             mode: rules.mode,
+            check_device_registration: rules.check_device_registration,
             allow: rules.allow.clone(),
             ..status
         })
@@ -335,6 +338,13 @@ fn while_no_runtime_runs_the_gate_that_stands_is_told_the_files_rules() {
     goes_by_them.mode = rules().mode;
     goes_by_them.allow = rules().allow;
     let gates = FakeGates::new(Ok(goes_by_them.clone()));
+    assert_eq!(
+        by_the_file(&gates).status.map(|status| status.rules()),
+        Some(rules())
+    );
+    assert_eq!(*gates.told.borrow(), [rules()]);
+    goes_by_them.check_device_registration = rules().check_device_registration;
+    let gates = FakeGates::new(Ok(goes_by_them.clone()));
     assert_eq!(by_the_file(&gates).status, Some(goes_by_them));
     assert!(gates.told.borrow().is_empty());
 
@@ -354,11 +364,18 @@ fn while_no_runtime_runs_the_gate_that_stands_is_told_the_files_rules() {
     assert!(gates.told.borrow().is_empty());
 
     let arguments = wanted().arguments(&rules());
-    let from_the_mode = &arguments[arguments.len() - 4..];
+    let from_the_mode = &arguments[arguments.len() - 6..];
     let listed = format!(r"{}=C:\neutral apps\speaker.exe", "12".repeat(32));
     assert_eq!(
         from_the_mode,
-        ["--mode", "observe", "--allow", listed.as_str()]
+        [
+            "--mode",
+            "observe",
+            "--check-device-registration",
+            "false",
+            "--allow",
+            listed.as_str()
+        ]
     );
 }
 
@@ -391,6 +408,16 @@ fn what_the_host_says_reaches_no_other_installations_gate() {
     let mut another = status(&wanted(), EARLIER);
     another.program = PathBuf::from(r"C:\another\tools\actingcommand-adb-gate.exe");
     let mut ours = status(&wanted(), STARTED);
+    let mut older = json!(ours);
+    assert_eq!(
+        older
+            .as_object_mut()
+            .expect("status")
+            .remove("check_device_registration"),
+        Some(json!(true))
+    );
+    let older = serde_json::from_value::<Status>(older).expect("an earlier gate");
+    assert_eq!(older, ours);
     ours.program = PathBuf::from(r"c:\NEUTRAL\tools\actingcommand-adb-gate.exe");
     let asks = [
         Ask::Status,

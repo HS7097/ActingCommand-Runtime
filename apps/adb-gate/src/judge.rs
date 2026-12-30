@@ -3,30 +3,32 @@
 //! The gate's judgment of one request: who asks (`peer.rs`) and what is asked
 //! (`actingcommand_contract::adb_request`, the classification the adb guard judges by too).
 //!
-//! What touches the whole server is refused to everyone, in every mode, the protected adb's own
-//! request among them; so is what is no request of adb's protocol. Of the rest, a program that
-//! passes may ask everything, and any other nothing: refused under `enforce`, let through and
-//! counted as one that would be refused under `observe`, let through without a look under `off`. The
-//! mode says too whether an adb server on the gate's port is ended (`occupant.rs`), and another program's
-//! on any other port (`elsewhere.rs`).
+//! Every mode protects the shared server, admits only the installation's own adb and binds a program
+//! of an external step to its loan (`loans.rs`). Other direct clients may ask device-independent
+//! questions. For a particular device the gate checks the current list and, if needed, asks the
+//! Runtime whether it manages that device. Only an unlisted client's access to a known managed device
+//! can pass as a would-be refusal under `observe`. An ambiguous target is never an unmanaged one.
 //!
-//! A program of an external step passes neither way: it may ask what the step lends it and nothing else
-//! (`loans.rs`), in the same modes.
+//! The mode says too whether another program's adb server is ended (`occupant.rs`, `elsewhere.rs`).
 
-use crate::loans::{Loan, Loans, Narrowed};
+use crate::loans::{Loan, Loans, Narrowed, forward_for};
 use crate::peer::{
-    Connection, Known, Machine, NamedProgram, Peer, Standing, Untold, Unusable, tell, unusable,
+    Connection, Known, Machine, NamedProgram, Peer, Policy, Standing, Untold, Unusable, tell,
+    unusable,
 };
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 pub(crate) use actingcommand_adb_gate_link::Mode;
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, Answer, ClosedProgram, ClosedServer, Loan as Lent, News, Rules,
+    AdbGateRefusal, Answer, ClosedProgram, ClosedServer, DeviceOwnership, Loan as Lent, News, Rules,
 };
 use actingcommand_contract::adb_lent::STEP_JOBS;
-use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
+use actingcommand_contract::adb_request::{
+    AdbRequestClass, RequestTarget, device_token, request_class, request_target,
+};
 use actingcommand_contract::external_adb::AdbRefusal;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 
 /// Why a request is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,8 +43,12 @@ pub(crate) enum Refusal {
     NoProtectedAdb(Unusable),
     /// The adb server itself asks.
     TheServer,
-    /// A program that is not on the list asks.
+    /// A program that is not on the list asks for a managed device.
     NotListed,
+    /// The request does not unambiguously name the device it affects.
+    TargetUnknown,
+    /// The Runtime could not tell whether it manages this device.
+    RegistryUnavailable,
     /// Nobody can say who asks.
     Untold(Untold),
     /// A program of an external step asks for what the step does not lend it: what of it, in the adb
@@ -62,6 +68,8 @@ impl Refusal {
             Self::NoProtectedAdb(_) => AdbGateRefusal::NoProtectedAdb,
             Self::TheServer => AdbGateRefusal::TheServer,
             Self::NotListed => AdbGateRefusal::NotListed,
+            Self::TargetUnknown => AdbGateRefusal::TargetUnknown,
+            Self::RegistryUnavailable => AdbGateRefusal::RegistryUnavailable,
             Self::Untold(_) => AdbGateRefusal::Untold,
             Self::Step(_) => AdbGateRefusal::ExternalStep,
             Self::StepUntold => AdbGateRefusal::ExternalStepUntold,
@@ -86,25 +94,24 @@ pub(crate) enum Judgment {
 }
 
 /// One connection to the gate, as its judgments need it: who is on the other end, told when the gate
-/// takes the connection and the same for every judgment, and whether a device was chosen. Under `off`
-/// nobody is looked at then; who is on the other end is told at the first judgment that asks for it.
+/// takes the connection, and the last choice the server accepted. No permission is cached.
 pub(crate) struct Caller {
-    connection: Connection,
-    peer: Option<Peer>,
+    peer: Peer,
     chose_a_device: bool,
-    /// Whether that device is the one a step lends this program, judged as that when it was chosen, and
-    /// whether the request judged last chooses it.
-    chose_the_lent: bool,
-    chooses_the_lent: bool,
+    /// The name for a direct client's next service; never part of a record.
+    selected: Option<String>,
     /// What is done with the answer to the request judged last.
     narrowed: Option<Narrowed>,
 }
 
 impl Caller {
     /// The server took this connection's choice of a device.
-    pub(crate) fn chose(&mut self) {
+    pub(crate) fn chose(&mut self, request: &[u8]) {
         self.chose_a_device = true;
-        self.chose_the_lent = self.chooses_the_lent;
+        self.selected = match request_target(request, AdbRequestClass::Choice, None) {
+            RequestTarget::Device(name) => Some(name.to_owned()),
+            RequestTarget::Query | RequestTarget::Unknown => None,
+        };
     }
 
     /// What is done with the answer to the request judged last where it does not go back as it comes.
@@ -119,12 +126,17 @@ pub(crate) type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 /// Where the gate says what it says of its judgments at once.
 pub(crate) type Notice = Box<dyn Fn(&Said) + Send + Sync>;
 
+/// One line to the Runtime, with at most one question in flight.
+type DeviceLine = Arc<Mutex<dyn FnMut([u8; 32]) -> DeviceOwnership + Send>>;
+/// Time for overlapping clients to share the line, apart from the pipe's own answer deadline.
+const QUEUE: Duration = Duration::from_millis(200);
+
 pub(crate) struct Gate {
     known: Known,
     /// The port the gate stands on.
     port: u16,
     server_port: u16,
-    mode: Mutex<Mode>,
+    devices: Mutex<Option<DeviceLine>>,
     machine: Box<dyn Machine>,
     clock: Clock,
     notice: Notice,
@@ -144,11 +156,12 @@ impl Gate {
         clock: Clock,
         notice: Notice,
     ) -> Self {
+        known.policy().mode = mode;
         Self {
             known,
             port,
             server_port,
-            mode: Mutex::new(mode),
+            devices: Mutex::default(),
             machine,
             clock,
             notice,
@@ -179,20 +192,83 @@ impl Gate {
     }
 
     pub(crate) fn mode(&self) -> Mode {
-        *self.mode.lock().unwrap_or_else(PoisonError::into_inner)
+        self.known.policy().mode
     }
 
-    /// From now on every request is judged by the mode of `rules`, those of the connections there are
-    /// already too, and whoever connects by its list. `false`, and nothing changes, where the list names
-    /// a program the gate could not tell.
+    pub(crate) fn set_check_device_registration(&self, enabled: bool) {
+        self.known.policy().check_device_registration = enabled;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_device_registration(&self) -> bool {
+        self.known.policy().check_device_registration
+    }
+
+    pub(crate) fn rules(&self) -> Rules {
+        let policy = self.known.policy().clone();
+        policy.rules()
+    }
+
+    /// Every request, even on an existing connection, uses the new rules together. A bad list
+    /// changes nothing.
     pub(crate) fn judge_by(&self, rules: &Rules) -> bool {
         let listed = rules.allow.iter().map(NamedProgram::listed);
         let Some(listed) = listed.collect::<Option<Vec<_>>>() else {
             return false;
         };
-        self.known.list(listed);
-        self.set_mode(rules.mode);
+        *self.known.policy() = Policy {
+            mode: rules.mode,
+            check_device_registration: rules.check_device_registration,
+            listed: listed.into(),
+        };
         true
+    }
+
+    /// Replacing a line need not wait for a question on the old one.
+    pub(crate) fn register_devices(
+        &self,
+        resolve: impl FnMut([u8; 32]) -> DeviceOwnership + Send + 'static,
+    ) {
+        let line: DeviceLine = Arc::new(Mutex::new(resolve));
+        let old = self
+            .devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(line);
+        drop(old);
+    }
+
+    fn ownership(&self, token: [u8; 32]) -> DeviceOwnership {
+        let current = || self.devices.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(line) = current().clone() else {
+            return DeviceOwnership::Unknown;
+        };
+        // Only the line is contended here. Wait briefly for a previous question, never resend one.
+        let until = Instant::now() + QUEUE;
+        let mut resolve = loop {
+            match line.try_lock() {
+                Ok(resolve) => break resolve,
+                Err(TryLockError::Poisoned(_)) => return DeviceOwnership::Unknown,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(2)),
+            }
+            if Instant::now() >= until {
+                return DeviceOwnership::Unknown;
+            }
+        };
+        let active = || {
+            current()
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &line))
+        };
+        if !active() {
+            return DeviceOwnership::Unknown;
+        }
+        let answer = resolve(token);
+        if active() {
+            answer
+        } else {
+            DeviceOwnership::Unknown
+        }
     }
 
     /// From now on the programs of an external step reach what `lent` says and nothing else, for as long as
@@ -209,8 +285,9 @@ impl Gate {
         Ok(self.loans.lend(job, device))
     }
 
+    #[cfg(test)]
     pub(crate) fn set_mode(&self, mode: Mode) {
-        *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+        self.known.policy().mode = mode;
     }
 
     /// What was judged so far, a row for each program, class, device or none, and judgment, but for
@@ -277,27 +354,21 @@ impl Gate {
             gate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port),
             accepted_at,
         };
-        Caller {
-            connection,
-            peer: (self.mode() != Mode::Off).then(|| self.tell(&connection)),
-            chose_a_device: false,
-            chose_the_lent: false,
-            chooses_the_lent: false,
-            narrowed: None,
-        }
-    }
-
-    fn tell(&self, connection: &Connection) -> Peer {
         let mut peer = tell(
             self.machine.as_ref(),
             &self.known,
             self.server_port,
-            connection,
+            &connection,
         );
         if let Standing::OfAStep(job) = peer.standing {
             peer.loan = self.loans.of(job);
         }
-        peer
+        Caller {
+            peer,
+            chose_a_device: false,
+            selected: None,
+            narrowed: None,
+        }
     }
 
     /// Judges `request`, the next one of `caller` without its length; `None` for bytes that are no
@@ -312,66 +383,111 @@ impl Gate {
         let class = request.map_or(AdbRequestClass::Unrecognised, |request| {
             request_class(request, &[self.server_port, self.port])
         });
-        let to_everyone = match (request, class) {
-            (None, _) => Some(Refusal::NoRequest),
-            (_, AdbRequestClass::WholeServer) => Some(Refusal::WholeServer),
-            _ => None,
-        };
-        let mode = self.mode();
+        let policy = self.known.policy().clone();
+        let peer = &caller.peer;
         caller.narrowed = None;
-        caller.chooses_the_lent = false;
-        if mode == Mode::Off && to_everyone.is_none() {
-            return (class, Judgment::Allowed);
-        }
-        let peer = caller
-            .peer
-            .get_or_insert_with(|| self.tell(&caller.connection));
-        let of_a_step = matches!(peer.standing, Standing::OfAStep(_));
-        let asked = match request {
-            Some(request) if of_a_step => {
-                self.judge_by_loan(&peer.loan, request, caller.chose_the_lent)
+        let asked = match (request, &peer.standing) {
+            (None, _) => Err(Refusal::NoRequest),
+            (Some(request), Standing::OfAStep(job)) => {
+                self.judge_by_loan(peer, *job, request, caller.chose_a_device)
             }
-            _ => refusal_of(peer.standing).map_or(Ok(None), Err),
+            (_, _) if class == AdbRequestClass::WholeServer => Err(Refusal::WholeServer),
+            (_, Standing::Protected) => Ok(None),
+            (Some(request), Standing::Direct(program)) => self
+                .judge_direct(&policy, program, request, class, caller.selected.as_deref())
+                .map(|()| None),
+            (_, Standing::OtherAdb) => Err(Refusal::OtherAdb),
+            (_, Standing::NoProtectedAdb(why)) => Err(Refusal::NoProtectedAdb(*why)),
+            (_, Standing::TheServer) => Err(Refusal::TheServer),
+            (_, Standing::Untold(why)) => Err(Refusal::Untold(*why)),
         };
-        let judgment = match (to_everyone, &asked, mode) {
+        let judgment = match asked {
             // What a step does not lend is told in the adb guard's words, this too.
-            (Some(Refusal::WholeServer), Err(refusal @ Refusal::Step(_)), _)
-            | (None, Err(refusal), Mode::Enforce) => Judgment::Refused(*refusal),
-            (Some(refusal), _, _) => Judgment::Refused(refusal),
-            (None, Err(refusal), _) => Judgment::WouldRefuse(*refusal),
-            (None, Ok(_), _) => Judgment::Allowed,
+            Err(refusal @ Refusal::Step(_)) => Judgment::Refused(refusal),
+            _ if class == AdbRequestClass::WholeServer => Judgment::Refused(Refusal::WholeServer),
+            Err(Refusal::NotListed) if policy.mode == Mode::Observe => {
+                Judgment::WouldRefuse(Refusal::NotListed)
+            }
+            Err(refusal) => Judgment::Refused(refusal),
+            Ok(narrowed) => {
+                caller.narrowed = narrowed;
+                Judgment::Allowed
+            }
         };
-        if of_a_step && judgment == Judgment::Allowed {
-            caller.chooses_the_lent = class == AdbRequestClass::Choice;
-            // A gate that only observes changes no answer either; what the step's program chose and made
-            // it has to know as one that enforces does, or it would take what comes after for refused.
-            caller.narrowed = asked.unwrap_or_default().filter(|narrowed| {
-                mode == Mode::Enforce || matches!(narrowed, Narrowed::Forward { .. })
+        if policy.mode != Mode::Off || judgment != Judgment::Allowed {
+            self.record(Judged {
+                program: peer.program.clone(),
+                class,
+                for_a_device: caller.chose_a_device
+                    || request.is_some_and(|request| names_a_device(request, class)),
+                judgment,
             });
         }
-        let judged = Judged {
-            program: peer.program.clone(),
-            class,
-            for_a_device: caller.chose_a_device
-                || request.is_some_and(|request| names_a_device(request, class)),
-            judgment,
-        };
-        self.record(judged);
         (class, judgment)
     }
 
-    /// What becomes of `request`, of a program of the external step that lends it `loan`: what is done
-    /// with its answer where it passes and that does not go back as it is.
+    fn judge_direct(
+        &self,
+        policy: &Policy,
+        program: &NamedProgram,
+        request: &[u8],
+        class: AdbRequestClass,
+        selected: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let name = match request_target(request, class, selected) {
+            RequestTarget::Query => return Ok(()),
+            RequestTarget::Unknown => return Err(Refusal::TargetUnknown),
+            RequestTarget::Device(name) => name,
+        };
+        if class == AdbRequestClass::Forward
+            && !forward_for(
+                self.machine(),
+                [self.server_port, self.port],
+                request,
+                name,
+                selected.is_some(),
+            )
+        {
+            return Err(Refusal::TargetUnknown);
+        }
+        if policy.mode == Mode::Off
+            || !policy.check_device_registration
+            || policy.lists(self.machine(), program)
+        {
+            return Ok(());
+        }
+        let token = device_token(name).ok_or(Refusal::TargetUnknown)?;
+        match self.ownership(token) {
+            DeviceOwnership::Managed => Err(Refusal::NotListed),
+            DeviceOwnership::Unmanaged => Ok(()),
+            DeviceOwnership::Unknown => Err(Refusal::RegistryUnavailable),
+        }
+    }
+
+    /// The live loan decides what a step may ask and which answers need narrowing.
     fn judge_by_loan(
         &self,
-        loan: &Weak<Loan>,
+        peer: &Peer,
+        job: u32,
         request: &[u8],
         chosen: bool,
     ) -> Result<Option<Narrowed>, Refusal> {
-        let loan = loan.upgrade().ok_or(Refusal::StepUntold)?;
+        // A new or overlapping loan cannot grant a connection made under another one permission.
+        if !peer.loan.ptr_eq(&self.loans.of(job)) {
+            return Err(Refusal::StepUntold);
+        }
         let ports = [self.server_port, self.port];
-        loan.judge(self.machine.as_ref(), ports, request, chosen)
-            .map_err(Refusal::Step)
+        let judged = peer.loan.upgrade().ok_or(Refusal::StepUntold)?.judge(
+            self.machine.as_ref(),
+            ports,
+            request,
+            chosen,
+        );
+        // Looking up a forward may have waited for the server. Recheck with our own hold gone.
+        if !peer.loan.ptr_eq(&self.loans.of(job)) {
+            return Err(Refusal::StepUntold);
+        }
+        judged.map_err(Refusal::Step)
     }
 
     fn record(&self, judged: Judged) {
@@ -424,9 +540,15 @@ impl Gate {
                                    way back to this port; a device does not reach the adb server"
                 .to_owned(),
             Refusal::NotListed => format!(
-                "a program that speaks to the adb server itself has to be on the gate's list, by \
-                 its path and SHA-256; or let it use {protected}"
+                "this device is managed by ActingCommand; a direct client must be on the gate's \
+                 list by path and SHA-256, or use {protected}"
             ),
+            Refusal::TargetUnknown => "the affected device could not be determined; name one \
+                                      device explicitly and use only its own port forwards"
+                .to_owned(),
+            Refusal::RegistryUnavailable => "device registration could not be checked with the \
+                                             ActingCommand Runtime"
+                .to_owned(),
             Refusal::Untold(untold) => {
                 format!("the program that asks could not be told: {untold}")
             }
@@ -440,20 +562,6 @@ impl Gate {
                     .to_owned()
             }
         }
-    }
-}
-
-/// Why who is on the other end does not pass; `None` for one that does.
-fn refusal_of(standing: Standing) -> Option<Refusal> {
-    match standing {
-        Standing::Protected | Standing::Listed => None,
-        Standing::OtherAdb => Some(Refusal::OtherAdb),
-        Standing::NoProtectedAdb(unusable) => Some(Refusal::NoProtectedAdb(unusable)),
-        Standing::TheServer => Some(Refusal::TheServer),
-        Standing::NotListed => Some(Refusal::NotListed),
-        Standing::Untold(untold) => Some(Refusal::Untold(untold)),
-        // What it may ask is its loan's to say.
-        Standing::OfAStep(_) => Some(Refusal::StepUntold),
     }
 }
 

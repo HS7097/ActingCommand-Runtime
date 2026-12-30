@@ -20,7 +20,7 @@
 
 use crate::adb_request::{
     AdbRequestClass, BEHIND_A_NUMBER, BEHIND_A_SERIAL, behind_a_number, behind_a_serial,
-    request_class,
+    choice_name, request_class,
 };
 use crate::external_adb::AdbRefusal;
 
@@ -170,10 +170,7 @@ impl LentDevice<'_> {
 
     /// Whether `asked` chooses the lent device.
     fn judge_choice(&self, asked: &str) -> Result<(), AdbRefusal> {
-        let named = asked
-            .strip_prefix("transport:")
-            .or_else(|| asked.strip_prefix("tport:serial:"));
-        match (named, asked) {
+        match (choice_name(asked), asked) {
             (Some(name), _) if name == self.name => Ok(()),
             (Some(_), _) => Err(AdbRefusal::DeviceNotLent),
             (None, "transport-any" | "tport:any") => Err(AdbRefusal::DeviceNotNamed),
@@ -268,6 +265,7 @@ pub fn made_end(local: &str, told: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{LentDevice, LentRequest, MACHINE_WIDE_STEP_JOBS, STEP_JOBS, step_job_name};
+    use crate::adb_request::{RequestTarget, device_token, request_class, request_target};
     use crate::external_adb::AdbRefusal;
     use std::collections::BTreeSet;
 
@@ -287,6 +285,7 @@ mod tests {
     // forward is told by its local end.
     #[test]
     fn what_is_for_the_lent_device_passes() {
+        use RequestTarget::{Device, Query};
         for request in [
             "host:version",
             "host:host-features",
@@ -337,6 +336,36 @@ mod tests {
         ] {
             assert_eq!(judged(request, false), Ok(expected), "{request}");
         }
+
+        // The gate uses the same spelling for a direct client. An explicit target replaces the
+        // previous choice for this request; a service on the connection uses the choice itself.
+        for (request, expected) in [
+            ("host:version", Query),
+            ("host:host-features", Query),
+            ("host:devices-l", Query),
+            ("host:track-devices", Query),
+            ("host:list-forward", Query),
+            ("host:transport:SERIAL01", Device("SERIAL01")),
+            ("host:tport:serial:SERIAL01", Device("SERIAL01")),
+            ("host-serial:SERIAL01:features", Device("SERIAL01")),
+            ("host-serial:[::1]:16384:get-state", Device("[::1]:16384")),
+            ("host:connect:localhost:16416", Device("localhost:16416")),
+            ("host:disconnect:localhost:16416", Device("localhost:16416")),
+            ("host:features", Device(LENT)),
+            ("shell:id", Device(LENT)),
+        ] {
+            let frame = request.as_bytes();
+            assert!(
+                request_target(frame, request_class(frame, &PORTS), Some(LENT)) == expected,
+                "{request}"
+            );
+        }
+        let token = device_token(LENT).expect("the device's endpoint");
+        for name in ["LOCALHOST:016384", "[::1]:16384", "tcp:127.0.0.1:16384"] {
+            assert_eq!(device_token(name), Some(token));
+        }
+        assert_ne!(device_token("localhost:16416"), Some(token));
+        assert_ne!(device_token("SERIAL01"), device_token("serial01"));
     }
 
     // Everything else is refused, by the guard's words: another device, whatever its name begins with;
@@ -425,6 +454,38 @@ mod tests {
             ("reverse:killforward-all", FormNotAllowed),
         ] {
             assert_eq!(judged(request, true), Err(refusal), "{request:?}");
+        }
+
+        // No ambiguous new choice, invalid name or second target inherits the earlier one.
+        for request in [
+            "host:transport-any",
+            "host:tport:usb",
+            "host:transport-id:3",
+            "host-transport-id:3:get-state",
+            "host-local:features",
+            "host-serial:model:123:get-state",
+            "host:transport:product:123",
+            "host-serial:SERIAL01:transport:SERIAL02",
+            "host-serial:SERIAL01:connect:localhost:16416",
+            "host:connect:localhost",
+            "host:disconnect:",
+            "host:made-up",
+            "host:transport:SERIAL01\0",
+            "host:transport:SERIAL 01",
+            "host:transport:127.0.0.1:0",
+            "host:tport:serial:localhost:65536",
+        ] {
+            let frame = request.as_bytes();
+            assert!(
+                request_target(frame, request_class(frame, &PORTS), Some(LENT))
+                    == RequestTarget::Unknown,
+                "{request:?}"
+            );
+        }
+        for frame in [&b"shell:id"[..], b"host:features", b"host:transport:\xff"] {
+            assert!(
+                request_target(frame, request_class(frame, &PORTS), None) == RequestTarget::Unknown
+            );
         }
     }
 

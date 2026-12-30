@@ -2026,9 +2026,9 @@ record, and the guard itself, without its variables, refuses everything and reco
 
 **The adb gate** (since 0.12.198). Where the Runtime keeps one ([runtime-config.md](runtime-config.md),
 "The adb gate"; none while `adb_gate.server_port` is 5037), a program of an external step that comes to
-adb's own port past the guard, with an adb of its own, with the protected one or speaking to the port
-itself, reaches the one device the step lends and nothing else. **This rule is of the external steps the
-Runtime starts alone**; every other program is judged by the file it runs, whoever started it.
+adb's own port past the guard, with the protected adb or speaking to the port itself, reaches only
+the device the step lends. Since 0.12.203 another adb is refused even inside that job, including a
+byte-identical copy at another path. Registering a runner directory alone grants no access.
 
 - **Which programs.** The Runtime starts the step's program in a job with a name the gate knows, and the
   system tells the gate which process is in it: the program and whatever it starts, a process whose
@@ -2050,21 +2050,22 @@ Runtime starts alone**; every other program is judged by the file it runs, whoev
   another device, none, one adb would choose (`transport-any`, by USB, by a number), the lent device's
   restarts (`root`, `tcpip`, `reboot`) and disconnection, `track-devices`, whatever touches the whole
   server, and what the gate does not know. The guard's own list is shorter. A `proxy` program is lent no
-  device and gets nothing. `adb_gate.mode` holds here too: `observe` and `off` let all of it through but
-  what nobody may.
+  device and gets nothing. The loan, including the filtered lists, is enforced also under `observe`
+  and `off`, with `adb_gate.check_device_registration` disabled and for a listed client.
 - **How long.** The Runtime tells the gate the job and the device right before the program starts, on a
   line it holds until the program's tree has ended, however it ended, one that could not be confirmed
   empty too. The loan ends with that line, so with the Runtime's process as well, and a gate that was
   started anew knows none; the Runtime tells it again within a second. A job without a loan reaches no
-  device meanwhile, not its own either (`external_step_untold`). A connection that was let through before
-  lasts until either side ends it.
+  device meanwhile, not its own either (`external_step_untold`). The next request on an existing
+  connection is judged again. A service already handed over runs until either side ends it.
 - **A gate that does not answer stops no step.** The step runs as without a gate, its adb the guard, and
   one warning under the run says so, `adb_gate_step_untold` (`adb_gate_trouble`, the step's operation and
   runner), also a line of the daemon's log; the Runtime waits two seconds at most. So it is for a gate that
   does not see the job, `job_unseen`; what that gate makes of the step's programs is in the code's text.
-- **What was refused** the Runtime records as every refusal of the gate's, `adb_gate_program_refused`
-  with `adb_gate_refusal` `external_step` and the guard's word, once for each program and word while the
-  gate runs. It fails no step.
+- **What was refused** the Runtime records as `adb_gate_program_refused`. A request outside a
+  known loan has `adb_gate_refusal` `external_step` and the guard's word, once for each program and
+  word while the gate runs. A refusal at entry, such as `other_adb`, has its own reason. The refusal
+  itself fails no step.
 
 **Only in the run's own package** (fix rounds 1 and 2, the coordinator's rulings). An external
 step lends the instance only in a run of the package a catalog task's dispatch or a direct run

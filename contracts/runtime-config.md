@@ -138,8 +138,9 @@ the `execution` section below (default `file`, settable). Workflow #407 PF-1's r
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
 before the ledger opens; since 0.12.28). The adb gate's rows: the `adb_gate` section below
 (`server_port`, integer, default `file` `5037`, not settable: read once at assembly; since 0.12.195;
-`mode`, string, default `file` `enforce`, and `allow`, list, default `file` `[]`, both settable; since
-0.12.197). STORE-FG-2's row: the `store_foreground` section below
+`mode`, string, default `file` `enforce`, and `allow`, list, default `file` `[]`, both settable since
+0.12.197; `check_device_registration`, boolean, default `file` `true`, settable since 0.12.203).
+STORE-FG-2's row: the `store_foreground` section below
 (list, default `file` `[]`, not settable: only the configuration file widens it; since 0.12.29).
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
@@ -2658,8 +2659,9 @@ said in one place, and every adb the Runtime starts is started in one way.
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
 | `adb_gate.server_port` | integer `1..=65535`, the TCP port of this machine the adb server listens on | `5037`, adb's own | no (read once at assembly) |
-| `adb_gate.mode` (since 0.12.197) | `enforce`, `observe` or `off`: what becomes of a program that does not pass the gate ("The adb gate" below, *Modes*) | `enforce` | yes: the gate judges the next request by it |
-| `adb_gate.allow` (since 0.12.197) | list of 0 to 64 objects `{"program", "sha256"}`: a program that is no adb, speaks to the adb server's port itself and may; its full path and its file's SHA-256 in 64 lowercase hexadecimal digits, with `sha256:` before them or without, each program once | `[]` | yes: the gate judges the next connection by it |
+| `adb_gate.mode` (since 0.12.197) | `enforce`, `observe` or `off`: how to handle an unlisted client on a managed device and whether to end other adb servers (*Modes* below) | `enforce` | yes: applies to the next request |
+| `adb_gate.allow` (since 0.12.197) | list of 0 to 64 objects `{"program", "sha256"}`: direct clients other than adb registered for managed devices; full path and file SHA-256 in 64 lowercase hexadecimal digits, with `sha256:` before them or without, each program once | `[]` | yes: applies to the next request, including on an existing connection |
+| `adb_gate.check_device_registration` (since 0.12.203) | boolean: check whether the Runtime manages the device an unlisted direct client asks for | `true` | yes: applies to the next request |
 
 - **One way to start adb.** Every adb child of the Runtime, of the Lab, of the deploy check and of
   the adb guard ([linear-steps.md](linear-steps.md), "The adb guard") is made by
@@ -2680,7 +2682,7 @@ said in one place, and every adb the Runtime starts is started in one way.
   the adb children alone. An external program is started with the user's environment and none of
   adb's five variables above, those a person set for themselves included; the adb guard is told the
   port in a variable of its own (`ACTINGCOMMAND_ADB_GUARD_SERVER_PORT`).
-- **Who reads it.** The Runtime once, at its assembly, so `ConfigureSettings` refuses it
+- **Who reads the port.** The Runtime once, at its assembly, so `ConfigureSettings` refuses it
   (`config_key_not_settable`) and the file changes it at the next start; `devices` of the Lab from
   the selected configuration or the candidate it is given (adb's own port where neither is there or
   can be read); the guard `adb` of a deploy ([install-cli.md](install-cli.md), "Guards"). Changing
@@ -2694,8 +2696,12 @@ said in one place, and every adb the Runtime starts is started in one way.
   whole `path_not_absolute`, a digest that is none `sha256_invalid`, and a program listed twice or named
   as adb is (`adb.exe`, wherever it lies: only the protected one passes, and it needs no entry)
   `section_check`; so at start, in `check-config`, by an instruction and by the watchdog's tick.
-  `actingd-config` revision 72 ([component-interfaces.md](component-interfaces.md)) adds the section and
-  revision 76 the two members; a file that names neither keeps its revision.
+  For `check_device_registration`, `null` in the file counts as omitted. A value of another type,
+  such as the string `"false"`, is `wrong_type`.
+  `actingd-config` revision 72 ([component-interfaces.md](component-interfaces.md)) adds the section,
+  revision 76 adds `mode` and `allow`, and revision 79 adds `check_device_registration`. A file that
+  omits the new key keeps its revision. Before going back below 79, clear any instruction for the key
+  and remove it from the configuration file: an earlier reader rejects the explicit member.
 
 ### The adb gate
 
@@ -2726,19 +2732,15 @@ which an adb prints and ends at.
   cannot be had stops nothing: `adb_gate_not_standing` says why, `adb_gate_trouble` in one word:
   `start_refused` is the first way, for another reason than the job, `wmi_start_refused` (`return_value`)
   and `wmi_unanswered` (`timeout_ms`, or the cause) the second, `log_refused` a log that cannot be opened.
-- **Whose rules it judges by** (since 0.12.197). The gate keeps nothing across its end, so it is told
-  `adb_gate.mode` and `adb_gate.allow` anew: at its start the configuration file's, whoever starts it;
-  while a Runtime runs, once its own start is through, the ones in effect, an instruction's among them,
-  within a quarter of a second after they changed and within ten seconds after the gate was started or
-  replaced; and while none runs the file's again, by the watchdog's next tick. While a Runtime starts,
-  which lasts until its ledger is read and its devices are open, it tells the gate nothing yet: a gate
-  goes by the file's or by what it was told last. **So a mode or a list that `config set` alone set does
-  not hold while the Runtime is restarted or a version is installed: the file's do, and a program they do
-  not let pass is refused meanwhile, with its warning. The same goes for `off`: a gate that goes by a
-  file that says `enforce` or `observe` ends other programs' adb servers, on 5037 and on other ports, as
-  those modes do, though an instruction had set `off`, each time the Runtime is restarted, a version is
-  installed, no Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to
-  hold for good belongs in the configuration file.**
+- **Whose rules it judges by.** The gate starts with `mode`, `allow` and `check_device_registration`
+  from the configuration file. After startup the Runtime sends the effective rules, including
+  overrides, on the next watch tick after `config set` or `config clear` (a quarter of a second)
+  and at the next regular check after a gate restart or replacement (ten seconds). Once the gate
+  receives them they apply to the next request. While no Runtime holds the owner lock, the watchdog
+  restores the file's rules on its next tick. Until told otherwise a running gate keeps its last rules.
+  **Put rules needed during a restart or update in the file.** For example, if only an override sets
+  `off`, a gate started with `enforce` or `observe` can end other adb servers before it gets that
+  override.
 - **The real server** is the one on the configured port. The gate takes it on where the protected adb
   listens there, whoever started it, and has the protected adb start one (`start-server`, with the port
   and the switch above) where nobody listens, at most once a minute and after it saw to 5037. It starts
@@ -2751,8 +2753,8 @@ which an adb prints and ends at.
   the protected adb's own too; whoever uses the protected adb reaches the real server through the gate.
   So where the gate finds its port taken, it ends the process there, and only when all of this is
   known, twice, the second time while it holds the process:
-  - its mode is `enforce` or `observe`, which is of who connects alone. By `off` a person switched the
-    gate off, and it ends nobody's server (`port_mode_off`; the coordinator's ruling of 12-28);
+  - its mode is `enforce` or `observe`, regardless of the registration switch. Under `off` it leaves
+    the server in place (`port_mode_off`);
   - one process listens where a client of 127.0.0.1:5037 arrives, and its file is the protected adb or
     goes by adb's own name;
   - on the configured port nobody listens, or another process that runs the protected adb. The same
@@ -2777,8 +2779,8 @@ which an adb prints and ends at.
   that is started again each time, as the tools another program brings along do, is ended each time, for
   as long as the gate stands and however often that is: what that program needs an adb server of its own
   for does not work any more, the tools of an emulator with an adb of theirs among it. The way to let such
-  servers live is `adb_gate.mode` `off`**, which switches the rest of the gate off too (*Modes* below) and
-  holds for good in the configuration file alone (above); there is none for one program. The Runtime is not
+  servers live is `adb_gate.mode` `off`**, which leaves the mandatory checks in force (*Modes* below).
+  The setting applies to all programs. The Runtime is not
   affected, since its own adb goes to the configured port directly. Whoever uses the protected adb instead
   reaches the real server through the gate. A client is never ended. All of this has to be known, twice,
   the second time while the gate holds the process:
@@ -2820,8 +2822,13 @@ which an adb prints and ends at.
 - **The control channel** is a named pipe only the current user can open. Over it a program asks how the
   gate stands, sets its rules, reads what was judged and what is to be recorded, says what of that is,
   says what an external step lends for as long as it holds the line (since 0.12.198), hands the port over
-  and tells the gate to leave (`crates/adb-gate-link`). The gate keeps nothing across
-  its end.
+  and tells the gate to leave (`crates/adb-gate-link`). Since 0.12.203 the Runtime opens a separate
+  connection to its own installation's gate on that same pipe. After `serve_devices` /
+  `serving_devices` the gate asks about one target at a time, by SHA-256 of its normalised name;
+  the Runtime answers `managed`, `unmanaged` or `unknown`. This exchange carries no device name,
+  address or list. Neither the digest nor the target goes in the gate's records. The Runtime
+  reconnects after a gate restart or a broken exchange; answers are never reused. An older gate's
+  missing switch reads as `true` for handover, but only the handshake establishes support.
 - **Telling it to leave.** `tools\actingcommand-adb-gate.exe --leave 5037` ends the gate that stands,
   which starts no adb server any more, and prints the process id of the one behind it, which runs on.
   Exit 0 once no gate stands, 1 with the reason else. Whoever keeps a gate starts another, so this is
@@ -2855,24 +2862,16 @@ which an adb prints and ends at.
     alone, with the Runtime's first adb command, and the guard finds a server from then on. `actingctl
     install start` refuses there instead and takes `--ack-guard adb`. On another port than 5037, waiting
     for `stand` and `server` to be `held` before `up`, as in the first, avoids it.
-- **What it goes by: the program that connects, not who started it.** The system's table of
-  connections names the process, and the process its file. The one protected adb (its path, with
-  every link followed, and its file's SHA-256) passes, whatever program started it. Any other adb, at
-  another path or of another version, is refused when it asks the server's version, so it neither
-  ends a server nor starts one. A program that is no adb and speaks to the port itself is refused
-  too, unless `adb_gate.allow` names it by path and SHA-256; an adb cannot be on that list. A
-  program that cannot be told (its process ended or cannot be opened, or is younger than the
-  connection) counts as a stranger. It is told when its connection is taken. While the file at the
-  protected adb's place is gone, or has another SHA-256 than the gate expects, no adb passes, and
-  the refusal says which of the two it is. The adb server itself is refused too, though it runs the
-  protected adb: it is the process that listens on the server's port, and it connects to the gate
-  only for a device with a way back to it. While nobody can say which process that is, nobody
-  passes.
-- **The one exception: the programs of an external step** (since 0.12.198). What the Runtime itself
-  starts for an external step, and whatever that starts, is told by the job it runs in and not by its
-  file: it reaches the one device the step lends, the protected adb too, and is refused everything else
-  ([linear-steps.md](linear-steps.md), "The adb gate"). No other program is judged by who started it.
-  Where the system does not say whether a process is in such a job, who would pass is refused.
+- **Who connects** (rules since 0.12.203). The gate identifies the connecting process and its file
+  when it takes the connection. In every mode it refuses an unidentified caller, uncertain job or
+  server identity, and a connection back from the adb server itself. An adb must be the installed
+  one, by resolved path **and** manifest SHA-256. Another adb fails even at the version query, even
+  with identical bytes, a list entry or a loan. If the protected file cannot be verified, no adb
+  passes. The protected adb needs no registration and keeps its usual device selection.
+- **An external step** is identified by its running job. Only its live loan authorises the job's
+  programs, including the protected adb, and only for the operations and device lent. Registering a
+  runner directory or listing a program grants the job nothing. Its restrictions and the filtering
+  of lists apply in every mode ([linear-steps.md](linear-steps.md), "The adb gate").
 - **What nobody may**, the protected adb included, in every mode: what touches the whole server.
   That is ending it (`host:kill`), clearing every forward or connection (`host:killforward-all`,
   `host:disconnect:` without an address, `host:reconnect-offline`), and a forward, a removal of one
@@ -2881,13 +2880,26 @@ which an adb prints and ends at.
   name hides one of these: what adb could not part into a device and a request counts as one. What a
   request is, the adb guard ([linear-steps.md](linear-steps.md), "The adb guard") judges by the same
   classification, `actingcommand_contract::adb_request`.
-- **It does not look after devices.** Whoever passes may do anything on any device, one the Runtime
-  is using among them, exactly as without the gate: a shell, an install, `root`, a restart, taking a
-  device's connection away. Which device a request is for is not judged but for the program of an
-  external step, and never recorded.
-- **Modes**: `enforce`; `observe`, which lets everyone through and counts who would be refused; `off`,
-  by which a person switches the gate off: it keeps its port, lets everyone through, counts none of them
-  and ends no adb server (above). What nobody may stays refused in all three.
+- **Direct clients** other than adb and outside an external job may ask device-independent questions
+  such as `host:version`, `host:host-features` and `host:devices`. Every other request must identify
+  one device, even for a listed client or with registration checking disabled. A choice by name
+  takes effect only when the server accepts it. The next request is judged anew; an explicit target
+  never falls back to the earlier choice. A missing or ambiguous target, including an automatic
+  choice, is refused (`target_unknown`). The same applies to a forward unless its local end is
+  free or belongs to the named device; removal requires that device to hold it.
+- **Device registration.** A direct client on `allow` by both path and SHA-256 needs no ownership
+  inquiry. For an unlisted client the gate checks the target against the Runtime's current Android
+  handset and emulator bindings, including idle and paused instances. A free slot, an iOS device
+  or a fixture claims no adb target. A serial is compared literally; `localhost`, `127.0.0.1` and
+  `[::1]` with the same port denote one local endpoint. The Runtime reads its live bindings without
+  contacting a device. A change to the list or a binding applies to subsequent requests on the same
+  connection. It does not interrupt a service already handed to the device.
+- **Modes.** With `check_device_registration` on, an unlisted client reaches an unmanaged device.
+  For a managed device, `enforce` refuses it (`not_listed`); `observe` lets it through and counts
+  what would have been refused. If the Runtime cannot settle ownership, is absent or does not answer
+  in time, **both refuse** (`registry_unavailable`). Setting `check_device_registration` to `false`
+  skips only this inquiry. Mode `off` also skips it, counts only refusals and ends no adb server.
+  Neither setting removes the gate or relaxes the caller, target, whole-server or loan restrictions.
 - **What it keeps**: in memory alone, how often and when first and last which program asked which
   class of request, for a device or none, and what became of it. The first refusal of each program
   for each reason is one line on its standard error. It keeps 1000 rows and as many first refusals:
@@ -2911,17 +2923,16 @@ records what there is, each a `runtime.lifecycle_observed` record of the existin
 Runtime's:
 
 - `adb_gate_program_refused` (warning, also a line of the daemon's log): the first refusal of a program
-  for a reason, with who it was, what it asked, why it was refused and the one adb that passes. **This is
-  where a person sees why another program's adb does not work any more, and its code says what lets it
-  through**: use the protected adb, or, for a program that speaks to the port itself, an entry in
-  `adb_gate.allow`. **Who it was is read from the fact `provider.adb_gate`** (below), whose rows have
-  `program` and `sha256` just as that entry takes them: of the record a page shows the program, its
+  for a reason, with who it was, what it asked, why it was refused and the one adb that passes.
+  For `not_listed`, the fact **`provider.adb_gate`** (below) gives `program` and `sha256` in the
+  form an entry of `adb_gate.allow` takes. A ledger page shows the program, its
   digest and the adb in the `forensic` profile alone; `ui`, `normal`, `lab` and `verbose` show the code,
   the severity, the reason and the request. The same file from another place is not said once more.
 - `adb_gate_refusals_counted`: how often a program was refused by now, for one that was refused again; at
   most one record an hour for each program and reason, the twenty that grew most apart and the others
   together. An hour after its start a Runtime records each count there is, also one the Runtime before it
-  recorded. Under `observe` it is `adb_gate_refusals_observed`, of who would have been refused.
+  recorded. Under `observe` only requests let through instead of refused for `not_listed` go to
+  `adb_gate_refusals_observed`; actual refusals still go to `adb_gate_refusals_counted`.
 - `adb_gate_server_closed` (warning), each adb server the gate ended on 5037 and, since 0.12.198, the
   first one of each program on another port; `adb_gate_closes_counted` (since 0.12.198), how many of that
   program's it ended on other ports by now, for one that came back: at most one record an hour for each
@@ -2939,6 +2950,9 @@ Runtime's:
   the gate has not answered, or been without its port or its server, for half a minute. **While the gate
   does not answer nothing it refuses is recorded: no record of a refusal then does not mean that none was
   refused.**
+- `adb_gate_registry_unavailable` (warning, since 0.12.203) is recorded separately, at the first
+  failure to open or keep the registration channel, once until reconnection. It names the trouble
+  and, where available, the system error. The gate itself may still be listening.
 
 Since 0.12.198 a run says one thing of the gate itself, under its own links: `adb_gate_step_untold`
 (warning), that the gate may not hold its external step's program to the one device it was lent
@@ -4167,8 +4181,9 @@ Lab knows no tiers.
 | `instance.<instance id>.touch_backend` | advanced | yes (#402 HS-2: a change switches the device) | the instance's touch backend (#402 HS-1, since 0.12.39) |
 | `instance.<instance id>.capture_backend` | advanced | yes (#402 HS-2: a change switches the device) | the instance's capture backend (#402 HS-1, since 0.12.39) |
 | `adb_gate.server_port` | developer (since 0.12.197; `hidden` before) | no | the adb server's port; the file changes it at the next start |
-| `adb_gate.mode` | developer (since 0.12.197) | yes | what becomes of a program that does not pass the adb gate |
-| `adb_gate.allow` | developer (since 0.12.197) | yes | the programs that speak to the adb server themselves and pass |
+| `adb_gate.mode` | developer (since 0.12.197) | yes | unlisted access to managed devices and handling of other adb servers |
+| `adb_gate.allow` | developer (since 0.12.197) | yes | direct clients registered by path and digest |
+| `adb_gate.check_device_registration` | developer (since 0.12.203) | yes | check whether the Runtime manages an unlisted client's target |
 
 With the two backend rows (#402 HS-1, coordinator's answer Q4) `advanced` holds its eight keys; a
 later key of that tier needs the limit raised first.

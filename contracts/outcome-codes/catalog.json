@@ -3328,7 +3328,7 @@
     },
     "adb_refusal": {
       "type": "vocab:adb_refusal",
-      "description": "Why the adb guard refused a command of an external step's program, on external_adb_command_refused, beside subcommand and count (contracts/linear-steps.md \"The adb guard\", since 0.12.194). Since 0.12.198 also what of such a program's request to the adb gate the step does not lend it, on adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed beside adb_gate_refusal external_step (\"The adb gate\" there)."
+      "description": "Why the adb guard refused a command of an external step's program, on external_adb_command_refused, beside subcommand and count (contracts/linear-steps.md \"The adb guard\", since 0.12.194). Since 0.12.198 also what of such a program's request to the adb gate the step does not lend it, beside adb_gate_refusal external_step on adb_gate_program_refused and adb_gate_refusals_counted, and before 0.12.203 on adb_gate_refusals_observed (\"The adb gate\" there)."
     },
     "required_measured": {
       "type": "boolean",
@@ -3404,7 +3404,7 @@
     },
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
-      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number, state what is wrong with a file of the Tools and, since 0.12.200, return_value and timeout_ms of a start WMI was asked for (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\")."
+      "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, or why another program's adb server on another port was left, on adb_gate_server_left (since 0.12.198), beside pid and program whom it is about, os_error the system's number, state what is wrong with a file of the Tools and, since 0.12.200, return_value and timeout_ms of a start WMI was asked for (contracts/runtime-config.md \"The adb gate\", since 0.12.196). Since 0.12.198 also why the gate does not know the program of an external step, on adb_gate_step_untold (contracts/linear-steps.md \"The adb gate\"). Since 0.12.203 also why the Runtime could not open or keep the device registration channel, on adb_gate_registry_unavailable."
     },
     "adb_gate_refusal": {
       "type": "vocab:adb_gate_refusal",
@@ -13411,7 +13411,7 @@
       }
     },
     "adb_refusal": {
-      "description": "The adb_refusal value says what in an adb command or request of an external step's program goes beyond what the step lends it. On external_adb_command_refused the adb guard refused a command line, and that command was not run (since 0.12.194). Since 0.12.198 it is also the word for a request that such a program makes to the adb gate past the guard, beside adb_gate_refusal external_step: on adb_gate_program_refused and adb_gate_refusals_counted the request was refused, on adb_gate_refusals_observed it was let through, because adb_gate.mode is observe. Rows of the runtime fact provider.adb_gate carry it too. Every other reason of the gate is told by adb_gate_refusal alone.",
+      "description": "The adb_refusal value says what in an adb command or request of an external step's program goes beyond what the step lends it. On external_adb_command_refused the adb guard refused a command line, and that command was not run (since 0.12.194). Since 0.12.198 it is also the word for a request that such a program makes to the adb gate past the guard, beside adb_gate_refusal external_step: on adb_gate_program_refused and adb_gate_refusals_counted the request was refused. Before 0.12.203 it could also be let through and counted on adb_gate_refusals_observed. Rows of the runtime fact provider.adb_gate carry it too. Every other reason of the gate is told by adb_gate_refusal alone.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/external_adb.rs",
@@ -13783,7 +13783,7 @@
       }
     },
     "adb_gate_refusal": {
-      "description": "Why the adb gate refused a request, or under adb_gate.mode observe would have: the value adb_gate_refusal of adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed, and the member refusal of the refused programs' rows in the runtime fact provider.adb_gate (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197). whole_server and no_request are about the request and are refused in every mode; the other words are about who asks, refused under enforce, let through and counted under observe and not judged under off, but for external_step on a request to the whole server. What was asked is adb_request; what an external step does not lend is adb_refusal.",
+      "description": "Why the adb gate refused a request, or under adb_gate.mode observe would have: adb_gate_refusal on adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed, and refusal in the runtime fact provider.adb_gate (contracts/runtime-config.md \"What the Runtime records of the gate\"). Since 0.12.203 only not_listed can be observed instead of refused. off or check_device_registration false skips the registration check alone. The class of the request is adb_request; what an external step does not lend is adb_refusal.",
       "review": "settled",
       "source": {
         "file": "crates/adb-gate-link/src/codes.rs",
@@ -13791,13 +13791,13 @@
       },
       "tokens": {
         "whole_server": {
-          "description": "The request is of the class whole_server of adb_request: it would end the server every device is reached through, clear every forward or connection, or touch the server's own port or the gate's in a forward or a reverse. Refused in every mode, whoever asks, the protected adb included; only for a program of an external step whose loan the gate knows the word is external_step instead."
+          "description": "The request is of the class whole_server of adb_request: it would end the server every device is reached through, clear every forward or connection, or touch the server's own port or the gate's in a forward or a reverse. Refused in every mode, even for the protected adb. A refusal under the terms of a loan carries external_step and adb_refusal."
         },
         "no_request": {
           "description": "What came is no request of adb's protocol: its first four bytes are not a length above zero in hexadecimal digits, so nobody can say what it asks. Refused in every mode, whoever asks; adb_request is unrecognised then. A well-formed request the gate does not know is not this word."
         },
         "other_adb": {
-          "description": "The program that asks is an adb at another place than the protected adb, of whatever version, while the protected adb's file is there as expected. An adb is told by its file's name or by having the protected adb's bytes; one under another name with other bytes counts as not_listed."
+          "description": "The client is an adb at a different resolved path, even if its bytes match the protected adb. The gate recognises adb by its file name or by the protected file's bytes. No mode, allow entry or external step's loan permits another adb."
         },
         "no_protected_adb": {
           "description": "An adb asks, the one at the protected adb's place included, while the file at that place is missing, cannot be read or has another SHA-256 than the gate was started to expect, which is the one the installed Tools listed. No adb passes until that is put right."
@@ -13806,16 +13806,22 @@
           "description": "The process that asks is itself the one that listens on the adb server's port. The server connects to the gate only for a device that has a way back to the gate's port. It is refused though it runs the protected adb."
         },
         "not_listed": {
-          "description": "The program that asks is no adb and speaks to adb's port itself, and adb_gate.allow does not name its path with the SHA-256 its file has now. A listed program whose file was updated is refused with this word too."
+          "description": "A direct client that is no adb asks for a device the Runtime manages, and adb_gate.allow does not match both its path and its file's SHA-256. With registration checks enabled, enforce refuses and observe counts this request but lets it through. Before 0.12.203 this word did not depend on the target."
+        },
+        "target_unknown": {
+          "description": "The gate cannot tie a direct client's request to a single device, for example because the selector is ambiguous, there is no confirmed selection for a device service or the owner of a forward cannot be established. Refused even for a listed client or with registration checks off. Since 0.12.203."
+        },
+        "registry_unavailable": {
+          "description": "The target is known but the gate needs the Runtime's decision and could not establish whether it manages the device. This includes an unavailable channel, a timeout and an uncertain binding. Refused even under observe. Since 0.12.203."
         },
         "untold": {
           "description": "The gate cannot tell who asks: the system's table of connections could not be read, no process or another one than a moment ago holds the connection, the process is gone, cannot be opened or is younger than the connection, or its file cannot be read. Also for a program that would pass by its file, where the system does not say which single process listens on the adb server's port or, since 0.12.198, whether an external step started the program."
         },
         "external_step": {
-          "description": "A program that an external step of the Runtime's started, whatever file it runs, asks for something the step does not lend it: another device or none, a restart or disconnection of the lent device, a request to the whole server or any other that is not among those a step lends, or anything at all where the step lends no device. adb_refusal beside it says what, in the adb guard's words. Since 0.12.198."
+          "description": "A program in an external step's job asks for something the step does not lend it: another device or none, a restart or disconnection of the lent device, a request to the whole server or any other that is not among those a step lends, or anything at all where the step lends no device. adb_refusal beside it says what, in the adb guard's words. Since 0.12.198."
         },
         "external_step_untold": {
-          "description": "A program that an external step of the Runtime's started asks, and the gate has no one loan for that step: the Runtime has not told it, as after the gate was started anew or did not answer, the step is just over, or the loans of two steps stand for one job for a moment. Under enforce it reaches no device then, not the step's own either. A request to the whole server is whole_server here. Since 0.12.198."
+          "description": "A program in an external step's job asks, and the gate has no single live loan for that job. The Runtime has not told it yet, the step has ended or two loans overlap. No device is reachable in that case, even under observe or off. Since 0.12.198."
         }
       }
     },
@@ -13860,7 +13866,7 @@
       }
     },
     "adb_gate_trouble": {
-      "description": "Why the installation could not confirm its gate, why the configured ADB server was unavailable, why another server was left in place or why an external step could not be identified reliably. The outcome distinguishes these cases. Rejections of individual ADB requests use adb_gate_refusal.",
+      "description": "Why the installation could not confirm its gate, why the configured ADB server or the device registration channel was unavailable, why another server was left in place or why an external step could not be identified reliably. The outcome distinguishes these cases. Rejections of individual ADB requests use adb_gate_refusal.",
       "review": "settled",
       "source": {
         "file": "crates/adb-gate-link/src/codes.rs",

@@ -8,7 +8,7 @@
 // No socket is opened and no process is looked at; `tests/relay.rs` and `tests/post.rs` run the gate
 // itself.
 
-use crate::judge::{Gate, Judgment, Mode, Refusal};
+use crate::judge::{Caller, Gate, Judgment, Mode, Refusal};
 use crate::loans::Narrowed;
 use crate::occupant::{Cleared, Closes, clear};
 use crate::peer::{
@@ -17,11 +17,11 @@ use crate::peer::{
 };
 use crate::record::{KEPT, Said, Times};
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, ClosedProgram, ClosedServer, Loan,
-    News, Refused, Rules,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, ClosedProgram, ClosedServer,
+    DeviceOwnership, Loan, News, Refused, Rules,
 };
 use actingcommand_contract::adb_lent::STEP_JOBS;
-use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_host_metrics::LoopbackListener;
 use std::collections::BTreeSet;
@@ -43,6 +43,7 @@ const PROTECTED: &str = "C:/ours/tools/platform-tools/adb.exe";
 /// Another way to the protected adb's file.
 const PROTECTED_BY_A_LINK: &str = "C:/link/adb.exe";
 const SAME_BYTES_ELSEWHERE: &str = "C:/emulator/adb.exe";
+const RENAMED_COPY: &str = "C:/apps/copy.exe";
 const OTHER_VERSION: &str = "C:/old/adb.exe";
 const ANOTHER_VERSION: &str = "C:/older/adb.exe";
 /// The adb of another installation of this software, of another version and of the protected one's.
@@ -65,10 +66,11 @@ const SPEAKER: &str = "C:/apps/speaker.exe";
 
 /// The machine's files: a path, the file it leads to, and the byte that file's digest repeats, 0 for a
 /// file that cannot be read.
-const FILES: [(&str, &str, u8); 15] = [
+const FILES: [(&str, &str, u8); 16] = [
     (PROTECTED, PROTECTED, 1),
     (PROTECTED_BY_A_LINK, PROTECTED, 1),
     (SAME_BYTES_ELSEWHERE, SAME_BYTES_ELSEWHERE, 1),
+    (RENAMED_COPY, RENAMED_COPY, 1),
     (OTHER_VERSION, OTHER_VERSION, 2),
     (ANOTHER_VERSION, ANOTHER_VERSION, 5),
     (INSTALLED, INSTALLED, 2),
@@ -309,6 +311,7 @@ fn the_protected_adb_passes_whoever_started_it_and_who_cannot_be_told_does_not()
         listener,
         ..running(image)
     };
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
     for (who, machine, expected) in [
         (
             "the protected adb, started by another program",
@@ -371,13 +374,35 @@ fn the_protected_adb_passes_whoever_started_it_and_who_cannot_be_told_does_not()
             untold(Untold::NoServer),
         ),
         (
+            "a direct client whose server cannot be identified",
+            listened(SPEAKER, Err(5)),
+            untold(Untold::Listeners(5)),
+        ),
+        (
+            "a direct client whose job cannot be identified",
+            FakeMachine {
+                step_job: Arc::new(Mutex::new(Err(5))),
+                ..running(SPEAKER)
+            },
+            untold(Untold::StepJobs(5)),
+        ),
+        (
             "an adb of another version where nobody listens on the server's port",
             listened(OTHER_VERSION, Ok(LoopbackListener::Nobody)),
             Judgment::Refused(Refusal::OtherAdb),
         ),
     ] {
-        let (gate, _) = gate(machine, Mode::Enforce);
-        assert_eq!(judged(&gate, Some("host:version")).1, expected, "{who}");
+        let (gate, _) = gate(machine, Mode::Off);
+        let mut caller = gate.caller(client, ACCEPTED_AT);
+        for mode in [Mode::Off, Mode::Observe, Mode::Enforce] {
+            gate.set_mode(mode);
+            gate.set_check_device_registration(mode == Mode::Enforce);
+            assert_eq!(
+                gate.judge(&mut caller, Some(b"host:version")).1,
+                expected,
+                "{who} {mode}"
+            );
+        }
     }
     assert_eq!(
         gate(running(PROTECTED), Mode::Enforce).0.no_protected_adb(),
@@ -473,14 +498,18 @@ const SERVER_ENDS: [&str; 9] = [
     "TCP:25037",
 ];
 
-/// Every other request and what it is.
-const REQUESTS: [(&str, AdbRequestClass); 32] = [
+/// The first requests a direct client may make without naming a device.
+const QUERIES: &[(&str, AdbRequestClass)] = &[
     ("host:version", AdbRequestClass::Server),
     ("host:host-features", AdbRequestClass::Server),
     ("host:mdns:services", AdbRequestClass::Server),
     ("host:devices", AdbRequestClass::Devices),
     ("host:track-devices-l", AdbRequestClass::Devices),
     ("host:list-forward", AdbRequestClass::Devices),
+];
+
+/// Those with an explicit target.
+const TARGETED: &[(&str, AdbRequestClass)] = &[
     (
         "host-serial:127.0.0.1:16384:get-state",
         AdbRequestClass::Devices,
@@ -490,7 +519,6 @@ const REQUESTS: [(&str, AdbRequestClass); 32] = [
         AdbRequestClass::Devices,
     ),
     ("host:transport:127.0.0.1:16384", AdbRequestClass::Choice),
-    ("host:transport-any", AdbRequestClass::Choice),
     ("host:tport:serial:SERIAL01", AdbRequestClass::Choice),
     ("host:connect:127.0.0.1:16384", AdbRequestClass::Connection),
     (
@@ -502,21 +530,26 @@ const REQUESTS: [(&str, AdbRequestClass); 32] = [
         AdbRequestClass::Connection,
     ),
     (
-        "host:forward:tcp:1717;localabstract:tool",
+        "host-serial:127.0.0.1:16384:forward:norebind:tcp:0;tcp:8000",
         AdbRequestClass::Forward,
     ),
     (
-        "host-serial:127.0.0.1:16384:forward:norebind:tcp:0;tcp:8000",
+        "host-serial:SERIAL01:forward:tcp:1717;localabstract:kill",
+        AdbRequestClass::Forward,
+    ),
+];
+
+/// Those without a definite target as the first request on a connection.
+const AMBIGUOUS: &[(&str, AdbRequestClass)] = &[
+    ("host:transport-any", AdbRequestClass::Choice),
+    (
+        "host:forward:tcp:1717;localabstract:tool",
         AdbRequestClass::Forward,
     ),
     ("host:killforward:tcp:1717", AdbRequestClass::Forward),
     ("host-serial:a;b:get-state", AdbRequestClass::Devices),
     (
         "host-serial:a;b:5555:forward:tcp:1717;localabstract:tool",
-        AdbRequestClass::Forward,
-    ),
-    (
-        "host-serial:SERIAL01:forward:tcp:1717;localabstract:kill",
         AdbRequestClass::Forward,
     ),
     ("host-transport-id:3:features", AdbRequestClass::Server),
@@ -538,10 +571,9 @@ const REQUESTS: [(&str, AdbRequestClass); 32] = [
 
 // What each request is, and what becomes of it by who asks and in which mode. Whatever touches the
 // whole server is refused to everyone in every mode, however it is spelled, the protected adb's own
-// request too, and so is what is no request. Every other request passes for the protected adb and
-// for a program on the list, a device's services and its restarts included, and is refused to
-// another adb and to a program on no list under `enforce` alone: `observe` lets it through and
-// counts it as one that would be refused, `off` lets it through.
+// request too, and so is what is no request. Other adbs never pass. Ordinary direct clients need
+// no registration for a general query, but must identify the target of a device request. Only a
+// known managed target of an unlisted client makes the mode matter.
 #[test]
 fn each_request_is_judged_by_what_it_is_and_who_asks_in_every_mode() {
     let whole_server = WHOLE_SERVER
@@ -549,13 +581,25 @@ fn each_request_is_judged_by_what_it_is_and_who_asks_in_every_mode() {
         .flat_map(|request| SERVER_ENDS.map(|end| request.replace("END", end)))
         .collect::<Vec<_>>();
     for mode in [Mode::Enforce, Mode::Observe, Mode::Off] {
-        for (image, refusal) in [
-            (PROTECTED, None),
-            (LISTED, None),
-            (OTHER_VERSION, Some(Refusal::OtherAdb)),
-            (SPEAKER, Some(Refusal::NotListed)),
+        for image in [
+            PROTECTED,
+            LISTED,
+            OTHER_VERSION,
+            SAME_BYTES_ELSEWHERE,
+            SPEAKER,
         ] {
-            let (gate, _) = gate(running(image), mode);
+            let (gate, _) = gate(
+                FakeMachine {
+                    forwards: Some(""),
+                    ..running(image)
+                },
+                mode,
+            );
+            gate.register_devices(move |_| {
+                assert_eq!(image, SPEAKER);
+                assert_ne!(mode, Mode::Off);
+                DeviceOwnership::Managed
+            });
             for request in &whole_server {
                 assert_eq!(
                     judged(&gate, Some(request)),
@@ -571,17 +615,28 @@ fn each_request_is_judged_by_what_it_is_and_who_asks_in_every_mode() {
                 Judgment::Refused(Refusal::NoRequest),
                 "{mode} {image}"
             );
-            let expected = match (refusal, mode) {
-                (None, _) | (_, Mode::Off) => Judgment::Allowed,
-                (Some(refusal), Mode::Enforce) => Judgment::Refused(refusal),
-                (Some(refusal), Mode::Observe) => Judgment::WouldRefuse(refusal),
+            let managed = match (image, mode) {
+                (LISTED, _) | (_, Mode::Off) => Judgment::Allowed,
+                (_, Mode::Observe) => Judgment::WouldRefuse(Refusal::NotListed),
+                (_, Mode::Enforce) => Judgment::Refused(Refusal::NotListed),
             };
-            for (request, class) in REQUESTS {
-                assert_eq!(
-                    judged(&gate, Some(request)),
-                    (class, expected),
-                    "{mode} {image} {request}"
-                );
+            for (requests, direct) in [
+                (QUERIES, Judgment::Allowed),
+                (TARGETED, managed),
+                (AMBIGUOUS, Judgment::Refused(Refusal::TargetUnknown)),
+            ] {
+                let expected = match image {
+                    OTHER_VERSION | SAME_BYTES_ELSEWHERE => Judgment::Refused(Refusal::OtherAdb),
+                    PROTECTED => Judgment::Allowed,
+                    _ => direct,
+                };
+                for &(request, class) in requests {
+                    assert_eq!(
+                        judged(&gate, Some(request)),
+                        (class, expected),
+                        "{mode} {image} {request}"
+                    );
+                }
             }
         }
     }
@@ -1167,7 +1222,7 @@ fn a_request_behind_a_choice_of_a_device_is_judged_too_and_what_was_judged_is_co
             (AdbRequestClass::Choice, Judgment::Allowed),
             "{mode}"
         );
-        caller.chose();
+        caller.chose(b"host:transport-any");
         for request in [&b"host:kill"[..], b"host:killforward-all", b"host:kill"] {
             assert_eq!(
                 gate.judge(&mut caller, Some(request)).1,
@@ -1191,10 +1246,11 @@ fn a_request_behind_a_choice_of_a_device_is_judged_too_and_what_was_judged_is_co
     }
 
     let (gate, said) = gate(running(SPEAKER), Mode::Observe);
+    gate.register_devices(|_| DeviceOwnership::Managed);
     let mut caller = gate.caller(client, ACCEPTED_AT);
     for _ in 0..2 {
         assert_eq!(
-            gate.judge(&mut caller, Some(b"host:version")).1,
+            gate.judge(&mut caller, Some(b"host:transport:SERIAL01")).1,
             Judgment::WouldRefuse(Refusal::NotListed)
         );
     }
@@ -1202,7 +1258,7 @@ fn a_request_behind_a_choice_of_a_device_is_judged_too_and_what_was_judged_is_co
     assert_eq!(rows.len(), 1);
     let (judged, times) = &rows[0];
     assert_eq!(judged.program.digest, Some(Digest([4; 32])));
-    assert!(!judged.for_a_device);
+    assert!(judged.for_a_device);
     assert_eq!(
         *times,
         Times {
@@ -1231,7 +1287,8 @@ fn a_request_behind_a_choice_of_a_device_is_judged_too_and_what_was_judged_is_co
     gate.set_mode(Mode::Enforce);
     for _ in 0..2 {
         assert_eq!(
-            gate.judge(&mut caller, Some(b"host:devices")).1,
+            gate.judge(&mut caller, Some(b"host-serial:SERIAL01:get-state"))
+                .1,
             Judgment::Refused(Refusal::NotListed)
         );
         assert_eq!(
@@ -1244,6 +1301,15 @@ fn a_request_behind_a_choice_of_a_device_is_judged_too_and_what_was_judged_is_co
         [(Refusal::WholeServer, 102), (Refusal::NotListed, 103)]
     );
     assert_eq!(gate.refused().len(), 2);
+    assert_eq!(
+        gate.judge(&mut caller, Some(b"host:version")).1,
+        Judgment::Allowed
+    );
+    assert!(
+        gate.rows()
+            .iter()
+            .any(|(row, _)| row.class == AdbRequestClass::Server && !row.for_a_device)
+    );
 }
 
 /// An entry of the list for the program at `path`, whose digest repeats `byte`.
@@ -1254,25 +1320,64 @@ fn listed(path: &str, byte: u8) -> AllowedProgram {
     }
 }
 
-// The rules are told anew while the gate runs, whole: the list as well as the mode. A program that is put
-// on it passes from its next connection on, and one that is taken off does not any more; `off` lets
-// everyone through and still refuses what touches the whole server. A list with an entry the gate could
-// not tell a program by, or with an adb, of which the protected one alone passes, changes nothing.
+// The list, switch and mode change together, even for a client that already chose a device.
+// Device ownership is not a property of the connection either. An invalid list changes nothing.
 #[test]
 fn the_rules_are_told_anew_while_the_gate_runs() {
-    let version = Some("host:version");
-    let (speaker, _) = gate(running(SPEAKER), Mode::Enforce);
+    let (speaker, said) = gate(running(SPEAKER), Mode::Enforce);
     let refused = Judgment::Refused(Refusal::NotListed);
-    assert_eq!(judged(&speaker, version).1, refused);
-    let rules = |mode, allow| Rules { mode, allow };
+    let unknown = Judgment::Refused(Refusal::TargetUnknown);
+    let unavailable = Judgment::Refused(Refusal::RegistryUnavailable);
+    let rules = |mode, allow| Rules {
+        mode,
+        allow,
+        check_device_registration: true,
+    };
+    let managed = format!("host:transport:{LENT}");
+    let other = format!("host:tport:serial:{OTHER}");
+    assert!(speaker.check_device_registration());
+    assert_eq!(judged(&speaker, Some("host:version")).1, Judgment::Allowed);
+    assert_eq!(judged(&speaker, Some(&managed)).1, unavailable);
+    speaker.set_mode(Mode::Observe);
+    speaker.register_devices(|_| DeviceOwnership::Unknown);
+    assert_eq!(judged(&speaker, Some(&managed)).1, unavailable);
+    speaker.set_mode(Mode::Enforce);
+
+    let registered = Arc::new(AtomicBool::new(true));
+    let now = Arc::clone(&registered);
+    speaker.register_devices(move |token| {
+        if Some(token) == device_token(LENT) && now.load(Ordering::Relaxed) {
+            DeviceOwnership::Managed
+        } else {
+            assert!(Some(token) == device_token(LENT) || Some(token) == device_token(OTHER));
+            DeviceOwnership::Unmanaged
+        }
+    });
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let mut caller = speaker.caller(client, ACCEPTED_AT);
+    let ask =
+        |caller: &mut Caller, request: &str| speaker.judge(caller, Some(request.as_bytes())).1;
+    assert_eq!(ask(&mut caller, &other), Judgment::Allowed);
+    assert_eq!(ask(&mut caller, "shell:id"), unknown);
+    caller.chose(other.as_bytes());
+    assert_eq!(ask(&mut caller, "shell:id"), Judgment::Allowed);
+    assert_eq!(ask(&mut caller, &state_of(LENT)), refused);
+    assert_eq!(ask(&mut caller, &managed), refused);
 
     let with_it = vec![listed(LISTED, 3), listed(SPEAKER, 4)];
     assert!(speaker.judge_by(&rules(Mode::Enforce, with_it.clone())));
-    assert_eq!(speaker.known().allowed(), with_it);
-    assert_eq!(judged(&speaker, version).1, Judgment::Allowed);
+    assert_eq!(speaker.rules().allow, with_it);
+    assert_eq!(ask(&mut caller, &managed), Judgment::Allowed);
+    caller.chose(managed.as_bytes());
+    assert_eq!(ask(&mut caller, "shell:id"), Judgment::Allowed);
     // By its path and its bytes, not by its path alone.
     assert!(speaker.judge_by(&rules(Mode::Enforce, vec![listed(SPEAKER, 9)])));
-    assert_eq!(judged(&speaker, version).1, refused);
+    assert_eq!(ask(&mut caller, "shell:id"), refused);
+    registered.store(false, Ordering::Relaxed);
+    assert_eq!(ask(&mut caller, "shell:id"), Judgment::Allowed);
+    registered.store(true, Ordering::Relaxed);
+    assert_eq!(ask(&mut caller, "shell:id"), refused);
+    assert_eq!(ask(&mut caller, &state_of(OTHER)), Judgment::Allowed);
 
     for not_told in [
         listed("speaker.exe", 4),
@@ -1282,17 +1387,32 @@ fn the_rules_are_told_anew_while_the_gate_runs() {
             ..listed(SPEAKER, 4)
         },
     ] {
-        assert!(!speaker.judge_by(&rules(Mode::Off, vec![listed(SPEAKER, 4), not_told])));
+        let mut invalid = rules(Mode::Off, vec![listed(SPEAKER, 4), not_told]);
+        invalid.check_device_registration = false;
+        assert!(!speaker.judge_by(&invalid));
         assert_eq!(speaker.mode(), Mode::Enforce);
-        assert_eq!(judged(&speaker, version).1, refused);
+        assert!(speaker.check_device_registration());
+        assert_eq!(ask(&mut caller, "shell:id"), refused);
     }
 
+    speaker.register_devices(|_| panic!("the registration check is disabled"));
+    let mut unchecked = rules(Mode::Enforce, Vec::new());
+    unchecked.check_device_registration = false;
+    assert!(speaker.judge_by(&unchecked));
+    assert_eq!(speaker.rules(), unchecked);
+    assert_eq!(ask(&mut caller, "shell:id"), Judgment::Allowed);
+    assert_eq!(ask(&mut caller, "host:transport-any"), unknown);
     assert!(speaker.judge_by(&rules(Mode::Off, Vec::new())));
-    assert_eq!(judged(&speaker, version).1, Judgment::Allowed);
+    assert!(speaker.check_device_registration());
+    assert_eq!(ask(&mut caller, "shell:id"), Judgment::Allowed);
     assert_eq!(
         judged(&speaker, Some("host:kill")).1,
         Judgment::Refused(Refusal::WholeServer)
     );
+    for notice in heard(&said) {
+        let notice = notice.to_string();
+        assert!(!notice.contains(LENT) && !notice.contains(OTHER));
+    }
 }
 
 /// The device a step lends in the tests of one, and another of the machine's.
@@ -1330,18 +1450,17 @@ fn state_of(device: &str) -> String {
 }
 
 // Since 0.12.198 (contracts/linear-steps.md, "The adb gate"): a program an external step started has the
-// one device the step lends it, whatever file it runs, the protected adb as another one or a program on no
-// list: that device by its name and behind a choice of it, its rows of a list, and the server's version.
+// one device the step lends it, the protected adb as a direct program on the list or not:
+// that device by its name and behind a choice of it, its rows of a list, and the server's version.
 // Another device, none, the whole server, a restart of its own device and what is not known are refused by
-// the word the adb guard has for it; so it is recorded, without a device's name. A gate that only observes
-// lets it all through but what nobody may, and one that is switched off too; a device that was chosen
-// meanwhile is not the lent one once the gate enforces again.
+// the word the adb guard has for it; so it is recorded, without a device's name. Neither a loan nor
+// the mode can give an adb at another path access or make a loan wider.
 #[test]
 fn an_external_steps_program_has_the_lent_device_and_nothing_else() {
     let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
     let refused = |refusal| Judgment::Refused(Refusal::Step(refusal));
     let choice_of = |device: &str| format!("host:transport:{device}");
-    for image in [PROTECTED, OTHER_VERSION, SPEAKER] {
+    for image in [PROTECTED, LISTED, SPEAKER] {
         let (gate, said) = gate(in_a_step(image).0, Mode::Enforce);
         let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
         for request in ["host:version".to_owned(), state_of(LENT), choice_of(LENT)] {
@@ -1375,7 +1494,7 @@ fn an_external_steps_program_has_the_lent_device_and_nothing_else() {
         let choice = choice_of(LENT);
         gate.judge(&mut caller, Some(choice.as_bytes()));
         assert!(caller.narrowed().is_none());
-        caller.chose();
+        caller.chose(choice.as_bytes());
         for (request, expected) in [
             ("shell:id", Judgment::Allowed),
             ("root:", refused(AdbRefusal::CommandNotAllowed)),
@@ -1407,50 +1526,61 @@ fn an_external_steps_program_has_the_lent_device_and_nothing_else() {
         }
     }
 
-    let (gate, _) = gate(in_a_step(PROTECTED).0, Mode::Observe);
-    let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
-    let mut caller = gate.caller(client, ACCEPTED_AT);
-    let choice = choice_of(OTHER);
-    assert_eq!(
-        gate.judge(&mut caller, Some(choice.as_bytes())).1,
-        Judgment::WouldRefuse(Refusal::Step(AdbRefusal::DeviceNotLent))
-    );
-    caller.chose();
-    gate.judge(&mut caller, Some(b"host:devices"));
-    assert!(caller.narrowed().is_none());
-    gate.set_mode(Mode::Off);
-    assert_eq!(
-        gate.judge(&mut caller, Some(choice.as_bytes())).1,
-        Judgment::Allowed
-    );
-    caller.chose();
-    assert_eq!(
-        gate.judge(&mut caller, Some(b"host:kill")).1,
-        refused(AdbRefusal::CommandNotAllowed)
-    );
-    gate.set_mode(Mode::Enforce);
-    assert_eq!(
-        gate.judge(&mut caller, Some(b"shell:id")).1,
-        refused(AdbRefusal::DeviceNotNamed)
-    );
+    for mode in [Mode::Enforce, Mode::Observe, Mode::Off] {
+        for (image, why) in [
+            (OTHER_VERSION, Refusal::OtherAdb),
+            (SAME_BYTES_ELSEWHERE, Refusal::OtherAdb),
+            (RENAMED_COPY, Refusal::OtherAdb),
+            (UNREADABLE, Refusal::Untold(Untold::File)),
+        ] {
+            let (gate, _) = gate(in_a_step(image).0, mode);
+            assert!(gate.judge_by(&Rules {
+                mode,
+                check_device_registration: false,
+                allow: vec![listed(RENAMED_COPY, 1)],
+            }));
+            let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+            assert_eq!(
+                judged(&gate, Some(&state_of(LENT))).1,
+                Judgment::Refused(why)
+            );
+        }
+        let (gate, _) = gate(in_a_step(LISTED).0, mode);
+        gate.set_check_device_registration(false);
+        let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+        let mut caller = gate.caller(client, ACCEPTED_AT);
+        let choice = choice_of(OTHER);
+        assert_eq!(
+            gate.judge(&mut caller, Some(choice.as_bytes())).1,
+            refused(AdbRefusal::DeviceNotLent)
+        );
+        gate.judge(&mut caller, Some(b"host:devices"));
+        assert!(matches!(caller.narrowed(), Some(Narrowed::Rows { device }) if device == LENT));
+        assert_eq!(
+            gate.judge(&mut caller, Some(b"host:kill")).1,
+            refused(AdbRefusal::CommandNotAllowed)
+        );
+        assert_eq!(
+            gate.judge(&mut caller, Some(b"shell:id")).1,
+            refused(AdbRefusal::DeviceNotNamed)
+        );
+    }
 }
 
-// What a gate that only observes counts as one it would refuse is what it refuses once it enforces, and
-// nothing that the step lends: all that adb asks for a shell on the lent device, the choice of it and the
-// service behind that among it, a port forward made and taken away again, and the list of devices are
-// allowed and counted so. The same for another device is let through too and counted as not lent.
+// Observation still enforces the loan: a shell on the lent device, a port forward made and taken
+// away and the list of devices are allowed and counted so. Another device is refused outright.
 #[test]
 fn a_gate_that_observes_takes_nothing_the_step_lends_for_refused() {
     let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
     let (gate, _) = gate(in_a_step(PROTECTED).0, Mode::Observe);
     let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
-    let would_be_refused = || {
+    let refused = || {
         gate.rows()
             .iter()
             .filter_map(|(judged, _)| match judged.judgment {
-                Judgment::WouldRefuse(refusal) => Some(refusal),
+                Judgment::Refused(refusal) => Some(refusal),
                 Judgment::Allowed => None,
-                Judgment::Refused(refusal) => panic!("{refusal:?} while it observes"),
+                Judgment::WouldRefuse(refusal) => panic!("a loan was not enforced: {refusal:?}"),
             })
             .collect::<Vec<_>>()
     };
@@ -1459,8 +1589,11 @@ fn a_gate_that_observes_takes_nothing_the_step_lends_for_refused() {
         judged(&gate, Some(&format!("host-serial:{device}:features")));
         let mut caller = gate.caller(client, ACCEPTED_AT);
         let choice = format!("host:tport:serial:{device}");
-        gate.judge(&mut caller, Some(choice.as_bytes()));
-        caller.chose();
+        let choice_result = gate.judge(&mut caller, Some(choice.as_bytes())).1;
+        if choice_result != Judgment::Allowed {
+            return choice_result;
+        }
+        caller.chose(choice.as_bytes());
         gate.judge(&mut caller, Some(b"shell,v2,raw:id")).1
     };
     assert_eq!(shell_on(LENT), Judgment::Allowed);
@@ -1474,10 +1607,11 @@ fn a_gate_that_observes_takes_nothing_the_step_lends_for_refused() {
     of.upgrade().expect("the loan").note(local);
     judged(&gate, Some(&named("killforward:tcp:1718")));
     judged(&gate, Some("host:devices"));
-    assert_eq!(would_be_refused(), Vec::<Refusal>::new());
+    assert_eq!(refused(), Vec::<Refusal>::new());
 
-    assert!(matches!(shell_on(OTHER), Judgment::WouldRefuse(_)));
-    assert!(would_be_refused().contains(&Refusal::Step(AdbRefusal::DeviceNotLent)));
+    let outside = Refusal::Step(AdbRefusal::DeviceNotLent);
+    assert_eq!(shell_on(OTHER), Judgment::Refused(outside));
+    assert!(refused().contains(&outside));
 }
 
 // A loan lasts as long as whoever told it holds on, so that none outlives the step or the Runtime. While
@@ -1506,9 +1640,15 @@ fn a_loan_ends_with_whoever_told_it_and_a_step_without_one_reaches_no_device() {
     assert_eq!(asked(OTHER), untold);
 
     let second = gate.lend(loan(JOB, Some(OTHER))).expect("a loan");
+    assert_eq!(gate.judge(&mut caller, Some(b"host:version")).1, untold);
     assert_eq!(asked(LENT), not_lent);
     assert_eq!(asked(OTHER), Judgment::Allowed);
+    let mut second_caller = gate.caller(client, ACCEPTED_AT);
     let third = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    assert_eq!(
+        gate.judge(&mut second_caller, Some(b"host:version")).1,
+        untold
+    );
     assert_eq!(asked(LENT), untold);
     assert_eq!(asked(OTHER), untold);
     drop(second);
@@ -1573,6 +1713,34 @@ fn an_external_step_makes_and_removes_its_own_port_forwards_alone() {
     let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
     let made = named("forward:tcp:1719;tcp:1");
     assert_eq!(judged(&gate, Some(&made)).1, not_lent);
+
+    // Even a direct request naming an unmanaged device must not take another device's binding.
+    let direct = |forwards| {
+        let (gate, _) = self::gate(
+            FakeMachine {
+                forwards,
+                ..running(SPEAKER)
+            },
+            Mode::Enforce,
+        );
+        gate.register_devices(|token| {
+            assert_eq!(Some(token), device_token(LENT));
+            DeviceOwnership::Unmanaged
+        });
+        gate
+    };
+    let gate = direct(Some(FORWARDS));
+    let ask = |request: &str| judged(&gate, Some(&named(request))).1;
+    let unknown = Judgment::Refused(Refusal::TargetUnknown);
+    assert_eq!(ask("forward:tcp:1717;tcp:1"), unknown);
+    assert_eq!(ask("killforward:tcp:1717"), unknown);
+    assert_eq!(ask("forward:tcp:1718;tcp:1"), Judgment::Allowed);
+    assert_eq!(ask("killforward:tcp:1718"), Judgment::Allowed);
+    assert_eq!(ask("forward:tcp:1719;tcp:1"), Judgment::Allowed);
+    assert_eq!(ask("killforward:tcp:1719"), unknown);
+    for rows in [None, Some("incomplete row\n")] {
+        assert_eq!(judged(&direct(rows), Some(&made)).1, unknown);
+    }
 }
 
 // What the gate did and what it first refused waits in the order it came until it is recorded: it is
@@ -1588,9 +1756,17 @@ fn what_is_to_be_recorded_waits_until_it_is() {
         at_ms: 1,
     };
     speaker.note(server(25));
-    for request in ["host:version", "host:version", "host:devices", "host:kill"] {
+    for request in [
+        "host:transport:SERIAL01",
+        "host:transport:SERIAL01",
+        "host:devices",
+        "host:kill",
+    ] {
         judged(&speaker, Some(request));
     }
+    judged(&speaker, Some("host:transport-any"));
+    speaker.register_devices(|_| DeviceOwnership::Managed);
+    judged(&speaker, Some("host-serial:SERIAL01:features"));
     let first = |class, refusal, at_ms| {
         News::Refused(Refused {
             program: Some(PathBuf::from(SPEAKER)),
@@ -1603,12 +1779,18 @@ fn what_is_to_be_recorded_waits_until_it_is() {
     };
     let waits = vec![
         server(25),
-        first(AdbRequestClass::Server, AdbGateRefusal::NotListed, 100),
+        first(
+            AdbRequestClass::Choice,
+            AdbGateRefusal::RegistryUnavailable,
+            100,
+        ),
         first(
             AdbRequestClass::WholeServer,
             AdbGateRefusal::WholeServer,
             103,
         ),
+        first(AdbRequestClass::Choice, AdbGateRefusal::TargetUnknown, 104),
+        first(AdbRequestClass::Server, AdbGateRefusal::NotListed, 105),
     ];
     assert_eq!(speaker.news(), (waits.clone(), 0));
     assert_eq!(speaker.news(), (waits.clone(), 0));

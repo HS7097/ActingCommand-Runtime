@@ -8,6 +8,7 @@
 //!   SHA-256 its file is expected to have;
 //! - `--mode`: `enforce`, `observe` or `off`; without it the mode of the gate whose place this one
 //!   takes, else `enforce`;
+//! - `--check-device-registration`: `true` (the default) or `false`;
 //! - `--allow <sha256>=<path>`, as often as needed: a program that speaks to the adb server itself
 //!   and passes too. An adb is none: only the protected one passes;
 //! - `--look-below` (since 0.12.198): the folder below which alone the gate looks for other programs' adb
@@ -40,6 +41,7 @@ pub(crate) struct Settings {
     pub(crate) port: u16,
     pub(crate) server_port: u16,
     pub(crate) mode: Option<Mode>,
+    pub(crate) check_device_registration: bool,
     pub(crate) known: Known,
     pub(crate) look_below: Option<PathBuf>,
 }
@@ -82,12 +84,13 @@ impl fmt::Display for ArgumentError {
 const LEAVE: &str = "--leave";
 const LOG: &str = "--log";
 
-const OPTIONS: [&str; 8] = [
+const OPTIONS: [&str; 9] = [
     "--port",
     "--server-port",
     "--protected-adb",
     "--protected-sha256",
     "--mode",
+    "--check-device-registration",
     "--look-below",
     LOG,
     "--allow",
@@ -106,6 +109,7 @@ pub(crate) fn log(arguments: &[OsString]) -> Option<PathBuf> {
 
 pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told, ArgumentError> {
     let (mut port, mut server_port, mut mode) = (None, None, None);
+    let mut check_device_registration = None;
     let (mut adb, mut digest, mut listed) = (None, None, Vec::new());
     let (mut look_below, mut log) = (None, None);
     let mut first = true;
@@ -135,6 +139,9 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
             "--protected-adb" => take(&mut adb, full_path(&value)),
             "--protected-sha256" => take(&mut digest, Digest::read(&value)),
             "--mode" => take(&mut mode, Mode::named(&value)),
+            "--check-device-registration" => {
+                take(&mut check_device_registration, value.parse().ok())
+            }
             "--look-below" => take(&mut look_below, full_path(&value)),
             // It is open already ([`log`]).
             LOG => take(&mut log, full_path(&value)),
@@ -158,6 +165,7 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
         port,
         server_port,
         mode,
+        check_device_registration: check_device_registration.unwrap_or(true),
         known: Known::new(
             NamedProgram {
                 path: adb.ok_or_else(|| missing("--protected-adb"))?,

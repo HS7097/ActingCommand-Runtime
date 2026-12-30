@@ -9,10 +9,13 @@
 //! - **No gate, no watch.** While the adb server is on adb's own port, the default, and in a Runtime
 //!   that runs from no installation, actingd hands the host no gate ([`RuntimeHostConfig::with_adb_gate`])
 //!   and there is no thread, no question and no record.
-//! - **The rules.** `adb_gate.mode` and `adb_gate.allow` in effect are compared with what the gate says
+//! - **The rules.** The mode, program list and device check in effect are compared with what the gate says
 //!   it goes by at every look, one every [`LOOK_MS`], and at once after an instruction changed one of
 //!   them; the gate is told them where they differ. So a gate that was started anew, which begins with
 //!   the configuration file's, has them within a look, and nothing has to be remembered of it.
+//! - **The devices.** On a line of its own the gate asks about one target at a time, by digest alone.
+//!   Each answer is of the registered set then, even under a pause. Neither a device nor a previous
+//!   answer is consulted. Losing the line leaves the gate without an answer until it takes another.
 //! - **What it did.** Each first refusal of a program for a reason, each adb server it ended on adb's own
 //!   port, since 0.12.198 the first one it ended of each program on another, each one of another program's
 //!   it left there (once a day at most for each program and reason), the real server it started or took on
@@ -56,15 +59,18 @@
 use super::*;
 use crate::codes::ConfigHostLocation;
 use actingcommand_adb_gate_link::{
-    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts, HeldLoan,
-    KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
+    AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, ClosedServer, Counts,
+    DeviceOwnership, HeldLoan, KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
 };
-use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
 use actingcommand_device::{NamedProcessTree, ProcessTreeSystem, ProcessTreeSystemError};
-use actingcommand_runtime_config::adb_gate::{ALLOW, AdbGateConfig, MODE};
+use actingcommand_execution_kernel::HandsetEndpoint;
+use actingcommand_runtime_config::adb_gate::{
+    ALLOW, AdbGateConfig, CHECK_DEVICE_REGISTRATION, MODE,
+};
 use std::ffi::OsString;
 
 /// How often the watch looks whether there is something to do and whether the Runtime stops.
@@ -116,7 +122,7 @@ const COUNTS_INCOMPLETE: &str = "counts_incomplete";
 pub(super) struct AdbGateWatch {
     /// The gate the Runtime keeps; none where there is to be none.
     gate: Option<Arc<dyn KeptGate>>,
-    thread: Mutex<Option<JoinHandle<RuntimeHostResult<()>>>>,
+    threads: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
     /// An instruction changed the rules: the next tick looks at once.
     changed: AtomicBool,
     /// Held by the watch alone, while it records.
@@ -290,7 +296,7 @@ impl AdbGateWatch {
     pub(super) fn new(gate: Option<Arc<dyn KeptGate>>) -> Self {
         Self {
             gate,
-            thread: Mutex::new(None),
+            threads: Mutex::default(),
             changed: AtomicBool::new(false),
             memory: Mutex::default(),
             steps: Mutex::default(),
@@ -351,7 +357,7 @@ impl AdbGateWatch {
 
     /// An instruction set or cleared `keys`: where one is a rule of the gate's, the next tick tells it.
     pub(super) fn settings_changed<'k>(&self, mut keys: impl Iterator<Item = &'k str>) {
-        if keys.any(|key| key == MODE || key == ALLOW) {
+        if keys.any(|key| matches!(key, MODE | ALLOW | CHECK_DEVICE_REGISTRATION)) {
             self.changed.store(true, Ordering::Release);
         }
     }
@@ -363,37 +369,107 @@ pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     if shared.adb_gate.gate.is_none() {
         return shared.forget_adb_gate();
     }
-    let mut thread = lock(&shared.adb_gate.thread, HostLocation::RecordAdbGate)?;
-    if thread.is_some() {
+    let mut threads = lock(&shared.adb_gate.threads, HostLocation::RecordAdbGate)?;
+    if !threads.is_empty() {
         return Ok(());
     }
-    let watched = Arc::clone(shared);
-    let started = thread::Builder::new()
-        .name("actingcommand-runtime-adb-gate-watch".to_string())
-        .spawn(move || watch_loop(&watched))
-        .map_err(|_| {
-            RuntimeHostError::fatal(
+    // A look at the gate may take seconds. A device question never waits behind it, and cannot
+    // hold up a loan or the next look.
+    type Watch = fn(&HostShared) -> RuntimeHostResult<()>;
+    for (name, run) in [
+        ("actingcommand-runtime-adb-gate-watch", watch_loop as Watch),
+        ("actingcommand-runtime-adb-gate-devices", device_loop),
+    ] {
+        let watched = Arc::clone(shared);
+        let started = thread::Builder::new().name(name.to_owned()).spawn(move || {
+            let result = run(&watched);
+            if let Err(error) = &result {
+                watched.fatal.mark(error.clone())?;
+            }
+            result
+        });
+        let Ok(started) = started else {
+            drop(threads);
+            let error = RuntimeHostError::fatal(
                 HostCode::RuntimeMonitorSpawnFailed,
                 HostLocation::RecordAdbGate,
                 RuntimeErrorCode::RuntimeHalted,
-            )
-        })?;
-    *thread = Some(started);
+            );
+            shared.fatal.mark(error.clone())?;
+            return Err(error);
+        };
+        threads.push(started);
+    }
     Ok(())
 }
 
 /// Joins the watch, which ends with the shutdown request.
 pub(super) fn stop(shared: &HostShared) -> RuntimeHostResult<()> {
-    let thread = lock(&shared.adb_gate.thread, HostLocation::RecordAdbGate)?.take();
-    join_runtime_thread(thread, HostLocation::RecordAdbGate)
+    let threads = std::mem::take(&mut *lock(
+        &shared.adb_gate.threads,
+        HostLocation::RecordAdbGate,
+    )?);
+    let mut result = Ok(());
+    for thread in threads {
+        result = result.and(join_runtime_thread(
+            Some(thread),
+            HostLocation::RecordAdbGate,
+        ));
+    }
+    result
 }
 
 /// Only a failure the Runtime does not survive ends the watch early, and marks the Runtime.
 fn watch_loop(shared: &HostShared) -> RuntimeHostResult<()> {
     while !shared.fatal.is_shutdown_requested() {
-        if let Err(error) = shared.adb_gate_tick() {
-            shared.fatal.mark(error.clone())?;
-            return Err(error);
+        shared.adb_gate_tick()?;
+        thread::sleep(WATCH_TICK);
+    }
+    Ok(())
+}
+
+/// Serve one line at a time, dropping it on any failure. Report the first trouble until a new
+/// line answers; a gate started anew gets the registered set at its very first question.
+fn device_loop(shared: &HostShared) -> RuntimeHostResult<()> {
+    let Some(gate) = &shared.adb_gate.gate else {
+        return Ok(());
+    };
+    let mut reported = false;
+    while !shared.fatal.is_shutdown_requested() {
+        let trouble = match gate.device_queries() {
+            Ok(mut line) => {
+                reported = false;
+                loop {
+                    if shared.fatal.is_shutdown_requested() {
+                        return Ok(());
+                    }
+                    let target = match line.next(Instant::now() + WATCH_TICK) {
+                        Ok(Some(target)) => target,
+                        Ok(None) => continue,
+                        Err(trouble) => break trouble,
+                    };
+                    let ownership = shared.adb_device_ownership(target)?;
+                    if shared.fatal.is_shutdown_requested() {
+                        return Ok(());
+                    }
+                    if let Err(trouble) = line.answer(ownership) {
+                        break trouble;
+                    }
+                }
+            }
+            Err(trouble) => trouble,
+        };
+        if shared.fatal.is_shutdown_requested() {
+            return Ok(());
+        }
+        if !reported {
+            let mut warning = Outcome::new(AdbGateCode::AdbGateRegistryUnavailable)
+                .adb_gate_trouble(trouble.kind);
+            if let Some(number) = trouble.os_error {
+                warning = warning.os_error(number);
+            }
+            shared.record_adb_gate(warning)?;
+            reported = true;
         }
         thread::sleep(WATCH_TICK);
     }
@@ -408,8 +484,12 @@ fn asked(gate: &dyn KeptGate, rules: &Rules) -> Result<(Status, Counts), Trouble
     };
     let mut stands = status(gate.ask(Ask::Status)?)?;
     if stands.rules() != *rules {
-        let rules = rules.clone();
-        stands = status(gate.ask(Ask::JudgeBy { rules })?)?;
+        stands = status(gate.ask(Ask::JudgeBy {
+            rules: rules.clone(),
+        })?)?;
+        if stands.rules() != *rules {
+            return Err(Trouble::of(AdbGateTrouble::Silent));
+        }
     }
     match gate.ask(Ask::Counts)? {
         Answer::Counts(counts) => Ok((stands, *counts)),
@@ -477,6 +557,60 @@ fn is_new<T: Ord>(known: &mut BTreeSet<T>, who: T) -> bool {
 }
 
 impl HostShared {
+    /// The same short registration lock as admission, removal and rebinding. No pipe or device
+    /// operation under it. A pause, a missing lease or a disconnected phone releases no binding.
+    fn adb_device_ownership(&self, target: [u8; 32]) -> RuntimeHostResult<DeviceOwnership> {
+        let registered = match self.registered_instances.try_lock() {
+            Ok(registered) => registered,
+            Err(TryLockError::WouldBlock) => return Ok(DeviceOwnership::Unknown),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(lock_poison_error(HostLocation::RecordAdbGate));
+            }
+        };
+        let mut other = DeviceOwnership::Unmanaged;
+        for instance in registered.values() {
+            if instance.provenance() == ExecutionBackendProvenance::FixtureSimulation {
+                continue;
+            }
+            if instance.unresolved_emulator().is_some() {
+                other = DeviceOwnership::Unknown;
+                continue;
+            }
+            let Some(endpoint) = instance.bound_adb_endpoint() else {
+                // A stopped emulator has no assigned port. Do not guess one from its index.
+                if !instance.endpoint_pending()
+                    || !matches!(
+                        instance.emulator_state,
+                        actingcommand_contract::EmulatorRunningState::Off { .. }
+                    )
+                {
+                    other = DeviceOwnership::Unknown;
+                }
+                continue;
+            };
+            let bound = match endpoint.handset() {
+                Some(HandsetEndpoint::Ios(_) | HandsetEndpoint::Unbound) => continue,
+                Some(HandsetEndpoint::Bound(phone)) => device_token(phone.serial().adb_arg()),
+                // An explicit serial predating handset bindings is redacted in the host's
+                // audit label. Only the provider's in-memory application target has its value.
+                None if endpoint.serial_configured() => self
+                    .execution()?
+                    .external_runner_device(&instance.instance_alias)
+                    .and_then(|device| device_token(&device.address)),
+                None if endpoint.host().parse::<std::net::Ipv6Addr>().is_ok() => {
+                    device_token(&format!("[{}]:{}", endpoint.host(), endpoint.port()))
+                }
+                None => device_token(&format!("{}:{}", endpoint.host(), endpoint.port())),
+            };
+            match bound {
+                Some(token) if token == target => return Ok(DeviceOwnership::Managed),
+                Some(_) => {}
+                None => other = DeviceOwnership::Unknown,
+            }
+        }
+        Ok(other)
+    }
+
     /// The section in effect; a failure of it is the Runtime's, since every change of it is checked.
     fn adb_gate_section(&self) -> RuntimeHostResult<AdbGateConfig> {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
@@ -993,6 +1127,10 @@ fn standing_row(status: &Status, totals: &Totals, incomplete: bool, closers: &Cl
         (
             "mode".to_owned(),
             FactScalar::String(status.mode.word().to_owned()),
+        ),
+        (
+            "check_device_registration".to_owned(),
+            FactScalar::Boolean(status.check_device_registration),
         ),
         (
             "allowed_programs".to_owned(),

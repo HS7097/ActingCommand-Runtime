@@ -13,7 +13,9 @@
 
 #![cfg(windows)]
 
-use actingcommand_adb_gate_link::{AdbGateTrouble, Answer, Ask, HeldLoan, KeptGate, Loan, Trouble};
+use actingcommand_adb_gate_link::{
+    AdbGateTrouble, Answer, Ask, DeviceQueries, HeldLoan, KeptGate, Loan, Trouble,
+};
 use actingcommand_contract::external_adb::{ADB_GUARD_FILE, adb_guard_path};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -295,6 +297,10 @@ impl KeptGate for SilentGate {
 
     fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
         self.0.lock().expect("the loans").push(loan.clone());
+        Err(Trouble::of(AdbGateTrouble::Silent))
+    }
+
+    fn device_queries(&self) -> Result<Box<dyn DeviceQueries>, Trouble> {
         Err(Trouble::of(AdbGateTrouble::Silent))
     }
 }

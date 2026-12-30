@@ -119,6 +119,7 @@ fn r4_t4_changing_one_key_leaves_every_other_key_s_value_and_source_as_it_was() 
         set("performance.pacing.max_concurrent_runs", json!(1)),
         set("performance.pacing.heavy_dispatch_limit.normal", json!(3)),
         set("scheduling.parallel.enabled", json!(false)),
+        set("adb_gate.check_device_registration", json!(false)),
         set("scheduling.blackout.host", once("night")),
         set(&blackout_a, once("away")),
         set(&idle_a, json!("none")),
@@ -210,6 +211,10 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         ("adb_gate.server_port".to_owned(), UiTier::Developer),
         ("adb_gate.mode".to_owned(), UiTier::Developer),
         ("adb_gate.allow".to_owned(), UiTier::Developer),
+        (
+            "adb_gate.check_device_registration".to_owned(),
+            UiTier::Developer,
+        ),
     ];
     for instance in [INSTANCE_A, INSTANCE_B] {
         for member in [
@@ -260,7 +265,7 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         }
     }
 
-    assert_eq!(UI_TIERS.len(), 23);
+    assert_eq!(UI_TIERS.len(), 24);
     for (name, _) in UI_TIERS {
         assert!(
             rows().any(|row| row.name == *name),
