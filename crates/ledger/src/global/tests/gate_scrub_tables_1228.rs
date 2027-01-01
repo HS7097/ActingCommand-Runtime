@@ -291,13 +291,17 @@ impl Run<'_> {
 
     /// A cumulative cache-miss sample on this clock only, in the file's actual pages.
     fn misses(&self, mib: u64) {
-        let bytes: u64 = self
+        let bytes: i64 = self
             .root
             .database
             .read_snapshot_connection(DatabaseLocation::OpenExistingDatabase.location())
             .expect("the fixture's reader")
             .query_row("PRAGMA page_size", [], |row| row.get(0))
             .expect("page size");
+        let bytes = u64::try_from(bytes)
+            .ok()
+            .filter(|&size| size > 0)
+            .expect("positive SQLite page size");
         self.scrub
             .set_whole_file_misses(Some(Ok(mib * MIB / bytes)));
     }
