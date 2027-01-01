@@ -78,6 +78,7 @@
 use super::guards;
 use super::hold::{self, HoldInputs, HoldReport, PauseIntent, ReleaseEvidence, ReleaseIntent};
 use super::host::Host;
+use super::instance_change;
 use super::journal::{self, Opening, Operation, PlannedStep, Previous, RollbackRecord, StepKind};
 use super::journal::{StepState, state_invalid};
 use super::launch;
@@ -86,6 +87,7 @@ use super::manifest::{self, Half};
 use super::plan::{self, Loaded, PlanInputs, PlanKind, Planned};
 use super::postcheck;
 use super::programs::{self, Deadline};
+use super::runtime::PauseFailed;
 use super::state::{self, KindLocation, OperationKind, Paths};
 use super::update;
 use super::{Answer, FlagLists, Flags};
@@ -322,26 +324,107 @@ fn pause(
         .as_ref()
         .and_then(|evidence| evidence.get("deferred"))
         .cloned();
-    let drained = hold::drained_of(step.evidence.as_ref());
+    let mut drained = hold::drained_of(step.evidence.as_ref());
     // Workflow #434 LAB-3 fix 1: the rescue module keeps a global pause and records the pauses it
     // set (`own_pauses`), the only ones its release hands back.
     let rescue = super::Face::of(operation.journal()).rescue();
     // Workflow #421 INST-5b: and with an intent that asks for it (`instance add`), one global
     // pause of the hold's own after the instance pauses, before the close.
     let global = rescue && hold::global_of(&step.intent);
-    operation.start(n)?;
     let host = operation.host();
-    let paused = hold::run_pause(
-        host,
-        &loaded.state_root,
-        command,
-        &intent,
-        &s0_pauses,
-        drained,
-        loaded.settings.stop_busy_wait_ms,
-        rescue,
-    )
-    .and_then(|(drained, seen)| {
+    let mut answered = None;
+    let paused =
+        if instance_change::hot_only_move(operation.journal()) && !intent.instances.is_empty() {
+            // The only pause we can take is the one absent at S0. Even the same reason appearing
+            // since then is another party's. Once started, this request is never issued again.
+            let [alias] = intent.instances.as_slice() else {
+                return Err(state_invalid(command, paths.journal(operation.id()), None));
+            };
+            if step.state == StepState::Started {
+                return Err(instance_change::unfinished_device_request(
+                    operation.journal(),
+                ));
+            }
+            let runtime = host.runtime();
+            let before = runtime.status(&loaded.state_root)?.ok_or_else(|| {
+                super::refusal(command, InstallRefusal::RuntimeNotRunning).path(&loaded.state_root)
+            })?;
+            let epoch = operation
+                .journal()
+                .s0
+                .as_ref()
+                .and_then(|s0| s0.epoch.as_deref());
+            let not_owned = || hold::not_owned(command, &intent.reason, vec![alias.clone()]);
+            if let Some(refusal) =
+                hold::held_until_deadline(&before, [alias.as_str()], &intent.reason, command)
+            {
+                return Ok(StepEnd::Ends(refusal, Map::new()));
+            }
+            if epoch != Some(before.owner_epoch.as_str())
+                || before
+                    .instance(alias)
+                    .is_none_or(|instance| instance.pause.is_some())
+            {
+                return Ok(StepEnd::Ends(not_owned(), Map::new()));
+            }
+            operation.start(n)?;
+            let receipt = match runtime.pause_receipt(
+                &loaded.state_root,
+                alias,
+                &intent.reason,
+                intent.drain_timeout_ms,
+            ) {
+                Ok(receipt) => receipt,
+                Err(PauseFailed::Failed(cause)) => {
+                    let refusal = super::refusal(command, InstallRefusal::RuntimeStopFailed)
+                        .alias(alias.clone())
+                        .joined(CauseRelation::CausedBy, cause);
+                    return Ok(StepEnd::Ends(refusal, Map::new()));
+                }
+                Err(PauseFailed::Unanswered(cause) | PauseFailed::Stands(cause)) => {
+                    return Err(instance_change::record_device_error(operation, n, cause));
+                }
+            };
+            let own = hold::OwnPauses::answered(alias, &intent.reason, &receipt);
+            drained.insert(alias.clone(), receipt.drained);
+            let checked = hold::checked_pauses(
+                runtime,
+                &loaded.state_root,
+                command,
+                &intent,
+                &s0_pauses,
+                true,
+            );
+            if let Ok(seen) = &checked
+                && (before.owner_epoch != own.owner_epoch || !own.matches(seen, alias))
+            {
+                let evidence = json!({
+                    "deferred": deferred,
+                    "drained": hold::drained_value(&drained),
+                    "answered": own.value(),
+                });
+                operation.progress(n, evidence)?;
+                return Ok(StepEnd::Ends(not_owned(), Map::new()));
+            }
+            answered = Some(own);
+            match checked {
+                Ok(seen) => Ok((drained, Some(seen))),
+                Err(refusal) => Err(hold::PauseRefused { refusal, drained }),
+            }
+        } else {
+            operation.start(n)?;
+            hold::run_pause(
+                host,
+                &loaded.state_root,
+                command,
+                &intent,
+                &s0_pauses,
+                drained,
+                loaded.settings.stop_busy_wait_ms,
+                rescue,
+            )
+        };
+    let paused = paused.and_then(|(drained, seen)| {
         if !global {
             return Ok((drained, seen, None));
         }
@@ -364,7 +447,9 @@ fn pause(
                 "held": intent.instances,
                 "known": intent.known,
             });
-            if rescue && let Some(seen) = &seen {
+            if let Some(own) = &answered {
+                evidence[hold::OWN_PAUSES] = own.value();
+            } else if rescue && let Some(seen) = &seen {
                 evidence[hold::OWN_PAUSES] =
                     hold::OwnPauses::seen(seen, &intent.reason, &intent.instances)
                         .with_global(revision)
@@ -412,7 +497,9 @@ fn pause(
             // rescue module's own, which it hands back at once. Workflow #421 INST-5b: so is a
             // global pause with the hold's reason when the intent asked for one (an earlier run
             // of the step set it).
-            if rescue && let Ok(Some(seen)) = host.runtime().status(&loaded.state_root) {
+            if let Some(own) = &answered {
+                evidence[hold::OWN_PAUSES] = own.value();
+            } else if rescue && let Ok(Some(seen)) = host.runtime().status(&loaded.state_root) {
                 let revision = seen
                     .global_pause
                     .as_ref()

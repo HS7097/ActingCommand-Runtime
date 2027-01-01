@@ -65,9 +65,10 @@ pub(crate) fn quiet_hold(answer: SchedulingPauseAnswer) -> Result<RuntimeResult,
 /// would meet `scheduling_already_paused`, which would replace the true cause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PauseFailed {
-    /// The pause was refused, failed in a stage, or got no answer: the client's or the Runtime's
-    /// own outcome. A quiet-or-lift pause that failed was lifted (a poisoned lift aside).
+    /// No request was sent, or the Runtime denied it before setting the pause.
     Failed(Outcome),
+    /// No matching receipt or the Runtime failed after admission. A pause may still stand.
+    Unanswered(Outcome),
     /// The Runtime answered the pause before its instance was quiet ([`quiet_hold`]:
     /// `scheduling_hold_not_quiet`): the pause it answered stands.
     Stands(Outcome),
@@ -77,7 +78,7 @@ impl PauseFailed {
     /// The failure's outcome, whichever it is.
     pub(crate) fn into_outcome(self) -> Outcome {
         match self {
-            Self::Failed(outcome) | Self::Stands(outcome) => outcome,
+            Self::Failed(outcome) | Self::Unanswered(outcome) | Self::Stands(outcome) => outcome,
         }
     }
 }
@@ -509,6 +510,14 @@ pub(crate) struct Drained {
     pub(crate) cancelled: u32,
 }
 
+/// Ownership comes from the connection that asked and the pause it was answered, not
+/// from a later status, where the same reason can already name somebody else's pause.
+pub(crate) struct PauseReceipt {
+    pub(crate) owner_epoch: String,
+    pub(crate) revision: u64,
+    pub(crate) drained: Drained,
+}
+
 /// A formal close that completed: what its wait observed, and the terminal outcome of the
 /// closed start's log with the log, when one was found, with whether it is a stop (its category
 /// `info` or `success`, as the watchdog judges a terminal outcome by its category alone).
@@ -543,7 +552,18 @@ pub(crate) trait RuntimeLink {
         alias: &str,
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Result<Drained, PauseFailed>;
+    ) -> Result<Drained, PauseFailed> {
+        self.pause_receipt(state_root, alias, reason, drain_timeout_ms)
+            .map(|receipt| receipt.drained)
+    }
+    /// The same request with the identity needed to verify a hot-only device hold.
+    fn pause_receipt(
+        &self,
+        state_root: &Path,
+        alias: &str,
+        reason: &SchedulingPauseReason,
+        drain_timeout_ms: u64,
+    ) -> Result<PauseReceipt, PauseFailed>;
     /// INST-2 fix round 1 (review S2 M3): pauses every instance of `aliases` with `reason` at
     /// once, so no instance keeps dispatching while another drains; each answer by alias, in the
     /// order given. The default pauses one after the other (the fake Runtime overrides it to
@@ -843,13 +863,13 @@ impl RuntimeLink for SystemRuntime {
         })
     }
 
-    fn pause(
+    fn pause_receipt(
         &self,
         state_root: &Path,
         alias: &str,
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Result<Drained, PauseFailed> {
+    ) -> Result<PauseReceipt, PauseFailed> {
         let client = connect(state_root, self.initiator).map_err(PauseFailed::Failed)?;
         let answer = client
             .pause_scheduling_as(
@@ -860,15 +880,30 @@ impl RuntimeLink for SystemRuntime {
                 drain_timeout_ms,
                 HOLD_PAUSE_MODE,
             )
-            .map_err(|error| PauseFailed::Failed(error.outcome()))?;
+            .map_err(
+                |error| match actingcommand_lab_ops::scheduling::failed_pause(&error) {
+                    actingcommand_lab_ops::scheduling::FailedPause::Refused => {
+                        PauseFailed::Failed(error.outcome())
+                    }
+                    _ => PauseFailed::Unanswered(error.outcome()),
+                },
+            )?;
         match quiet_hold(answer).map_err(PauseFailed::Stands)? {
-            RuntimeResult::SchedulingPaused { drained, .. } => {
-                Ok(drained.map_or_else(Drained::default, |summary| Drained {
+            RuntimeResult::SchedulingPaused {
+                revision,
+                drained: Some(summary),
+                ..
+            } => Ok(PauseReceipt {
+                owner_epoch: epoch_text(client.runtime_info().owner_epoch()),
+                revision,
+                drained: Drained {
                     finished: summary.finished,
                     cancelled: summary.cancelled,
-                }))
-            }
-            _ => Ok(Drained::default()),
+                },
+            }),
+            _ => Err(PauseFailed::Unanswered(Outcome::new(
+                ClientCode::RuntimeResultUnexpected,
+            ))),
         }
     }
 
