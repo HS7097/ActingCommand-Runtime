@@ -7,10 +7,10 @@
 
 use crate::usb_decode::DecodeInput;
 use idevice::services::core_device::display_stream::{
-    HevcDepacketizer, MediaNegotiationBlob, RtpPacket, SenderReport, is_rtcp,
+    HevcDepacketizer, MediaNegotiationBlob, RtpPacket, is_rtcp,
     negotiation::STREAM_GROUP_SCREEN,
     parse_answer_media_blob,
-    rtcp::{PT_BYE, PT_SENDER_REPORT},
+    rtcp::{PT_APP, PT_BYE, PT_PSFB, PT_RECEIVER_REPORT, PT_RTPFB, PT_SDES, PT_SENDER_REPORT},
 };
 use serde::Serialize;
 
@@ -20,6 +20,83 @@ pub(crate) const MAX_BYTES: usize = 4 * 1024 * 1024;
 // idevice 0.1.68, display_stream/{negotiation,hevc}.rs. PT 123 also occurs in the offer,
 // but this library provides no corresponding evidence of AVC framing on the wire.
 const HEVC_PT: u8 = 100;
+
+/// A video socket is evidence for one source only. Walk each RTCP record (RFC 3550 §§6.4–6.7);
+/// a matching first report says nothing about the rest. Unknown layouts cannot authorize a stop.
+fn control_matches(mut data: &[u8], expected: u32) -> bool {
+    let source = expected.to_be_bytes();
+    while !data.is_empty() {
+        let &[flags, kind, high, low, ..] = data else {
+            return false;
+        };
+        if flags >> 6 != 2 || kind == PT_BYE {
+            return false;
+        }
+        let bytes = (usize::from(u16::from_be_bytes([high, low])) + 1) * 4;
+        let Some((record, rest)) = data.split_at_checked(bytes) else {
+            return false;
+        };
+        let mut body = &record[4..];
+        if flags & 0x20 != 0 {
+            let padding = usize::from(record[bytes - 1]);
+            if !rest.is_empty()
+                || padding == 0
+                || !padding.is_multiple_of(4)
+                || padding > body.len()
+            {
+                return false;
+            }
+            body = &body[..body.len() - padding];
+        }
+        if !body.starts_with(&source) {
+            return false;
+        }
+        let count = usize::from(flags & 31);
+        let known = match kind {
+            PT_SENDER_REPORT | PT_RECEIVER_REPORT => {
+                let fixed = if kind == PT_SENDER_REPORT { 24 } else { 4 };
+                body.len() == fixed + 24 * count
+                    && body[fixed..]
+                        .chunks_exact(24)
+                        .all(|block| block.starts_with(&source))
+            }
+            PT_SDES => descriptions_match(body, count, &source),
+            PT_APP => body.len() >= 8, // Source and four-byte name; opaque application data.
+            // RFC 4585: only Generic NACK and PLI have the layouts checked here.
+            PT_RTPFB if count == 1 => body.len() >= 12 && body[4..].starts_with(&source),
+            PT_PSFB if count == 1 => body.len() == 8 && body[4..].starts_with(&source),
+            _ => false,
+        };
+        if !known {
+            return false;
+        }
+        data = rest;
+    }
+    true
+}
+
+/// Each SDES chunk has its own source and a terminated, word-aligned list of length-prefixed
+/// items. Skip the item contents without retaining or exposing any text.
+fn descriptions_match(mut body: &[u8], count: usize, source: &[u8; 4]) -> bool {
+    for _ in 0..count {
+        if !body.starts_with(source) {
+            return false;
+        }
+        let mut at = 4;
+        while body.get(at).is_some_and(|kind| *kind != 0) {
+            let Some(&len) = body.get(at + 1) else {
+                return false;
+            };
+            at += 2 + usize::from(len);
+        }
+        let end = (at + 1).next_multiple_of(4);
+        if end > body.len() || body[at..end].iter().any(|byte| *byte != 0) {
+            return false;
+        }
+        body = &body[end..];
+    }
+    count != 0 && body.is_empty()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case", tag = "state")]
@@ -190,12 +267,9 @@ impl VideoSample {
             if sampling {
                 evidence.rtcp_packets += 1;
             }
-            let sender = SenderReport::parse_first(data);
-            if data.len() < 4
-                || data[0] >> 6 != 2
-                || data[1] == PT_BYE
-                || (data[1] == PT_SENDER_REPORT && sender.is_none())
-                || sender.is_some_and(|report| Some(report.ssrc) != self.expected_source)
+            if !self
+                .expected_source
+                .is_some_and(|source| control_matches(data, source))
             {
                 evidence.sample = Sample::UnverifiedSource;
             }

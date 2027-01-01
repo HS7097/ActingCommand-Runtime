@@ -3226,7 +3226,8 @@ incident = ["#479 TPL-LIVE"]
 # headers suffice for the format check but must fail decoding. Reject unknown sources and gaps.
 # #535 B2a: in the exclusive USB diagnostic stop only after all starts, a matching current
 # control session, source and status. No stop on partial, foreign, unknown or already idle.
-# The primary result and unresolved media isolation are independent.
+# The primary result and unresolved media isolation are independent. A later BYE, foreign
+# source or unverified record in compound video RTCP still vetoes a stop after sampling.
 [[gate]]
 coverage = "Y"
 tests = [

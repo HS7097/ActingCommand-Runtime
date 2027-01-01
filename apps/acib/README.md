@@ -1332,7 +1332,8 @@ explicit idle allows the short run. The library offers only `stopAll`. The comma
 it once, on the original connection, only when **all** of the following hold:
 
 - Every requested leg answered its start using the same local client session; the session
-  has not changed (`stream_ownership_unconfirmed` otherwise).
+  has not changed (`stream_ownership_unconfirmed` otherwise). For audio this establishes
+  only that the start answered. An audio datagram count is not evidence of ownership.
 - The start's negotiation and the video received on its socket agree, with complete format
   evidence as below and a complete prefix when verification was requested. A source change
   seen after the prefix or a socket read failure also prevents stopping.
@@ -1381,6 +1382,11 @@ The `video_evidence` of that same run is a format observation:
   `video_evidence_incomplete`, status 1. Without `--verify-decode`, status 0 establishes only
   the observed framing and status checks. After the sample ends, the existing hold checks
   the headers of packets it still drains for source conflicts without extending the sample.
+- Every record of a compound RTCP datagram on the video socket is checked, including after
+  the prefix. The diagnostic accepts only the negotiated source for reports, report blocks,
+  SDES chunks, APP sender and supported feedback (Generic NACK and PLI). A BYE anywhere,
+  another source, invalid length or padding, or an unrecognized layout prevents a stop.
+  An independently confirmed idle status is still reported as `already_idle`.
 
 **Verifying a short sample.** Only `stream --usb-only` takes `--verify-decode`, once, with
 `--timeout-ms` no greater than its default of 30000. It uses the same start and stop and

@@ -1740,6 +1740,17 @@ mod tests {
         let mut sample = VideoSample::default();
         sample.negotiated(&group);
         let no_packets = sample.evidence();
+        // The reported source of the first SR matches. Every later record must still be
+        // checked, including records received after the sample has its marked picture.
+        use idevice::services::core_device::display_stream::{
+            ReportBlock, build_receiver_report, build_sdes,
+        };
+        let mut report = [0_u8; 28];
+        report[..4].copy_from_slice(&[0x80, 200, 0, 6]);
+        report[7] = 7;
+        let mut control = report.to_vec();
+        control.extend(build_sdes(7, "video"));
+        sample.datagram(&control);
         for sample in [&mut sample, &mut unknown] {
             sample.datagram(&packet(1, 100, 32));
             sample.datagram(&packet(2, 100, 33));
@@ -1749,8 +1760,49 @@ mod tests {
         sample.datagram(&packet(4, 100 | 0x80, 19));
         unknown.datagram(&packet(4, 100 | 0x80, 19));
         assert!(!unknown.evidence().confirmed());
+        let padded = [0xa0, 201, 0, 2, 0, 0, 0, 7, 0, 0, 0, 4];
+        sample.datagram(&[control.as_slice(), &padded].concat());
         let headers = sample.evidence();
         assert!(headers.confirmed());
+        assert_eq!(value(&headers)["rtcp_packets"], 1);
+        let mut other_report = report;
+        other_report[7] = 8;
+        let mut wrong_count = report;
+        wrong_count[0] = 0x81;
+        let bye = [0x81, 203, 0, 1, 0, 0, 0, 7];
+        let mut mixed_sdes = build_sdes(7, "video");
+        mixed_sdes.extend_from_slice(&build_sdes(8, "other")[4..]);
+        mixed_sdes[..4].copy_from_slice(&[0x82, 202, 0, 6]); // Two 12-byte chunks.
+        let rejected = [
+            bye.to_vec(),
+            other_report.to_vec(),
+            wrong_count.to_vec(),
+            mixed_sdes,
+            build_receiver_report(
+                7,
+                &[ReportBlock {
+                    source_ssrc: 8,
+                    ..ReportBlock::default()
+                }],
+            ),
+            report[..8].to_vec(),
+            vec![0x80, 201, 0],
+            [padded.as_slice(), &report].concat(),
+        ]
+        .map(|tail| {
+            let mut observed = VideoSample::default();
+            observed.negotiated(&group);
+            observed.datagram(&packet(1, 100, 32));
+            observed.datagram(&packet(2, 100, 33));
+            observed.datagram(&packet(3, 100, 34));
+            observed.datagram(&packet(4, 100 | 0x80, 19));
+            assert!(observed.evidence().confirmed());
+            observed.datagram(&[control.as_slice(), &tail].concat());
+            observed.read_failed();
+            let evidence = observed.evidence();
+            assert_eq!(value(&evidence)["sample"], "unverified_source");
+            evidence
+        });
         let mut foreign = packet(5, 100, 1);
         foreign[11] = 8;
         sample.datagram(&foreign);
@@ -1777,6 +1829,13 @@ mod tests {
                 idle.clone(),
                 Some(Problem::VideoEvidenceIncomplete),
                 UsbSettlement::Withheld,
+            ),
+            (
+                rejected[0],
+                idle.clone(),
+                idle.clone(),
+                Some(Problem::VideoEvidenceIncomplete),
+                UsbSettlement::AlreadyIdle,
             ),
             (
                 headers,
@@ -1820,7 +1879,17 @@ mod tests {
                 None,
                 UsbSettlement::ConfirmedIdle,
             ),
-        ] {
+        ]
+        .into_iter()
+        .chain(rejected.map(|evidence| {
+            (
+                evidence,
+                busy.clone(),
+                idle.clone(),
+                Some(Problem::VideoEvidenceIncomplete),
+                UsbSettlement::Withheld,
+            )
+        })) {
             let mut screen = TestScreen::new(None);
             screen.usb_statuses = [idle.clone(), active, after].into();
             screen.video = Some(video);
