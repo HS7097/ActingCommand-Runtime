@@ -698,7 +698,20 @@ fn scrub_t3_a_restart_goes_on_with_the_tables_left_and_reads_no_table_twice() {
         if !progress {
             assert!(run.recorded(code).is_empty());
             assert!(run.ledger.check_status().is_none());
-            run.ledger.close().expect("close without progress capture");
+            // The first warning was taken. The second falls after the host's last
+            // poll and has no health record: only close_reporting can deliver it.
+            run.scrub.set_whole_file_memory(Ok((PHYSICAL, LOW)));
+            run.copy_back();
+            run.run_until(2 * PASS_INTERVAL_MS - 1);
+            let (closed, pending) = run.ledger.close_reporting();
+            closed.expect("close without progress capture");
+            let [last] = pending.as_slice() else {
+                panic!("only the unread warning reaches the close: {pending:?}");
+            };
+            assert!(last.outcome.is(LedgerCode::LedgerCheckMemoryLow));
+            assert_eq!(integer(&last.outcome, "actual_bytes"), Some(LOW));
+            assert_eq!(tables_left(&last.outcome), [SECOND]);
+            assert!(last.developer.contains(SECOND));
             continue;
         }
         assert_eq!(run.recorded(code), [failure.outcome.clone()]);
@@ -841,6 +854,11 @@ fn scrub_t4_a_table_the_log_stops_at_every_pass_does_not_keep_the_next_one_from_
     assert_eq!(finding.code(), DatabaseCode::StateDatabaseCorrupt.as_str());
     assert_eq!(finding.operation(), LedgerLocation::LedgerScrub.as_str());
     assert_eq!(finding.detail(), Some("table=fixture_second; phase=scrub"));
+    assert_eq!(
+        run.ledger.scrub_finding(),
+        Some(finding),
+        "a poll does not consume it"
+    );
     assert!(run.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty());
     run.ledger.close().expect("close after the finding");
 }

@@ -9548,7 +9548,19 @@ impl HostShared {
         if let Err(error) = close_ledger(ledger, &fatal) {
             // #411 A51 (R4): a close that waited its bound for the writer names what the writer
             // was doing (`ledger_close_timeout`, its `stage` and `elapsed_ms`).
+            // A writer failure carrying a late scrub finding can itself be fatal. Keep it
+            // above the generic ledger error in that case, never a fatal link under an error.
             let closed = match error.outcome_values() {
+                Some(cause)
+                    if cause.category() == actingcommand_contract::outcome::Category::Fatal =>
+                {
+                    ledger_error(HostLocation::CloseGlobalLedger).with_outcome_values(|close| {
+                        close.joined(
+                            actingcommand_contract::outcome::CauseRelation::CausedBy,
+                            cause.clone(),
+                        )
+                    })
+                }
                 Some(cause) => {
                     ledger_error(HostLocation::CloseGlobalLedger).with_caused_by(cause.clone())
                 }

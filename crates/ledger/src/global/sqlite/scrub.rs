@@ -103,7 +103,7 @@ use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::capture::{self, CaptureQueue};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{LedgerCheckPhase, LedgerCheckStatus};
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, InterruptHandle, TransactionBehavior, types::Value as SqlValue};
@@ -339,12 +339,20 @@ impl LedgerScrubClock for ProcessScrubClock {
     }
 }
 
+/// A finding stays readable. Only a poll returning that finding acknowledges it;
+/// the last poll before shutdown may have seen nothing.
+#[derive(Default)]
+struct ScrubFinding {
+    failure: Option<GlobalLedgerError>,
+    delivered: bool,
+}
+
 /// What the scrub thread and the ledger share.
 struct ScrubShared {
     stop: LedgerScrubStop,
     /// `ledger_observer.scrub_rows_per_second` in effect.
     rows_per_second: AtomicU64,
-    finding: Mutex<Option<GlobalLedgerError>>,
+    finding: Mutex<ScrubFinding>,
     /// #422 LN-7c R: the first non-fatal finding of the derived frame index.
     frame_refs_finding: Mutex<Option<GlobalLedgerError>>,
     /// Workflow #468 S2b: the run index's fill, which takes the scrub's findings about the run
@@ -397,7 +405,7 @@ impl ScrubThread {
         let shared = Arc::new(ScrubShared {
             stop: LedgerScrubStop::new(),
             rows_per_second: AtomicU64::new(policy.rows_per_second),
-            finding: Mutex::new(None),
+            finding: Mutex::default(),
             frame_refs_finding: Mutex::new(None),
             run_facts,
             whole_file_check_interval_ms: policy.whole_file_check_interval_ms,
@@ -426,7 +434,10 @@ impl ScrubThread {
 
     /// What the scrub found, once it found it.
     pub(in crate::global) fn finding(&self) -> Option<GlobalLedgerError> {
-        lock(&self.shared.finding).clone()
+        let mut finding = lock(&self.shared.finding);
+        let failure = finding.failure.clone()?;
+        finding.delivered = true;
+        Some(failure)
     }
 
     /// #422 LN-7c R: the first thing the scrub found wrong with the derived frame index, once it
@@ -456,24 +467,44 @@ impl ScrubThread {
     }
 
     /// Raises the stop, ends the wait, interrupts the statement in progress and joins the thread.
-    pub(in crate::global) fn finish(self) -> GlobalLedgerResult<()> {
-        let had_finding = lock(&self.shared.finding).is_some();
+    pub(in crate::global) fn finish(
+        self,
+        reports: &mut Vec<LedgerStorageReport>,
+    ) -> GlobalLedgerResult<()> {
         self.shared.stop.raise();
         self.shared.clock.wake();
         if let Some(interrupt) = lock(&self.shared.interrupt).as_ref() {
             interrupt.interrupt();
         }
-        self.thread.join().map_err(|_| {
+        let joined = self.thread.join();
+        // Include warnings from the last statement's cleanup, even if the host polled
+        // just before the stop. Reports it already took are no longer in the queue.
+        reports.extend(
+            std::mem::take(&mut *lock(&self.shared.reports))
+                .into_iter()
+                .filter(|report| report.outcome.category() == Category::Warning),
+        );
+        let panic = joined.err().map(|_| {
             GlobalLedgerError::fatal(
                 LedgerCode::WriterPanicked.code(),
                 LedgerLocation::LedgerScrub.location(),
             )
-        })?;
-        // A real failure racing the close can no longer reach the host's polling loop.
-        if !had_finding && let Some(failure) = lock(&self.shared.finding).take() {
-            return Err(failure);
+        });
+        let mut finding = lock(&self.shared.finding);
+        if let Some(failure) = finding.failure.take() {
+            // ScrubEnd may already have published the panic that join reports.
+            // A distinct panic on the way out must not erase a real finding.
+            if !finding.delivered {
+                return Err(match panic {
+                    Some(other) if other != failure => failure.with_close_result(Err(other)),
+                    _ => failure,
+                });
+            }
+            if panic.as_ref() == Some(&failure) {
+                return Ok(());
+            }
         }
-        Ok(())
+        panic.map_or(Ok(()), Err)
     }
 }
 
@@ -506,7 +537,7 @@ impl ScrubEnd<'_> {
     /// `failure` is the finding unless the stop was raised before it.
     fn found(&self, failure: GlobalLedgerError) {
         if !self.0.stop.is_raised() {
-            lock(&self.0.finding).get_or_insert(failure);
+            lock(&self.0.finding).failure.get_or_insert(failure);
         }
     }
 }
@@ -577,7 +608,7 @@ fn passes(
             whole_file_check(shared, &connection, &mut whole_file, progress.as_mut()).inspect_err(
                 |failure| {
                     // A stop can interrupt the statement, but cannot undo damage it returned.
-                    *lock(&shared.finding) = Some(failure.clone());
+                    lock(&shared.finding).failure = Some(failure.clone());
                 },
             )
         });
