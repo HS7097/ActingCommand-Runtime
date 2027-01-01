@@ -798,6 +798,29 @@ fn ag1_h5_one_offline_episode_of_the_device_sends_one_reconnect() {
         both_labels(),
         "each member waits"
     );
+    // The offline phone is still bound to both applications. Asking does not reopen it.
+    let opens = [group.opens(A), group.opens(B)];
+    let read = send(
+        &group.host,
+        RuntimeOperation::status_with_handset_bindings(),
+        4375,
+    );
+    let Some(RuntimeResult::Status { status }) = read.result() else {
+        panic!("status with handset bindings");
+    };
+    let rows = status.handset_bindings().expect("asked for bindings");
+    assert_eq!(rows.len(), 2);
+    for alias in [A, B] {
+        let member = rows
+            .iter()
+            .find(|row| row.instance_alias == alias)
+            .expect("a member");
+        assert_eq!(member.instance_id, group.ids[alias]);
+        assert_eq!(member.device_group.as_deref(), Some(GROUP));
+        assert!(member.device_key.is_some());
+    }
+    assert_eq!(rows[0].device_key, rows[1].device_key);
+    assert_eq!([group.opens(A), group.opens(B)], opens);
     group.list(DeviceLinkState::Offline);
     assert_eq!(group.watches.reconnects(), [first.to_owned()]);
     group.list(DeviceLinkState::Device);

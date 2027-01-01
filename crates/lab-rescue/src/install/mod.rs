@@ -50,6 +50,7 @@ pub(crate) mod runner_version;
 pub(crate) mod runner_host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
+pub(crate) mod instance_binding;
 pub(crate) mod instance_hot;
 // Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
 // restart: its dry run, its step `apply_change` and the undo's refusal after it (Workflow #513
@@ -720,6 +721,10 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         CurrentState::None => return Err(unusable("--operation")),
     }
     let operation = Operation::load(host, &paths, operation_id, InstallLocation::Resume)?;
+    if instance_binding::is_binding(operation.journal()) {
+        return instance_binding::recover(operation, None)
+            .map(|answer| resumed(operation_id, answer));
+    }
     if instance_hot::guarded(operation.journal()) {
         return instance_hot::recover(operation, None).map(|answer| resumed(operation_id, answer));
     }

@@ -7,8 +7,9 @@ use super::host::{Host, Installer, Listener, NotFinished, NotRan, Ran, RunningIm
 use super::instance_hot::{Member, Owner, Pause, Reply, View};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
-    ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen, PauseFailed,
-    PauseReceipt, PauseSeen, PlanSeen, ResumeFailed, Resumed, RunsOf, RuntimeLink, RuntimeSeen,
+    BindingSession, ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen,
+    PauseFailed, PauseReceipt, PauseSeen, PlanSeen, ResumeFailed, Resumed, RunsOf, RuntimeLink,
+    RuntimeSeen,
 };
 use super::{Answer, Face, execute_as};
 use crate::codes::ActingctlCode;
@@ -1280,6 +1281,7 @@ pub(super) struct FakeOwner {
 /// its start log with an open line, and answers as the next of `starts` says (by default ready
 /// after 2 s). Every pause, resume, close and spawn is listed in `calls`.
 pub(super) struct FakeRuntime {
+    pub(super) binding_session: RefCell<Option<BindingFactory>>,
     clock: Rc<Cell<u64>>,
     pub(super) running: Cell<bool>,
     /// The build the running Runtime is (`live` for the Runtime a test booted).
@@ -1588,6 +1590,8 @@ pub(super) enum FakeChange {
 
 /// Fix round 1: a test's action, taken once where the fake calls it.
 pub(super) type OnceHook = Box<dyn Fn()>;
+pub(super) type BindingFactory =
+    Box<dyn Fn(&Path, &Path) -> Result<Box<dyn BindingSession>, Outcome>>;
 
 /// Workflow #513 hot slice 5: how a test judges, as the Runtime does, the file an
 /// `ApplyInstanceChange` names, given its document and whether it is a dry run: the alias it removes,
@@ -1596,7 +1600,7 @@ pub(super) type ChangeJudge = Box<dyn Fn(&Value, bool) -> Result<Option<String>,
 
 /// Workflow #513 B1-2: the Runtime's refusal of a change, `instance_change_refused` with `problem`,
 /// as the module's client receives it.
-fn change_refused(problem: &str) -> Outcome {
+pub(super) fn change_refused(problem: &str) -> Outcome {
     change_refused_naming(problem, &[])
 }
 
@@ -1646,6 +1650,7 @@ impl FakeRuntime {
                 started_at_unix_ms: 1_700_000_000_000,
             }),
             epochs: Cell::new(0),
+            binding_session: RefCell::new(None),
             instances: RefCell::new(Vec::new()),
             global_pause: RefCell::new(None),
             instructions: RefCell::new(Vec::new()),
@@ -2086,7 +2091,7 @@ impl StartedProcess for FakeStarted {
 }
 
 /// The fake Runtime refusing: the code the real client's failure would carry.
-fn refused() -> Outcome {
+pub(super) fn refused() -> Outcome {
     Outcome::new(ActingctlCode::ShutdownWaitTimeout)
         .pid(7_000_u32)
         .timeout_ms(std::time::Duration::from_millis(60_000))
@@ -2295,6 +2300,17 @@ impl RuntimeLink for FakeRuntime {
                 }
             }
         }
+    }
+
+    fn binding_session(
+        &self,
+        root: &Path,
+        state_root: &Path,
+    ) -> Result<Box<dyn BindingSession>, Outcome> {
+        let factory = self.binding_session.borrow();
+        factory
+            .as_ref()
+            .expect("a scripted handset binding session")(root, state_root)
     }
 
     fn external_runs(

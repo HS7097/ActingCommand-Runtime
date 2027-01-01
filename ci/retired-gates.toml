@@ -4977,3 +4977,93 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests
 ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
 reason = "The behaviour is gone: a Runtime of an A/B installation does not start, so none is asked to change an instance."
 covered_by = "actingcommand-actingd::process::actingd_of_an_ab_installation_refuses_its_start_and_check_config, in the apps.toml row \"The A/B layout refused\"."
+
+# Read-only device windows (runtime-client [18, 47]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_46"
+ruling = "Read-only device windows (contracts/component-interfaces.md, runtime-client revision 47: OpenLiveView.request.window_for)"
+reason = "Renamed for the declared range [18, 47]; the previous console [18, 46] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_47, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_46_and_its_rows_say_so"
+ruling = "Read-only device windows (contracts/component-interfaces.md, runtime-client revision 47: OpenLiveView.request.window_for)"
+reason = "Renamed for the declared range [18, 47] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_47_and_its_rows_say_so, in the same apps.toml row."
+
+# Explicit device window control (runtime-client [18, 48]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_47"
+ruling = "Device window control (contracts/component-interfaces.md, runtime-client revision 48: LiveViewControl)"
+reason = "Renamed for the declared range [18, 48]; the previous console [18, 47] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_48, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_47_and_its_rows_say_so"
+ruling = "Device window control (contracts/component-interfaces.md, runtime-client revision 48: LiveViewControl)"
+reason = "Renamed for the declared range [18, 48] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so, in the same apps.toml row."
+
+# Pause deadlines on request (runtime-client [18, 49]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_48"
+ruling = "Status with pause expiry (contracts/component-interfaces.md, runtime-client revision 49: Status.with_pause_expiry)"
+reason = "Renamed for the declared range [18, 49]; the previous console [18, 48] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_49, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so"
+ruling = "Status with pause expiry (contracts/component-interfaces.md, runtime-client revision 49: Status.with_pause_expiry)"
+reason = "Renamed for the declared range [18, 49] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_49_and_its_rows_say_so, in the same apps.toml row."
+
+# Handset bindings on request (runtime-client [18, 50]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_49"
+ruling = "Effective handset bindings (contracts/component-interfaces.md, runtime-client revision 50: Status.with_handset_bindings)"
+reason = "Renamed for the declared range [18, 50]; the previous console [18, 49] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_50, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_49_and_its_rows_say_so"
+ruling = "Effective handset bindings (contracts/component-interfaces.md, runtime-client revision 50: Status.with_handset_bindings)"
+reason = "Renamed for the declared range [18, 50] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_50_and_its_rows_say_so, in the same apps.toml row."
+
+# Conditional handset binding (runtime-client [18, 51]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_50"
+ruling = "Conditional handset binding (contracts/component-interfaces.md, runtime-client revision 51: ApplyInstanceChange.expected_binding)"
+reason = "Renamed for the declared range [18, 51]; the previous console [18, 50] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_51, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_50_and_its_rows_say_so"
+ruling = "Conditional handset binding (contracts/component-interfaces.md, runtime-client revision 51: ApplyInstanceChange.expected_binding)"
+reason = "Renamed for the declared range [18, 51] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so, in the same apps.toml row."
+
+# Conditional handset group binding (runtime-client [18, 52]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_51"
+ruling = "Conditional handset group binding (contracts/component-interfaces.md, runtime-client revision 52: ApplyInstanceChange.expected_group_binding)"
+reason = "Renamed for the declared range [18, 52]; the previous console [18, 51] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so"
+ruling = "Conditional handset group binding (contracts/component-interfaces.md, runtime-client revision 52: ApplyInstanceChange.expected_group_binding)"
+reason = "Renamed for the declared range [18, 52] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so, in the same apps.toml row."

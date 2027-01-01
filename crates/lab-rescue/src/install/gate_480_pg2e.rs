@@ -177,6 +177,13 @@
 // it and the rows that state it (revision 25 its floor, revision 46 the range); the second asks the
 // update from the build before this one, now [18, 45], and the way back to it; the third asks the same
 // refused edge on [18, 46] (I [18, 46] in the refused row).
+// Read-only device windows raise `max` to 47. The floor stays 18, the previous build declares
+// [18, 46] and the refused edge now gives I as [18, 47].
+// Explicit window control: the same floor, updating from [18, 47] to [18, 48].
+// Pause deadlines on request: the same floor, updating from [18, 48] to [18, 49].
+// Handset bindings on request: the same floor, updating from [18, 49] to [18, 50].
+// A conditional change of a handset binding: the same floor, from [18, 50] to [18, 51].
+// An explicit change of a complete named group: the same floor, from [18, 51] to [18, 52].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -247,23 +254,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_46_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 46]));
+fn pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 52]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(46).contains("declares [18, 46]"),
-        "the row of revision 46 states the range"
+        client_row(52).contains("declares [18, 52]"),
+        "the row of revision 52 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build before an emulator renumbered (the four reads of a client's [18, 45]), for the
-    // interfaces these edges read.
-    let previous = with_client([18, 45]);
+    // The build that can change one ungrouped handset only.
+    let previous = with_client([18, 51]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -304,7 +310,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 46]},
+                {"party": "I", "source": "declaration", "range": [18, 52]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

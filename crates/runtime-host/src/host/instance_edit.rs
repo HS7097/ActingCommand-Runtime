@@ -530,9 +530,9 @@ impl HostShared {
         }
         if let Some((swap, instance_id, alias)) = &swapped {
             self.settle_on_other_device(*swap, *instance_id, alias)?;
-            if let Some(display) = &withheld {
-                display.forget_failure();
-            }
+        }
+        if let Some(display) = &withheld {
+            display.registration_changed();
         }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;

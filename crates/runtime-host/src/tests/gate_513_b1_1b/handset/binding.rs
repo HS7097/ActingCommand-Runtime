@@ -30,7 +30,7 @@
 // - hot6_b12: a task that waits, or is set aside, for its runs that kept failing on the phone before does so
 //   no more on the new one, as after a restart; A's go on.
 
-use super::super::super::gate_369_s6c::pause;
+use super::super::super::gate_369_s6c::{pause, send};
 use super::super::super::gate_398_rd1b::{handset_registration, last_availability};
 use super::super::super::gate_479_f3a::bound_ios;
 use super::*;
@@ -165,11 +165,21 @@ struct Running {
 impl Running {
     /// A start with B bound to `to`.
     fn start(to: To) -> Self {
-        Self::start_at([(); 3].map(|()| instance_id()), to, POLICY_NOW_UNIX_MS)
+        Self::start_at(
+            [(); 3].map(|()| instance_id()),
+            to,
+            POLICY_NOW_UNIX_MS,
+            None,
+        )
     }
 
     /// [`Self::start`] of instances `ids` on a manual clock that stands at `now_unix_ms`.
-    fn start_at(ids: [InstanceId; 3], to: To, now_unix_ms: u64) -> Self {
+    fn start_at(
+        ids: [InstanceId; 3],
+        to: To,
+        now_unix_ms: u64,
+        installation: Option<&Path>,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let states = devices();
         let watches = Arc::<FakeLinkWatches>::default();
@@ -189,6 +199,10 @@ impl Running {
         let settings = file_settings(config(&root), root.path(), ids, false)
             .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>)
             .with_runtime_clock(on_clock);
+        let settings = match installation {
+            Some(root) => settings.with_installation_root(root),
+            None => settings,
+        };
         let host = RuntimeHost::start_with_provider(settings, move |startup| {
             startup.offer_instance_registry(offered);
             Ok(provider)
@@ -430,6 +444,13 @@ fn unavailable(source: &str) -> (bool, String) {
 // restart with the binding leaves the same state.
 #[test]
 fn hot6_b1_a_phone_bound_to_an_unbound_handset_is_watched_and_prepared() {
+    use actingcommand_contract::{
+        CONFIG_OVERRIDES_FACT_KEY, CONFIG_SELECTION_FACT_KEY, HandsetBindingExpectation,
+        HandsetBindingFile, HandsetBindingTarget, Initiator, RuntimeChannel, SecretField,
+        SecretFingerprinter, handset_registry_sha256,
+    };
+    use actingcommand_ledger::Sha256SecretFingerprinter;
+
     let running = Running::start(To::Nothing);
     assert_eq!(running.availability(), unavailable(UNBOUND));
     assert_eq!(running.opened(), (0, 0));
@@ -452,6 +473,130 @@ fn hot6_b1_a_phone_bound_to_an_unbound_handset_is_watched_and_prepared() {
     assert!(records_of(&running.host, HostCode::DeviceLinkWaiting, B).is_empty());
     let (restarted, applied) = running.restarted(To::One);
     assert_eq!(restarted, applied);
+
+    // The guarded form takes its evidence from the same host's reads. Give the other
+    // physical instance its explicit endpoint too, as the daemon does at startup.
+    let installation = super::super::super::gate_453_s11::installation_root();
+    let running = Running::start_at(
+        [(); 3].map(|()| instance_id()),
+        To::Nothing,
+        POLICY_NOW_UNIX_MS,
+        Some(installation.path()),
+    );
+    let host = &running.host;
+    let other = running
+        .table
+        .provider
+        .resolve(A)
+        .expect("A")
+        .with_adb_endpoint(ResolvedAdbEndpoint::new("127.0.0.1", 16384, false));
+    host.replace_instance_endpoint_for_test(A, other.adb_endpoint().cloned())
+        .expect("A's endpoint");
+    running.table.provider.replace_resolution(A, other);
+    let lab = |operation| send(host, operation, 5181);
+    let channel = lab(RuntimeOperation::BindChannel {
+        channel: RuntimeChannel::Lab,
+        via: None,
+        initiator: Some(Initiator::LabCli.into()),
+    });
+    assert_eq!(channel.state(), RuntimeReceiptState::Completed);
+    let status = lab(RuntimeOperation::status_with_handset_bindings());
+    let Some(RuntimeResult::Status { status }) = status.result() else {
+        panic!("registry");
+    };
+    let rows = status.handset_bindings().expect("bindings");
+    let [source] = rows else {
+        panic!("B is the sole handset");
+    };
+    let facts = lab(RuntimeOperation::runtime_fact_snapshot());
+    let Some(RuntimeResult::RuntimeFactSnapshot {
+        snapshot,
+        config_version: Some(version),
+        ..
+    }) = facts.result()
+    else {
+        panic!("settings");
+    };
+    let observed = |key: &str| {
+        snapshot
+            .records
+            .iter()
+            .find(|record| record.key == key)
+            .map(|record| record.observed_at_unix_ms)
+    };
+    let key = Sha256SecretFingerprinter::new(SALT)
+        .expect("fingerprinter")
+        .fingerprint(SecretField::DeviceSerial, SERIAL_ONE)
+        .expect("phone");
+    let expected = HandsetBindingExpectation {
+        owner_epoch: status.owner_epoch(),
+        selection_observed_at_unix_ms: observed(CONFIG_SELECTION_FACT_KEY).expect("selection"),
+        overrides_observed_at_unix_ms: observed(CONFIG_OVERRIDES_FACT_KEY),
+        config_version: *version,
+        registry_sha256: handset_registry_sha256(rows),
+        source: source.clone(),
+        target: HandsetBindingTarget::Bind {
+            device_key: key.as_str().to_owned(),
+        },
+        previous_file: HandsetBindingFile::Absent,
+        candidate_sha256: "34".repeat(32),
+        stage_ms: None,
+    };
+    let operation = |dry_run: bool| RuntimeOperation::ApplyInstanceChange {
+        config_sha256: IN_USE.to_owned(),
+        part: None,
+        dry_run,
+        with_device: false,
+        with_paused_tasks: false,
+        expected_group_binding: None,
+        expected_binding: Some(Box::new(HandsetBindingExpectation {
+            stage_ms: dry_run.then_some(1),
+            ..expected.clone()
+        })),
+    };
+    *running.table.to.lock().expect("another phone") = To::Other;
+    let refused = lab(operation(false));
+    assert_eq!(refused.state(), RuntimeReceiptState::Denied);
+    assert_refusal_records_alone(host, refused.request_id(), "wrong phone");
+    *running.table.to.lock().expect("the phone") = To::One;
+    let direct = send(host, operation(false), 5182);
+    assert_eq!(direct.state(), RuntimeReceiptState::Denied);
+    let guard = host.instance_admission_for_test(B).expect("admission");
+    let busy = guard.lock().expect("in use");
+    assert_eq!(lab(operation(true)).state(), RuntimeReceiptState::Denied);
+    drop(busy);
+    let preview = lab(operation(true));
+    assert_eq!(
+        preview.state(),
+        RuntimeReceiptState::Completed,
+        "{preview:?}"
+    );
+    assert!(preview.terminal().is_none());
+    assert!(of_request(host, preview.request_id()).is_empty());
+    assert_eq!(running.replaced(), 0);
+    assert_eq!(running.opened(), (0, 0));
+    let applied = lab(operation(false));
+    assert_eq!(
+        applied.state(),
+        RuntimeReceiptState::Completed,
+        "{applied:?}"
+    );
+    assert!(applied.terminal().is_some());
+    let evidence = of_request(host, applied.request_id());
+    for kind in [EventType::CommandReceived, EventType::CommandValidated] {
+        let mut events = evidence.iter().filter(|event| event.event_type() == kind);
+        let event = events.next().expect("the original request");
+        assert_eq!(event.links().instance_id(), Some(&running.ids[1]));
+        assert!(events.next().is_none());
+    }
+    assert_eq!(
+        running.bound_devices(),
+        [None, Some(key.as_str().to_owned())]
+    );
+    assert_eq!(running.replaced(), 1);
+    assert_eq!(lab(operation(true)).state(), RuntimeReceiptState::Denied);
+    assert_eq!(running.replaced(), 1, "no stale confirmation");
+    running.host.close().expect("close the host");
 }
 
 // (2) B bound to a phone, its link up, a session kept after a person's observation. Bound to none: the
@@ -561,7 +706,7 @@ const TAKEOVER_ENDS: u64 = 3_601_000;
 // takeover's hold with its deadline, and nothing changes. The takeover handed back, B is let go.
 #[test]
 fn hot6_b4_a_phone_somebody_has_is_neither_changed_nor_let_go() {
-    let running = Running::start_at([(); 3].map(|()| instance_id()), To::One, 1_000);
+    let running = Running::start_at([(); 3].map(|()| instance_id()), To::One, 1_000, None);
     let (host, b) = (&running.host, running.ids[1]);
     let not_quiet = |label: &str| {
         [To::Other, To::Nothing].map(|to| {
@@ -738,7 +883,7 @@ fn hot6_b7_a_change_stopped_after_any_step_restarts_to_the_whole_changes_state()
         (To::Nothing, To::One),
         (To::One, To::Nothing),
     ] {
-        let whole = Running::start_at(ids, from, POLICY_NOW_UNIX_MS);
+        let whole = Running::start_at(ids, from, POLICY_NOW_UNIX_MS, None);
         whole.binds(to);
         let reference = rootless(whole.restarted(to).0);
         for step in [
@@ -749,7 +894,7 @@ fn hot6_b7_a_change_stopped_after_any_step_restarts_to_the_whole_changes_state()
             ApplyStep::Joined,
         ] {
             let label = format!("{from:?} to {to:?}, {step:?}");
-            let running = Running::start_at(ids, from, POLICY_NOW_UNIX_MS);
+            let running = Running::start_at(ids, from, POLICY_NOW_UNIX_MS, None);
             running
                 .host
                 .stop_apply_after_for_test(Some(step))
@@ -917,6 +1062,42 @@ fn hot6_b11_the_registry_replaces_the_entry_it_holds_and_no_other() {
         StagedInstance::for_test(B, id, resolved_handset(B, id, To::Nothing.endpoint()));
     assert!(registry.replace_registered(of_another_table).is_err());
     assert_eq!(is_bound(), Some(true));
+
+    // A bad last entry in a batch must not replace its valid first entry either.
+    let members = [(B, id), (C, instance_id())];
+    let group = ExecutionBackendRegistry::new(
+        members.map(|(alias, id)| handset_registration(alias, id, bound(alias, "TESTBATCHOLD52"))),
+    )
+    .expect("group");
+    let stage = || {
+        members.map(|(alias, id)| {
+            let next = handset_registration(alias, id, bound(alias, "TESTBATCHNEW52"));
+            group
+                .stage_replacement(InstanceSpec::real(next))
+                .expect("replacement")
+        })
+    };
+    let on_phone = |serial| {
+        for (alias, _) in members {
+            let registration = group.resolve(alias).expect("member");
+            let phone = registration
+                .adb_endpoint()
+                .and_then(ResolvedInstanceEndpoint::bound)
+                .and_then(ResolvedAdbEndpoint::handset);
+            assert_eq!(phone, Some(&bound(alias, serial)));
+        }
+    };
+    let mut incomplete = stage();
+    incomplete[1] = StagedInstance::for_test(C, members[1].1, group.resolve(C).expect("C"));
+    assert!(group.replace_registered_group(&incomplete, false).is_err());
+    on_phone("TESTBATCHOLD52");
+    let both = stage();
+    group
+        .replace_registered_group(&both, true)
+        .expect("preview");
+    on_phone("TESTBATCHOLD52");
+    group.replace_registered_group(&both, false).expect("apply");
+    on_phone("TESTBATCHNEW52");
 }
 
 // (12) A task whose runs kept failing on B's phone, in its main package and at its entry, waits until a time

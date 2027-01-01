@@ -130,7 +130,11 @@ fn expect_health(request: &actingcommand_contract::RuntimeRequest) {
     );
 }
 
-fn latch_rows() -> [LatchRow; 5] {
+fn latch_rows() -> [LatchRow; 7] {
+    use actingcommand_contract::{
+        LiveViewControlAction as Action, LiveViewControlAnswer, LiveViewGesture,
+    };
+
     [
         LatchRow {
             row: "non-fatal rejection",
@@ -192,6 +196,76 @@ fn latch_rows() -> [LatchRow; 5] {
             code: ClientCode::RuntimeReceiptHeaderFailed.code(),
             class: RuntimeClientErrorClass::Uncertain,
             latched: Some(ClientCode::RuntimeReceiptHeaderFailed.code()),
+            frames: &[3],
+        },
+        LatchRow {
+            row: "window input disconnected before receipt",
+            io_timeout: IO,
+            connections: |_| {
+                vec![ScriptedConnection::new().request(|request| {
+                    assert!(matches!(
+                        request.operation(),
+                        RuntimeOperation::LiveViewControl {
+                            action: Action::Input { .. },
+                            ..
+                        }
+                    ));
+                    ScriptedAnswer::Close
+                })]
+            },
+            call: |client| {
+                let ids = IdentifierIssuer::new().expect("issuer");
+                client
+                    .live_view_control(
+                        INSTANCE,
+                        7,
+                        Action::Input {
+                            control_id: *ids.mint_request_id().expect("control").transport(),
+                            frame_id: *ids.mint_frame_id().expect("frame").transport(),
+                            frame_seq: 2,
+                            geometry_seq: 1,
+                            gesture: LiveViewGesture::Tap { x: 2, y: 3 },
+                        },
+                    )
+                    .map(drop)
+            },
+            code: ClientCode::RuntimeReceiptHeaderFailed.code(),
+            class: RuntimeClientErrorClass::Uncertain,
+            latched: Some(ClientCode::RuntimeReceiptHeaderFailed.code()),
+            frames: &[3],
+        },
+        LatchRow {
+            row: "takeover receipt names another window",
+            io_timeout: IO,
+            connections: |_| {
+                vec![ScriptedConnection::new().request(|request| {
+                    let result = RuntimeResult::LiveViewControlled {
+                        answer: LiveViewControlAnswer::Waiting {
+                            view_id: 7,
+                            control_id: request.request_id(),
+                            expires_at_unix_ms: 1234,
+                        },
+                    };
+                    let ScriptedAnswer::Receipt(receipt) =
+                        ScriptedAnswer::completed(request, result)
+                    else {
+                        panic!("a completed receipt");
+                    };
+                    let mut wire = serde_json::to_value(receipt).expect("receipt");
+                    wire["result"]["answer"]["view_id"] = serde_json::json!(8);
+                    ScriptedAnswer::Receipt(Box::new(
+                        serde_json::from_value(wire).expect("another window"),
+                    ))
+                })]
+            },
+            call: |client| {
+                client
+                    .live_view_control(INSTANCE, 7, Action::TakeOver {})
+                    .map(drop)
+            },
+            code: ClientCode::RuntimeResultUnexpected.code(),
+            class: RuntimeClientErrorClass::Uncertain,
+            latched: Some(ClientCode::RuntimeResultUnexpected.code()),
             frames: &[3],
         },
         LatchRow {
@@ -293,6 +367,281 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
             row.row,
             record.unscripted
         );
+    }
+
+    // A dropped receipt on a dedicated window is not an unsupported operation. A clone of
+    // the same handle must see the first error before it can reach the wire again.
+    use actingcommand_contract::{
+        LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewControlAction, LiveViewFpsCapReason,
+        LiveViewOpened, LiveViewRequest, LiveViewSource, LiveViewSurface,
+    };
+    for lost in [
+        RuntimeOperation::CloseLiveView { view_id: 7 },
+        RuntimeOperation::RenewLiveView { view_id: 7 },
+        RuntimeOperation::LiveViewStatus { view_id: Some(7) },
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), |_| {
+            vec![
+                ScriptedConnection::new()
+                    .request(|request| {
+                        let RuntimeOperation::OpenLiveView { request: view, .. } =
+                            request.operation()
+                        else {
+                            panic!("expected a window");
+                        };
+                        assert!(view.window_for.is_some());
+                        ScriptedAnswer::completed(
+                            request,
+                            RuntimeResult::LiveViewOpened {
+                                opened: Box::new(LiveViewOpened {
+                                    view_id: 7,
+                                    surface: LiveViewSurface {
+                                        name: "window".to_owned(),
+                                        bytes: 11_075_584,
+                                        slots: LIVE_VIEW_SLOTS,
+                                        slot_bytes: 3_690_496,
+                                        header_bytes: 4_096,
+                                        layout: LIVE_VIEW_LAYOUT.to_owned(),
+                                    },
+                                    source: LiveViewSource::Stream,
+                                    capture_backend: serde_json::from_value(serde_json::json!(
+                                        "scrcpy"
+                                    ))
+                                    .expect("a capture backend word"),
+                                    fps_cap: 30,
+                                    fps_cap_reason: LiveViewFpsCapReason::Requested,
+                                    expires_at_unix_ms: 30_000,
+                                }),
+                            },
+                        )
+                    })
+                    .request(|_| ScriptedAnswer::Close),
+            ]
+        });
+        let client = connect(root.path(), IO);
+        let peer = client.clone();
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let window = client
+            .open_live_view(
+                INSTANCE,
+                LiveViewRequest {
+                    window_for: Some(*ids.mint_instance_id().expect("instance").transport()),
+                    ..LiveViewRequest::default()
+                },
+            )
+            .expect("opened window");
+        let id = window.view_id;
+        let first = match &lost {
+            RuntimeOperation::CloseLiveView { .. } => {
+                client.close_device_window(id).expect_err("close")
+            }
+            RuntimeOperation::RenewLiveView { .. } => {
+                client.renew_live_view(id).expect_err("renew")
+            }
+            RuntimeOperation::LiveViewStatus { .. } => {
+                client.live_view_status(Some(id)).expect_err("status")
+            }
+            _ => unreachable!(),
+        };
+        assert_code(
+            &first,
+            ClientCode::RuntimeReceiptHeaderFailed.code(),
+            "window",
+        );
+        assert_eq!(first.disposition(), RuntimeClientErrorClass::Uncertain);
+        assert_eq!(
+            peer.close_device_window(id).expect_err("latched close"),
+            first
+        );
+        assert_eq!(
+            peer.live_view_control(INSTANCE, id, LiveViewControlAction::TakeOver {})
+                .expect_err("latched control"),
+            first
+        );
+        drop((client, peer));
+        let record = runtime.finish();
+        assert!(record.unscripted.is_empty(), "{lost:?} reconnected");
+        let [_, _, _, sent] = record.connections[0].requests.as_slice() else {
+            panic!("expected only the handshake, open and one {lost:?}");
+        };
+        assert_eq!(sent.operation(), &lost);
+        assert_eq!(
+            first
+                .receipt_header_io()
+                .expect("the original receipt")
+                .request_id(),
+            Some(&sent.request_id())
+        );
+    }
+
+    // The requested empty registry is a real answer. A missing or unsolicited one, or a
+    // different owner behind the same connection, latches before a caller can use the data.
+    for (ask, answer, stale) in [
+        (true, true, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), move |owner| {
+            vec![ScriptedConnection::new().request(move |request| {
+                let epoch = if stale {
+                    *IdentifierIssuer::new()
+                        .expect("issuer")
+                        .mint_owner_epoch()
+                        .expect("another epoch")
+                        .transport()
+                } else {
+                    owner
+                };
+                let status =
+                    RuntimeControlPlaneStatus::new(epoch, Vec::new()).expect("empty registry");
+                let status = if ask {
+                    assert_eq!(
+                        request.operation(),
+                        &RuntimeOperation::status_with_handset_bindings()
+                    );
+                    status
+                        .with_handset_bindings(Vec::new())
+                        .expect("no handsets")
+                } else {
+                    assert_eq!(request.operation(), &RuntimeOperation::status());
+                    status
+                };
+                let reply = ScriptedAnswer::completed(request, RuntimeResult::Status { status });
+                if ask == answer {
+                    return reply;
+                }
+                // Corrupt only the returned member, after the Runtime's own check.
+                let ScriptedAnswer::Receipt(receipt) = reply else {
+                    panic!("a receipt")
+                };
+                let mut wire = serde_json::to_value(receipt).expect("receipt");
+                let status = &mut wire["result"]["status"];
+                if answer {
+                    status["handset_bindings"] = serde_json::json!([]);
+                } else {
+                    status.as_object_mut().unwrap().remove("handset_bindings");
+                }
+                ScriptedAnswer::Receipt(Box::new(
+                    serde_json::from_value(wire).expect("wrong selection"),
+                ))
+            })]
+        });
+        let client = connect(root.path(), IO);
+        client
+            .verify_current_owner(root.path())
+            .expect("same owner");
+        let result = if ask {
+            client.status_with_handset_bindings()
+        } else {
+            client.status()
+        };
+        if ask == answer && !stale {
+            let status = result.expect("an explicit empty list");
+            assert_eq!(status.owner_epoch(), runtime.owner_epoch());
+            assert!(status.handset_bindings().expect("asked").is_empty());
+            assert!(
+                client
+                    .verify_current_owner(&root.path().join("other"))
+                    .is_err()
+            );
+        } else {
+            let expected = if stale {
+                ClientCode::RuntimeOwnerEpochChanged
+            } else {
+                ClientCode::RuntimeResultUnexpected
+            };
+            let error = result.expect_err("no usable registry");
+            assert_eq!(error.code(), expected.code());
+            assert_eq!(client.health().expect_err("latched"), error);
+        }
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
+    }
+
+    // A late outcome is a read on a fresh connection. A received command alone, another
+    // instance, or two terminals must never turn into a completed or rejected binding.
+    use crate::HandsetBindingTerminal;
+    use actingcommand_contract::{ChannelBinding, DiagnosticCode, RuntimeChannel};
+    for (terminals, rejected) in [(0, false), (1, false), (1, true), (2, false), (2, true)] {
+        let mut ledger = RunLedger::new();
+        let request_id = ledger.request_id;
+        let correlation = ledger.issuer.mint_correlation_id().unwrap();
+        let instance = ledger.issuer.mint_instance_id().unwrap();
+        let other = *ledger.issuer.mint_instance_id().unwrap().transport();
+        let links = ledger
+            .request_links
+            .clone()
+            .with_instance_id(instance)
+            .with_correlation_id(correlation);
+        ledger = ledger.record(
+            RunLedger::runtime_origin(),
+            links.clone(),
+            CommandPayloadDraft::received_on_channel(
+                EventAction::RuntimeAction,
+                Some(ChannelBinding::new(RuntimeChannel::Cli)),
+                AuditInput::new(),
+            )
+            .into(),
+        );
+        for index in 0..terminals {
+            let payload = if rejected {
+                CommandPayloadDraft::rejected_with_outcome(
+                    EventAction::RuntimeAction,
+                    DiagnosticCode::CommandRejected,
+                    EffectDisposition::NotPerformed,
+                    Outcome::new(RuntimeErrorCode::InvalidRequest),
+                    AuditInput::new(),
+                )
+            } else {
+                CommandPayloadDraft::validated(
+                    EventAction::RuntimeAction,
+                    EffectDisposition::Performed,
+                    AuditInput::new(),
+                )
+            };
+            let linked = if rejected && index > 0 {
+                // A second terminal of the same request carrying a conflicting correlation.
+                links
+                    .clone()
+                    .with_correlation_id(ledger.issuer.mint_correlation_id().unwrap())
+            } else {
+                links.clone()
+            };
+            ledger = ledger.record(RunLedger::runtime_origin(), linked, payload.into());
+        }
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), |_| {
+            vec![ScriptedConnection::new().ledger(ledger.events)]
+        });
+        let client = connect(root.path(), IO);
+        let read = |id| {
+            client
+                .handset_binding_terminal(
+                    runtime.owner_epoch(),
+                    request_id,
+                    *correlation.transport(),
+                    id,
+                )
+                .expect("complete query")
+        };
+        let answer = read(*instance.transport());
+        match (terminals, rejected) {
+            (1, false) => assert!(matches!(
+                answer,
+                Some(HandsetBindingTerminal::Applied { sequence: 2, .. })
+            )),
+            (1, true) => assert!(
+                matches!(answer, Some(HandsetBindingTerminal::Rejected { sequence: 2, cause, .. })
+                if cause.is(RuntimeErrorCode::InvalidRequest))
+            ),
+            _ => assert!(answer.is_none()),
+        }
+        assert!(read(other).is_none());
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
     }
 }
 

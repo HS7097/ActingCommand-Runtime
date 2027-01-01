@@ -27354,8 +27354,168 @@
       "status": "active",
       "since": "0.12.182",
       "description": "The host could not identify a supported capture backend for this live view. No view was opened.",
-      "common_causes": "The latest frame may be from a fixture, or the capability or configuration may not identify a concrete supported backend.",
-      "handling": "Check the active capture source for alias. Verify a supported backend is available before reopening the view."
+      "common_causes": "The latest frame may be from a fixture, the configured backend may not be supported, or a window_for request may lack a usable Android binding.",
+      "handling": "Check the active capture source for alias. For a video window check the current emulator or Android handset binding. A working preview alone does not establish video support."
+    },
+    "live_view_control_invalid": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The window and its control request do not identify the same live binding on this connection.",
+      "common_causes": "The view is an ordinary preview, the connection or target changed, the window ended or the control id is not current.",
+      "handling": "Disable input. Check the fixed target and the window on its original connection. Never carry a control id across a reconnect or a change of target."
+    },
+    "live_view_control_busy": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The device group or this window already has an operation that prevents the requested control step.",
+      "common_causes": "Another takeover owns or is waiting for the group, a handoff is incomplete or an operation on this control is still in progress.",
+      "handling": "Keep input disabled. Let the outstanding operation finish. For a queued takeover, poll its existing control id instead of submitting another takeover."
+    },
+    "live_view_control_unavailable": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The host cannot serve this window control operation under current device or surface conditions.",
+      "common_causes": "The group is fenced, lent or otherwise unavailable, cleanup is incomplete or the window could not publish a control frame.",
+      "handling": "Check the receipt and view status. Leave existing holds in place and keep input disabled until the device and window are available and control is confirmed."
+    },
+    "live_view_control_expired": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The window's queue or control lease deadline passed.",
+      "common_causes": "The wait for exclusive access timed out or the control lease expired. Renewing the view does not extend either deadline.",
+      "handling": "Discard the control id and its frames. Reconcile any outstanding input before explicitly requesting a new takeover."
+    },
+    "live_view_control_lost": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The scheduler no longer grants this window exclusive control of the device group.",
+      "common_causes": "The grant was preempted or revoked, or the scheduler no longer recognizes the window's private holder.",
+      "handling": "Disable input and discard the old frame. Check the device and the last action's terminal record before a new takeover. Do not replay an uncertain input."
+    },
+    "live_view_control_frame_stale": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The host could not confirm a fresh, unused control frame and its geometry for this input session.",
+      "common_causes": "The frame expired, was consumed or superseded, the identifiers do not match or the session or geometry changed.",
+      "handling": "Discard the picture as an input reference. With control confirmed and no unresolved action, request a fresh frame and match its id and both sequences to the surface."
+    },
+    "live_view_control_unsupported": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there.",
+      "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities.",
+      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route."
+    },
+    "live_view_control_point_outside": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "A gesture point falls outside the image of the refreshed control frame.",
+      "common_causes": "The point includes a window border, padding or a scaling offset, or one endpoint of a swipe lies beyond the picture.",
+      "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height; do not clamp them to the edge."
     },
     "live_view_surface_mapped": {
       "category": "info",
@@ -27424,7 +27584,7 @@
       "status": "active",
       "since": "0.12.185",
       "description": "The Runtime closed the display stream it kept only for the live views of alias's device; this is no failure, and elapsed_ms is how long the stream was open. It is one line in the daemon's log: nothing is recorded, and no work or application is touched. If the close left something not confirmed closed, a separate live_view_stream_unconfirmed line says so.",
-      "common_causes": "No view had wanted the stream for live_view.display_stream.linger_ms (the views ended, a session of the device gave a stream of its own, or the device's level allows no frame), the application was removed, the Runtime was about to stop the device's emulator for a stop or a restart (since 0.12.190), or the Runtime is shutting down.",
+      "common_causes": "The last video window stopped needing its stream and no ordinary preview still kept it, including through live_view.display_stream.linger_ms. Other causes include a session providing its own stream, a level allowing no frames, removal or replacement of the device, an emulator stop or restart, and shutdown.",
       "handling": "Nothing to do. The next view that wants the stream has it opened again, but not while the Runtime is stopping or starting the emulator. Do not read this line as proof that the stream's process and adb forward are gone; look for live_view_stream_unconfirmed with the same alias."
     },
     "live_view_stream_failed": {
@@ -27442,9 +27602,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.185",
-      "description": "The display stream the Runtime keeps only for the live views of alias's device did not open, or it stopped by itself. failure_code says why and stage, when known, at which step. No view ends for it: until the next try, not before retry_after_ms has passed, the views are paused capture_failed and still show frames the work takes. No work is touched and no application is fenced. It is one line in the daemon's log. Since 0.12.190 it is written once: later tries that fail with the same failure_code and stage are silent until a stream has opened.",
-      "common_causes": "The emulator went off without the Runtime stopping it, adb does not reach it, the stream's server did not start or it ended, or something of the last stream is still not confirmed closed (execution_resource_close_incomplete). Less often the thread that keeps the stream did not start (live_view_stream_keeper_spawn_failed) or panicked (runtime_thread_panicked). A stream the Runtime takes down to stop the emulator itself is not a failure; it is live_view_stream_closed.",
-      "handling": "Read failure_code and stage. The Runtime tries again by itself while a view wants the stream, so a live_view_stream_opened line for the same alias afterwards means it is over. No further line does not mean that: repeats are silent, so check whether the views still show paused capture_failed. If they do, the cause named last is still there: check that the emulator runs and that adb reaches it. To stop the tries, take the application out of live_view.display_stream.instances and open the views again, because an open view keeps the settings it was opened with."
+      "description": "The display stream the Runtime keeps only for the live views of alias's device did not open, or it stopped by itself. failure_code says why and stage, when known, at which step. No view ends for it: until the next try, not before retry_after_ms has passed, the views are paused capture_failed. Ordinary previews can still show frames the work takes; video windows cannot. No work is touched and no application is fenced. It is one line in the daemon's log. Since 0.12.190 it is written once: later tries that fail with the same failure_code and stage are silent until a stream has opened.",
+      "common_causes": "The emulator went off without the Runtime stopping it, adb does not reach the device, the stream's server did not start or it ended, or something of the last stream is still not confirmed closed (execution_resource_close_incomplete). For a video window, failure_code live_view_unsupported means the provider returned no stream for the pinned binding. Less often the thread that keeps the stream did not start (live_view_stream_keeper_spawn_failed) or panicked (runtime_thread_panicked). A stream the Runtime takes down to stop the emulator itself is not a failure; it is live_view_stream_closed.",
+      "handling": "Read failure_code and stage. The Runtime tries again while a view wants the stream. Look for live_view_stream_opened or check whether the views still show paused capture_failed. Check the device binding and adb connection. Close video windows to withdraw their requests. Removing an alias from live_view.display_stream.instances affects only ordinary previews opened afterwards."
     },
     "live_view_stream_keeper_spawn_failed": {
       "category": "error",

@@ -427,6 +427,9 @@ fn hot6_l2_a_phone_somebody_has_puts_the_file_back_and_no_answer_keeps_it() {
         let mut others = before;
         others.push(b'\n');
         let exit = at.run(&UNBIND, &|| {
+            // Even during the live call a cooperating writer cannot enter. A manual edit
+            // of the child file is still possible and must never be undone as ours.
+            assert!(devices::binding_writer(&at.state).is_err());
             let file = at.private_file().expect("the private file");
             fs::write(file, &others).expect("another hand's file");
             refused()
@@ -436,6 +439,7 @@ fn hot6_l2_a_phone_somebody_has_puts_the_file_back_and_no_answer_keeps_it() {
             ["instance_change_refused", "changed_elsewhere"]
         );
         assert_eq!(at.private_bytes().as_ref(), Some(&others));
+        drop(devices::binding_writer(&at.state).expect("the writer was released"));
 
         let lost = || Asked::Unknown(Outcome::new(ClientCode::RuntimeConnectFailed));
         let exit = at.run(&UNBIND, &lost);
@@ -493,6 +497,8 @@ fn applies(
                 dry_run: false,
                 with_paused_tasks: false,
                 with_device: false,
+                expected_binding: None,
+                expected_group_binding: None,
             }
         );
         answer(request)

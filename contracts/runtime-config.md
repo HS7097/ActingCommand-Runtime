@@ -3015,12 +3015,15 @@ keeps its revision.
 | `live_view.max_streams` | integer `1..=16`: the views open at once, whatever their connection or device | `2` | yes |
 | `live_view.original_max_edge` | integer `320..=4096`: the longest edge of an original view's picture | `2560` | yes |
 | `live_view.fps_by_level.<level>` | integer `0..=60` for each of `normal`, `dispatch_paused`, `throttled`, `yield_requested`, `qos_reduced`, `suspended`, `shutdown_requested`: the most frames a second at that performance level (`normal`'s is the everyday bound; there is no other), so a cap below the request's rate has the reason `performance_level`; 0 pauses the view `host_busy` | `60`, `30`, `30`, `15`, `10`, `0`, `0` | yes |
-| `live_view.display_stream.instances` | list of 0 to 64 unique application aliases: the applications for whose device the Runtime may open a stream for its views alone; only one on an Android emulator ever gets one (a handset named here gets none), and a name no application has opens nothing; since 0.12.190 such an entry is a warning, `config_live_view_stream_instance_unusable`, in `check-config` and in the daemon's log, never a refusal | `[]` (no stream is ever opened) | yes |
+| `live_view.display_stream.instances` | list of 0 to 64 unique application aliases: emulator devices for which an ordinary preview may request a stream; naming a handset or an unknown application does nothing and, since 0.12.190, gives a warning, `config_live_view_stream_instance_unusable`, in `check-config` and in the daemon's log, never a refusal | `[]` (no stream opened for ordinary previews) | yes |
 | `live_view.display_stream.video_bit_rate` | integer `100000..=100000000`: the bits a second the stream's server encodes | `8000000` | yes |
 | `live_view.display_stream.max_fps` | integer `1..=60`: the most frames a second it encodes | `60` | yes |
 | `live_view.display_stream.retry_ms` | milliseconds `1000..=3600000`: how long after a stream that did not open or stopped by itself the next is tried, never before | `30000` | yes |
-| `live_view.display_stream.linger_ms` | milliseconds `0..=600000`: how long a stream no view uses stays open | `5000` | yes |
+| `live_view.display_stream.linger_ms` | milliseconds `0..=600000`: how long ordinary previews keep the stream after they stop using it | `5000` | yes |
 
+- A read-only video window (`OpenLiveView.request.window_for`, `runtime-client` 47) asks for
+  a stream independently of `instances`. It shares the device's stream and does not start or
+  extend an ordinary preview's `linger_ms`. No new configuration key is needed.
 - **Read at each `OpenLiveView`**: a view keeps the values it opened with; an instruction applies
   to the views opened after it. A managed stream is opened with the values of the view that had it
   opened, and shared as it is by the device's other views. No per-instance form; console tier

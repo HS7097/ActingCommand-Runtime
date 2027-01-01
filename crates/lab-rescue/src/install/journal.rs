@@ -64,6 +64,12 @@ pub(crate) enum StepKind {
     // Workflow #513 B1-2: the running Runtime asked to apply the instance the rescue module's
     // `instance add` swapped in (`ApplyInstanceChange`), then checked (`super::instance_change`).
     ApplyChange,
+    // A guarded binding has no configuration swap. Older readers reject this journal
+    // at load, before they can execute any of its file steps.
+    ApplyBinding,
+    // A named group, including one member, is never a single-application
+    // authorization. A reader that only knows apply_binding must also stop.
+    ApplyGroupBinding,
     // A hot-only addition/removal carries its owner and registration guard from
     // opening. Older readers reject the journal before any file or hold step.
     GuardInstance,
@@ -363,7 +369,13 @@ impl<'h> Operation<'h> {
         let path = paths.journal(operation_id);
         let journal: Journal = files::read_json(&path)
             .map_err(|cause| state_invalid(command, path.clone(), Some(cause)))?;
-        if journal.schema_version != OPERATION_SCHEMA || journal.operation_id != operation_id {
+        // A config edit and a private binding swap cannot be one transaction.
+        // Refuse mixed markers on both the initial read and the locked re-read.
+        if journal.schema_version != OPERATION_SCHEMA
+            || journal.operation_id != operation_id
+            || (super::instance_binding::is_binding(&journal)
+                && super::instance_hot::guarded(&journal))
+        {
             return Err(state_invalid(command, path, None));
         }
         Ok(Self {

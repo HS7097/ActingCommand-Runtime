@@ -7,6 +7,8 @@ use crate::project_interface::{
     retain_recent_diagnostics,
 };
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
+use actingcommand_contract::{RuntimeHandsetBinding, SecretField, SecretFingerprinter};
+use actingcommand_execution_kernel::HandsetEndpoint;
 
 /// Since 0.12.193 (`contracts/ledger-observer.md` §15): closes the Runtime's ledger and hands what
 /// the background copy of its write-ahead log said last to the daemon's log, a copy the close left
@@ -187,9 +189,8 @@ impl HostShared {
         }
         let diagnostics = self.recent_project_diagnostics(ledger_position)?;
         let (state, source) = self.observe_runtime_state(|| {
-            // PAUSE-EXPIRY: the project interface is the console's read; it never carries a
-            // pause's deadline.
-            let status = self.control_plane_status_projection(false)?;
+            // The project interface carries neither a pause's deadline nor handset bindings.
+            let status = self.control_plane_status_projection(false, false)?;
             let fatal = self
                 .fatal
                 .current()
@@ -532,15 +533,15 @@ impl HostShared {
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
         with_pending_move: bool,
+        with_pause_expiry: bool,
+        with_handset_bindings: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
-        // PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): a pause's
-        // deadline is answered on no connection bound to `ui`, whose reader of revision 27 or lower
-        // refuses a status that carries it, as Workflow #511 HOSTDESK-1 kept `emulator_host` from
-        // them; fix round 2 (the review's G3): a Lab connection that came `via` the UI gets it.
-        let console = bound_to_console(channel.as_ref());
+        // Older consoles refuse the deadline. Only this Status can opt in; other connections
+        // (including the Lab's via the UI) already receive it under revision 28.
+        let show_expiry = with_pause_expiry || !bound_to_console(channel.as_ref());
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
-                status: self.control_plane_status_projection(!console)?,
+                status: self.control_plane_status_projection(show_expiry, with_handset_bindings)?,
             })
         })?;
         let actingcommand_contract::RuntimeObservedState::ControlPlane { status } = state else {
@@ -684,11 +685,11 @@ impl HostShared {
         Ok((state, source))
     }
 
-    /// The control plane's status. PAUSE-EXPIRY: `with_pause_expiry`, whether an instance's pause
-    /// carries its deadline (a connection not bound to the console's).
+    /// The control plane's status. Only a direct Status can opt in to handset bindings.
     pub(super) fn control_plane_status_projection(
         &self,
         with_pause_expiry: bool,
+        with_handset_bindings: bool,
     ) -> Result<RuntimeControlPlaneStatus, RequestFailure> {
         let now = self
             .monotonic_ms()
@@ -739,16 +740,26 @@ impl HostShared {
         // Resolve only metadata before taking the scheduler lock. Identity checks and the
         // registered instance set are shared with device-facing admission; they run under
         // the registry lock so an endpoint rebinding is never observed half-applied.
-        let instances = lock(
+        let registered = lock(
             &self.registered_instances,
             HostLocation::ReadRuntimeStatusRegistry,
-        )?
-        .values()
-        .map(|instance| {
-            let resolved = self.resolve_registered_backend(instance)?;
-            Ok((instance.clone(), resolved))
-        })
-        .collect::<Result<Vec<_>, RequestFailure>>()?;
+        )?;
+        let instances = registered
+            .values()
+            .map(|instance| {
+                let resolved = self.resolve_registered_backend(instance)?;
+                Ok((instance.clone(), resolved))
+            })
+            .collect::<Result<Vec<_>, RequestFailure>>()?;
+        // Group membership changes under this same lock. Take the names from the instance
+        // table (a leaf) before releasing it, but fingerprint only the copies, outside both locks.
+        let groups = with_handset_bindings
+            .then(|| self.device_group_names())
+            .transpose()?;
+        drop(registered);
+        let handset_bindings = groups
+            .map(|groups| self.status_handset_bindings(&instances, groups))
+            .transpose()?;
         // Workflow #437 G1 fix round 1 (`contracts/device-group.md`, "A failure stays where it
         // belongs"): the member each member's device is held for (its alias), read from the fences
         // before the scheduler lock; an instance alone on its device has none.
@@ -847,6 +858,7 @@ impl HostShared {
                 })?,
             );
         }
+        drop(scheduler);
         let status = RuntimeControlPlaneStatus::new(self.owner_epoch, projected)
             .and_then(|status| status.with_scheduling_pause(scheduling_pause.global_state()))
             .map(|status| status.with_agent_wake(agent_wake))
@@ -857,7 +869,70 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 ))
             })?;
-        Ok(status)
+        match handset_bindings {
+            Some(rows) => status
+                .with_handset_bindings(rows)
+                .map_err(|_| bindings_unavailable(HostCode::RuntimeStatusProjectionInvalid)),
+            None => Ok(status),
+        }
+    }
+
+    /// All registered handsets, including those with no phone or no link. A handset's audit
+    /// label does not change on rebinding, so compare the actual provider and registration
+    /// bindings too. Neither a missing endpoint nor a failed fingerprint means unbound.
+    pub(super) fn status_handset_bindings(
+        &self,
+        instances: &[(RegisteredInstance, crate::ResolvedExecutionInstance)],
+        mut groups: BTreeMap<String, String>,
+    ) -> Result<Vec<RuntimeHandsetBinding>, RequestFailure> {
+        let mut rows = Vec::new();
+        for (instance, resolved) in instances {
+            if instance.provenance() == ExecutionBackendProvenance::FixtureSimulation {
+                continue;
+            }
+            let (Some(registered), Some(actual)) =
+                (instance.adb_endpoint.as_ref(), resolved.adb_endpoint())
+            else {
+                return Err(bindings_unavailable(
+                    HostCode::RuntimeInstanceRegistryIncomplete,
+                ));
+            };
+            let handset = registered.bound().and_then(ResolvedAdbEndpoint::handset);
+            if handset != actual.bound().and_then(ResolvedAdbEndpoint::handset) {
+                return Err(bindings_unavailable(
+                    HostCode::RuntimeInstanceIdentityMismatch,
+                ));
+            }
+            let Some(handset) = handset else {
+                continue;
+            };
+            let device_key = match handset {
+                HandsetEndpoint::Bound(phone) => {
+                    let serial = phone.serial().adb_arg();
+                    if !actingcommand_contract::device_serial_valid(serial) {
+                        return Err(bindings_unavailable(
+                            HostCode::RuntimeStatusProjectionInvalid,
+                        ));
+                    }
+                    let key = self
+                        .events
+                        .fingerprinter()
+                        .fingerprint(SecretField::DeviceSerial, serial)
+                        .map_err(|_| bindings_unavailable(HostCode::EventFingerprinterFailed))?;
+                    Some(key.as_str().to_owned())
+                }
+                HandsetEndpoint::Ios(Some(phone)) => Some(phone.device_key().as_str().to_owned()),
+                HandsetEndpoint::Unbound | HandsetEndpoint::Ios(None) => None,
+            };
+            rows.push(RuntimeHandsetBinding {
+                instance_id: instance.instance_id(),
+                instance_alias: instance.instance_alias.clone(),
+                system: handset.system(),
+                device_group: groups.remove(&instance.instance_alias),
+                device_key,
+            });
+        }
+        Ok(rows)
     }
 
     pub(super) fn monitor_status(&self) -> Result<OperationSuccess, RequestFailure> {
@@ -882,6 +957,19 @@ impl HostShared {
             failure_outcome: None,
         })
     }
+}
+
+/// A read that cannot establish all bindings fails as a whole, without any device detail.
+fn bindings_unavailable(code: HostCode) -> RequestFailure {
+    RequestFailure::request(
+        RuntimeHostError::request(
+            code,
+            HostLocation::ProjectRuntimeControlPlaneStatus,
+            RuntimeErrorCode::RuntimeUnavailable,
+        ),
+        RuntimeReceiptState::Failed,
+        None,
+    )
 }
 
 fn project_interface_failure(error: RuntimeHostError) -> RequestFailure {
@@ -927,8 +1015,8 @@ fn lagged_subscription_failure(
 }
 
 /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): whether a request
-/// came on a connection bound to `ui` (the console's), which is answered no pause's deadline: not
-/// in a status, nor (fix round 1) in the values of the refusal `scheduling_pause_held_until_deadline`.
+/// came on a connection bound to `ui` (the console's). It gets a deadline only in a Status that
+/// asks for it (revision 49), never in the values of the refusal `scheduling_pause_held_until_deadline`.
 /// Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI is the
 /// Lab's (`via` is taken on that channel alone), whose reader of the same build reads the member,
 /// so it is answered as every other Lab connection, and a recording the console starts through the

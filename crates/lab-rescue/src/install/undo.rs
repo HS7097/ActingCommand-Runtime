@@ -182,6 +182,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     if plan_only && kind != OperationKind::PackPlace {
         return Err(super::unusable(PLAN_FLAG));
     }
+    if super::instance_binding::is_binding(operation.journal()) {
+        return super::instance_binding::recover(operation, Some(face));
+    }
     if super::instance_hot::guarded(operation.journal()) {
         return super::instance_hot::recover(operation, Some(face));
     }
@@ -207,12 +210,16 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     let runner = kind == OperationKind::ConfigReplace
         && super::runner_change::of_runner(operation.journal());
     let _hot_lock = if kind == OperationKind::ConfigReplace
-        && (runner || super::instance_change::is_hot(operation.journal()))
+        && (runner
+            || super::instance_change::is_hot(operation.journal())
+            || (super::config_swap::needs_binding_writer(operation.journal())
+                && !super::config_swap::is_cold(&operation)))
     {
         let (state_root, lock_wait_ms) =
             super::config_swap::stopped_target(&paths, &operation, UNDO)?;
         let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
         operation = Operation::load(host, &paths, operation_id, UNDO)?;
+        let writer = super::config_swap::resume_binding_writer(&operation, &state_root, UNDO)?;
         if runner {
             if super::runner_change::undo_applies(&operation, &state_root)? {
                 reapply = Some(state_root);
@@ -226,7 +233,7 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             // Workflow #513 B1-4: and a change's whose operation held its instance first.
             removal = Some(state_root);
         }
-        Some(lock)
+        Some((lock, writer))
     } else {
         None
     };
@@ -320,13 +327,14 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         if cold {
             super::launch::refuse_running(host, &paths, &loaded.state_root, UNDO)?;
         }
-        Some(lock)
+        Some((lock, None))
     } else if cold_config {
         let (state_root, lock_wait_ms) =
             super::config_swap::stopped_target(&paths, &operation, UNDO)?;
         let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
+        let writer = super::config_swap::resume_binding_writer(&operation, &state_root, UNDO)?;
         super::launch::refuse_running(host, &paths, &state_root, UNDO)?;
-        Some(lock)
+        Some((lock, writer))
     } else {
         None
     };
@@ -602,6 +610,13 @@ pub(crate) fn reverse_step(
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
         // External runners L3: a version of a runner's host the rescue module placed.
         StepKind::PlaceHost => super::runner_host::reverse(operation, step, ms2)?,
+        // Only the original binding transaction may reverse its file, after reconciliation.
+        StepKind::ApplyBinding | StepKind::ApplyGroupBinding => {
+            return Err(
+                super::refusal(UNDO, InstallRefusal::BindingOutcomeUnconfirmed)
+                    .install_operation_id(operation.id()),
+            );
+        }
         StepKind::GuardInstance => return Err(super::unusable("--operation")),
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
         // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513

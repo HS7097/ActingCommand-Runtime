@@ -631,6 +631,10 @@ actingcommand_contract::outcome_locations! {
         // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device`, which
         // changes what device drives an instance of the root's configuration.
         InstanceDevice => "install_instance_device",
+        // The private binding of one ungrouped handset. The configured instance stays as it is.
+        InstanceBinding => "install_instance_binding",
+        // Rebind a named handset group in one operation, including a named group of one.
+        InstanceGroupBinding => "install_instance_group_binding",
         // External runners E2 (since 0.12.190): the rescue module's `external-runner`, the external
         // runners a configuration registers, and `external-runner check`, every file of theirs with
         // its state now; both read only.
@@ -765,6 +769,13 @@ actingcommand_contract::outcome_vocabulary! {
         BindingsChanged => "bindings_changed",
         DeviceChangeUnrecorded => "device_change_unrecorded",
         DeviceChangeBackupUnusable => "device_change_backup_unusable",
+        // A conditional binding distinguishes an obsolete comparison, an ineligible source,
+        // an unavailable target, a proven non-submission and a still unresolved apply.
+        BindingTicketChanged => "binding_ticket_changed",
+        BindingSourceInvalid => "binding_source_invalid",
+        BindingTargetInvalid => "binding_target_invalid",
+        BindingNotSubmitted => "binding_not_submitted",
+        BindingOutcomeUnconfirmed => "binding_outcome_unconfirmed",
         // Workflow #513 B1-2 (since 0.12.132): the undo of the rescue module's `instance add` whose
         // change a running Runtime was asked to apply, answered or not (`alias`,
         // `install_operation_id`): only removing the instance takes it back; nothing moved.

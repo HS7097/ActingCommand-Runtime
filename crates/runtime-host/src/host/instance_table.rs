@@ -435,6 +435,57 @@ impl HostShared {
         Ok(())
     }
 
+    /// A binding-only change keeps the original instances, their positions and device keys.
+    /// In particular, a group of one is distinct from an instance with no group.
+    pub(super) fn binding_layout_matches(
+        &self,
+        candidate: &RuntimeHostConfig,
+    ) -> RuntimeHostResult<bool> {
+        let table = self.instance_table(HostLocation::ApplyInstanceChange)?;
+        let records = table.admitted_records()?;
+        Ok(records.len() == candidate.instance_order.len()
+            && records.len() == candidate.device_keys.len()
+            && records.iter().all(|(id, record)| {
+                candidate.instance_order.get(record.file_position) == Some(&record.instance_alias)
+                    && candidate.device_keys.get(id) == Some(&record.device_key)
+                    && candidate.device_group_names.get(&record.instance_alias)
+                        == record.device_group_name.as_ref()
+            }))
+    }
+
+    /// A group keeps its scheduler keys and instance records. Hold the same registry lock as
+    /// Status and the adb gate until both tables have switched to the complete replacement.
+    pub(super) fn replace_phone_group(
+        &self,
+        registry: &dyn crate::InstanceRegistry,
+        staged: &[crate::StagedInstance],
+        replacements: Vec<RegisteredInstance>,
+    ) -> RuntimeHostResult<()> {
+        let at = HostLocation::ApplyInstanceChange;
+        let mut registered = lock(&self.registered_instances, at)?;
+        if replacements.len() != staged.len()
+            || !replacements.iter().zip(staged).all(|(next, entry)| {
+                next.instance_id == entry.instance_id()
+                    && next.instance_alias == entry.alias()
+                    && registered.get(&next.instance_id).is_some_and(|before| {
+                        before.instance_alias == next.instance_alias
+                            && before.window_registration.get().is_some()
+                    })
+            })
+        {
+            return Err(RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                at,
+                RuntimeErrorCode::RuntimeHalted,
+            ));
+        }
+        registry.replace_registered_group(staged, false)?;
+        for next in replacements {
+            registered.insert(next.instance_id, next);
+        }
+        Ok(())
+    }
+
     /// Workflow #513 B1-3a: whether `instance_id` is a member of a device group: its entry names a
     /// `device_group`, its device key is another instance's id, or another instance keys its
     /// device.

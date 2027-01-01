@@ -250,8 +250,8 @@ pub(crate) use instance_table::InstanceStateSummary;
 // Workflow #513 B1-1a: `ApplyInstanceChange`, the dry run of a change of one instance's entry.
 mod instance_change;
 pub use instance_change::{
-    AddedInstance, AppliedConfiguration, DeferredInstanceRegistration, DiscoveredPlace,
-    InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
+    AddedInstance, AppliedConfiguration, AppliedGroupBinding, DeferredInstanceRegistration,
+    DiscoveredPlace, InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
 };
 mod instance_discovery;
 // Workflow #513 B1-4: the apply of an `ApplyInstanceChange` that changes one instance's entry.
@@ -281,6 +281,9 @@ mod lifecycle;
 mod display_stream;
 #[cfg(test)]
 pub(crate) use display_stream::DisplayStreamForTest;
+// A window's control is bound to its own connection and one scheduler claim.
+mod live_control;
+mod live_input;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -2513,6 +2516,7 @@ impl RuntimeHost {
             .store(agent_forward_held, Ordering::Release);
         let shared = Arc::new(HostShared {
             owner_epoch,
+            has_installation_claim: state_root_claim.is_some(),
             shutdown_target: info.shutdown_target(),
             lifecycle_admission: Mutex::new(lifecycle_admission),
             lifecycle_settled: Condvar::new(),
@@ -2914,6 +2918,7 @@ impl RuntimeHost {
             pause_carry_ons: Mutex::new(Vec::new()),
             own_handle: OnceLock::new(),
             live_views: live_view::LiveViews::default(),
+            live_controls: Mutex::default(),
         });
         // #480 PG-2c: the handle a standing pause's request gives the thread that carries its
         // stages on; weak, so that the host's close still owns the last reference.
@@ -8088,6 +8093,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
+    /// The registration pin shared by windows and requests. A guarded phone replacement
+    /// seals the old pin under queue order before publishing the new registration.
+    window_registration: Arc<OnceLock<()>>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,
     /// Mirrors the registry: emulator control (re)binds a discovery-bound instance and
@@ -8418,6 +8426,7 @@ fn registered_instance_of(
     RegisteredInstance {
         instance_alias,
         instance_id: resolved.instance_id(),
+        window_registration: Arc::default(),
         audit_endpoint: resolved.audit_endpoint().to_string(),
         provenance: resolved.provenance(),
         adb_endpoint: resolved.adb_endpoint().cloned(),
@@ -8454,6 +8463,9 @@ type CalibrationDeadlineHook = Box<dyn FnOnce(u64) + Send>;
 
 struct HostShared {
     owner_epoch: actingcommand_contract::OwnerEpoch,
+    /// This start checked and claimed the installation's state root. A fact retained from
+    /// a previous installed start is not evidence about a standalone process.
+    has_installation_claim: bool,
     shutdown_target: actingcommand_contract::RuntimeShutdownTarget,
     // One owner serializes root admission, drain, held startup and exact-owner shutdown.
     lifecycle_admission: Mutex<installation::LifecycleAdmission>,
@@ -9222,6 +9234,8 @@ struct HostShared {
     /// threads and (S6, `display_stream.rs`) the streams managed for them (memory only; the
     /// modules say which lock is taken under which).
     live_views: live_view::LiveViews,
+    /// One window intent per device, including those waiting in the scheduler. A leaf lock.
+    live_controls: Mutex<BTreeMap<InstanceId, Arc<live_control::Control>>>,
 }
 
 #[derive(Debug, Clone, Copy)]

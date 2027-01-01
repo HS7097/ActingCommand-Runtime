@@ -456,7 +456,7 @@ impl HostShared {
     }
 
     /// The instances the Runtime holds bound by discovery: alias, MuMu index and bound endpoint.
-    fn discovered_places(&self) -> RuntimeHostResult<Vec<DiscoveredPlace>> {
+    pub(super) fn discovered_places(&self) -> RuntimeHostResult<Vec<DiscoveredPlace>> {
         Ok(lock(
             &self.registered_instances,
             HostLocation::ApplyInstanceChange,

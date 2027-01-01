@@ -23,8 +23,8 @@
 //! opens and closes streams (the live view hub's own threads and the shutdown) waits for a place's
 //! lock: no request, no session's worker and nothing under another lock.
 
-use crate::ExecutionBackendProvider;
 use crate::codes::ExecutionKernelCode;
+use crate::{ExecutionBackendProvider, ResolvedAdbEndpoint};
 use actingcommand_contract::outcome::{Code, Location};
 use actingcommand_device::{DisplayStream, DisplayStreamFault, DisplayStreamSettings, LiveStream};
 use std::collections::BTreeMap;
@@ -128,6 +128,7 @@ impl DisplayStreams {
         &self,
         provider: &dyn ExecutionBackendProvider,
         instance_alias: &str,
+        expected: Option<&ResolvedAdbEndpoint>,
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<LiveStream>, DisplayStreamFailure> {
@@ -147,7 +148,7 @@ impl DisplayStreams {
                 unconfirmed,
             ));
         }
-        match provider.open_display_stream(instance_alias, settings, stopped) {
+        match provider.open_display_stream(instance_alias, expected, settings, stopped) {
             Ok(None) => Ok(None),
             Ok(Some(opened)) => {
                 place.open = Some(opened.owner);

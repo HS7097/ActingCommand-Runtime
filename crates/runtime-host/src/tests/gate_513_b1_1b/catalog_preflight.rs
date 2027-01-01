@@ -66,6 +66,8 @@ fn dry_run(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>) {
             dry_run: true,
             with_paused_tasks: false,
             with_device: false,
+            expected_binding: None,
+            expected_group_binding: None,
         },
     );
     assert_eq!(head(host), head_before, "nothing is recorded: {receipt:?}");

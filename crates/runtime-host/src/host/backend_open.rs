@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::codes::{HostCode, HostLocation};
+use actingcommand_contract::{BackendObservationStatus, BackendOpenEntry};
 use actingcommand_device::BackendOpenObservation;
 
 impl HostShared {
@@ -16,26 +17,66 @@ impl HostShared {
         source: EventSource,
         module: OriginModule,
     ) -> RuntimeHostResult<()> {
+        self.append_session_opens(Err(error), links, source, module, false)
+    }
+
+    /// A window can prove its own frame and gesture, not readiness for policy.
+    /// Even a failed gesture can carry a successful open before the failure.
+    /// Still record every report and let failed opens withdraw availability.
+    pub(super) fn append_session_opens(
+        &self,
+        result: Result<&[BackendOpenObservation], &ExecutionKernelError>,
+        links: EventLinksDraft,
+        source: EventSource,
+        module: OriginModule,
+        window: bool,
+    ) -> RuntimeHostResult<()> {
+        let error = match result {
+            Ok(opens) if window => {
+                return self.append_backend_open_records(opens, links, source, module, false, None);
+            }
+            Ok(opens) => {
+                return self.append_backend_open_observations(opens, links, source, module);
+            }
+            Err(error) => error,
+        };
         let instance_id = links.instance_id().copied();
         let landed = error
             .failure_context()
             .acipb_failure()
             .and_then(crate::error::acipb_landing_code);
-        self.append_backend_open_records(
-            error.failure_context().backend_open_observations(),
-            links,
-            source,
-            module,
-            true,
-            landed,
-        )
+        let opens = error.failure_context().backend_open_observations();
+        if window {
+            opens.iter().try_for_each(|open| {
+                let report = &open.report;
+                let failed = BackendObservationStatus::Failed;
+                let withdraw = report.status == failed
+                    || report.connection == failed
+                    || (report.entry != BackendOpenEntry::Input && report.capture_check == failed)
+                    || (report.entry != BackendOpenEntry::Capture && report.input_check == failed);
+                self.append_backend_open_records(
+                    std::slice::from_ref(open),
+                    links.clone(),
+                    source,
+                    module,
+                    withdraw,
+                    if withdraw { landed } else { None },
+                )
+            })
+        } else {
+            self.append_backend_open_records(opens, links, source, module, true, landed)
+        }
         .map_err(|writer| {
             writer.with_complete_failure(
                 crate::error::RuntimeFailureRelation::DiagnosticArchive,
                 RuntimeHostError::execution(HostLocation::BackendOpenSource, error),
             )
         })?;
-        self.note_backends_opened_in_use(instance_id)
+        if window {
+            Ok(())
+        } else {
+            self.note_backends_opened_in_use(instance_id)
+        }
     }
 
     /// Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 8 of 12-05;
