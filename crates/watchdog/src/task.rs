@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! W3: the per-user scheduled task that runs `<root>\tools\actingwatch.exe` every minute.
-//! It is registered, checked and removed through `schtasks.exe`: actingctl forbids unsafe
-//! code, so COM's task service is out of reach. The definition is written as UTF-16LE XML
+//! Registration and removal use `schtasks.exe`; a hidden PowerShell reads the scheduler's
+//! registered tasks through COM. The definition is written as UTF-16LE XML
 //! with a BOM, the form `schtasks /Query /XML` declares (`contracts/runtime-watchdog.md`).
 
 use super::{json_failure, powershell, process_failure};
@@ -268,7 +268,7 @@ pub struct Definition {
     pub enabled: bool,
 }
 
-/// The run state Task Scheduler reports, read through the ScheduledTasks module.
+/// The run state Task Scheduler reports for the registered task.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunState {
     /// `Ready`, `Running`, `Disabled`, … (the enum's name, not a localised text).
@@ -283,30 +283,77 @@ pub enum Registration {
     Present(Definition, RunState),
 }
 
-/// The task as Task Scheduler holds it, through the ScheduledTasks module in a hidden Windows
-/// PowerShell that answers in UTF-8 JSON: its definition (`Export-ScheduledTask`) and its run
-/// state (`Get-ScheduledTaskInfo`). `schtasks /Query` would print in the console code page.
-/// The names of every other watchdog task in the root folder come along, for `uninstall`.
-/// Every failure is `watchdog_task_query_failed`.
+// Interpret the root collection before serialising anything: a failed or partial
+// enumeration is not evidence that the task is absent. The scheduler's OLE dates
+// are local wall times; a zero DATE is not a run on 30 December 1899.
+const READ_TASKS: &str = r#"$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Set-StrictMode -Version 2.0
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+function Format-TaskTime($value) {
+    if ($null -eq $value) { return $null }
+    if ($value -isnot [datetime]) { throw 'Invalid Task Scheduler run time' }
+    if ($value -eq [datetime]::FromOADate(0)) { return $null }
+    if ($value.Kind -eq [DateTimeKind]::Unspecified) {
+        $value = [datetime]::SpecifyKind($value, [DateTimeKind]::Local)
+    }
+    return $value.ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Read-WatchdogTasks($tasks) {
+    if ($null -eq $tasks) { throw 'Task Scheduler returned no collection' }
+    $count = $tasks.Count
+    if ($count -isnot [int] -or $count -lt 0) { throw 'Invalid Task Scheduler collection size' }
+    $others = [System.Collections.Generic.List[string]]::new()
+    $task = $null
+    $seen = 0
+    foreach ($entry in $tasks) {
+        $seen++
+        $name = $entry.Name
+        if ([string]::IsNullOrEmpty($name)) { throw 'Task Scheduler returned no task name' }
+        if ($name -notlike 'ActingCommand Runtime watchdog *') { continue }
+        if ($name -ne $env:AC_WD_TASK) {
+            $others.Add($name)
+        } elseif ($null -eq $task) {
+            $task = $entry
+        }
+    }
+    if ($seen -ne $count) { throw 'Incomplete Task Scheduler collection' }
+    $out = [ordered]@{ exists = ($null -ne $task); others = $others.ToArray() }
+    if ($null -ne $task) {
+        $states = @('Unknown', 'Disabled', 'Queued', 'Ready', 'Running')
+        $state = $task.State
+        $result = $task.LastTaskResult
+        $xml = $task.Xml
+        if ($state -isnot [int] -or $state -lt 0 -or $state -ge $states.Length) {
+            throw "Invalid Task Scheduler state: $state"
+        }
+        if ($result -isnot [int] -and $result -isnot [uint32]) { throw 'Invalid Task Scheduler last result' }
+        if ([string]::IsNullOrWhiteSpace($xml)) { throw 'Task Scheduler returned no definition' }
+        $out['state'] = $states[$state]
+        $out['last_run_time'] = Format-TaskTime $task.LastRunTime
+        # IRegisteredTask returns LONG; keep the original UInt32 result bits.
+        $out['last_result'] = [long]$result -band 4294967295L
+        $out['next_run_time'] = Format-TaskTime $task.NextRunTime
+        $out['xml'] = $xml
+    }
+    return ConvertTo-Json -InputObject $out -Compress -Depth 4
+}
+"#;
+
+/// Query the scheduler directly in the hidden Windows PowerShell, including
+/// hidden tasks (TASK_ENUM_HIDDEN). Only the matching task's definition and
+/// run state leave the process; other watchdogs contribute names for uninstall.
 pub fn query(name: &str) -> Result<(Registration, Vec<String>), Outcome> {
-    const SCRIPT: &str = "$ErrorActionPreference = 'Stop'\n\
-        $ProgressPreference = 'SilentlyContinue'\n\
-        $all = @(Get-ScheduledTask -TaskPath '\\' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'ActingCommand Runtime watchdog *' })\n\
-        $task = $all | Where-Object { $_.TaskName -eq $env:AC_WD_TASK } | Select-Object -First 1\n\
-        $out = [ordered]@{ exists = $false; others = @($all | Where-Object { $_.TaskName -ne $env:AC_WD_TASK } | ForEach-Object { [string]$_.TaskName }) }\n\
-        if ($null -ne $task) {\n\
-            $info = Get-ScheduledTaskInfo -InputObject $task\n\
-            $out.exists = $true\n\
-            $out.state = [string]$task.State\n\
-            $out.last_run_time = $(if ($info.LastRunTime) { $info.LastRunTime.ToString('o') } else { $null })\n\
-            $out.last_result = [int64]$info.LastTaskResult\n\
-            $out.next_run_time = $(if ($info.NextRunTime) { $info.NextRunTime.ToString('o') } else { $null })\n\
-            $out.xml = [string](Export-ScheduledTask -TaskPath '\\' -TaskName $env:AC_WD_TASK)\n\
-        }\n\
-        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false\n\
-        [Console]::Out.Write((ConvertTo-Json -InputObject $out -Compress -Depth 4))\n";
+    const QUERY: &str = r#"$service = [Activator]::CreateInstance([type]::GetTypeFromProgID('Schedule.Service'))
+$service.Connect()
+$root = $service.GetFolder('\')
+$tasks = $root.GetTasks(1)
+[Console]::Out.Write((Read-WatchdogTasks $tasks))
+"#;
     let output = powershell::run(
-        SCRIPT,
+        &[READ_TASKS, QUERY].concat(),
         &[("AC_WD_TASK", OsStr::new(name))],
         Duration::from_secs(60),
         ActingctlCode::WatchdogTaskQueryFailed,
@@ -489,6 +536,100 @@ mod tests {
         assert!(matches!(absent, Registration::Absent) && others.is_empty());
         assert!(parse_query("not json").is_err());
         assert!(parse_query(r#"{"exists":true}"#).is_err());
+
+        // Workflow #374: exercise the production reader on in-memory rows only.
+        // Unrelated tasks deliberately expose no XML or run properties.
+        const ROWS: &str = r#"$other = [pscustomobject]@{ Name = 'ActingCommand Runtime watchdog 000000000000' }
+$outside = [pscustomobject]@{ Name = 'Other ActingCommand Runtime watchdog 000000000000' }
+[Console]::Out.WriteLine((Read-WatchdogTasks @()))
+[Console]::Out.WriteLine((Read-WatchdogTasks @($other, $outside)))
+$row = [pscustomobject]@{
+    Name = $env:AC_WD_TASK.ToUpperInvariant()
+    Xml = $env:AC_WD_XML
+    State = 0
+    LastRunTime = [datetime]::new(2026, 10, 7, 15, 51, 0)
+    LastTaskResult = [int](-2147024894)
+    NextRunTime = [datetime]::new(2026, 10, 7, 6, 52, 0, [DateTimeKind]::Utc)
+}
+foreach ($state in 0..4) {
+    $row.State = $state
+    [Console]::Out.WriteLine((Read-WatchdogTasks @($other, $row, $outside)))
+}
+$row.State = 1
+$row.Xml = $row.Xml.Replace('<Enabled>true</Enabled>', '<Enabled>false</Enabled>')
+$row.LastRunTime = $null
+$row.NextRunTime = [datetime]::FromOADate(0)
+$row.LastTaskResult = 0
+[Console]::Out.WriteLine((Read-WatchdogTasks @($row)))
+
+function Expect-QueryFailure($rows) {
+    try { $null = Read-WatchdogTasks $rows } catch { return }
+    throw 'An invalid scheduler response was accepted'
+}
+Expect-QueryFailure $null
+Expect-QueryFailure ([pscustomobject]@{ Name = 'other'; Count = 2 })
+Expect-QueryFailure @([pscustomobject]@{ Name = '' })
+$row.State = 5
+Expect-QueryFailure @($row)
+$row.State = 3
+$row.LastTaskResult = $null
+Expect-QueryFailure @($row)
+$row.LastTaskResult = 0
+$row.Xml = ''
+Expect-QueryFailure @($row)
+"#;
+        let root = Path::new(r"C:\调度 & Test");
+        let name = task_name(root);
+        let xml = definition_xml(root, "S-1-5-21-1", "2026-10-07T06:50:13Z");
+        let output = powershell::run(
+            &[READ_TASKS, ROWS].concat(),
+            &[
+                ("AC_WD_TASK", OsStr::new(&name)),
+                ("AC_WD_XML", OsStr::new(&xml)),
+            ],
+            Duration::from_secs(60),
+            ActingctlCode::WatchdogTaskQueryFailed,
+        )
+        .expect("read only the supplied rows");
+        let mut rows = output
+            .lines()
+            .map(|line| parse_query(line).expect("query response"));
+        let (missing, others) = rows.next().expect("empty folder");
+        assert!(matches!(missing, Registration::Absent) && others.is_empty());
+        let (missing, others) = rows.next().expect("only other tasks");
+        assert!(matches!(missing, Registration::Absent));
+        assert_eq!(others, ["ActingCommand Runtime watchdog 000000000000"]);
+        for expected in ["Unknown", "Disabled", "Queued", "Ready", "Running"] {
+            let (Registration::Present(definition, run), others) = rows.next().expect(expected)
+            else {
+                panic!("the exact name was not found");
+            };
+            assert_eq!(others, ["ActingCommand Runtime watchdog 000000000000"]);
+            assert!(mismatches(&definition, root).is_empty());
+            assert_eq!(run.state.as_deref(), Some(expected));
+            assert_eq!(run.last_result, Some(0x8007_0002));
+            let local = run.last_run_time.expect("local time");
+            let offset = local
+                .strip_prefix("2026-10-07T15:51:00.0000000")
+                .expect("unchanged local clock");
+            assert!(
+                offset.len() == 6 && offset.starts_with(['+', '-']) && offset.as_bytes()[3] == b':'
+            );
+            assert_eq!(
+                run.next_run_time.as_deref(),
+                Some("2026-10-07T06:52:00.0000000Z")
+            );
+        }
+        let (Registration::Present(definition, run), others) = rows.next().expect("only our task")
+        else {
+            panic!("the disabled task was not found");
+        };
+        assert_eq!(mismatches(&definition, root), ["disabled"]);
+        assert!(others.is_empty());
+        assert_eq!(run.state.as_deref(), Some("Disabled"));
+        assert_eq!(run.last_result, Some(0));
+        assert!(run.last_run_time.is_none() && run.next_run_time.is_none());
+        assert!(rows.next().is_none());
     }
 
     #[test]
