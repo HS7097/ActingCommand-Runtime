@@ -109,6 +109,12 @@ actingcommand_contract::outcome_codes! {
         LedgerCaptureBufferBusy => "ledger_capture_buffer_busy": warning / none,
         LedgerCaptureBufferOverloaded => "ledger_capture_buffer_overloaded": warning / none,
         LedgerCaptureSpilled => "ledger_capture_spilled": warning / none,
+        /// The background table check could not establish or maintain its resource budget.
+        /// The daemon reports the cause. A failure after a table passed does not undo that check.
+        LedgerCheckBudgetUnavailable => "ledger_check_budget_unavailable": warning / none,
+        /// Available physical memory (`actual_bytes`) did not meet the current reserve
+        /// (`limit_bytes`). Neither this nor a missing budget is an integrity finding.
+        LedgerCheckMemoryLow => "ledger_check_memory_low": warning / none,
         /// Warning (since 0.12.196, `contracts/ledger-observer.md` §15). No round of the background
         /// check, a pass over every record and the check of the whole database file, has ended for
         /// `ledger_observer.scrub_overdue_days` (`check_missing`: whether the pass or only the check
