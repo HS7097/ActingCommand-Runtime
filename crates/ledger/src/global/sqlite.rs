@@ -67,7 +67,7 @@ pub(super) mod lab_relations;
 mod offline;
 mod tagged;
 mod views;
-pub(super) use offline::{OfflineReads, SqliteViewSnapshot};
+pub(super) use offline::{OfflineReads, SqliteViewSnapshot, archive_segment, usage};
 pub use release_source::*;
 
 // Interface anchor `ledger` (contracts/component-interfaces.md): raise its revision in
@@ -519,6 +519,15 @@ fn authenticated_extent(
     database: &RuntimeDatabase,
     connection: &Connection,
 ) -> GlobalLedgerResult<Option<(SqliteMarker, u64)>> {
+    authenticated_extent_with_budget(database, connection, None, &mut 0)
+}
+
+fn authenticated_extent_with_budget(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    budget: ReadBudget,
+    bytes: &mut u64,
+) -> GlobalLedgerResult<Option<(SqliteMarker, u64)>> {
     let format = format_version(connection)?;
     match (format, table_count(connection)?) {
         (UNSUPPORTED_FORMAT_VERSION, tables) if tables != 0 => return Err(unsupported_format()),
@@ -531,7 +540,7 @@ fn authenticated_extent(
             ));
         }
     }
-    let meta = read_meta(connection)?;
+    let meta = read_meta_with_budget(connection, budget, bytes)?;
     let marker = SqliteMarker::parse(&meta)?;
     let expected_format = if marker.state == "ready" {
         FORMAL_FORMAT_VERSION
@@ -4273,7 +4282,12 @@ fn authenticated_head(
     database: &RuntimeDatabase,
     connection: &Connection,
 ) -> GlobalLedgerResult<(u64, Option<String>)> {
-    let Some((marker, head)) = authenticated_extent(database, connection)? else {
+    let head = ready_sequence(authenticated_extent(database, connection)?)?;
+    Ok((head, meta_head_hash(connection, head)?))
+}
+
+fn ready_sequence(extent: Option<(SqliteMarker, u64)>) -> GlobalLedgerResult<u64> {
+    let Some((marker, head)) = extent else {
         return Err(failure(
             LedgerCode::LedgerMetaMissing.code(),
             LedgerLocation::ReadSqliteMeta.location(),
@@ -4285,7 +4299,7 @@ fn authenticated_head(
             LedgerLocation::OpenRuntimeEvidence.location(),
         ));
     }
-    Ok((head, meta_head_hash(connection, head)?))
+    Ok(head)
 }
 
 /// The head record hash of the keyed meta row whose head `authenticated_extent` authenticated in
@@ -4340,9 +4354,10 @@ impl<'a> RowReader<'a> {
     /// count with this row.
     fn authenticate(
         &mut self,
-        row: SqlRow,
+        row: impl AsRef<[SqlValue]>,
         count: usize,
     ) -> GlobalLedgerResult<(LedgerEventMetadata, SqlRow, Vec<SqlRow>)> {
+        let row = row.as_ref();
         check_read_budget(self.budget, self.bytes, count)?;
         let Some(SqlValue::Blob(record)) = row.get(10) else {
             return Err(failure(
@@ -4420,7 +4435,7 @@ impl<'a> RowReader<'a> {
         };
         let projected =
             project_stored_bytes(self.database, &stored, record.clone(), previous.as_deref())?;
-        if row != projected.event {
+        if row != projected.event.as_slice() {
             return Err(failure(
                 LedgerCode::LedgerRecordMismatch.code(),
                 LedgerLocation::VerifySqliteRecord.location(),

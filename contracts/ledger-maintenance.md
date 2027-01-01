@@ -32,7 +32,7 @@ have a provably closed owner.
 
 Workflow #453 S11 (since 0.12.60, [state-root-installation.md](state-root-installation.md)): when
 the directory of `--config` holds the installer's own `install\state.json`, every pass (`dry-run`,
-`import`, `backup`, `restore` and `verify`, with or without `--full` and `--frame-query`) first
+`import`, `backup`, `restore`, `usage`, `archive-plan` and `verify`, with or without `--full` and `--frame-query`) first
 reads the state root's installation record as a start does, before it takes the owner: every pass
 takes the owner and so writes to the state root (the owner journal's open and close records),
 `verify` without flags included. Another installation's record, or a record while the
@@ -47,8 +47,14 @@ actingd ledger-maintenance dry-run --config runtime.json --backup frozen-backup
 actingd ledger-maintenance import --config runtime.json --backup frozen-backup
 actingd ledger-maintenance verify --config runtime.json [--full] [--frame-query]
 actingd ledger-maintenance verify --config runtime.json --structure
+actingd ledger-maintenance usage --config runtime.json
+actingd ledger-maintenance archive-plan --config runtime.json --after <u64> --through <u64>
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
+
+`usage` and `archive-plan` accept only their options shown above, each exactly once.
+Extra flags are `maintenance_option_invalid`;
+the following flag rules apply to the other operations.
 
 `--full` (#422 LN-VERIFY, since 0.12.36, a flag without a value) makes `verify` of a formal
 root the complete read of every record ("`verify` of a formal root" below). It is never
@@ -83,7 +89,7 @@ its precise operation result (`verified-sqlite-bounded`, `verified-sqlite`,
 `verified-segment`, `verified-structure`, `backed-up`, `dry-run`, `imported`, `already-imported` or
 `restored`), `ledger`,
 `backup_id`, `warnings` and `activated: false`; `verify --structure` has `status` and `activated`
-alone. A failed pass is
+alone. `usage` and `archive-plan` have the separate measurements below. A failed pass is
 `{schema_version, outcome, activated: false}`: the outcome keeps the failure's
 original code with its `operation` when that is a registered location, an OS error of a
 maintenance step as a
@@ -96,6 +102,81 @@ alone. A failure also writes its developer line `<LEVEL> actingd: <code> <text>`
 on stderr, whose text keeps the English cause (SQL detail included), and the
 process exits by the outcome's category: `0` on success, `1` for an error, `2`
 for a fatal failure.
+
+## Capacity of a stopped formal root
+
+`usage --config <config>` (#285 D2a) runs under the normal installation check, owner and
+ledger locks, and the default maintenance deadline. The ledger writer must be closed. This
+pass opens existing storage read-only, never creates a key, and refuses a missing, candidate
+or unauthenticated ledger. The owner journal still records the open and close. Its v2 success
+report has `status: "usage-sqlite"`, `activated: false` and two objects:
+
+- `database`: `main_file_bytes` and `wal_file_bytes` are separate file lengths **before** the
+  SQLite open. A missing WAL is `null`; an empty one is `0`. An unsafe or unreadable entry
+  fails the pass. The logical database is `page_count × page_size_bytes` (`logical_bytes`),
+  including `freelist_count` whole reusable pages (`reusable_page_bytes`). The remainder,
+  `non_freelist_bytes`, includes indexes, headers and unused space inside pages. Do not add
+  the WAL to the logical size: the page view already includes committed changes.
+  `exceeds_default_backup_page_limit` and `exceeds_max_backup_page_limit` compare **all**
+  logical pages, including free pages, with `backup_default_max_bytes` (512 MiB) and
+  `backup_max_allowed_bytes` (4 GiB) respectively. Equality does not exceed a limit.
+- `ledger.head_sequence` is the sequence in the authenticated metadata, not a row count.
+  `ledger.canonical_record_sample` reports the newest at most 64 records (`limit`) by primary
+  key, the inclusive `first_sequence` and `last_sequence`, `sample_count` and the sum of
+  their BLOB lengths (`sample_bytes`). An empty ledger has null endpoints and zero count
+  and bytes. A missing sampled row, invalid length or read failure refuses the pass, with
+  no partial figures. No record contents, identities, keys or paths are reported; failures
+  keep registered names and links only, including on the developer line.
+
+This does not verify history or measure all record bytes. It inventories no materials,
+checks no restore target and makes no backup. A page limit not exceeded says nothing about
+the other limits, available space, integrity, migration or recoverability.
+
+## Measuring one ledger segment in memory
+
+`archive-plan` (#285 D2c) measures only the requested `(after, through]` interval of an
+existing, stopped formal ledger. Both endpoints are unsigned decimal sequence numbers.
+For example, `--after 100 --through 120` selects records 101 through 120. An empty or reversed
+range or one longer than 4,096 records is `maintenance_arguments_invalid`. A range past
+the authenticated head is `ledger_prefix_beyond_head`. There is no truncation, sampling,
+automatic retry or output path.
+
+The installation check and both maintenance locks are the same as for `usage`. The default
+120-second deadline covers reading, compression and comparison. In one read-only snapshot
+the reader authenticates the formal head and checks the requested lengths before fetching
+the record BLOBs. Their combined limit is 8 MiB. The dedicated connection also caps SQLite
+value and row length at 16 MiB and the reader charges at most 32 MiB across the SQL values
+it reads, including projections and relations. Lower existing limits still apply. These
+are admission bounds, not measurements of memory or disk traffic. Chunks share that
+snapshot, deadline and budget, carrying the preceding record's verified hash forward. Each record's
+id must resolve through the unique index to its own sequence. The reader authenticates the
+stored bytes, order, chain, link rows and ordered artifact references, not attachment content.
+From sequence 1 the chain starts at its origin; otherwise the stored hash at `after` is
+the anchor, not a verified prefix. If `through` is the head, the last hash must match it.
+
+Only for the complete nonempty interval `(0, head]`, the reader also rejects event, link
+or artifact rows outside that sequence range. On an imported ledger it checks the migration
+marker against the exact stored prefix bytes, their last record hash and the completion
+event. A partial request never extends its interval to do this. These checks do not replay
+retention or verify derived indexes or State.
+
+The private in-memory frame holds an eight-byte versioned signature, a 32-bit count and,
+for each record, its 64-bit sequence, 32-bit length and exact stored bytes. The integers are
+little endian. A single ZIP member uses Deflate. The container buffer is capped at the
+framed length plus 64 KiB. The pass must finish the container, read it back, compare
+every sequence, length and byte and check the exact end. A codec or comparison
+failure is `maintenance_archive_failed`; a failed pass reports no partial measurements.
+Only registered error names and cause links are shown, including on the developer line.
+
+On success `status` is `archive-plan-sqlite`. The v2 report gives `after`, `through`,
+`head_sequence`, `chain_anchor` (`genesis` or `stored-predecessor`), `record_count`,
+`raw_bytes` (stored BLOBs), `framed_bytes` (including their framing) and `archive_bytes`
+(including the ZIP container). Only `round_trip_verified` is true; `whole_ledger_verified`,
+`backup_created` and `activated` are false even for a range spanning the entire sequence.
+These sizes exclude the database's other columns, indexes, State and external materials.
+The pass writes no archive or progress record. The normal owner journal and SQLite's own
+WAL and shared-memory sidecar behavior still apply. This is neither a persistent format nor
+evidence that the source can be replaced, recovered or removed.
 
 ## `verify` of a formal root (#422 LN-VERIFY, since 0.12.36)
 
@@ -235,6 +316,17 @@ preserve the marker and revalidate its original prefix and completion.
 
 ## Backup and restore
 
+For an offline `backup` (#285 D2b-II), the source opens read-only under the same installation,
+owner and ledger checks. If `page_count × page_size` alone exceeds this pass's byte limit,
+the keyed ledger metadata must establish a formal root before the early refusal. An unreadable
+page count or failed authentication reports its own error. For a formal root with a valid new
+destination, this refusal is `maintenance_budget_exceeded` at `bound_maintenance`, before the
+whole-file check, State validation and digest, history and material reads or destination creation.
+It says nothing about the health of the unchecked data. Equality passes this first gate.
+Every other backup continues through the usual `quick_check(1)` on the same connection and
+the original checks, including page admission again at copy time and the cumulative file budget.
+Segment and candidate roots get no early page refusal.
+
 RuntimeDatabase uses SQLite's online backup API in bounded page steps. `Done`
 is required, then explicit connection close, file sync and manifest verification.
 The snapshot includes committed WAL content, original key, Segment/repair
@@ -297,8 +389,9 @@ this check. A Missing (Segment) or candidate root keeps the full status read und
 the limits without the flag. With the flag such a root is refused with
 `maintenance_arguments_invalid` (Fail Loud, fix round 1b) right after `verify` classifies
 it by its keyed meta row: before the State digest and the status read, with nothing
-written but the owner journal's records that every maintenance pass appends. `backup` (with its binding read), dry-run, import and restore still
-return `ledger_read_budget_exceeded` for a root beyond the default limits; such a
+written but the owner journal's records that every maintenance pass appends. When reached,
+the ledger reads of `backup` (including its binding read), dry-run, import and restore still
+return `ledger_read_budget_exceeded` for a root beyond their read limits; such a
 root needs `RuntimeHost::maintain_ledger` with explicit limits (at most 1,000,000
 events, 4 GiB, 600 seconds). The CLI takes no limit options.
 

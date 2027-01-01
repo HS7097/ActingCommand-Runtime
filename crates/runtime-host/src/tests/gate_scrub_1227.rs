@@ -15,7 +15,8 @@ use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, LedgerCheckPhase, RuntimeConfigManifest,
     RuntimePerformanceStatus,
 };
-use actingcommand_ledger::{LedgerCode, LedgerScrubClock, SteppingScrubClock};
+use actingcommand_ledger::{LedgerCode, LedgerLocation, LedgerScrubClock, SteppingScrubClock};
+use actingcommand_runtime_database::{DatabaseCode, DatabaseLocation, RuntimeDatabase};
 use std::sync::Mutex;
 
 const GATE_WAIT: Duration = Duration::from_secs(60);
@@ -77,6 +78,7 @@ fn start(root: &TempDir, clock: &Arc<SteppingScrubClock>) -> (RuntimeHost, Strin
         config(root)
             .with_config_manifest(manifest())
             .with_daemon_reporter(log.clone())
+            .with_ledger_wal_clock_for_test(SteppingScrubClock::new())
             .with_ledger_scrub_clock_for_test(Arc::clone(clock) as Arc<dyn LedgerScrubClock>),
         Arc::new(FakeProvider::one(
             "node.a",
@@ -161,4 +163,56 @@ fn scrub_h1_a_restart_goes_on_counting_and_the_status_shows_it_to_a_request_that
         "counted from the first start"
     );
     host.close().expect("the Runtime closes as usual");
+
+    // The saved start is now more than a day ago. The first pass checks the tables.
+    // As in wal_t7, introduce a NULL that only the structural check will find. The
+    // final health poll in start() has already returned, and no poll follows it.
+    let clock = SteppingScrubClock::starting_at(AT_MS + 25 * HOUR_MS);
+    let (host, _) = start(&root, &clock);
+    let database = RuntimeDatabase::open_existing(root.path(), false).expect("state database");
+    database
+        .connection(DatabaseLocation::OpenExistingDatabase.location())
+        .expect("fixture connection")
+        .execute_batch(
+            "CREATE TABLE fixture_checked (v INTEGER);
+             INSERT INTO fixture_checked (v) VALUES (NULL);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET sql = 'CREATE TABLE fixture_checked (v INTEGER NOT NULL)'
+                 WHERE type = 'table' AND name = 'fixture_checked';
+             PRAGMA writable_schema = OFF;",
+        )
+        .expect("damage the last table");
+    drop(database);
+    clock.run_until(HOUR_MS);
+    assert!(clock.wait_idle(GATE_WAIT) && clock.has_ended());
+    let error = host
+        .close()
+        .expect_err("the close delivers the missed finding");
+    assert!(error.is_fatal());
+    assert_eq!(
+        error.operation(),
+        crate::HostLocation::CloseGlobalLedger.as_str()
+    );
+    let outcome = error.daemon_outcome();
+    assert!(outcome.is(RuntimeErrorCode::LedgerFailure));
+    let [cause] = outcome.causes() else {
+        panic!("the original cause behind the close: {outcome:?}");
+    };
+    assert!(*cause.relation() == actingcommand_contract::outcome::CauseRelation::CausedBy);
+    let cause = cause.outcome();
+    assert!(cause.is(DatabaseCode::StateDatabaseCorrupt));
+    assert_eq!(
+        cause.value("operation").and_then(serde_json::Value::as_str),
+        Some(LedgerLocation::LedgerScrub.as_str())
+    );
+    let [native] = cause.causes() else {
+        panic!("the table behind the finding: {cause:?}");
+    };
+    assert_eq!(
+        native
+            .outcome()
+            .value("raw_text")
+            .and_then(serde_json::Value::as_str),
+        Some("table=fixture_checked; phase=scrub")
+    );
 }

@@ -5,7 +5,8 @@
 //! that table alone, and damage in the list of the free pages with the schema's table alone.
 
 use actingcommand_runtime_database::{
-    DatabaseCode, DatabaseLocation, RuntimeDatabase, SCHEMA_TABLE,
+    DATABASE_FILE, DatabaseCode, DatabaseLocation, INTEGRITY_KEY_FILE, RuntimeDatabase,
+    SCHEMA_TABLE,
 };
 use rusqlite::Connection;
 use std::fs;
@@ -53,6 +54,33 @@ fn gate_a_table_check_finds_its_own_damage_and_the_schema_tables_that_of_the_fre
         )
         .expect("a file with free pages");
     assert!(corrupt(&path).is_empty(), "sound as written");
+
+    // The physical part of offline usage measures the free pages of this same small file.
+    // An absent log is different from an empty one, and an unsafe entry is neither.
+    for (wal, expected) in [("absent", None), ("empty", Some(0)), ("directory", None)] {
+        let root = tempfile::tempdir().expect("an isolated copy");
+        let main = root.path().join(DATABASE_FILE);
+        let log = root.path().join(format!("{DATABASE_FILE}-wal"));
+        let bytes = fs::copy(&path, &main).expect("the fixture's main file");
+        fs::write(root.path().join(INTEGRITY_KEY_FILE), [1; 32]).expect("a fixture key");
+        if wal == "empty" {
+            fs::write(&log, []).expect("an empty WAL");
+        } else if wal == "directory" {
+            fs::create_dir(&log).expect("an unsafe WAL entry");
+        }
+        let result = RuntimeDatabase::open_existing_for_usage(root.path());
+        if wal == "directory" {
+            let error = result.err().expect("an unsafe WAL cannot be measured");
+            assert_eq!(error.code(), DatabaseCode::MaintenancePathUnsafe.code());
+        } else {
+            let (_, usage) = result.expect("a file with free pages");
+            assert_eq!(usage.wal_file_bytes, expected);
+            assert_eq!(usage.main_file_bytes, bytes);
+            assert_eq!(usage.logical_bytes, bytes);
+            assert!(usage.freelist_count > 0);
+            assert!(usage.non_freelist_bytes < usage.logical_bytes);
+        }
+    }
 
     // A NULL in a column its table now declares NOT NULL.
     Connection::open(&path)

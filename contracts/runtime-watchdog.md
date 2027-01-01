@@ -515,8 +515,7 @@ Its own failures are registered codes (Workflow #378 A5); from step 3 on, it app
 
 ## Task
 
-`install` registers a per-user task through `schtasks.exe` (the watchdog's crate has no
-COM access: unsafe code is forbidden there).
+`install` registers a per-user task through `schtasks.exe`.
 
 - **Preconditions**, each refused with exit 1: a
   single-location root ("Layout"); the Runtime's daemon
@@ -548,7 +547,7 @@ COM access: unsafe code is forbidden there).
 - **Registration**: `schtasks /Create /TN <name> /XML <task.xml> /F`; a non-zero exit
   is `watchdog_task_register_failed` (exit 1), caused by schtasks' failure with its
   text.
-- **Check**: the definition Task Scheduler holds (`Export-ScheduledTask`, below) must
+- **Check**: the definition Task Scheduler holds (the registered task's XML) must
   show the same command
   (case-insensitive), interval `PT1M`, logon type `InteractiveToken`, no run level
   other than `LeastPrivilege` (Task Scheduler omits the default) and no
@@ -557,12 +556,14 @@ COM access: unsafe code is forbidden there).
 - The log gets `INFO watchdog_installed task=<name> user=<sid>`; `uninstall` writes
   `INFO watchdog_uninstalled task=<name>` when it deleted one.
 
-The task is read through the ScheduledTasks module in a hidden Windows PowerShell that
-answers in UTF-8 JSON (`schtasks` prints in the console code page, which need not be
-UTF-8): `Get-ScheduledTask` in `\`, `Export-ScheduledTask` for the definition and
-`Get-ScheduledTaskInfo` for the run state. `status` reports the definition, `status`
-(the state's name: `Ready`, `Running`, `Disabled`), `last_run_time`, `last_result`
-and `next_run_time`. A missing task is the attention outcome `watchdog_task_missing`,
+The hidden Windows PowerShell reads the local Task Scheduler through `Schedule.Service`
+and answers in UTF-8 JSON. It lists the root folder `\` including hidden tasks
+(`GetTasks(1)`), reading XML and run properties only for the matching name. A failed or
+incomplete enumeration is `watchdog_task_query_failed`, not a missing task. `status`
+reports the definition, `status` (`Unknown`, `Disabled`, `Queued`, `Ready` or `Running`),
+`last_run_time`, `last_result` (the unsigned 32-bit result) and `next_run_time`. Local
+times retain their wall time and offset in round-trip format; an absent time or a
+zero OLE date is null. A missing task is the attention outcome `watchdog_task_missing`,
 one that is disabled or differs `watchdog_task_mismatch` (with the `names` of what
 differs); a query that failed is `watchdog_misconfigured` in `attention`, and the
 section carries it as `error`.

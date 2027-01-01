@@ -57,9 +57,8 @@ use rusqlite::{Connection, types::Value as SqlValue};
 const DAY_MS: u64 = 86_400_000;
 
 /// How long the ledger is open before a whole-file check begins: ten minutes, the default of
-/// `ledger_observer.scrub_progress_interval_ms`. The check reads the whole file at the disk's own
-/// speed, and after a restart that cut one off nothing but the newest records stands before it, so
-/// without this it would run beside the Runtime's start.
+/// `ledger_observer.scrub_progress_interval_ms`. After a restart that cut a check off only the
+/// newest records stand before it, so without this it would run beside the Runtime's start.
 const WHOLE_FILE_CHECK_AFTER_OPEN_MS: u64 = 600_000;
 
 /// How many statements of [`NEWEST_CHUNK_ROWS`] health records an open reads at most to find the
@@ -581,10 +580,16 @@ impl Progress {
         if goes_on {
             self.on_the_way(shared);
         } else if !left.is_empty() {
-            self.wait_for_next_pass();
-            self.publish(shared);
-            self.record(shared, Outcome::new(LedgerCode::LedgerCheckProgress));
+            self.tables_waiting(shared);
         }
+    }
+
+    /// The next pass resumes precisely these tables. A resource warning is separate from
+    /// this ordinary progress record: it invents neither a restart nor a log interruption.
+    pub(super) fn tables_waiting(&mut self, shared: &ScrubShared) {
+        self.wait_for_next_pass();
+        self.publish(shared);
+        self.record(shared, Outcome::new(LedgerCode::LedgerCheckProgress));
     }
 
     /// `ledger_check_progress` with what is kept now.
