@@ -49,6 +49,8 @@ idevice = { version = "=0.1.68", default-features = false, features = [
     "tunnel_tcp_stack",
     "usbmuxd",
 ] }
+# USB short-stream verification only. Built from source under the MIT option.
+rust_h265 = "=0.5.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 # ACIB-2: the SHA-256 of a device's key, the same `sha2` 0.10 the library already brings in (its

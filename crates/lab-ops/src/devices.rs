@@ -3001,12 +3001,15 @@ fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
     })
 }
 
-/// All cooperating writers of one state root contend on the directory, not the file a
+/// All cooperating writers of one state root contend in its private directory, not on the file a
 /// rename replaces. The installer takes this *after* its own writer lock. A direct bind,
 /// including one against a candidate of another installation, takes only this guard.
 pub struct BindingWriter {
     state_root: PathBuf,
     directory: PathBuf,
+    // Release the writer before unpinning its directory.
+    #[cfg(windows)]
+    _exclusive: fs::File,
     _held: fs::File,
 }
 
@@ -3015,14 +3018,35 @@ fn hold_directory(directory: &Path) -> std::io::Result<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_ADD_FILE: u32 = 2;
     const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    // Read access (including listing the folder) stays shared. A second writer requesting
-    // FILE_ADD_FILE on this same directory conflicts until the handle closes.
+    // Pin the directory against deletion or replacement. Its child renames need
+    // shared write access even when this process itself holds the directory.
     fs::OpenOptions::new()
         .access_mode(FILE_ADD_FILE)
-        .share_mode(FILE_SHARE_READ)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(directory)
+}
+
+#[cfg(windows)]
+const BINDING_WRITER_FILE: &str = "device-bindings.lock";
+
+#[cfg(windows)]
+fn claim_writer(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_DATA: u32 = 2;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    // The default handle is non-inheritable. Only a successful exclusive creation
+    // gives us a handle: never open, truncate or remove a pre-existing name.
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .access_mode(FILE_WRITE_DATA | DELETE)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(path)
 }
 
 #[cfg(not(windows))]
@@ -3035,43 +3059,58 @@ fn hold_directory(directory: &Path) -> std::io::Result<fs::File> {
     Ok(file)
 }
 
-/// Takes the binding writer immediately or refuses. No independent lock file or lock service.
+/// Takes the binding writer immediately or refuses. No persistent lock or lock service.
 pub fn binding_writer(state_root: &Path) -> Result<BindingWriter, Outcome> {
     let directory = private_folder(state_root);
-    let failed = |error: std::io::Error, op| {
+    let failed = |error: std::io::Error, op, at: &Path| {
         Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
             .path(device_bindings_path(state_root))
-            .caused_by(Outcome::from_io_error(&error, op).path(&directory))
+            .caused_by(Outcome::from_io_error(&error, op).path(at))
     };
-    fs::create_dir_all(&directory).map_err(|error| failed(error, IoOp::CreateDir))?;
-    let canonical =
-        fs::canonicalize(&directory).map_err(|error| failed(error, IoOp::Canonicalize))?;
+    fs::create_dir_all(&directory).map_err(|error| failed(error, IoOp::CreateDir, &directory))?;
+    let canonical = fs::canonicalize(&directory)
+        .map_err(|error| failed(error, IoOp::Canonicalize, &directory))?;
+    let held = hold_directory(&canonical).map_err(|error| failed(error, IoOp::Lock, &directory))?;
+    #[cfg(windows)]
+    let exclusive = {
+        check_binding_directory(state_root, &canonical)?;
+        let path = canonical.join(BINDING_WRITER_FILE);
+        claim_writer(&path).map_err(|error| failed(error, IoOp::Lock, &path))?
+    };
     let writer = BindingWriter {
         state_root: state_root.to_path_buf(),
-        _held: hold_directory(&canonical).map_err(|error| failed(error, IoOp::Lock))?,
+        #[cfg(windows)]
+        _exclusive: exclusive,
+        _held: held,
         directory: canonical,
     };
     writer.check()?;
     Ok(writer)
 }
 
+fn check_binding_directory(state_root: &Path, directory: &Path) -> Result<(), Outcome> {
+    let changed = || {
+        Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
+            .path(device_bindings_path(state_root))
+    };
+    let resolve = |path: &Path| {
+        fs::canonicalize(path).map_err(|error| {
+            changed().caused_by(Outcome::from_io_error(&error, IoOp::Canonicalize).path(path))
+        })
+    };
+    if resolve(&private_folder(state_root))? != directory
+        || resolve(directory.parent().ok_or_else(changed)?)? != resolve(state_root)?
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
 impl BindingWriter {
     /// Recheck the destination before a commit. A handle on an old directory is no proof
     /// that a changed link still resolves to that directory.
     pub fn check(&self) -> Result<(), Outcome> {
-        if fs::canonicalize(private_folder(&self.state_root))
-            .as_ref()
-            .ok()
-            != Some(&self.directory)
-            || !self
-                .directory
-                .parent()
-                .is_some_and(|parent| same_place(parent, &self.state_root))
-        {
-            return Err(Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
-                .path(device_bindings_path(&self.state_root)));
-        }
-        Ok(())
+        check_binding_directory(&self.state_root, &self.directory)
     }
 
     /// The sole destination this guard covers, including a first binding.
@@ -4859,6 +4898,36 @@ mod tests {
             (Some("TESTSERIAL0001"), DeviceBoundVia::Cli)
         );
         assert!(binding.bound_at_unix_ms > 0);
+        #[cfg(windows)]
+        {
+            // The first bind left no permanent lock. A file we did not create must
+            // prevent another write, retain its bytes and leave the binding readable.
+            let path = private_folder(state.path()).join(BINDING_WRITER_FILE);
+            fs::File::create_new(&path)
+                .expect("the writer released its name")
+                .write_all(b"already here")
+                .expect("unrelated content");
+            let blocked = unbind(state.path(), Some(install.path()), PHONE)
+                .expect_err("never reuse an existing name");
+            assert!(blocked.is(ActingctlCode::DeviceBindingsWriteFailed));
+            let [cause] = blocked.causes() else {
+                panic!("the original lock failure: {blocked}");
+            };
+            assert!(cause.outcome().is(ContractCode::ForeignOsError));
+            assert_eq!(
+                cause.outcome().value("io_op"),
+                Some(&json!(IoOp::Lock.as_str()))
+            );
+            assert!(cause.outcome().value("os_error").is_some());
+            assert_eq!(
+                fs::read(&path).expect("still there").as_slice(),
+                b"already here"
+            );
+            assert_eq!(
+                read_device_bindings(state.path()).expect("readable"),
+                bindings
+            );
+        }
     }
 
     // T3: an unlisted handle is device_handle_unknown, an alias that is no handset
@@ -4964,6 +5033,14 @@ mod tests {
             writer.backup(&kept, &version).expect("same version");
             assert!(writer.backup(&kept, &version).is_err());
             assert!(fs::read(&kept).expect("kept") == original);
+            // The same guard must allow the writer's own rename and put-back
+            // without admitting another writer against the new file in between.
+            let empty = checked_bytes(&writer.live(), Vec::new()).expect("empty bindings");
+            replace(&writer, Some(&original), &empty).expect("replace under the guard");
+            assert!(binding_writer(&other).is_err());
+            assert!(binding_image(&other).expect("new file").as_deref() == Some(empty.as_slice()));
+            replace(&writer, Some(&empty), &original).expect("put back under the guard");
+            assert!(binding_image(&other).expect("original file") == Some(original));
         }
         drop(binding_writer(state.path()).expect("the guard releases"));
         let manifest = runtime_facts::manifest_of(installed);

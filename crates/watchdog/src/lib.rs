@@ -1568,7 +1568,7 @@ fn misconfigured_report(
     report
 }
 
-/// `status`'s task section (read-only, through the ScheduledTasks module). A missing task is
+/// `status`'s task section (read-only, through Task Scheduler). A missing task is
 /// the attention `watchdog_task_missing`; a disabled or different definition is
 /// `watchdog_task_mismatch` with the `names` of what differs; a query that failed is
 /// `watchdog_misconfigured` with the failure, which the section also carries as `error`.

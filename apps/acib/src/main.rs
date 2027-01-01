@@ -38,6 +38,8 @@ mod redact;
 mod stages;
 mod stopping;
 mod tap;
+mod usb_decode;
+mod usb_video;
 
 use answer::{Failure, Line, Problem};
 use args::Invocation;
@@ -86,6 +88,7 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
         timeout_ms,
     } = invocation;
     let (command, device, via) = (request.name(), request.device(), request.via());
+    let usb_only = request.target().is_some_and(args::Target::usb_only);
     // (ACIB-3d) A line of `stop` names the way of its kill requests, a refusal too; (ACIB-APPSVC)
     // a line of `launch` or `stop` given `--via appservice` (ACIB-DEFAULT: or no `--via`) names
     // that way.
@@ -97,9 +100,17 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            let failure = Failure::library(Problem::AsyncRuntimeFailed, &error);
+            let failure = if usb_only {
+                Failure::own(Problem::AsyncRuntimeFailed)
+            } else {
+                Failure::library(Problem::AsyncRuntimeFailed, &error)
+            };
             let line = Line::refused_on(Some(command), device, via, failure);
-            return Printed::line(line.on_stop_way(stop_way).on_service_way(service_way));
+            return Printed::line(
+                line.on_stop_way(stop_way)
+                    .on_service_way(service_way)
+                    .on_usb_stream(usb_only, false),
+            );
         }
     };
     let deadline = Duration::from_millis(timeout_ms);
@@ -120,7 +131,11 @@ fn run(invocation: Invocation, started: Instant) -> Printed {
                     context.stage.get().or(steps.current()),
                     steps.finished(),
                 );
-                Printed::line(line.on_stop_way(stop_way).on_service_way(service_way))
+                Printed::line(
+                    line.on_stop_way(stop_way)
+                        .on_service_way(service_way)
+                        .on_usb_stream(usb_only, steps.reached(answer::Stage::StreamStart)),
+                )
             })
     })
 }
@@ -215,7 +230,7 @@ mod tests {
     /// (ACIB-3d, fix round 2) Every source file of `acib`, by its path under `src/`, with its text.
     /// A file added under `src/` is added here (its path and `include_str!` of it), or
     /// [`the_source_names_none_of_the_calls_this_program_never_makes`] fails, naming it.
-    const SOURCES: [(&str, &str); 17] = [
+    const SOURCES: [(&str, &str); 19] = [
         ("answer.rs", include_str!("answer.rs")),
         ("args.rs", include_str!("args.rs")),
         ("bridge.rs", include_str!("bridge.rs")),
@@ -233,6 +248,8 @@ mod tests {
         ("stages.rs", include_str!("stages.rs")),
         ("stopping.rs", include_str!("stopping.rs")),
         ("tap.rs", include_str!("tap.rs")),
+        ("usb_decode.rs", include_str!("usb_decode.rs")),
+        ("usb_video.rs", include_str!("usb_video.rs")),
     ];
 
     /// Whether the line of code `code` names the method `method` as a call is written: `.method(`
@@ -451,7 +468,14 @@ mod tests {
         );
         assert_eq!(
             dependencies(include_str!("../Cargo.toml")),
-            ["idevice", "serde", "serde_json", "sha2", "tokio"]
+            [
+                "idevice",
+                "rust_h265",
+                "serde",
+                "serde_json",
+                "sha2",
+                "tokio"
+            ]
         );
     }
 }

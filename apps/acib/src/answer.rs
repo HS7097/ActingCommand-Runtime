@@ -25,8 +25,9 @@
 //! and `stream` ([`StreamLine`]) hold of the display service's answers only their [`Shape`]
 //! (kinds, counts, booleans and member names cut as a service's name), of the HID service's
 //! surfaces their numbers and usages and never a product's name, and of the screen's media stream
-//! only counts of its datagrams; the line of a gesture ([`Touch`]) its frame's size, the points it
-//! sent in the normalized space, what was sent and whether the contact was lifted. (ACIB-FRONT)
+//! only counts of its datagrams. With `--usb-only`, occupancy and bounded format facts replace
+//! device numbers and the display's shapes. The line of a gesture ([`Touch`]) holds its frame's
+//! size, the points it sent in the normalized space, what was sent and whether the contact was lifted. (ACIB-FRONT)
 //! The line of `front` ([`Front`]) holds of the one bundle asked for what `running` holds of it,
 //! the orientation the phone reports and a word of its own; the line of `release`
 //! ([`ReleaseLine`]) whether its clearing was sent and what was done with the stream; the line of
@@ -44,6 +45,8 @@ use crate::matching::Look;
 use crate::redact;
 use crate::stopping::Verdict;
 use crate::tap::{PhoneSent, Reads};
+use crate::usb_decode::DecodeEvidence;
+use crate::usb_video::VideoEvidence;
 use serde::{Serialize, Serializer};
 use std::time::Duration;
 
@@ -106,6 +109,10 @@ pub enum Problem {
     /// No device usbmuxd lists has the key `--device-key` names under the salt of
     /// `--key-salt-env`.
     DeviceKeyUnknown,
+    /// No USB row matches the supplied device key.
+    UsbDeviceMissing,
+    /// More than one USB row matches that key.
+    UsbDeviceAmbiguous,
     /// No connection to usbmuxd.
     UsbmuxdUnreachable,
     /// usbmuxd did not answer the device list.
@@ -296,6 +303,20 @@ pub enum Problem {
     /// `streamConfig` that is not empty; the line's `stream_status` shows its shape). The HID
     /// service was not connected and no report was sent; no stream was started or stopped.
     StreamNotOn,
+    /// The display service already has a stream. No start or stop was sent.
+    StreamOccupied,
+    /// The initial display status did not establish occupancy.
+    StreamStatusUnknown,
+    /// The status while streaming did not establish activity.
+    StreamActivityUnconfirmed,
+    /// The USB command could not establish that the active media belonged to this start.
+    StreamOwnershipUnconfirmed,
+    /// The display was not confirmed idle after the stop.
+    StreamIdleUnconfirmed,
+    /// The answer and the media sample do not establish a video format together.
+    VideoEvidenceIncomplete,
+    /// The requested USB sample did not pass decoding; `decode` tells why.
+    VideoDecodeFailed,
 }
 
 /// How a request failed, by this program's own words: what the library's error tells apart, and
@@ -1155,6 +1176,10 @@ pub enum Stage {
     /// its media stream server; (ACIB-WAYS) a gesture given `--stream kept`, in place of the
     /// stream's start and settle.
     StreamStatus,
+    /// `stream --usb-only`: read the status before any start.
+    StreamPreflight,
+    /// In-memory verification after the USB stream has stopped and the display answered idle.
+    VideoDecode,
     /// (ACIB-TOUCH) `stream` and the gestures: the stream's two sockets inside the tunnel, then the
     /// start of the audio stream and of the video stream, each answered.
     StreamStart,
@@ -2076,6 +2101,15 @@ pub enum PartOutcome {
     NotAsked,
 }
 
+/// Whether the display reported a consistent state. This is not a grant of ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Occupancy {
+    Idle,
+    Occupied,
+    Unknown,
+}
+
 /// (ACIB-TOUCH) One read of `hid-probe` or `stream`: its word, the kind of its error where the
 /// library gave one, and the shape of what the service answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2085,6 +2119,10 @@ pub struct Part {
     pub error_kind: Option<ErrorKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<Shape>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occupancy: Option<Occupancy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<usize>,
 }
 
 impl Part {
@@ -2094,15 +2132,19 @@ impl Part {
             outcome: PartOutcome::Answered,
             error_kind: None,
             shape: Some(Shape::of(value)),
+            occupancy: None,
+            sessions: None,
         }
     }
 
     /// The read came to `outcome`, of `kind` where the library gave an error.
-    pub fn unanswered(outcome: PartOutcome, kind: Option<ErrorKind>) -> Self {
+    pub fn outcome_only(outcome: PartOutcome, kind: Option<ErrorKind>) -> Self {
         Self {
             outcome,
             error_kind: kind,
             shape: None,
+            occupancy: None,
+            sessions: None,
         }
     }
 }
@@ -2136,24 +2178,30 @@ pub struct Surfaces {
 
 /// (ACIB-TOUCH) `acib hid-probe --device <n> [--wait-ms <ms>]`, read-only: the display service's
 /// media support information and the status of its media stream server, each as a [`Part`], and
-/// the HID service's list of surfaces. The command is answered (status 0) when all three were.
+/// the HID service's list of surfaces. USB-only also requires an explicitly idle server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HidProbe {
     pub command: CommandName,
-    pub device: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_only: Option<bool>,
     pub wait_ms: u64,
     pub media_support: Part,
     pub stream_status: Part,
     pub hid_surfaces: Surfaces,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stage_ms: Option<StageTimes>,
 }
 
-/// (ACIB-TOUCH) What a command did with the screen's media stream: whether a start was sent (from
-/// then on the stream is stopped, however the command goes on), whether the audio stream and the
-/// video stream were started, whether the stop was answered (none when no start was sent;
+/// (ACIB-TOUCH) What a command did with the screen's media stream: whether a start was sent,
+/// whether the audio and video streams were started, whether the stop was answered (absent
+/// on the USB-only path if no stop was attempted;
 /// ACIB-FRONT: `release` sends the stop whenever the display service is connected) and the kind of
-/// its error, and how many datagrams the stream's two sockets took: counted, never read.
+/// its error, and how many datagrams the stream's two sockets took. The USB-only command
+/// reports its video sample separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct StreamFacts {
     pub start_sent: bool,
@@ -2167,6 +2215,36 @@ pub struct StreamFacts {
     pub video_datagrams: u64,
 }
 
+/// Settlement is independent of the first failure. A caller must isolate unresolved media
+/// before any subsequent command on the same phone, including through another alias.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbSettlement {
+    NotStarted,
+    AlreadyIdle,
+    Withheld,
+    StopUnconfirmed,
+    IdleUnconfirmed,
+    ConfirmedIdle,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct UsbCleanup {
+    pub state: UsbSettlement,
+    pub block_media: bool,
+}
+
+impl From<UsbSettlement> for UsbCleanup {
+    fn from(state: UsbSettlement) -> Self {
+        use UsbSettlement::*;
+        Self {
+            state,
+            block_media: !matches!(state, NotStarted | AlreadyIdle | ConfirmedIdle),
+        }
+    }
+}
+
 /// (ACIB-TOUCH) `acib stream --device <n> [--hold-ms <ms>]`: the stream started, held (`held_ms`,
 /// at most `hold_ms`), the display service's status read while it is on (`status`), the stream
 /// stopped and the status read again (`stopped_status`). A problem of the start or the stop is the
@@ -2176,7 +2254,10 @@ pub struct StreamFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamLine {
     pub command: CommandName,
-    pub device: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_only: Option<bool>,
     pub hold_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub streams: Option<Streams>,
@@ -2185,6 +2266,14 @@ pub struct StreamLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_ms: Option<u64>,
     pub stream: StreamFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preflight: Option<Part>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_evidence: Option<VideoEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<UsbCleanup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode: Option<DecodeEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<Part>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2543,6 +2632,8 @@ pub struct Refused {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<Via>,
     pub problem: Problem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<UsbCleanup>,
     /// Beside `deadline_passed` of a screenshot, and (ACIB-3b) of `running`, `launch` and
     /// `stop`: the stage it was waiting in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2602,6 +2693,7 @@ impl Line {
             device,
             via: via.map(Via::Picture),
             problem: failure.problem,
+            cleanup: None,
             stage: None,
             stage_ms: None,
             out_left: None,
@@ -2625,11 +2717,30 @@ impl Line {
             device,
             via: via.map(Via::Picture),
             problem: Problem::DeadlinePassed,
+            cleanup: None,
             stage,
             stage_ms,
             out_left: None,
             error: None,
         })
+    }
+
+    /// A refusal before a USB start is distinct from interruption after one became possible.
+    pub fn on_usb_stream(mut self, usb_only: bool, reached_start: bool) -> Self {
+        if usb_only
+            && let Self::Refused(reply) = &mut self
+            && reply.command == Some(CommandName::Stream)
+        {
+            reply.cleanup = Some(
+                if reached_start {
+                    UsbSettlement::Interrupted
+                } else {
+                    UsbSettlement::NotStarted
+                }
+                .into(),
+            );
+        }
+        self
     }
 
     /// (ACIB-3d) A line of `stop` with the way of its kill requests (`way`, the command line's):
@@ -2733,6 +2844,7 @@ impl Line {
             device: Some(device),
             via: Some(Via::Picture(via)),
             problem: failure.problem,
+            cleanup: None,
             stage: None,
             stage_ms: None,
             out_left: Some(out_left),
@@ -2756,11 +2868,16 @@ impl Line {
                 .all(|candidate| candidate.orientation.is_some()),
             Self::HidProbe(probe) => {
                 let answered = PartOutcome::Answered;
-                probe.media_support.outcome == answered
+                probe.problem.is_none()
+                    && probe.media_support.outcome == answered
                     && probe.stream_status.outcome == answered
                     && probe.hid_surfaces.outcome == answered
             }
-            Self::Stream(stream) => stream.problem.is_none(),
+            Self::Stream(stream) => {
+                stream.problem.is_none()
+                    && (stream.usb_only != Some(true)
+                        || stream.cleanup == Some(UsbSettlement::ConfirmedIdle.into()))
+            }
             // (ACIB-WAYS) Of `--stream kept`, a status not read is no answer either.
             Self::Touch(touch) => {
                 touch.problem.is_none()
@@ -4100,6 +4217,24 @@ mod tests {
             (Problem::KeySaltUnusable, "key_salt_unusable"),
             (Problem::BindingSaltUnusable, "binding_salt_unusable"),
             (Problem::DeviceKeyUnknown, "device_key_unknown"),
+            (Problem::UsbDeviceMissing, "usb_device_missing"),
+            (Problem::UsbDeviceAmbiguous, "usb_device_ambiguous"),
+            (Problem::StreamOccupied, "stream_occupied"),
+            (Problem::StreamStatusUnknown, "stream_status_unknown"),
+            (
+                Problem::StreamActivityUnconfirmed,
+                "stream_activity_unconfirmed",
+            ),
+            (
+                Problem::StreamOwnershipUnconfirmed,
+                "stream_ownership_unconfirmed",
+            ),
+            (Problem::StreamIdleUnconfirmed, "stream_idle_unconfirmed"),
+            (Problem::VideoDecodeFailed, "video_decode_failed"),
+            (
+                Problem::VideoEvidenceIncomplete,
+                "video_evidence_incomplete",
+            ),
             (Problem::OrientationFailed, "orientation_failed"),
             (
                 Problem::ApplicationLookupFailed,
