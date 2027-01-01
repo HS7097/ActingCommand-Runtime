@@ -57,6 +57,7 @@
     {"kind": "RenewLiveView", "class": "read", "console_today": false},
     {"kind": "CloseLiveView", "class": "read", "console_today": false},
     {"kind": "LiveViewStatus", "class": "read", "console_today": false},
+    {"kind": "LiveViewControl", "class": "write", "console_today": false},
     {"kind": "LiftTaskPause", "class": "write", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
@@ -76,6 +77,7 @@
     {"kind": "PromoteProposal", "reason": "unsent", "note": "the planning session; nothing starts a session"},
     {"kind": "RecordAuthoringEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
+    {"kind": "LiveViewControl", "reason": "unsent", "note": "exclusive control of a device window on its own connection (runtime-client 48); no Lab operation sends it"},
     {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"}
   ],
   "operations": [

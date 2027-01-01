@@ -450,6 +450,17 @@ impl SurfaceWriter {
         self.write_frame_until(meta, pixels, None)
     }
 
+    /// Writes a frame and returns the two numbers published in its slot. In particular, the
+    /// geometry number belongs to this write, not to a later read of the latest slot.
+    pub fn write_frame_with_sequences(
+        &mut self,
+        meta: &FrameMeta,
+        pixels: &[u8],
+    ) -> Result<(u64, u64), WriteError> {
+        let frame_seq = self.write_frame(meta, pixels)?;
+        Ok((frame_seq, self.geometry_seq))
+    }
+
     /// Tests only: begins frame `meta` as [`Self::write_frame`] would, but stops after
     /// `written_bytes` of its pixels with the slot's sequence number odd, as a writer interrupted
     /// mid-frame leaves it. The frame is never named the latest.

@@ -153,6 +153,19 @@ pub enum InputCheckPhase {
 /// touch protocol carries that answer to its caller unchanged.
 pub trait InputOperationCheck: Send + Sync {
     fn check(&self, phase: InputCheckPhase) -> DeviceResult<Duration>;
+
+    /// An extra check of a window's one-use frame. The kernel checks after opening
+    /// the backend (`None`); the device supplies its actual plan just before first
+    /// contact. Never interrupt the admitted contact's moves or final lift here.
+    fn before_press(&self, _planned: Option<Duration>) -> DeviceResult<()> {
+        Ok(())
+    }
+
+    /// The native screen check failed before any contact. A window can refuse
+    /// this frame without treating a changed display as a failed device.
+    fn stale_frame(&self, error: DeviceError) -> DeviceError {
+        error
+    }
 }
 
 /// ISO-2b (#419 R1, ISO-M row E08): why an input's operation check stopped it. The device was
@@ -725,6 +738,15 @@ pub(super) struct NemuInputState {
 }
 
 impl NemuInputState {
+    fn tap_events(&self, at: (i32, i32)) -> DeviceResult<[SegmentedSwipeEvent; 3]> {
+        let hold = u64::try_from(self.config.tap_hold.as_millis()).map_err(|_| unsupported())?;
+        Ok([
+            SegmentedSwipeEvent::Down(at),
+            SegmentedSwipeEvent::Hold(hold),
+            SegmentedSwipeEvent::Up,
+        ])
+    }
+
     fn new(application: NemuApplicationTarget, config: NemuInputConfig) -> Self {
         Self {
             application,
@@ -852,18 +874,12 @@ impl NemuIpcWorkerState {
         context: &InputExecutionContext,
         stopped: &AtomicBool,
     ) -> DeviceResult<()> {
-        let hold = self.input.as_ref().ok_or_else(unsupported)?.config.tap_hold;
-        let hold = u64::try_from(hold.as_millis()).map_err(|_| unsupported())?;
-        perform_events(
-            self,
-            &[
-                SegmentedSwipeEvent::Down((x, y)),
-                SegmentedSwipeEvent::Hold(hold),
-                SegmentedSwipeEvent::Up,
-            ],
-            context,
-            stopped,
-        )
+        let events = self
+            .input
+            .as_ref()
+            .ok_or_else(unsupported)?
+            .tap_events((x, y))?;
+        perform_events(self, &events, context, stopped)
     }
 
     pub(super) fn input_segmented(
@@ -1149,7 +1165,7 @@ fn perform_events<P: NemuTouchPort>(
             .ok_or_else(unsupported)?;
     }
     cover_deadline(port, delay, context, stopped)?;
-    let result = run_events(port, events, context, stopped);
+    let result = run_events(port, events, delay, context, stopped);
     let unreleased = result.is_err()
         && port
             .touch_input()
@@ -1188,9 +1204,9 @@ fn frame_fence<P: NemuTouchPort>(
         || (width, height) != geometry.dimensions()
     {
         input.invalidate()?;
-        return Err(DeviceError::fatal(
+        return Err(context.check.stale_frame(DeviceError::fatal(
             "Nemu input frame target or geometry changed",
-        ));
+        )));
     }
     if matches!(input.contact, Contact::MayBeDown | Contact::UpAttempted) {
         return Err(contact_unconfirmed("Nemu input contact is unresolved"));
@@ -1232,6 +1248,9 @@ fn cover_deadline<P: NemuTouchPort>(
     if delay.checked_add(reserve).ok_or_else(unsupported)?
         >= input_check(context.check.as_ref(), InputCheckPhase::Continue, stopped)?
     {
+        // A window that already lacks the gesture's own time can report a
+        // definite refusal. Keep the native deadline and lift reserve intact.
+        context.check.before_press(Some(delay))?;
         return Err(DeviceError::fatal(
             "Nemu input deadline cannot cover the gesture and final up",
         ));
@@ -1243,19 +1262,22 @@ fn cover_deadline<P: NemuTouchPort>(
 fn run_events<P: NemuTouchPort>(
     port: &mut P,
     events: &[SegmentedSwipeEvent],
+    planned: Duration,
     context: &InputExecutionContext,
     stopped: &AtomicBool,
 ) -> DeviceResult<()> {
     let check = context.check.as_ref();
     for event in events {
         match event {
-            SegmentedSwipeEvent::Down((x, y)) => finger_down(port, *x, *y, context, stopped)?,
+            SegmentedSwipeEvent::Down((x, y)) => {
+                finger_down(port, *x, *y, planned, context, stopped)?
+            }
             SegmentedSwipeEvent::Move {
                 point: (x, y),
                 delay_before_ms,
             } => {
                 port.touch_wait(Duration::from_millis(*delay_before_ms), check, stopped)?;
-                finger_down(port, *x, *y, context, stopped)?;
+                finger_down(port, *x, *y, planned, context, stopped)?;
             }
             SegmentedSwipeEvent::Hold(ms) => {
                 port.touch_wait(Duration::from_millis(*ms), check, stopped)?;
@@ -1270,14 +1292,27 @@ fn finger_down<P: NemuTouchPort>(
     port: &mut P,
     x: i32,
     y: i32,
+    planned: Duration,
     context: &InputExecutionContext,
     stopped: &AtomicBool,
 ) -> DeviceResult<()> {
     let call = NemuTouchCall::Down(x, y);
     port.touch_require(call)?;
     input_check(context.check.as_ref(), InputCheckPhase::Continue, stopped)?;
-    port.touch_input().ok_or_else(unsupported)?;
+    let first = port.touch_input().ok_or_else(unsupported)?.contact != Contact::MayBeDown;
     port.touch_resume()?;
+    // The process-wide vendor gate can wait. Check the original window after
+    // that wait, and always give the gate back even when no contact was made.
+    if first {
+        let ready = if stopped.load(Ordering::Acquire) {
+            Err(contact_unconfirmed("Nemu input receipt is unconfirmed"))
+        } else {
+            context.check.before_press(Some(planned))
+        };
+        if let Err(refusal) = ready {
+            return merge_input_snapshot(Err(refusal), port.touch_snapshot());
+        }
+    }
     port.touch_input().ok_or_else(unsupported)?.contact = Contact::MayBeDown;
     let native = port.touch_native(call).and_then(|result| {
         if result == 0 {

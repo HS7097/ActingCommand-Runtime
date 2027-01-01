@@ -468,6 +468,7 @@ runtime_operation_kinds! {
     RenewLiveView,
     CloseLiveView,
     LiveViewStatus,
+    LiveViewControl,
     // A pause lifted by hand (`runtime-client` 36).
     LiftTaskPause,
 }
@@ -562,6 +563,8 @@ impl RuntimeOperationKind {
             // Workflow #513 B1-1a: the Runtime reads its own configuration again and changes one
             // instance by it, as `ConfigureSettings` changes a setting; not on the UI list.
             | Self::ApplyInstanceChange
+            // One window's control; the Runtime holds the lease and performs the gesture.
+            | Self::LiveViewControl
             // A pause lifted by hand (`runtime-client` 36): the Runtime records the lift and
             // admits the pair again; on the UI list.
             | Self::LiftTaskPause => GENERAL_INSTRUCTION,
@@ -685,6 +688,8 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             | Kind::RenewLiveView
             | Kind::CloseLiveView
             | Kind::LiveViewStatus
+            // Device window control only; the raw lease, input and debugging kinds stay off.
+            | Kind::LiveViewControl
             // A pause lifted by hand (`runtime-client` 36; the coordinator's rulings of 12-20 on
             // lifting a pause by hand, item 11): a write on the list before the console sends it,
             // so that a button of the console needs no change of the Runtime.
@@ -828,6 +833,7 @@ impl RuntimeOperationKind {
             Self::RenewLiveView => Some(ReceiptCode::RenewLiveViewCompleted.code()),
             Self::CloseLiveView => Some(ReceiptCode::CloseLiveViewCompleted.code()),
             Self::LiveViewStatus => Some(ReceiptCode::LiveViewStatusCompleted.code()),
+            Self::LiveViewControl => Some(ReceiptCode::LiveViewControlCompleted.code()),
             // A pause lifted by hand (`runtime-client` 36).
             Self::LiftTaskPause => Some(ReceiptCode::LiftTaskPauseCompleted.code()),
         }
@@ -935,6 +941,7 @@ impl RuntimeOperation {
             Self::RenewLiveView { .. } => Kind::RenewLiveView,
             Self::CloseLiveView { .. } => Kind::CloseLiveView,
             Self::LiveViewStatus { .. } => Kind::LiveViewStatus,
+            Self::LiveViewControl { .. } => Kind::LiveViewControl,
             Self::LiftTaskPause { .. } => Kind::LiftTaskPause,
         }
     }
@@ -1118,6 +1125,7 @@ mod tests {
             K::RenewLiveView => (General, Some(Read), false),
             K::CloseLiveView => (General, Some(Read), false),
             K::LiveViewStatus => (General, Some(Read), false),
+            K::LiveViewControl => (General, Some(Instruction), true),
             // A pause lifted by hand (`runtime-client` 36): a general instruction recorded through
             // G14.
             K::LiftTaskPause => (General, Some(Instruction), true),

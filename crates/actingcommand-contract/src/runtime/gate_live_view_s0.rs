@@ -23,6 +23,8 @@
 // - c4: the words of the state, the pause, the end, the cap's reason and the source are exactly
 //   the contract's, each encodes as its spelling and decodes back, and a device another
 //   application holds is no pause (`device_held_by_member` is refused).
+// Revision 48: the separate window instruction keeps the UI off raw input and leases (c1),
+// bounds the frame and gesture (c2), and binds each successful result to the action (c3).
 // The aliases and names are made up; no Runtime, no clock.
 
 use super::*;
@@ -76,6 +78,14 @@ fn window() -> LiveViewRequest {
     LiveViewRequest {
         window_for: Some(serde_json::from_value(json!(WINDOW_FOR)).expect("instance id")),
         ..LiveViewRequest::default()
+    }
+}
+
+fn control(action: LiveViewControlAction) -> RuntimeOperation {
+    RuntimeOperation::LiveViewControl {
+        instance_alias: ALIAS.to_owned(),
+        view_id: 7,
+        action,
     }
 }
 
@@ -356,6 +366,56 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         assert_eq!(operation.instance_alias(), None);
     }
     assert!(!format!("{scaled:?}").contains(ALIAS), "{scaled:?}");
+
+    let take = control(LiveViewControlAction::TakeOver {});
+    round_trips(
+        &take,
+        &json!({
+            "operation": "live_view_control", "instance_alias": ALIAS,
+            "view_id": 7, "action": {"kind": "take_over"}
+        }),
+    );
+    assert_eq!(take.instance_alias(), Some(ALIAS));
+    assert!(!format!("{take:?}").contains(ALIAS));
+    assert_eq!(take.kind(), RuntimeOperationKind::LiveViewControl);
+    assert!(ui_allows(take.kind()));
+    for kind in [
+        RuntimeOperationKind::Input,
+        RuntimeOperationKind::AcquireLease,
+        RuntimeOperationKind::QueueLease,
+        RuntimeOperationKind::RealtimeControl,
+    ] {
+        assert!(!ui_allows(kind), "{kind:?}");
+    }
+    let control_id = envelope(take).expect("takeover").request_id();
+    let ids = IdentifierIssuer::new().expect("issuer");
+    let frame_id = *ids.mint_frame_id().expect("frame").transport();
+    let input = control(LiveViewControlAction::Input {
+        control_id,
+        frame_id,
+        frame_seq: 9,
+        geometry_seq: 2,
+        gesture: LiveViewGesture::Tap { x: 0, y: 32 },
+    });
+    let mut wire = json!({
+        "operation": "live_view_control", "instance_alias": ALIAS, "view_id": 7,
+        "action": {
+            "kind": "input", "control_id": control_id, "frame_id": frame_id,
+            "frame_seq": 9, "geometry_seq": 2, "gesture": {"kind": "tap", "x": 0, "y": 32}
+        }
+    });
+    round_trips(&input, &wire);
+    for gesture in [
+        json!({"kind": "key", "key": "back"}),
+        json!({"kind": "back", "key": "other"}),
+        json!({"kind": "text", "text": "arbitrary"}),
+        json!({"kind": "tap", "x": -1, "y": 0}),
+    ] {
+        wire["action"]["gesture"] = gesture;
+        assert!(serde_json::from_value::<RuntimeOperation>(wire.clone()).is_err());
+    }
+    wire["action"] = json!({"kind": "take_over", "control_id": control_id});
+    assert!(serde_json::from_value::<RuntimeOperation>(wire).is_err());
 }
 
 #[test]
@@ -450,6 +510,59 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         unnamed.validate().map_err(RuntimeContractError::code),
         Err(SharedCode::InvalidInstanceAlias.code())
     );
+
+    let ids = IdentifierIssuer::new().expect("issuer");
+    let input = |frame_seq, geometry_seq, gesture| {
+        control(LiveViewControlAction::Input {
+            control_id: *ids.mint_request_id().expect("control").transport(),
+            frame_id: *ids.mint_frame_id().expect("frame").transport(),
+            frame_seq,
+            geometry_seq,
+            gesture,
+        })
+    };
+    let tap = LiveViewGesture::Tap { x: 0, y: 0 };
+    let hold = |duration_ms| LiveViewGesture::LongTap {
+        x: 0,
+        y: 1,
+        duration_ms,
+    };
+    let swipe = |duration_ms| LiveViewGesture::Swipe {
+        from_x: 0,
+        from_y: 1,
+        to_x: 2,
+        to_y: 3,
+        duration_ms,
+    };
+    for gesture in [
+        tap,
+        hold(1),
+        swipe(MAX_INPUT_DURATION_MS),
+        LiveViewGesture::Back {},
+    ] {
+        input(1, 1, gesture)
+            .validate()
+            .expect("valid single gesture");
+    }
+    for invalid in [
+        RuntimeOperation::LiveViewControl {
+            instance_alias: ALIAS.to_owned(),
+            view_id: 0,
+            action: LiveViewControlAction::TakeOver {},
+        },
+        input(0, 1, tap),
+        input(1, 0, tap),
+        input(1, 1, LiveViewGesture::Tap { x: u32::MAX, y: 0 }),
+        input(1, 1, hold(0)),
+        input(1, 1, swipe(MAX_INPUT_DURATION_MS + 1)),
+    ] {
+        assert_eq!(
+            envelope(invalid)
+                .map(|_| ())
+                .map_err(RuntimeContractError::code),
+            Err(RuntimeContractCode::InvalidLiveViewControl.code()),
+        );
+    }
 }
 
 #[test]
@@ -716,6 +829,100 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
         refused.push(serde_json::from_value::<LiveViewClosed>(extra).is_err());
     }
     assert_eq!(refused, [true; 12]);
+
+    let take = envelope(control(LiveViewControlAction::TakeOver {})).expect("takeover");
+    let control_id = take.request_id();
+    let waiting = RuntimeResult::LiveViewControlled {
+        answer: LiveViewControlAnswer::Waiting {
+            view_id: 7,
+            control_id,
+            expires_at_unix_ms: 1234,
+        },
+    };
+    answer_round_trips(
+        &waiting,
+        &json!({
+            "kind": "live_view_controlled",
+            "answer": {"kind": "waiting", "view_id": 7, "control_id": control_id, "expires_at_unix_ms": 1234},
+        }),
+    );
+    let complete = |request: &RuntimeRequest, terminal, result| {
+        RuntimeReceipt::success(request, RuntimeReceiptState::Completed, terminal, result)
+    };
+    let reply = complete(&take, None, waiting.clone()).expect("waiting is not a grant");
+    assert_eq!(
+        reply.outcome().code().as_str(),
+        "request_live_view_control_completed"
+    );
+    let poll = LiveViewControlAction::Poll { control_id };
+    assert!(reply.matches_live_view_control(7, &poll));
+    assert!(!reply.matches_live_view_control(8, &poll));
+    let another = envelope(control(LiveViewControlAction::TakeOver {})).expect("another takeover");
+    assert!(complete(&another, None, waiting).is_err());
+    let held = |tap| RuntimeResult::LiveViewControlled {
+        answer: LiveViewControlAnswer::Held {
+            view_id: 7,
+            control_id,
+            expires_at_unix_ms: 2345,
+            capabilities: LiveViewControlCapabilities {
+                tap,
+                long_tap: false,
+                swipe: false,
+                back: false,
+            },
+        },
+    };
+    assert!(complete(&take, None, held(false)).is_err());
+    let poll = envelope(control(poll)).expect("poll");
+    complete(&poll, None, held(true)).expect("granted on poll");
+    let ids = IdentifierIssuer::new().expect("issuer");
+    let frame_id = *ids.mint_frame_id().expect("frame").transport();
+    let refresh =
+        envelope(control(LiveViewControlAction::Refresh { control_id })).expect("refresh");
+    let refreshed = |frame_seq| RuntimeResult::LiveViewControlled {
+        answer: LiveViewControlAnswer::Refreshed {
+            view_id: 7,
+            control_id,
+            frame_id,
+            frame_seq,
+            geometry_seq: 1,
+            expires_at_unix_ms: 2345,
+        },
+    };
+    complete(&refresh, None, refreshed(1)).expect("authoritative frame");
+    assert!(complete(&refresh, None, refreshed(0)).is_err());
+    assert!(complete(&refresh, None, held(true)).is_err());
+    let input = envelope(control(LiveViewControlAction::Input {
+        control_id,
+        frame_id,
+        frame_seq: 1,
+        geometry_seq: 1,
+        gesture: LiveViewGesture::Tap { x: 3, y: 5 },
+    }))
+    .expect("input");
+    let committed = RuntimeResult::InputCommitted {
+        action_id: *ids.mint_action_id().expect("action").transport(),
+    };
+    assert!(complete(&input, None, committed.clone()).is_err());
+    let terminal = Some(TerminalEvent {
+        sequence: 1,
+        event_id: *ids.mint_event_id().expect("event").transport(),
+    });
+    assert!(complete(&refresh, terminal, committed.clone()).is_err());
+    complete(&input, terminal, committed).expect("input with its terminal");
+    let release =
+        envelope(control(LiveViewControlAction::Release { control_id })).expect("release");
+    complete(
+        &release,
+        None,
+        RuntimeResult::LiveViewControlled {
+            answer: LiveViewControlAnswer::Released {
+                view_id: 7,
+                control_id,
+            },
+        },
+    )
+    .expect("released");
 }
 
 #[test]

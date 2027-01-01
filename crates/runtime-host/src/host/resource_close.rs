@@ -1802,14 +1802,16 @@ impl HostShared {
             if self.idle_holds_emulator_stopped(&instance_alias)? {
                 continue;
             }
-            if lock(
+            let released = lock(
                 &self.scheduling_pause,
                 HostLocation::ReadInstallStartupPause,
             )?
             .instance_state(&instance_alias)
             .is_some_and(|pause| {
                 pause.stage == actingcommand_contract::InstancePauseStage::Released
-            }) {
+            });
+            if released {
+                self.control_check_skipped_at_start(instance_id)?;
                 continue;
             }
             if let (_, Some(cooldown_until)) =
@@ -2745,7 +2747,14 @@ impl HostShared {
         lease: PreparationLease<'_>,
         status: EmulatorStatusRead,
     ) -> RuntimeHostResult<PreparationAttempt> {
-        self.prepare_connection_attempt(
+        // For window control, observe only this actual preparation. A status
+        // restored from the ledger or a completed request with one failed
+        // backend does not establish the current link's readiness.
+        let check = self.begin_control_check(
+            instance_id,
+            stage == actingcommand_contract::RecoveryTriggerStage::StartupPreparation,
+        )?;
+        let prepared = self.prepare_connection_attempt(
             instance_alias,
             instance_id,
             links,
@@ -2754,7 +2763,16 @@ impl HostShared {
             lease,
             status,
             PreparationPurpose::Connection,
-        )
+        )?;
+        if let Some(check) = check
+            && prepared.event.is_some()
+            && prepared.selfcheck.capture.ok
+            && prepared.selfcheck.touch.ok
+            && prepared.selfcheck.failure_code.is_none()
+        {
+            self.confirm_control_check(instance_id, check)?;
+        }
+        Ok(prepared)
     }
 
     /// `prepare_instance_connection_with_cooldown` for `purpose`. #402 HS-2 (design HS-M §3.2
@@ -3180,6 +3198,41 @@ impl HostShared {
                 )))
             }
             Err(failure) => Err(*failure.error),
+        }
+    }
+
+    /// One window's first use of a phone left unprepared by a pause. Only its
+    /// own target's retained session is closed. The next capture and input open
+    /// normally on this key, without a resume, a ladder or a preparation claim.
+    pub(super) fn close_for_live_capture(
+        &self,
+        token: &LeaseToken,
+        connection: ConnectionId,
+        links: &EventLinksDraft,
+        _admission: &MutexGuard<'_, ()>,
+    ) -> Result<(), RequestFailure> {
+        let member = token.instance_id();
+        if !self
+            .execution()?
+            .has_owned_resources(member)
+            .map_err(|error| {
+                RuntimeHostError::execution(HostLocation::InspectExecutionSession, &error)
+            })?
+        {
+            return Ok(());
+        }
+        match self.close_preparation_session(token, member, connection, true, links)? {
+            PreparationClose::Ran(Ok(())) => Ok(()),
+            PreparationClose::Ran(Err(error)) => Err(RequestFailure::request(
+                RuntimeHostError::execution(HostLocation::ClosePreparedInstanceSession, &error),
+                RuntimeReceiptState::Failed,
+                None,
+            )),
+            PreparationClose::Lapsed(error) => Err(RequestFailure::request(
+                error,
+                RuntimeReceiptState::Denied,
+                None,
+            )),
         }
     }
 

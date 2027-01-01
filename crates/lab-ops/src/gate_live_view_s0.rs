@@ -52,4 +52,20 @@ fn live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_only_the_probe_sends
             "not_exposed lists {name} no more"
         );
     }
+    // The probe remains read-only. Control has its own UI instruction, with no Lab sender.
+    let control = Kind::LiveViewControl;
+    assert!(ui_allows(control));
+    assert!(
+        table
+            .ui_kinds
+            .iter()
+            .any(|row| row.kind == control && row.class == RequestClass::Write)
+    );
+    assert!(table.not_exposed.iter().any(|row| row.kind == control));
+    assert!(
+        table
+            .operations
+            .iter()
+            .all(|row| !row.requests.contains(&control))
+    );
 }

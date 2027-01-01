@@ -386,7 +386,11 @@ takes the factor of the new mode. `full` is set only in the configuration file.
   with every record read: the check of the file waits until the ledger has been open for ten minutes;
   `searching`, as a rule for a moment after a start: it looks for where the check before the start
   stood, so neither time is there and `rows_checked` is 0) and how many of the records its pass has
-  read; and when the latest check of the whole database file was cut off and by what (`log_over_limit`, `runtime_ended`). The Lab's reads ask for it. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
+  read. The optional `interrupted` describes only the last log or restart interruption
+  (`log_over_limit`, `runtime_ended`). A table check deferred for low memory or an unavailable
+  budget can also leave `phase: waiting`; read `ledger_check_memory_low` or
+  `ledger_check_budget_unavailable` in the ledger's health records or the daemon log for the
+  reason. The Lab's reads ask for this status. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
   more optional members, read from memory, nothing in the ledger:
   - `memory`: `process {private_bytes, working_set_bytes, peak_working_set_bytes}`, the
     Runtime process's own counters (Windows `GetProcessMemoryInfo` on itself), sampled after the

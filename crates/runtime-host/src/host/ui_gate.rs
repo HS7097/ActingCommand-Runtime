@@ -246,6 +246,7 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         Kind::RenewLiveView => "live_view_renew",
         Kind::CloseLiveView => "live_view_close",
         Kind::LiveViewStatus => "live_view_status",
+        Kind::LiveViewControl => "live_view_control",
         // A pause lifted by hand: the contract's name of the request, the client's, the host's
         // and the Lab row's.
         Kind::LiftTaskPause => "task_pause_lift",

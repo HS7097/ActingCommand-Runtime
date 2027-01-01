@@ -413,7 +413,7 @@ pub struct TappedGeometry {
 }
 
 impl TappedGeometry {
-    fn of(geometry: &CaptureGeometryObservation) -> Option<Self> {
+    pub fn of(geometry: &CaptureGeometryObservation) -> Option<Self> {
         let CaptureGeometryObservation::Observed(geometry) = geometry else {
             return None;
         };
