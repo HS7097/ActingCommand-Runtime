@@ -387,7 +387,12 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   and verifies that the active binding changed before reporting success.
 - Lab writers coordinate on the private directory of the resolved state root, including a
   `devices bind --config` against a candidate pointing to that root. The installer takes its
-  writer lock first. A replacement checks the destination and the file version again;
+  writer lock first. On Windows the Lab pins the directory without blocking child renames and
+  exclusively creates an empty `device-bindings.lock` there. If the name already exists,
+  the Lab refuses the write and leaves the existing file alone. It holds the new file open
+  until the operation finishes, including any rollback. Windows removes it on close.
+  Recovery uses the journal and file versions, never the lock file, to determine what ran.
+  A replacement checks the destination and the file version again;
   a non-cooperating writer's edits are not protected by the Lab's lock.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
   the configuration has a handset. A change takes effect at the next start. Workflow #513 B1-H1

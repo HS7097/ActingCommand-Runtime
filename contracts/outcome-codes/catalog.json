@@ -11218,6 +11218,9 @@
         "apply_change": {
           "description": "Ask the running Runtime to apply the swapped configuration for an instance addition or removal without restarting, then check status and the configuration fact snapshot."
         },
+        "apply_binding": {
+          "description": "Ask the running Runtime to bind, rebind or unbind one ungrouped handset without changing the configuration. Neither the private file swap nor submission proves success. Require the original request's command.validated event, the intended live registration and the matching private file. Recovery never resends the request."
+        },
         "prune": {
           "description": "Clean up surplus kept builds and old program files after a successful update, preserving protected builds and rollback targets."
         },
