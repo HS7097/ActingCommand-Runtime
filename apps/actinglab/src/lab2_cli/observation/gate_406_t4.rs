@@ -167,7 +167,8 @@ fn task_package() -> actingcommand_lab::PreparedContainedTask {
                 "entry_task_id": "task",
                 "capture_interval_ms": 1,
                 "step_timeout_ms": 10,
-                "timeout_ms": 100,
+                // The offline clock includes recognition time. This test checks the path, not speed.
+                "timeout_ms": 10_000,
                 "max_steps": 2
             }),
         ),
