@@ -2570,14 +2570,7 @@ impl RuntimeClient {
             },
         )? {
             SentOutcome::Answered(result) => match *result {
-                RuntimeResult::LiveViewOpened { opened }
-                    if opened.is_well_formed()
-                        && (request.window_for.is_none()
-                            || (opened.source
-                                == actingcommand_contract::LiveViewSource::Stream
-                                && opened.capture_backend
-                                    == actingcommand_contract::RuntimeCaptureBackend::Scrcpy)) =>
-                {
+                RuntimeResult::LiveViewOpened { opened } if opened.matches_request(&request) => {
                     Ok(*opened)
                 }
                 _ => Err(self.unexpected_result(OPERATION)),
