@@ -652,6 +652,8 @@ fn hot6_b4_a_phone_somebody_has_is_neither_changed_nor_let_go() {
 // phone, and B is prepared and available.
 #[test]
 fn hot6_b5_a_close_not_confirmed_keeps_the_phone_and_a_failed_open_does_not() {
+    use super::super::super::gate_403::status_fence;
+
     let running = Running::start(To::One);
     // The fence's ladder waits, so that nothing lifts the fence and nothing else has the phone.
     running
@@ -681,6 +683,12 @@ fn hot6_b5_a_close_not_confirmed_keeps_the_phone_and_a_failed_open_does_not() {
 
     let running = Running::start(To::One);
     list(&running.host, &[(B, DeviceLinkState::Device)]);
+    // The sweep can see the fence before it is handed to a person. Keep B's recovery
+    // ladder from taking the phone until the change has retired the old binding.
+    running
+        .host
+        .suspend_member_performance_for_test(B, true, true)
+        .expect("B's ladders wait for the performance release");
     running
         .host
         .fence_instance_awaiting_person_for_test(
@@ -688,7 +696,17 @@ fn hot6_b5_a_close_not_confirmed_keeps_the_phone_and_a_failed_open_does_not() {
             DeviceSelfCheckFailure::CaptureBackendOpenFailed.code(),
         )
         .expect("B's capture did not open");
+    let fence = status_fence(&running.host, B).expect("B still has the failed-open fence");
+    assert_eq!(
+        fence.cause,
+        DeviceSelfCheckFailure::CaptureBackendOpenFailed.code()
+    );
     running.binds(To::Other);
+    assert!(status_fence(&running.host, B).is_none());
+    running
+        .host
+        .suspend_member_performance_for_test(B, false, false)
+        .expect("release B before preparing the new phone");
     running.comes_back();
     running.host.close().expect("close the host");
 }
