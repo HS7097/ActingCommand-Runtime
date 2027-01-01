@@ -14,7 +14,10 @@
 // records only.
 
 use super::missing_material::{admit, capture, formal_root, material_store};
-use crate::global::{LedgerMaintenance, LedgerOpenTiming, LedgerStorageStatus};
+use crate::global::{
+    ARCHIVE_MAX_BYTES, ARCHIVE_MAX_RECORDS, LedgerMaintenance, LedgerOpenTiming,
+    LedgerStorageStatus,
+};
 use crate::{LedgerReadCounter, SyntheticInstance, SyntheticLedgerSpec, write_synthetic_ledger};
 use actingcommand_runtime_database::{MaintenanceLimits, RuntimeDatabase};
 use actingcommand_runtime_host::{
@@ -53,9 +56,32 @@ fn synthetic_root(records: u64) -> tempfile::TempDir {
         limits.deadline().expect("deadline"),
     )
     .expect("maintenance owner");
+    assert_eq!(
+        maintenance
+            .usage(dir.path())
+            .expect_err("State alone is not a formal ledger")
+            .code(),
+        "ledger_meta_missing"
+    );
     maintenance
         .initialize_empty(&database)
         .expect("formal ledger");
+    let (pages, empty) = maintenance
+        .usage(dir.path())
+        .expect("a formal empty ledger");
+    assert_eq!(empty.head_sequence, 0);
+    assert_eq!(empty.canonical_record_sample.sample_count, 0);
+    assert_eq!(empty.canonical_record_sample.sample_bytes, 0);
+    assert_eq!(empty.canonical_record_sample.first_sequence, None);
+    assert_eq!(empty.canonical_record_sample.last_sequence, None);
+    assert_eq!(
+        pages.wal_file_bytes,
+        Some(
+            std::fs::metadata(dir.path().join("runtime-state.sqlite-wal"))
+                .expect("open fixture WAL")
+                .len()
+        )
+    );
     maintenance
         .open_writer(Arc::clone(&database), OWNER.into())
         .expect("formal writer")
@@ -150,6 +176,22 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
         let counts = counter.counts();
         let sequences = counter.sequences_read();
         drop(counter);
+        let (_, usage) = maintenance.usage(root.path()).expect("bounded usage");
+        if records == LARGE_RECORDS {
+            // A point lookup by event id must not turn a short read into a history scan.
+            let counter = LedgerReadCounter::start();
+            maintenance
+                .archive_segment(root.path(), 1, 10)
+                .expect("short range");
+            assert!(
+                counter.vm_steps() < records,
+                "a whole walk for nine records"
+            );
+            assert_eq!(
+                counter.sequences_read().events,
+                (2..=10).collect::<BTreeSet<_>>()
+            );
+        }
         maintenance.close().expect("close the maintenance owner");
         let LedgerStorageStatus::Ready { head_sequence, .. } = status else {
             panic!("a formal root is ready: {status:?}");
@@ -158,6 +200,41 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
             head_sequence >= records,
             "the history and the writer's own records"
         );
+        assert_eq!(usage.head_sequence, head_sequence);
+        let sample = usage.canonical_record_sample;
+        assert_eq!((sample.limit, sample.sample_count), (64, 64));
+        assert_eq!(sample.first_sequence, Some(head_sequence - 63));
+        assert_eq!(sample.last_sequence, Some(head_sequence));
+        let expected: i64 = database
+            .connection(actingcommand_runtime_database::DatabaseLocation::OpenExistingDatabase.location())
+            .expect("fixture connection")
+            .query_row(
+                "SELECT sum(n) FROM (SELECT length(canonical_record) AS n FROM ledger_events ORDER BY sequence DESC LIMIT 64)",
+                [],
+                |row| row.get(0),
+            )
+            .expect("independent length of the last 64 fixture records");
+        let expected = u64::try_from(expected).expect("nonnegative sample length");
+        assert_eq!(sample.sample_bytes, expected);
+        let small = MaintenanceLimits {
+            max_events: 63,
+            ..limits
+        };
+        let capped = LedgerMaintenance::acquire(
+            root.path(),
+            false,
+            small,
+            small.deadline().expect("deadline"),
+        )
+        .expect("acquire with a smaller event budget");
+        assert_eq!(
+            capped
+                .usage(root.path())
+                .expect_err("never report an incomplete sample")
+                .code(),
+            "ledger_read_budget_exceeded"
+        );
+        capped.close().expect("close after a refused read");
         let tail = (head_sequence - TAIL as u64 + 1..=head_sequence).collect::<BTreeSet<_>>();
         assert_eq!(
             sequences.events, tail,
@@ -177,11 +254,214 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
             counts.unidentified,
             counts.other_rows,
         ));
+        if records == SMALL_RECORDS {
+            check_archive_segment(root.path(), head_sequence, limits);
+        }
     }
     assert_eq!(
         read[0], read[1],
         "the rows the default read on {SMALL_RECORDS} and on {LARGE_RECORDS} records"
     );
+    check_complete_archive();
+}
+
+// The stopped-root range, on the smaller fixture once its verify and usage reads are done.
+fn check_archive_segment(root: &Path, head: u64, limits: MaintenanceLimits) {
+    let maintenance =
+        LedgerMaintenance::acquire(root, false, limits, limits.deadline().expect("deadline"))
+            .expect("stopped owner");
+    let read = |after, through| maintenance.archive_segment(root, after, through);
+    let refused = |after, through| {
+        let Err(error) = read(after, through) else {
+            panic!("unexpected archive of ({after},{through}]");
+        };
+        error.code()
+    };
+    assert_eq!(refused(1, 1), "invalid_sequence");
+    assert_eq!(refused(2, 1), "invalid_sequence");
+    assert_eq!(
+        refused(0, ARCHIVE_MAX_RECORDS + 1),
+        "ledger_read_budget_exceeded"
+    );
+    assert_eq!(refused(head, head + 1), "ledger_prefix_beyond_head");
+    let database = RuntimeDatabase::open_existing(root, false).expect("fixture database");
+    let sql = database
+        .connection(
+            actingcommand_runtime_database::DatabaseLocation::OpenExistingDatabase.location(),
+        )
+        .expect("fixture connection");
+    let counter = LedgerReadCounter::start();
+    let tail = read(head - 2, head).expect("range at the authenticated head");
+    let single = counter.counts().unidentified.events;
+    drop(counter);
+    let counter = LedgerReadCounter::start();
+    let longer = read(head - 9, head).expect("three chunks with one predecessor");
+    assert_eq!(
+        counter.counts().unidentified.events,
+        single,
+        "no new predecessor lookup"
+    );
+    assert_eq!(
+        counter.sequences_read().links,
+        (head - 8..=head).collect::<BTreeSet<_>>()
+    );
+    drop(counter);
+    assert_eq!(longer.records.len(), 9);
+    assert!(longer.records.ends_with(&tail.records));
+    assert_eq!((tail.head_sequence, tail.records.len()), (head, 2));
+    let mut originals = sql
+        .prepare("SELECT canonical_record FROM ledger_events ORDER BY sequence DESC LIMIT 2")
+        .expect("fixture rows");
+    let stored = originals
+        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .expect("fixture bytes")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("both records");
+    assert!(tail.records.iter().eq(stored.iter().rev()));
+    drop(originals);
+
+    // A different, valid JSON spelling at the exact limit. The tag and hash bind the stored
+    // bytes, not a serialization. Reading one more record must fail before decoding either.
+    let first = i64::MIN + 1;
+    let mut original: Vec<u8> = sql
+        .query_row(
+            "SELECT canonical_record FROM ledger_events WHERE sequence=?1",
+            [first],
+            |row| row.get(0),
+        )
+        .expect("first record");
+    original.resize(ARCHIVE_MAX_BYTES as usize, b' ');
+    let hash = actingcommand_runtime_database::digest(&original);
+    let tag = database.integrity_tag("ledger-event-v1", &[&original, hash.as_bytes(), b""]);
+    sql.execute(
+        "UPDATE ledger_events SET canonical_record=?1,record_sha256=?2,integrity_tag=?3 WHERE sequence=?4",
+        rusqlite::params![original, hash, tag, first],
+    )
+    .expect("alternate spelling of the first record");
+    assert!(read(0, 1).expect("exactly eight MiB").records == [original]);
+    assert_eq!(refused(0, 2), "ledger_read_budget_exceeded");
+    assert_eq!(
+        refused(1, 2),
+        "ledger_record_mismatch",
+        "changed predecessor"
+    );
+    sql.execute(
+        "UPDATE ledger_links SET recognition_id='wrong' WHERE sequence=?1",
+        [first],
+    )
+    .expect("damage one relation");
+    assert_eq!(refused(0, 1), "ledger_index_mismatch");
+
+    // Only the final chunk puts this range one byte over the shared bound. The first
+    // BLOB is intentionally invalid: it must not be decoded before that refusal.
+    let rest: usize = longer.records[1..].iter().map(Vec::len).sum();
+    let rest = u64::try_from(rest).expect("remaining record bytes");
+    let oversized = i64::try_from(ARCHIVE_MAX_BYTES - rest + 1).expect("SQLite BLOB length");
+    sql.execute(
+        "UPDATE ledger_events SET canonical_record=zeroblob(?1) WHERE sequence=?2",
+        rusqlite::params![
+            oversized,
+            i64::MIN + i64::try_from(head - 8).expect("fixture sequence")
+        ],
+    )
+    .expect("oversize across chunks");
+    assert_eq!(refused(head - 9, head), "ledger_read_budget_exceeded");
+    maintenance.close().expect("close after archive reads");
+}
+
+// The existing migrated fixture has two source records, its completion and a later event.
+fn check_complete_archive() {
+    use actingcommand_runtime_database::{DatabaseLocation, digest};
+
+    let (root, cutover) = super::sqlite_prefix::migrated_root();
+    let head = cutover + 1;
+    let limits = MaintenanceLimits::default();
+    let maintenance = LedgerMaintenance::acquire(
+        root.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("stopped migrated root");
+    let read = |after, through| maintenance.archive_segment(root.path(), after, through);
+    let refused = || {
+        let Err(error) = read(0, head) else {
+            panic!("damaged complete range accepted");
+        };
+        error.code()
+    };
+    let records = read(0, head).expect("whole migrated range").records;
+    let database = RuntimeDatabase::open_existing(root.path(), false).expect("migrated database");
+    let sql = database
+        .connection(DatabaseLocation::OpenExistingDatabase.location())
+        .expect("fixture connection");
+    // Keep each row and its successor individually authentic so only the migration
+    // evidence distinguishes the changed spelling or completion.
+    let rewrite = |at: usize, bytes: &[u8]| {
+        let prior = at
+            .checked_sub(1)
+            .map(|i| digest(&records[i]))
+            .unwrap_or_default();
+        let hash = digest(bytes);
+        let tag = database.integrity_tag(
+            "ledger-event-v1",
+            &[bytes, hash.as_bytes(), prior.as_bytes()],
+        );
+        let next = &records[at + 1];
+        let next_tag = database.integrity_tag(
+            "ledger-event-v1",
+            &[next, digest(next).as_bytes(), hash.as_bytes()],
+        );
+        let key = i64::MIN + 1 + at as i64;
+        sql.execute(
+            "UPDATE ledger_events SET canonical_record=?1,record_sha256=?2,integrity_tag=?3 WHERE sequence=?4",
+            rusqlite::params![bytes, hash, tag, key],
+        ).expect("alternate record");
+        sql.execute(
+            "UPDATE ledger_events SET previous_record_sha256=?1,integrity_tag=?2 WHERE sequence=?3",
+            rusqlite::params![hash, next_tag, key + 1],
+        )
+        .expect("successor of the alternate record");
+    };
+    let mut spelling = records[0].clone();
+    spelling.push(b' ');
+    rewrite(0, &spelling);
+    assert!(read(0, cutover).expect("not the whole range").records[0] == spelling);
+    assert_eq!(refused(), "migration_prefix_mismatch");
+    rewrite(0, &records[0]);
+    let at = cutover as usize - 1;
+    let completion = std::str::from_utf8(&records[at])
+        .expect("completion JSON")
+        .replace(digest(b"backup fixture").as_str(), &digest(b"other backup"));
+    rewrite(at, completion.as_bytes());
+    read(1, head).expect("a suffix does not assert migration coverage");
+    assert_eq!(refused(), "migration_prefix_mismatch");
+    rewrite(at, &records[at]);
+    read(0, head).expect("the original chain again");
+
+    sql.pragma_update(None, "foreign_keys", false)
+        .expect("allow an orphan in the fixture");
+    sql.execute(
+        "INSERT INTO ledger_links(sequence) VALUES (?1)",
+        [i64::MIN + head as i64 + 1],
+    )
+    .expect("one link past the head");
+    read(1, head).expect("no outside relations in a partial read");
+    assert_eq!(refused(), "ledger_index_mismatch");
+
+    // Keep the named unique index, but on another column. A lookup on the still
+    // correct event_id values would now scan it instead of seeking.
+    sql.execute_batch(
+        "ALTER TABLE ledger_events RENAME COLUMN event_id TO old_id;
+         ALTER TABLE ledger_events ADD COLUMN event_id TEXT;
+         UPDATE ledger_events SET event_id=old_id;",
+    )
+    .expect("misdirect the event id index");
+    assert_eq!(
+        read(1, head).err().expect("no id seek available").code(),
+        "ledger_index_mismatch"
+    );
+    maintenance.close().expect("close after migration checks");
 }
 
 // Test 4 (the pending eviction): an intent without its outcome does not fail the default, the
