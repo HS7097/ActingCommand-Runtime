@@ -262,8 +262,8 @@ impl RuntimeDatabase {
         Self::open_existing_storage(root, false, false)
     }
 
-    /// The one body of `open_existing`, `open_existing_unchecked` and
-    /// `open_existing_for_start`; `whole_file_check` runs `quick_check(1)`.
+    /// The one body of `open_existing`, `open_existing_unchecked`, `open_existing_for_backup`
+    /// and `open_existing_for_start`. Backup runs the same whole-file check after page admission.
     fn open_existing_storage(
         root: &Path,
         read_only: bool,
@@ -350,20 +350,7 @@ impl RuntimeDatabase {
                 })?;
         }
         if whole_file_check {
-            let integrity: String = connection
-                .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-                .map_err(|error| {
-                    RuntimeDatabaseError::sql(
-                        DatabaseLocation::VerifyExistingDatabase.location(),
-                        &error,
-                    )
-                })?;
-            if integrity != "ok" {
-                return Err(failure(
-                    DatabaseCode::StateDatabaseCorrupt.code(),
-                    DatabaseLocation::OpenExistingDatabase.location(),
-                ));
-            }
+            Self::check_existing_file(&connection)?;
         }
         Ok(Self {
             root: root.canonicalize().map_err(|error| {
@@ -379,6 +366,24 @@ impl RuntimeDatabase {
             sync_relaxed: AtomicBool::new(false),
             connection_wait_peak_ns: AtomicU64::new(0),
         })
+    }
+
+    fn check_existing_file(connection: &Connection) -> RuntimeDatabaseResult<()> {
+        let integrity: String = connection
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+            .map_err(|error| {
+                RuntimeDatabaseError::sql(
+                    DatabaseLocation::VerifyExistingDatabase.location(),
+                    &error,
+                )
+            })?;
+        if integrity != "ok" {
+            return Err(failure(
+                DatabaseCode::StateDatabaseCorrupt.code(),
+                DatabaseLocation::OpenExistingDatabase.location(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn database_path(&self) -> &Path {

@@ -268,6 +268,17 @@ preserve the marker and revalidate its original prefix and completion.
 
 ## Backup and restore
 
+For an offline `backup` (#285 D2b-II), the source opens read-only under the same installation,
+owner and ledger checks. If `page_count × page_size` alone exceeds this pass's byte limit,
+the keyed ledger metadata must establish a formal root before the early refusal. An unreadable
+page count or failed authentication reports its own error. For a formal root with a valid new
+destination, this refusal is `maintenance_budget_exceeded` at `bound_maintenance`, before the
+whole-file check, State validation and digest, history and material reads or destination creation.
+It says nothing about the health of the unchecked data. Equality passes this first gate.
+Every other backup continues through the usual `quick_check(1)` on the same connection and
+the original checks, including page admission again at copy time and the cumulative file budget.
+Segment and candidate roots get no early page refusal.
+
 RuntimeDatabase uses SQLite's online backup API in bounded page steps. `Done`
 is required, then explicit connection close, file sync and manifest verification.
 The snapshot includes committed WAL content, original key, Segment/repair
@@ -330,8 +341,9 @@ this check. A Missing (Segment) or candidate root keeps the full status read und
 the limits without the flag. With the flag such a root is refused with
 `maintenance_arguments_invalid` (Fail Loud, fix round 1b) right after `verify` classifies
 it by its keyed meta row: before the State digest and the status read, with nothing
-written but the owner journal's records that every maintenance pass appends. `backup` (with its binding read), dry-run, import and restore still
-return `ledger_read_budget_exceeded` for a root beyond the default limits; such a
+written but the owner journal's records that every maintenance pass appends. When reached,
+the ledger reads of `backup` (including its binding read), dry-run, import and restore still
+return `ledger_read_budget_exceeded` for a root beyond their read limits; such a
 root needs `RuntimeHost::maintain_ledger` with explicit limits (at most 1,000,000
 events, 4 GiB, 600 seconds). The CLI takes no limit options.
 

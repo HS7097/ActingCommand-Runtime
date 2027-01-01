@@ -31,6 +31,10 @@ runs the whole-file check itself (`check_structure`, below).
 `ledger-maintenance usage` (#285 D2a) uses it under both offline locks after measuring the
 main file and WAL. It authenticates only the ledger head, then samples lengths, not contents
 ([ledger-maintenance.md](ledger-maintenance.md#capacity-of-a-stopped-formal-root)).
+`open_existing_for_backup` (#285 D2b-II) opens the source read-only with the same path and
+key checks. A formal ledger already over the page budget can be refused before `quick_check(1)`;
+every successful open runs that check on the same connection
+([ledger-maintenance.md](ledger-maintenance.md#backup-and-restore)).
 Every other `ledger-maintenance` pass, `verify --full` and a root that is not formal
 among them, and the other forensic readers open through
 `open_existing` and keep the whole-file check.

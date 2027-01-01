@@ -109,6 +109,24 @@ fn verify(root: &TempDir, full: bool, frame_query: bool) -> Answer {
     )
 }
 
+fn backup_with_limit(root: &TempDir, destination: &Path, max_bytes: u64) -> Answer {
+    RuntimeHost::maintain_ledger(
+        config(root),
+        LedgerMaintenanceRequest {
+            operation: LedgerMaintenanceOperation::Backup,
+            backup: Some(destination.to_owned()),
+            target: None,
+            artifact_root: None,
+            limits: MaintenanceLimits {
+                max_bytes,
+                ..MaintenanceLimits::default()
+            },
+            frame_query: false,
+            full: false,
+        },
+    )
+}
+
 /// What a caller reads of a failure: its code, its operation and its category.
 pub(super) fn shape(failure: &LedgerMaintenanceFailure) -> (String, Option<String>, String) {
     let outcome = failure.outcome();
@@ -282,6 +300,14 @@ fn ln_verify_t2_the_default_refuses_a_damaged_head_a_damaged_tail_record_and_a_g
         let usage = RuntimeHost::ledger_usage(config(&root));
         if let Some(expected) = usage_error(head, first_fact) {
             assert_eq!(usage.expect_err(label).outcome().code().as_str(), expected);
+            if expected == "ledger_meta_mismatch" {
+                let destinations = TempDir::new().expect("destinations");
+                let target = destinations.path().join("untrusted");
+                let refused = backup_with_limit(&root, &target, 1)
+                    .expect_err("the early refusal needs an authenticated formal head");
+                assert_eq!(refused.outcome().code().as_str(), expected);
+                assert!(!target.exists());
+            }
         } else {
             usage.expect("lengths do not validate record contents or check older history");
         }
@@ -331,6 +357,13 @@ fn ln_verify_t3_the_default_passes_old_damage_that_full_and_frame_query_refuse()
         "ledger_record_mismatch".to_owned(),
         Some("verify_sqlite_record".to_owned()),
     );
+    let destinations = TempDir::new().expect("destinations");
+    let target = destinations.path().join("backup");
+    let refused = backup_with_limit(&root, &target, MaintenanceLimits::default().max_bytes)
+        .expect_err("backup within the page limit still checks old records");
+    let (code, operation, _) = shape(&refused);
+    assert_eq!((code, operation), complete);
+    assert!(!target.exists());
     for (flags, full, frame_query) in [("--full", true, false), ("--frame-query", false, true)] {
         let refused = verify(&root, full, frame_query).expect_err(flags);
         let (code, operation, _) = shape(&refused);
@@ -340,11 +373,37 @@ fn ln_verify_t3_the_default_passes_old_damage_that_full_and_frame_query_refuse()
     // A damaged page no statement of the default reads: the whole-file check is `--full`'s alone.
     let root = closed_root();
     damage_index_root_page(root.path(), UNREAD_INDEX);
-    RuntimeHost::ledger_usage(config(&root))
-        .expect("usage checks neither indexes nor the whole file");
+    let bytes = RuntimeHost::ledger_usage(config(&root))
+        .expect("usage checks neither indexes nor the whole file")
+        .database
+        .logical_bytes;
+    // #285 D2b-II: one byte short refuses before quick_check, but never bypasses the
+    // destination rules. At equality the damaged page is still found on the next pass.
+    let writer = root.path().join("ledger/writer.lock");
+    let before = fs::read(&writer).expect("writer lock");
+    for (destination, code) in [
+        (root.path().join("overlap"), "maintenance_paths_overlap"),
+        (destinations.path().to_owned(), "backup_destination_exists"),
+    ] {
+        let refused = backup_with_limit(&root, &destination, bytes - 1)
+            .expect_err("a bad destination is still refused");
+        assert_eq!(refused.outcome().code().as_str(), code);
+    }
+    let refused = backup_with_limit(&root, &target, bytes - 1).expect_err("over the page budget");
+    let (code, operation, _) = shape(&refused);
+    assert_eq!(
+        (code.as_str(), operation.as_deref()),
+        ("maintenance_budget_exceeded", Some("bound_maintenance"))
+    );
+    assert!(!target.exists());
+    assert_eq!(fs::read(&writer).expect("released writer lock"), before);
+    let exact =
+        backup_with_limit(&root, &target, bytes).expect_err("the whole-file check still runs");
+    assert!(!target.exists());
     let passed = verify(&root, false, false).expect("the default runs no whole-file check");
     assert_eq!(passed.status, "verified-sqlite-bounded");
     let refused = verify(&root, true, false).expect_err("--full runs the whole-file check");
+    assert_eq!(shape(&exact), shape(&refused));
     let (code, operation, _) = shape(&refused);
     assert_eq!(
         (code.as_str(), operation.as_deref()),
@@ -417,6 +476,22 @@ fn ln_verify_t4_the_default_changes_nothing_and_reports_the_ledger_of_the_comple
         serde_json::to_value(&complete.ledger).expect("the ledger status"),
         "the same head, head hash and migration"
     );
+    // The database fits exactly, but its key and writer metadata do not. The real copy and
+    // cumulative material check still run, leaving the failed destination for disposition.
+    let destinations = TempDir::new().expect("destinations");
+    let target = destinations.path().join("exact");
+    let refused = backup_with_limit(&root, &target, pages.logical_bytes)
+        .expect_err("a page charge is only a lower bound");
+    assert_eq!(
+        refused.outcome().code().as_str(),
+        "maintenance_budget_exceeded"
+    );
+    assert!(
+        target
+            .join(actingcommand_runtime_database::DATABASE_FILE)
+            .is_file()
+    );
+    assert!(!target.join("backup.json").exists());
 }
 
 #[test]

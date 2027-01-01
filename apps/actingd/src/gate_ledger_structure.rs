@@ -131,6 +131,23 @@ fn structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes
     let failed = refused_report(usage(&[]).expect_err("no estimate from an invalid database"));
     assert_eq!(failed["activated"], json!(false));
     assert!(failed.get("database").is_none() && failed.get("ledger").is_none());
+    let destination = temp.path().join("backup");
+    let refused = super::ledger_maintenance::run(vec![
+        OsString::from("ledger-maintenance"),
+        OsString::from("backup"),
+        OsString::from("--config"),
+        path.as_os_str().to_owned(),
+        OsString::from("--backup"),
+        destination.as_os_str().to_owned(),
+    ])
+    .expect_err("an unreadable header is not a page budget refusal");
+    let report = refused_report(refused);
+    assert_eq!(report["activated"], json!(false));
+    assert_eq!(
+        report["outcome"]["code"],
+        json!("database_maintenance_sql_failed")
+    );
+    assert!(!destination.exists());
     let refused = verify(&path, &["--structure"]).expect_err("the file is no database");
     assert_eq!(refused.outcome().category().exit_code(), 1);
     let report = refused_report(refused);

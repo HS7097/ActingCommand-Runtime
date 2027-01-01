@@ -380,12 +380,26 @@ fn run_locked(
     frame_query: Option<actingcommand_ledger::FrameQueryCheckSettings>,
 ) -> Result<LedgerMaintenanceReceipt> {
     // Existing-only: maintenance cannot bootstrap a missing State database or key.
-    let database = Arc::new(RuntimeDatabase::open_existing(
-        root,
-        request.operation == LedgerMaintenanceOperation::Verify
-            || request.operation == LedgerMaintenanceOperation::Backup
-            || request.operation == LedgerMaintenanceOperation::Restore,
-    )?);
+    let database = Arc::new(match request.operation {
+        LedgerMaintenanceOperation::Backup => RuntimeDatabase::open_existing_for_backup(
+            root,
+            required(&request.backup)?,
+            request.limits,
+            deadline,
+            |database| {
+                maintenance
+                    .formal_ready(database)
+                    .map_err(LedgerMaintenanceFailure::from)
+            },
+        )?,
+        operation => RuntimeDatabase::open_existing(
+            root,
+            matches!(
+                operation,
+                LedgerMaintenanceOperation::Verify | LedgerMaintenanceOperation::Restore
+            ),
+        )?,
+    });
     // #422 LN-7c V fix round 1b (Fail Loud): `--frame-query` checks a formal root only; on any
     // other root (Segment, candidate) it is refused as an argument, never ignored. The refusal
     // follows the root's classification by its keyed meta row and precedes the State digest

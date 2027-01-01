@@ -207,6 +207,55 @@ impl RuntimeDatabase {
         ))
     }
 
+    /// #285 D2b-II: only the source of an offline backup, under the owner and ledger locks.
+    /// Ask the ledger to authenticate its formal marker only when the page charge alone is
+    /// already too large. The callback needs the connection, so do not hold its mutex then.
+    /// Every successful open runs the ordinary whole-file check on this same connection.
+    pub fn open_existing_for_backup<E>(
+        root: &Path,
+        destination: &Path,
+        limits: MaintenanceLimits,
+        deadline: Instant,
+        formal_ready: impl FnOnce(&Self) -> Result<bool, E>,
+    ) -> Result<Self, E>
+    where
+        E: From<RuntimeDatabaseError>,
+    {
+        let database = Self::open_existing_storage(root, true, false)?;
+        let (_, _, logical_bytes) = {
+            let connection = database.connection(DatabaseLocation::BackupDatabase.location())?;
+            backup_pages(&connection)?
+        };
+        if logical_bytes > limits.max_bytes && formal_ready(&database)? {
+            database.admit_backup_destination(destination, 0, limits, deadline)?;
+            limits.check(logical_bytes, 0, deadline)?;
+        }
+        {
+            let connection =
+                database.connection(DatabaseLocation::VerifyExistingDatabase.location())?;
+            Self::check_existing_file(&connection)?;
+        }
+        Ok(database)
+    }
+
+    fn admit_backup_destination(
+        &self,
+        destination: &Path,
+        material_count: usize,
+        limits: MaintenanceLimits,
+        deadline: Instant,
+    ) -> RuntimeDatabaseResult<()> {
+        require_disjoint(&self.root, destination)?;
+        limits.check(0, material_count, deadline)?;
+        if destination.exists() {
+            return Err(failure(
+                DatabaseCode::BackupDestinationExists.code(),
+                DatabaseLocation::CreateDatabaseBackup.location(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The caller retains the Runtime owner and Ledger lock for this complete operation.
     pub fn backup(
         &self,
@@ -221,14 +270,7 @@ impl RuntimeDatabase {
         let destination = destination.as_path();
         let mut warnings = Vec::new();
         let result = (|| {
-            require_disjoint(&self.root, destination)?;
-            limits.check(0, material.len(), deadline)?;
-            if destination.exists() {
-                return Err(failure(
-                    DatabaseCode::BackupDestinationExists.code(),
-                    DatabaseLocation::CreateDatabaseBackup.location(),
-                ));
-            }
+            self.admit_backup_destination(destination, material.len(), limits, deadline)?;
             fs::create_dir(destination)
                 .map_err(|error| io(DatabaseLocation::CreateBackupDirectory.location(), &error))?;
             let destination_file = destination.join(DATABASE_FILE);
