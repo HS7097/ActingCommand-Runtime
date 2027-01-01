@@ -2168,7 +2168,7 @@ impl RuntimeLink for FakeRuntime {
         })?;
         let config = self.config(state_root, root)?;
         let pause = |pause: PauseSeen| Pause {
-            reason: pause.reason.as_str().to_owned(),
+            reason: pause.reason,
             revision: pause.revision,
             deadline: pause.expires_at_unix_ms,
             released: pause.released,

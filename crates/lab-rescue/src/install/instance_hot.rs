@@ -20,7 +20,8 @@ use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     CorrelationId, FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
-    RequestId, SchedulingResumeSelfCheck, TerminalEvent, validate_instance_alias,
+    RequestId, SchedulingPauseReason, SchedulingResumeSelfCheck, TerminalEvent,
+    validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::diagnose::same_directory;
@@ -76,7 +77,7 @@ pub(crate) struct Owner {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pause {
-    pub reason: String,
+    pub reason: SchedulingPauseReason,
     pub revision: u64,
     pub deadline: Option<u64>,
     pub released: bool,
@@ -277,7 +278,7 @@ impl Guard {
                 target.is_some_and(|member| {
                     member.id == self.id
                         && member.pause.as_ref().is_some_and(|pause| {
-                            pause.reason == INSTANCE_ADDED_PAUSE_REASON
+                            pause.reason.as_str() == INSTANCE_ADDED_PAUSE_REASON
                                 && pause.released
                                 && pause.deadline.is_none()
                         })
@@ -301,12 +302,15 @@ impl Guard {
             {
                 return Err(changed());
             }
-            let expected = own_pause.map(|revision| Pause {
-                reason: instance_remove::REMOVING_PAUSE_REASON.to_owned(),
-                revision,
-                deadline: None,
-                released: true,
-            });
+            let expected = match own_pause {
+                Some(revision) => Some(Pause {
+                    reason: instance_remove::pause_reason()?,
+                    revision,
+                    deadline: None,
+                    released: true,
+                }),
+                None => None,
+            };
             let actual = target.and_then(|member| member.pause.as_ref());
             if actual != expected.as_ref().or(self.pause.as_ref())
                 || (actual.is_some()

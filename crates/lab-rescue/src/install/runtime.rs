@@ -1072,7 +1072,7 @@ impl RuntimeLink for SystemRuntime {
             let member = Member {
                 id: id.as_str().ok_or_else(unexpected)?.to_owned(),
                 pause: row.pause().map(|pause| Pause {
-                    reason: pause.pause_reason.as_str().to_owned(),
+                    reason: pause.pause_reason.clone(),
                     revision: pause.revision,
                     deadline: pause.expires_at_unix_ms,
                     released: pause.stage == InstancePauseStage::Released,
@@ -1089,7 +1089,7 @@ impl RuntimeLink for SystemRuntime {
             owner,
             instances,
             global: status.scheduling_pause().map(|pause| Pause {
-                reason: pause.pause_reason.as_str().to_owned(),
+                reason: pause.pause_reason.clone(),
                 revision: pause.revision,
                 deadline: None,
                 released: false,
