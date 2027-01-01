@@ -8088,6 +8088,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
+    /// Identity of this registration for a pinned window. An alias and even an instance id
+    /// can come back after retirement; clones of a current record keep the same pin.
+    window_registration: Arc<()>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,
     /// Mirrors the registry: emulator control (re)binds a discovery-bound instance and
@@ -8418,6 +8421,7 @@ fn registered_instance_of(
     RegisteredInstance {
         instance_alias,
         instance_id: resolved.instance_id(),
+        window_registration: Arc::new(()),
         audit_endpoint: resolved.audit_endpoint().to_string(),
         provenance: resolved.provenance(),
         adb_endpoint: resolved.adb_endpoint().cloned(),

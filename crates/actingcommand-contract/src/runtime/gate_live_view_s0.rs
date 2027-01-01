@@ -9,15 +9,17 @@
 //   included, a word outside the edge's kinds, a missing request and a member of the wrong type
 //   are refused; each kind is a general read on the UI list, with its own success code since S2
 //   serves it (0.12.182), and only the open is one that is recorded (S5, 0.12.194, `ledger` 20);
-//   an open names its alias for the door, and its Debug does not.
+//   an open names its alias for the door, and its Debug does not. A video window carries the
+//   instance id (revision 47); an ordinary preview keeps the bytes of revision 46.
 // - c2: an open past a bound (an edge outside 320 to 1280, a rate outside 1 to 60, a lease outside
 //   2 000 to 30 000) is `invalid_live_view_request` naming the member, by the request, the
 //   operation and its envelope; the bounds themselves pass; an empty alias keeps
-//   `invalid_instance_alias`.
+//   `invalid_instance_alias`. An original is refused only when asking for a video window.
 // - c3: the four answers round-trip; an opened view's surface holds the layout's name and three
 //   slots; a status's pause comes only with `paused`, its end only with `ended`, `until_unix_ms`
 //   only under `following_work` or `paused`, a cap is at most 60 and no view is listed twice; an
-//   unknown member of each answer is refused.
+//   unknown member of each answer is refused. Only a video window requires both a stream
+//   and scrcpy in the open answer.
 // - c4: the words of the state, the pause, the end, the cap's reason and the source are exactly
 //   the contract's, each encodes as its spelling and decodes back, and a device another
 //   application holds is no pause (`device_held_by_member` is refused).
@@ -27,6 +29,7 @@ use super::*;
 use serde_json::{Value, json};
 
 const ALIAS: &str = "neutral.instance";
+const WINDOW_FOR: &str = "instance_0123456789abcdef0123456789abcdef";
 const STATES: [&str; 4] = ["live", "following_work", "paused", "ended"];
 const PAUSES: [&str; 6] = [
     "host_busy",
@@ -66,6 +69,13 @@ fn open(request: LiveViewRequest) -> RuntimeOperation {
     RuntimeOperation::OpenLiveView {
         instance_alias: ALIAS.to_owned(),
         request,
+    }
+}
+
+fn window() -> LiveViewRequest {
+    LiveViewRequest {
+        window_for: Some(serde_json::from_value(json!(WINDOW_FOR)).expect("instance id")),
+        ..LiveViewRequest::default()
     }
 }
 
@@ -169,7 +179,12 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         edge: LiveViewEdge::Scaled { max_edge: 960 },
         max_fps: 30,
         ttl_ms: 9_000,
+        window_for: None,
     });
+    assert_eq!(
+        serde_json::to_string(&scaled).expect("ordinary preview"),
+        r#"{"operation":"open_live_view","instance_alias":"neutral.instance","request":{"edge":{"kind":"scaled","max_edge":960},"max_fps":30,"ttl_ms":9000}}"#
+    );
     round_trips(
         &scaled,
         &json!({
@@ -182,6 +197,7 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         edge: LiveViewEdge::Original {},
         max_fps: 1,
         ttl_ms: MAX_LIVE_VIEW_TTL_MS,
+        window_for: None,
     });
     round_trips(
         &original,
@@ -191,6 +207,18 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
             "request": {"edge": {"kind": "original"}, "max_fps": 1, "ttl_ms": 30000},
         }),
     );
+    let video = open(window());
+    round_trips(
+        &video,
+        &json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {
+                "edge": {"kind": "scaled", "max_edge": 1280},
+                "max_fps": 60, "ttl_ms": 6000, "window_for": WINDOW_FOR
+            },
+        }),
+    );
     // A request that names no member takes the defaults: scaled 1280, 60 frames a second, 6 s.
     assert_eq!(
         LiveViewRequest::default(),
@@ -198,6 +226,7 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
             edge: LiveViewEdge::Scaled { max_edge: 1280 },
             max_fps: 60,
             ttl_ms: 6_000,
+            window_for: None,
         }
     );
     assert!(
@@ -231,6 +260,11 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
     for wire in [
         json!({"operation": "open_live_view", "instance_alias": ALIAS, "request": {}, "device": 1}),
         json!({"operation": "open_live_view", "instance_alias": ALIAS, "request": {"zoom": 2}}),
+        json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {"window_for": ALIAS},
+        }),
         json!({
             "operation": "open_live_view",
             "instance_alias": ALIAS,
@@ -268,6 +302,11 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         ),
         (
             &original,
+            RuntimeOperationKind::OpenLiveView,
+            "request_open_live_view_completed",
+        ),
+        (
+            &video,
             RuntimeOperationKind::OpenLiveView,
             "request_open_live_view_completed",
         ),
@@ -325,6 +364,7 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         edge,
         max_fps,
         ttl_ms,
+        window_for: None,
     };
     let scaled = |max_edge| LiveViewEdge::Scaled { max_edge };
     assert_eq!(
@@ -351,6 +391,13 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         open(passes).validate().expect("the open validates");
     }
     for (refused, member) in [
+        (
+            LiveViewRequest {
+                edge: LiveViewEdge::Original {},
+                ..window()
+            },
+            "edge.kind",
+        ),
         (
             request(scaled(MIN_LIVE_VIEW_MAX_EDGE - 1), 60, 6_000),
             "edge.max_edge",
@@ -437,6 +484,23 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
         }),
     );
     assert!(opened().is_well_formed());
+    let preview = LiveViewRequest::default();
+    let video = window();
+    assert!(opened().matches_request(&preview));
+    assert!(opened().matches_request(&video));
+    for ordinary in [
+        LiveViewOpened {
+            source: LiveViewSource::Work,
+            ..opened()
+        },
+        LiveViewOpened {
+            capture_backend: RuntimeCaptureBackend::NemuIpc,
+            ..opened()
+        },
+    ] {
+        assert!(ordinary.matches_request(&preview), "{ordinary:?}");
+        assert!(!ordinary.matches_request(&video), "{ordinary:?}");
+    }
     let ill_formed_opened = [
         LiveViewOpened {
             fps_cap: 61,
@@ -494,6 +558,8 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
     ];
     for opened in &ill_formed_opened {
         assert!(!opened.is_well_formed(), "{opened:?}");
+        assert!(!opened.matches_request(&preview), "{opened:?}");
+        assert!(!opened.matches_request(&video), "{opened:?}");
     }
 
     let renewed = RuntimeResult::LiveViewRenewed {

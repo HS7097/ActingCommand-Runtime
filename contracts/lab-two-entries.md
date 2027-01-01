@@ -1814,7 +1814,8 @@ live view ([live-view.md](live-view.md)) has frames, and how many a second, wher
   picture's longest edge, 320 to 1280, each the request's own default when absent (60, scaled
   1280). A value out of its range, or of another form, is `actingctl_usage_invalid` before the
   Runtime is reached.
-- **Sent.** One `Status` read resolves the instance; one `OpenLiveView` with the default lease;
+- **Sent.** One `Status` read resolves the instance; one `OpenLiveView` with the default lease
+  and no `window_for` (an ordinary preview, without requesting video on demand);
   `RenewLiveView` each third of that lease; at the end one `LiveViewStatus` of the view and one
   `CloseLiveView`. Since 0.12.194 the Runtime records that the view opened and that it ended
   ([live-view.md](live-view.md), "The two records of a view"), as of any view, and nothing of the

@@ -19168,9 +19168,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The contract rejected a live view's requested dimensions, frame rate or lifetime before the Runtime opened the view.",
-      "common_causes": "The scaled edge exceeds its allowed range, or the requested frame rate or lease duration is out of bounds.",
-      "handling": "Use an original edge or a scaled maximum of 320 to 1280 pixels, 1 to 60 frames per second and a lifetime of 2000 to 30000 ms. Validate the corrected request before opening."
+      "description": "The contract rejected a live view's edge, frame rate or lifetime before the Runtime opened the view.",
+      "common_causes": "The request combines window_for with an original edge, or its scaled edge, frame rate or lease duration is out of bounds.",
+      "handling": "Use a scaled maximum of 320 to 1280 pixels, 1 to 60 frames per second and a lifetime of 2000 to 30000 ms. Only a preview without window_for may ask for an original edge."
     },
     "request_open_live_view_completed": {
       "category": "success",

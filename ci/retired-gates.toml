@@ -4977,3 +4977,18 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::instance_change::tests
 ruling = "The coordinator's rulings of 12-28 on Workflow #513, the two-slot installation retired (contracts/install-cli.md, \"A root of the A/B layout\")"
 reason = "The behaviour is gone: a Runtime of an A/B installation does not start, so none is asked to change an instance."
 covered_by = "actingcommand-actingd::process::actingd_of_an_ab_installation_refuses_its_start_and_check_config, in the apps.toml row \"The A/B layout refused\"."
+
+# Read-only device windows (runtime-client [18, 47]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_46"
+ruling = "Read-only device windows (contracts/component-interfaces.md, runtime-client revision 47: OpenLiveView.request.window_for)"
+reason = "Renamed for the declared range [18, 47]; the previous console [18, 46] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_47, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_46_and_its_rows_say_so"
+ruling = "Read-only device windows (contracts/component-interfaces.md, runtime-client revision 47: OpenLiveView.request.window_for)"
+reason = "Renamed for the declared range [18, 47] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_47_and_its_rows_say_so, in the same apps.toml row."

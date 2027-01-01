@@ -10,26 +10,28 @@
 //   is `live` from it, off the tap, its frames naming no session; a second view of the device shares
 //   it; once both are closed it stays for `linger_ms`, a view opened within that uses it again, and
 //   after it the stream is closed. One line at its open and one at its close.
-// - s6_h2: the shipped defaults: a view of a running emulator opens no stream.
+// - s6_h2: with the shipped defaults a preview opens no stream; windows of an emulator or a bound
+//   Android phone do, until the last close, disconnect, expiry or change of binding.
 // - s6_h3: no stream is opened, and the view shows S2's words, for an application not named, on a
 //   handset, at the level of no frames, fenced, lent, on an emulator that is off, and on one the
-//   Runtime could not read.
+//   Runtime could not read. A window refuses a stale instance id and unsupported targets.
 // - s6_h4: an open that fails: `paused` `capture_failed` until `retry_ms` later, the view not ended;
-//   nothing is tried a millisecond before then, and one open then makes it `live`.
+//   nothing is tried a millisecond before then, and one open then makes it `live`. A window never
+//   falls back to work frames.
 // - s6_h5: a stream that stops by itself: the same, the view back on the tap meanwhile.
 // - s6_h6: a session of the device hands a stream: the view follows that one, and the managed one is
-//   closed after `linger_ms`.
+//   closed after `linger_ms`. A window that leaves the session's stream does not close it.
 // - s6_h7: a close that leaves a resource: one warning, the application still served; the next open
 //   tries what was left first, and while it is still left opens nothing.
-// - s6_h8: the same run on two hosts, a view of a managed stream open on one: the task succeeds on
-//   both, each whole ledger the same record by record, normalised as gate_live_view_s2 normalises
-//   it; the session copies nothing for the view, which shows the stream alone.
+// - s6_h8: the same run without a view, with a preview or with a window: the task succeeds, each
+//   whole ledger the same record by record, normalised as gate_live_view_s2 normalises it; the
+//   session copies nothing for the view, which shows the stream alone.
 // - s6_h9: the shutdown closes an open stream, and has an open under way give up; while one is under
-//   way the view's requests are answered.
+//   way the view's requests are answered. A last window closing cancels its own pending open.
 // - s6_h10: the keys set by an instruction: the views opened before keep what they read, the next one
 //   has its stream opened with the values set.
 // - s6_h11: views of two applications on one device share its one stream, which stays open for the
-//   other's view once the first's is closed.
+//   other's view once the first's is closed. A window does not renew a preview's linger.
 // - s6_h12: an open the provider gives none for just then: no line, the words of an emulator that is
 //   off; it is asked again `retry_ms` later and not before, or once the emulator was off and on.
 // - s6_h13: a keeper's thread that does not start: a failure of its own code, tried again.
@@ -58,7 +60,12 @@
 //   when an instruction sets the list, not for another key; the other entries work.
 // Since 0.12.200 (Workflow #513, an emulator renumbered):
 // - s6_h26: a changed file gives the application another emulator: the stream of the one before is
-//   closed before its registration is replaced, and one of the new one opens after the change.
+//   closed before its registration is replaced. The preview follows it; the fixed window ends.
+//   Under a pause a poll or an explicit discovery can see a different port before the binding
+//   changes. Neither an existing view nor a new window may use the old port then.
+//   Between polls a window checks the name and port on each open and before borrowing a stream.
+//   A confirmed stop retires all old windows even if a new process later reuses the port;
+//   an absent name does not hide a conflicting port.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -66,15 +73,17 @@
 // (`Managed::served`) before it checks what the view shows.
 
 use super::gate_369_s6c::{instance_scope, pause};
+use super::gate_398_rd1b::bound;
+use super::gate_479_f3a::bound_ios;
 use super::gate_513_b1_1b::spec_of;
 use super::gate_live_view_s2::{
-    ALIAS, FRAME, assert_same_run, configured_state, connection, header_of, latest_frame,
-    longest_lease, manual_clock, observe, open_of, reader_of, recovery_off, run_task, send,
-    status_of, succeeded, traced_run_in, writer_served,
+    ALIAS, FRAME, assert_refused, assert_same_run, configured_state, connection, ended_header_of,
+    header_of, latest_frame, longest_lease, manual_clock, observe, open_of, reader_of,
+    recovery_off, run_task, send, status_of, succeeded, traced_run_in, writer_served,
 };
 use super::gate_live_view_s3::{FakeStream, INTERVAL_AT_60, all_of, defer_dispatch};
 use super::gate_live_view_s5::opened_then_ended;
-use super::instance_workers::closed_ledger_events;
+use super::instance_workers::{closed_ledger_events, wait_until_or};
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use crate::host::DisplayStreamForTest;
@@ -93,7 +102,7 @@ use actingcommand_execution_kernel::{
     HandsetEndpoint, ResolvedAdbEndpoint, ResolvedInstanceEndpoint,
 };
 use actingcommand_live_view_surface::{
-    FrameSource, ImageBound, PauseWord, SurfaceSize, ViewState as SurfaceState,
+    EndWord, FrameSource, ImageBound, PauseWord, SurfaceSize, ViewState as SurfaceState,
 };
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
@@ -164,7 +173,7 @@ struct Script {
 
 /// The streams the fake emulator opens for the views, their first picture all `10` × their number.
 #[derive(Clone, Default)]
-struct FakeDisplays {
+pub(super) struct FakeDisplays {
     script: Arc<(Mutex<Script>, Condvar)>,
 }
 
@@ -394,6 +403,16 @@ fn named() -> Value {
 /// The endpoint of an emulator the configuration addresses itself.
 fn endpoint() -> ResolvedAdbEndpoint {
     ResolvedAdbEndpoint::new("127.0.0.1", FAKE_EMULATOR_ADB_PORT, false)
+}
+
+fn window_request(host: &RuntimeHost) -> LiveViewRequest {
+    let state = host
+        .instance_state_summary_for_test()
+        .expect("the registered application");
+    LiveViewRequest {
+        window_for: Some(state.registered[ALIAS].0),
+        ..longest_lease()
+    }
 }
 
 const ON: EmulatorRunningState = EmulatorRunningState::On {
@@ -677,6 +696,19 @@ impl Managed {
         open_of(&self.host, &self.ids, self.console, alias, longest_lease())
     }
 
+    fn window(&self, owner: ConnectionId) -> LiveViewOpened {
+        let window = open_of(
+            &self.host,
+            &self.ids,
+            owner,
+            ALIAS,
+            window_request(&self.host),
+        );
+        assert_eq!(window.source, LiveViewSource::Stream);
+        assert_eq!(window.capture_backend, RuntimeCaptureBackend::Scrcpy);
+        window
+    }
+
     /// `ALIAS` paused by a person and taken out of the running host ([`ChangedAlias`]).
     fn remove_alias(&self, connection: u64) {
         self.change_alias(connection, WITHOUT_ALIAS);
@@ -944,6 +976,81 @@ fn s6_h2_the_shipped_defaults_open_no_stream() {
     );
     assert!(managed.displays.steps().is_empty());
     assert!(managed.log.lines().is_empty());
+    managed.close(&view);
+
+    // Two windows ask for one stream without naming the emulator in the settings. The second
+    // survives the first's close; its own disconnect releases the stream without a clock tick.
+    let first = managed.window(managed.console);
+    managed.live(&first);
+    let other = connection(4_645);
+    let second = managed.window(other);
+    let reader = reader_of(&second);
+    let status = || status_of(&managed.host, &managed.ids, other, second.view_id);
+    assert_eq!(status().state, LiveViewState::Live);
+    managed.close(&first);
+    managed.displays.stream().publish(FRAME, 11);
+    managed.clock.advance(INTERVAL_AT_60);
+    managed.served(&second);
+    assert_eq!(status().state, LiveViewState::Live);
+    let frame = latest_frame(&reader);
+    assert_eq!(frame.meta.source, FrameSource::Stream);
+    assert!(all_of(&frame, 11));
+    managed
+        .host
+        .end_connection_for_test(other)
+        .expect("disconnect");
+    managed.becomes(DisplayStreamForTest::Closed);
+    assert_eq!(
+        ended_header_of(&reader).status.state,
+        SurfaceState::Ended {
+            end: EndWord::ConnectionClosed
+        }
+    );
+    assert_eq!(
+        (managed.displays.opens(), managed.displays.closes()),
+        (1, 1)
+    );
+
+    // A phone's serial changes under the same alias and id. The new phone needs a new window.
+    let bind = |serial| {
+        managed
+            .host
+            .set_emulator_for_test(
+                ALIAS,
+                Some(ResolvedInstanceEndpoint::Bound(
+                    ResolvedAdbEndpoint::new("127.0.0.1", 0, true)
+                        .with_handset(bound(ALIAS, serial)),
+                )),
+                EmulatorRunningState::Unknown,
+            )
+            .expect("the bound phone");
+    };
+    bind("TESTSERIALWINDOW1");
+    let phone = managed.window(managed.console);
+    managed.live(&phone);
+    assert!(all_of(&latest_frame(&reader_of(&phone)), 20));
+    bind("TESTSERIALWINDOW2");
+    assert_eq!(
+        managed.status(&phone).end,
+        Some(LiveViewEnd::InstanceRemoved)
+    );
+    managed.becomes(DisplayStreamForTest::Closed);
+    let next = managed.window(managed.console);
+    managed.live(&next);
+    let reader = reader_of(&next);
+    assert!(all_of(&latest_frame(&reader), 30));
+    managed.clock.advance(longest_lease().ttl_ms);
+    assert_eq!(
+        ended_header_of(&reader).status.state,
+        SurfaceState::Ended {
+            end: EndWord::Expired
+        }
+    );
+    managed.becomes(DisplayStreamForTest::Closed);
+    assert_eq!(
+        (managed.displays.opens(), managed.displays.closes()),
+        (3, 3)
+    );
     managed.host.close().expect("close host");
 }
 
@@ -1063,6 +1170,39 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
             .expect("the device is back");
         managed.host.close().expect("close host");
     }
+
+    let managed = Managed::start(4_646, json!({}));
+    let refused = |request, code| {
+        let answer = send(
+            &managed.host,
+            &managed.ids,
+            managed.console,
+            RuntimeOperation::OpenLiveView {
+                instance_alias: ALIAS.to_owned(),
+                request,
+            },
+        );
+        assert_refused(&answer, code);
+    };
+    let request = window_request(&managed.host);
+    refused(
+        LiveViewRequest {
+            window_for: Some(instance_id()),
+            ..request
+        },
+        "instance_unknown",
+    );
+    for (target, state) in [
+        (endpoint(), OFF),
+        (endpoint().with_handset(HandsetEndpoint::Unbound), ON),
+        (endpoint().with_handset(bound_ios()), ON),
+    ] {
+        at(&managed, target, state);
+        refused(request, "live_view_unsupported");
+    }
+    assert!(managed.displays.steps().is_empty());
+    assert!(!managed.on_tap());
+    managed.host.close().expect("close host");
 }
 
 #[test]
@@ -1115,6 +1255,20 @@ fn s6_h4_an_open_that_fails_is_tried_again_at_its_time_and_not_before() {
             "retry_after_ms": RETRY_MS,
         })
     );
+    managed.host.close().expect("close host");
+
+    let managed = Managed::start(4_647, json!({"retry_ms": RETRY_MS}));
+    managed.displays.script().failing = 1;
+    let window = managed.window(managed.console);
+    managed.becomes(DisplayStreamForTest::Failed);
+    managed.served(&window);
+    assert_waits(&managed.status(&window), next_try);
+    assert!(!managed.on_tap());
+    observe(&managed.host, &managed.ids, connection(4_648), ALIAS);
+    let waiting = managed.status(&window);
+    assert_waits(&waiting, next_try);
+    assert_eq!(waiting.frames_delivered, 0);
+    assert_eq!(managed.displays.steps(), [Step::Refused]);
     managed.host.close().expect("close host");
 }
 
@@ -1179,7 +1333,7 @@ fn s6_h6_a_sessions_stream_comes_first_and_the_managed_one_is_closed_after_its_l
     managed.live(&view);
 
     // The application's session captures with a stream of its own from now on.
-    FakeStream::handed_by(&managed.state, FRAME, 70);
+    let session = FakeStream::handed_by(&managed.state, FRAME, 70);
     managed.clock.advance(INTERVAL_AT_60);
     observe(&managed.host, &managed.ids, managed.console, ALIAS);
     managed.served(&view);
@@ -1192,6 +1346,25 @@ fn s6_h6_a_sessions_stream_comes_first_and_the_managed_one_is_closed_after_its_l
     managed.clock.advance(LINGER_MS);
     managed.becomes(DisplayStreamForTest::Closed);
     assert_eq!(managed.status(&view).state, LiveViewState::Live);
+    let owner = connection(4_649);
+    let window = managed.window(owner);
+    assert_eq!(
+        status_of(&managed.host, &managed.ids, owner, window.view_id).state,
+        LiveViewState::Live
+    );
+    let borrowed = latest_frame(&reader_of(&window));
+    assert_eq!(borrowed.meta.session_alias.as_deref(), Some(ALIAS));
+    assert!(all_of(&borrowed, 70));
+    managed
+        .host
+        .end_connection_for_test(owner)
+        .expect("disconnect");
+    assert!(!session.has_ended());
+    session.publish(FRAME, 71);
+    managed.clock.advance(INTERVAL_AT_60);
+    managed.served(&view);
+    assert_eq!(managed.status(&view).state, LiveViewState::Live);
+    assert!(all_of(&latest_frame(&reader), 71));
     assert!(matches!(
         managed.displays.steps().as_slice(),
         [Step::Opened(_), Step::Closed]
@@ -1267,12 +1440,12 @@ fn s6_h7_a_close_that_leaves_a_resource_is_a_warning_and_is_retried_before_the_n
 
 #[test]
 fn s6_h8_the_same_run_records_the_same_with_a_managed_stream_open_or_without() {
-    let traced = |with_view: bool| {
+    let traced = |view_request| {
         let displays = FakeDisplays::default();
         let log = Arc::new(StreamLog::default());
         let trace = traced_run_in(
             configured_state(),
-            with_view,
+            view_request,
             &|root, clock, state| host_of(root, clock, state, &displays, &log, named()),
             &|host, clock, ids, console, view_id| {
                 assert!(
@@ -1292,11 +1465,14 @@ fn s6_h8_the_same_run_records_the_same_with_a_managed_stream_open_or_without() {
         );
         (trace, displays.opens())
     };
-    let (without, none) = traced(false);
-    let (with, one) = traced(true);
-    assert_eq!((none, one), (0, 1));
-    assert!(without.succeeded && with.succeeded, "both runs succeeded");
+    let (without, none) = traced(None);
+    let (with, one) = traced(Some(|_| longest_lease()));
+    let (window, on_demand) = traced(Some(window_request));
+    assert_eq!((none, one, on_demand), (0, 1, 1));
+    assert!(without.succeeded && with.succeeded && window.succeeded);
+    assert_eq!(window.opened_source, Some(LiveViewSource::Stream));
     assert_same_run(&with, &without);
+    assert_same_run(&window, &without);
 
     // The run's frames never reach the view: it shows the stream alone.
     let managed = Managed::start(4_608, named());
@@ -1366,6 +1542,21 @@ fn s6_h9_the_shutdown_closes_the_stream_and_has_an_open_under_way_give_up() {
         .expect("the host closes with no keeper left");
     assert_eq!(displays.steps(), [Step::Held]);
     assert!(log.lines().is_empty(), "an open given up is no failure");
+
+    // Closing only the window must cancel an open too, without waiting for host shutdown.
+    let managed = Managed::start(4_650, json!({}));
+    managed.displays.script().held = true;
+    let window = managed.window(managed.console);
+    managed
+        .displays
+        .wait_steps(|steps| steps.contains(&Step::Held));
+    assert_off(&managed.status(&window));
+    assert!(!managed.on_tap());
+    managed.close(&window);
+    managed.becomes(DisplayStreamForTest::Closed);
+    assert_eq!(managed.displays.steps(), [Step::Held]);
+    assert!(managed.log.lines().is_empty());
+    managed.host.close().expect("close host");
 }
 
 #[test]
@@ -1434,16 +1625,44 @@ fn s6_h11_two_applications_of_a_device_share_its_one_stream() {
     assert_eq!(managed.status(&second).state, LiveViewState::Live);
     assert!(all_of(&latest_frame(&reader_of(&second)), 10));
 
-    // The first application's view closed, the other's keeps the stream past the linger.
+    // Even after the first application's preview and then its window leave, the other
+    // application's preview keeps the stream past the linger.
     managed.close(&first);
+    let early = connection(4_653);
+    let short = managed.window(early);
+    assert_eq!(
+        status_of(&managed.host, &managed.ids, early, short.view_id).state,
+        LiveViewState::Live
+    );
+    managed
+        .host
+        .end_connection_for_test(early)
+        .expect("disconnect");
     managed.clock.advance(LINGER_MS);
     assert_eq!(managed.status(&second).state, LiveViewState::Live);
     assert!(matches!(
         managed.displays.steps().as_slice(),
         [Step::Opened(_)]
     ));
+    // A window of the first application keeps the shared stream beyond the last preview's
+    // deadline. Its close neither owes a linger nor starts the preview's anew.
+    let owner = connection(4_651);
+    let window = managed.window(owner);
+    let status = || status_of(&managed.host, &managed.ids, owner, window.view_id);
+    assert_eq!(status().state, LiveViewState::Live);
     managed.close(&second);
     managed.clock.advance(LINGER_MS);
+    managed.served(&window);
+    assert_eq!(status().state, LiveViewState::Live);
+    let closed = send(
+        &managed.host,
+        &managed.ids,
+        owner,
+        RuntimeOperation::CloseLiveView {
+            view_id: window.view_id,
+        },
+    );
+    assert_eq!(closed.state(), RuntimeReceiptState::Completed, "{closed:?}");
     managed.becomes_on(OTHER, DisplayStreamForTest::Closed);
     assert!(matches!(
         managed.displays.steps().as_slice(),
@@ -2098,9 +2317,22 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
     let managed = Managed::start_two(4_643, false);
     let view = managed.open();
     managed.live(&view);
+    let owner = connection(4_652);
+    let window = managed.window(owner);
+    let reader = reader_of(&window);
+    let status = || status_of(&managed.host, &managed.ids, owner, window.view_id);
+    assert_eq!(status().state, LiveViewState::Live);
     managed.change_alias(4_644, RENUMBERED_ALIAS);
     managed.status(&view);
     managed.live(&view);
+    assert_eq!(status().end, Some(LiveViewEnd::InstanceRemoved));
+    assert_eq!(
+        ended_header_of(&reader).status.state,
+        SurfaceState::Ended {
+            end: EndWord::InstanceRemoved
+        }
+    );
+    assert!(all_of(&latest_frame(&reader), 10));
     assert!(
         matches!(
             managed.displays.steps().as_slice(),
@@ -2116,4 +2348,320 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
     );
     assert!(managed.host.fatal_error().expect("health").is_none());
     managed.host.close().expect("close host");
+    let events = closed_ledger_events(managed.root.path());
+    assert_eq!(
+        opened_then_ended(&events, window.view_id).end(),
+        LiveViewEnd::InstanceRemoved
+    );
+
+    // Same index and name, new port. The watch leaves a paused binding alone. Exercise both
+    // sources of a reading with a live stream and with a retry due on the old port.
+    for (watch, retry) in [(true, false), (false, false), (true, true), (false, true)] {
+        let root = TempDir::new().expect("tempdir");
+        let clock = manual_clock();
+        let state = configured_state();
+        state.emulator_control.store(true, Ordering::Release);
+        state.observed_open.store(true, Ordering::Release);
+        let displays = FakeDisplays::default();
+        displays.script().failing = usize::from(retry);
+        *state.display_streams.lock().expect("streams") = Some(Arc::new(displays.clone()));
+        let shifted = FAKE_EMULATOR_ADB_PORT + 1;
+        let provider = FakeProvider::one(ALIAS, instance_id(), Arc::clone(&state)).with_discovery(
+            ProviderInstanceDiscovery {
+                provider_version: "fake.provider.1".to_owned(),
+                instances: vec![ProviderDiscoveredInstance {
+                    instance_index: FAKE_EMULATOR_INDEX,
+                    instance_name: emulator_controller::FAKE_EMULATOR_NAME.to_owned(),
+                    adb_host: Some("127.0.0.1".to_owned()),
+                    adb_port: Some(shifted),
+                    running: true,
+                    android_version: None,
+                }],
+            },
+        );
+        let host = RuntimeHost::start(
+            config(&root)
+                .with_runtime_clock(clock.clone())
+                .with_config_manifest(manifest(named())),
+            Arc::new(provider),
+        )
+        .expect("host with a discovery binding");
+        let paused = pause(&host, instance_scope(ALIAS), 4_654);
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+        let pauses = host
+            .scheduling_pauses_for_test()
+            .expect("the original pause");
+        assert!(pauses.1.contains_key(ALIAS));
+        if watch {
+            host.start_emulator_watch().expect("start the watch");
+            // Open just before the default poll, within both views' leases.
+            clock.advance(60_000 - 1);
+        }
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let owner = connection(4_655);
+        let request = window_request(&host);
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT));
+        let window = open_of(&host, &ids, owner, ALIAS, request);
+        let status = |id| status_of(&host, &ids, owner, id);
+        let becomes = |phase| {
+            assert!(
+                host.display_stream_becomes_for_test(ALIAS, phase)
+                    .expect("stream"),
+                "{phase:?}, watch={watch}, retry={retry}: {:?}",
+                displays.steps()
+            );
+        };
+        becomes(if retry {
+            DisplayStreamForTest::Failed
+        } else {
+            DisplayStreamForTest::Open
+        });
+        writer_served(&clock, window.view_id);
+        if retry {
+            assert_eq!(
+                status(window.view_id).pause,
+                Some(LiveViewPause::CaptureFailed)
+            );
+        } else {
+            assert_eq!(status(window.view_id).state, LiveViewState::Live);
+        }
+        let preview = open_of(&host, &ids, connection(4_656), ALIAS, longest_lease());
+        status(preview.view_id);
+        if watch {
+            state
+                .emulator
+                .script_read(emulator_controller::running_state(shifted));
+            clock.advance(1);
+            host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
+                .expect("poll");
+        } else {
+            let found = send(
+                &host,
+                &ids,
+                connection(4_657),
+                RuntimeOperation::DiscoverInstances,
+            );
+            assert_eq!(found.state(), RuntimeReceiptState::Completed, "{found:?}");
+        }
+        assert_eq!(
+            status(window.view_id).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        if !retry {
+            becomes(DisplayStreamForTest::Closed);
+        }
+        let refused = send(
+            &host,
+            &ids,
+            owner,
+            RuntimeOperation::OpenLiveView {
+                instance_alias: ALIAS.to_owned(),
+                request,
+            },
+        );
+        assert_refused(&refused, "live_view_unsupported");
+        clock.advance(RETRY_MS);
+        writer_served(&clock, preview.view_id);
+        assert_off(&status(preview.view_id));
+        assert_eq!(state.emulator.bound_port(), Some(FAKE_EMULATOR_ADB_PORT));
+        assert_eq!(host.scheduling_pauses_for_test().expect("pause"), pauses);
+        if retry {
+            assert_eq!(displays.steps(), [Step::Refused]);
+        } else {
+            assert!(matches!(
+                displays.steps().as_slice(),
+                [Step::Opened(_), Step::Closed]
+            ));
+        }
+
+        // Only the normal self-check binds the new port. No resume is needed or requested.
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(shifted));
+        let checked = send(
+            &host,
+            &ids,
+            connection(4_658),
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: ALIAS.to_owned(),
+                accept_name: None,
+            },
+        );
+        let Some(RuntimeResult::InstanceSelfChecked { selfcheck, .. }) = checked.result() else {
+            panic!("self-check: {checked:?}");
+        };
+        assert_eq!(selfcheck.failure_code, None);
+        assert_eq!(state.emulator.bound_port(), Some(shifted));
+        assert_eq!(host.scheduling_pauses_for_test().expect("pause"), pauses);
+        state
+            .emulator
+            .script_read(emulator_controller::running_state(shifted));
+        let next = open_of(&host, &ids, owner, ALIAS, request);
+        becomes(DisplayStreamForTest::Open);
+        // A preview may have opened first. The borrowing window then has its own async check.
+        wait_until_or(
+            "the new window's first checked picture",
+            || status(next.view_id).frames_delivered > 0,
+            || format!("{:?}", status(next.view_id)),
+        );
+        assert_eq!(status(next.view_id).state, LiveViewState::Live);
+        assert_eq!(
+            status(window.view_id).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        assert_eq!(displays.opens(), if retry { 1 } else { 2 });
+        host.close().expect("close host");
+    }
+
+    // Same number and port, but a different emulator, on a first attempt or on reopening.
+    let running = || emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT);
+    let other = || crate::InstanceState {
+        instance_name: Some("replacement".to_owned()),
+        ..running()
+    };
+    let ended_without_picture = |managed: &Managed, view: &LiveViewOpened, expected| {
+        wait_until_or(
+            "the window's target verdict",
+            || managed.status(view).end.is_some(),
+            || format!("{:?}", managed.status(view)),
+        );
+        let status = managed.status(view);
+        assert_eq!(status.end, Some(expected));
+        assert_eq!(status.frames_delivered, 0);
+    };
+    for retry in [false, true] {
+        let managed = Managed::start(4_659, named());
+        managed.on_controlled_emulator();
+        if retry {
+            managed.state.emulator.script_read(running());
+            managed.displays.script().failing = 1;
+        }
+        managed.state.emulator.script_read(other());
+        managed.state.emulator.script_read(other());
+        let window = managed.window(managed.console);
+        if retry {
+            managed.becomes(DisplayStreamForTest::Failed);
+            managed.clock.advance(RETRY_MS);
+        }
+        ended_without_picture(&managed, &window, LiveViewEnd::InstanceRemoved);
+        assert_eq!(
+            managed.displays.steps(),
+            vec![Step::Refused; usize::from(retry)]
+        );
+        assert_eq!(
+            managed.state.emulator.bound_port(),
+            Some(FAKE_EMULATOR_ADB_PORT)
+        );
+        managed.host.close().expect("close host");
+    }
+
+    // The preview needs no Manager call. An uncertain result blocks only the borrower, and
+    // the next window gets a fresh check rather than inheriting the previous answer.
+    let managed = Managed::start(4_660, named());
+    managed.on_controlled_emulator();
+    let preview = managed.open();
+    managed.live(&preview);
+    managed.state.emulator.script_read(crate::InstanceState {
+        instance_name: None,
+        ..running()
+    });
+    let refused = managed.window(connection(4_661));
+    ended_without_picture(&managed, &refused, LiveViewEnd::StreamFailed);
+    assert_eq!(managed.status(&preview).state, LiveViewState::Live);
+    assert_eq!(managed.displays.closes(), 0);
+    // A contrary name requires a second reading. Only that answer's port is used.
+    managed.state.emulator.script_read(crate::InstanceState {
+        adb_port: Some(FAKE_EMULATOR_ADB_PORT + 1),
+        ..other()
+    });
+    managed.state.emulator.script_read(running());
+    let accepted = managed.window(connection(4_662));
+    wait_until_or(
+        "the checked shared picture",
+        || managed.status(&accepted).frames_delivered > 0,
+        || format!("{:?}", managed.status(&accepted)),
+    );
+    managed.displays.stream().publish(FRAME, 43);
+    managed.clock.advance(INTERVAL_AT_60);
+    managed.served(&accepted);
+    assert_eq!(managed.status(&accepted).state, LiveViewState::Live);
+    assert!(all_of(&latest_frame(&reader_of(&accepted)), 43));
+    assert_eq!(
+        managed
+            .state
+            .emulator
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, emulator_controller::EmulatorCall::ReadState))
+            .count(),
+        3,
+        "one read and one confirmed name, not a read per picture"
+    );
+    managed.host.close().expect("close host");
+
+    // A session's stream is borrowed too. The window sees no picture from the replacement,
+    // and never closes the session.
+    let managed = Managed::start(4_663, named());
+    managed.on_controlled_emulator();
+    let session = FakeStream::handed_by(&managed.state, FRAME, 72);
+    observe(&managed.host, &managed.ids, managed.console, ALIAS);
+    managed.state.emulator.script_read(other());
+    managed.state.emulator.script_read(other());
+    let refused = managed.window(managed.console);
+    ended_without_picture(&managed, &refused, LiveViewEnd::InstanceRemoved);
+    assert!(!session.has_ended());
+    assert!(managed.displays.steps().is_empty());
+    managed.host.close().expect("close host");
+
+    // A later window observes a stop that the periodic watch missed. Even while paused, an
+    // actual fresh read can prove the same emulator is running on its registered port again.
+    // Exercise each observation both directly and as the whole replacement for an alien name.
+    for confirming in [false, true] {
+        let managed = Managed::start(4_664, named());
+        managed.on_controlled_emulator();
+        let paused = pause(&managed.host, instance_scope(ALIAS), 4_665);
+        assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+        let pauses = managed.host.scheduling_pauses_for_test().expect("pause");
+        let emulator = &managed.state.emulator;
+        emulator.script_read(running());
+        let old = managed.window(managed.console);
+        managed.live(&old);
+        if confirming {
+            emulator.script_read(other());
+        }
+        emulator.script_read(emulator_controller::stopped_state());
+        let stopped = managed.window(connection(4_666));
+        ended_without_picture(&managed, &stopped, LiveViewEnd::InstanceRemoved);
+        assert_eq!(managed.status(&old).end, Some(LiveViewEnd::InstanceRemoved));
+        managed.becomes(DisplayStreamForTest::Closed);
+
+        emulator.script_read(running());
+        let fresh = managed.window(connection(4_667));
+        managed.live(&fresh);
+        assert_eq!(managed.displays.opens(), 2);
+        assert_eq!(managed.status(&old).end, Some(LiveViewEnd::InstanceRemoved));
+        if confirming {
+            emulator.script_read(other());
+        }
+        emulator.script_read(crate::InstanceState {
+            instance_name: None,
+            adb_port: Some(FAKE_EMULATOR_ADB_PORT + 1),
+            ..running()
+        });
+        let shifted = managed.window(connection(4_668));
+        ended_without_picture(&managed, &shifted, LiveViewEnd::InstanceRemoved);
+        assert_eq!(
+            managed.status(&fresh).end,
+            Some(LiveViewEnd::InstanceRemoved)
+        );
+        managed.becomes(DisplayStreamForTest::Closed);
+        assert_eq!(managed.displays.opens(), 2);
+        assert_eq!(
+            managed.host.scheduling_pauses_for_test().expect("pause"),
+            pauses
+        );
+        managed.host.close().expect("close host");
+    }
 }

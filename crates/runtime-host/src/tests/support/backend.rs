@@ -2019,6 +2019,7 @@ impl ExecutionBackendProvider for FakeProvider {
     fn open_display_stream(
         &self,
         instance_alias: &str,
+        _expected: Option<&actingcommand_execution_kernel::ResolvedAdbEndpoint>,
         settings: &actingcommand_device::DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<

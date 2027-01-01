@@ -2493,9 +2493,11 @@ impl RuntimeClient {
     /// hold together is unexpected; the Runtime's refusals come with their code (served since S2,
     /// 0.12.182; `contracts/live-view.md`, "Refusals"). A read; since 0.12.194 the Runtime records
     /// that the view opened and that it ended ("The two records of a view" there).
-    /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later: one that
-    /// does not know the request drops the connection, which this call reports as
-    /// `runtime_operation_unsupported`.
+    /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later, **47 or
+    /// later** with `request.window_for`: an earlier one does not know the request and drops the
+    /// connection (`runtime_operation_unsupported`). For a video window use a dedicated
+    /// [`Self::connect`] for its lifetime, not a clone; pass the selected instance's id with its
+    /// alias. A successful open does not mean the stream has delivered its first picture.
     pub fn open_live_view(
         &self,
         instance_alias: &str,
@@ -2510,7 +2512,9 @@ impl RuntimeClient {
             },
         )? {
             SentOutcome::Answered(result) => match *result {
-                RuntimeResult::LiveViewOpened { opened } if opened.is_well_formed() => Ok(*opened),
+                RuntimeResult::LiveViewOpened { opened } if opened.matches_request(&request) => {
+                    Ok(*opened)
+                }
                 _ => Err(self.unexpected_result(OPERATION)),
             },
             SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),

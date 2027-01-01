@@ -86,6 +86,7 @@ impl Asked {
             edge: self.edge.unwrap_or(default.edge),
             max_fps: self.max_fps.unwrap_or(default.max_fps),
             ttl_ms: DEFAULT_LIVE_VIEW_TTL_MS,
+            window_for: None,
         }
     }
 }
