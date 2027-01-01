@@ -203,7 +203,8 @@ impl HostShared {
         connection_id: ConnectionId,
         window: Option<&live_control::Control>,
     ) -> Result<OperationSuccess, RequestFailure> {
-        let instance_id = self.resolve_instance(instance_alias)?.instance_id();
+        let initial = self.resolve_instance(instance_alias)?;
+        let instance_id = initial.instance_id();
         let instance_guard = self.instance_guard(instance_id)?;
         let admission = self.try_lock_admission(&instance_guard, instance_id)?;
         let resolved = self.resolve_instance(instance_alias)?;
@@ -238,6 +239,7 @@ impl HostShared {
         let gate = |member: InstanceId| gates.gate_of(member);
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        self.check_phone_registration(request, &initial)?;
         let outcome = {
             let mut scheduler = lock(&self.scheduler, ContractLocation::QueueLease)?;
             let now = self.monotonic_ms()?;
@@ -1248,12 +1250,11 @@ impl HostShared {
         &self,
         acquisition: RuntimeLeaseAcquisition<'_, '_>,
     ) -> Result<OperationSuccess, RequestFailure> {
-        let instance_id = self
-            .resolve_instance(acquisition.instance_alias)?
-            .instance_id();
+        let initial = self.resolve_instance(acquisition.instance_alias)?;
+        let instance_id = initial.instance_id();
         let instance_guard = self.instance_guard(instance_id)?;
         let admission = self.lock_admission(&instance_guard, instance_id)?;
-        self.acquire_lease_guarded(acquisition, instance_id, &admission)
+        self.acquire_lease_guarded(acquisition, &initial, &admission)
     }
 
     /// Workflow #369 W-1: an immediate try whose wait for the admission guard is bounded.
@@ -1264,9 +1265,8 @@ impl HostShared {
         acquisition: RuntimeLeaseAcquisition<'_, '_>,
         retry: Duration,
     ) -> Result<Option<OperationSuccess>, RequestFailure> {
-        let instance_id = self
-            .resolve_instance(acquisition.instance_alias)?
-            .instance_id();
+        let initial = self.resolve_instance(acquisition.instance_alias)?;
+        let instance_id = initial.instance_id();
         let instance_guard = self.instance_guard(instance_id)?;
         let started = Instant::now();
         let admission = loop {
@@ -1278,14 +1278,14 @@ impl HostShared {
             }
             thread::sleep(ADMISSION_CONTENTION_POLL_INTERVAL);
         };
-        self.acquire_lease_guarded(acquisition, instance_id, &admission)
+        self.acquire_lease_guarded(acquisition, &initial, &admission)
             .map(Some)
     }
 
     fn acquire_lease_guarded(
         &self,
         acquisition: RuntimeLeaseAcquisition<'_, '_>,
-        instance_id: InstanceId,
+        initial: &RegisteredInstance,
         admission: &MutexGuard<'_, ()>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let RuntimeLeaseAcquisition {
@@ -1298,6 +1298,8 @@ impl HostShared {
             lease_ttl_ms,
             kind,
         } = acquisition;
+        self.check_phone_registration(request, initial)?;
+        let instance_id = initial.instance_id();
         let resolved = self.resolve_instance(instance_alias)?;
         if resolved.instance_id() != instance_id {
             return Err(RequestFailure::poison_without_terminal(
@@ -3630,6 +3632,30 @@ impl HostShared {
         )
     }
 
+    /// A request can resolve before a phone changes and reach admission or queue order
+    /// afterwards. Its original pin, not another resolution of the alias, decides then.
+    fn check_phone_registration(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        initial: &RegisteredInstance,
+    ) -> Result<(), RequestFailure> {
+        if initial.window_registration.get().is_none() {
+            return Ok(());
+        }
+        self.append_lease_requested(request, initial)?;
+        Err(self.scheduler_denied_error(
+            request,
+            Some(initial.instance_id()),
+            None,
+            initial.audit_endpoint(),
+            RuntimeHostError::request(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                HostLocation::SchedulerAdmission,
+                RuntimeErrorCode::RuntimeBusy,
+            ),
+        )?)
+    }
+
     pub(super) fn scheduler_denied(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -4390,6 +4416,7 @@ impl HostShared {
         let gate = |member: InstanceId| gates.gate_of(member);
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        self.check_phone_registration(&validated, &resolved)?;
         if admission.is_some() && capacity_free && !awaits_release {
             let preparation = lock(&self.scheduler, HostLocation::PrepareHostClaim)?
                 .prepare_claim_acquire(request, gate, self.monotonic_ms()?);

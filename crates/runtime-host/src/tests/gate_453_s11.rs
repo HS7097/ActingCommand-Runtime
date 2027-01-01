@@ -62,7 +62,7 @@ const OTHER_ID: &str = "00112233445566778899aabbccddeeff";
 const CLAIMED_AT_UNIX_MS: u64 = 1_800_000_000_000;
 
 /// An installation root: its `install` folder holds the installer's own `state.json`.
-fn installation_root() -> TempDir {
+pub(super) fn installation_root() -> TempDir {
     let root = TempDir::new().expect("tempdir");
     fs::create_dir_all(root.path().join("install")).expect("the install folder");
     fs::write(root.path().join("install").join("state.json"), b"{}")

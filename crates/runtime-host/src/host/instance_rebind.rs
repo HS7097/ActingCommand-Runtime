@@ -52,6 +52,8 @@
 //! - **Lock order**: the edit's (`instance_edit.rs`), with the policy's lock after the configuration's
 //!   gate, as an add takes it (`instance_add.rs`).
 
+mod guarded;
+
 use super::display_stream::DisplayHold;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_edit::EDIT_ADMISSION_WAIT;
@@ -61,7 +63,7 @@ use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::{
     APPLICATION_FOREGROUND_FACT_KEY, DEVICE_BINDING_MEMBER, DEVICE_LINK_FACT_KEY, DeviceSystem,
-    EmulatorInstanceAction, InstanceChangeKind,
+    EmulatorInstanceAction, HandsetBindingExpectation, InstanceChangeKind,
 };
 use actingcommand_execution_kernel::ExecutionKernelCode;
 
@@ -158,17 +160,38 @@ impl HostShared {
         registry: Arc<dyn crate::InstanceRegistry>,
         config_sha256: &str,
     ) -> Result<OperationSuccess, RequestFailure> {
+        self.rebind_handset(Some(links), applied, registry, config_sha256, None)
+    }
+
+    /// The old apply and the guarded preview/apply share registration, admission, close and
+    /// publication. Only the guarded preview has no command links and stops before the close.
+    fn rebind_handset(
+        &self,
+        links: Option<EventLinksDraft>,
+        applied: AppliedConfiguration,
+        registry: Arc<dyn crate::InstanceRegistry>,
+        config_sha256: &str,
+        expected: Option<&HandsetBindingExpectation>,
+    ) -> Result<OperationSuccess, RequestFailure> {
+        let refuse = |refused: InstanceChangeRefusal| match &links {
+            Some(links) => self.refuse_instance_change(links.clone(), refused),
+            None => refused.denied(),
+        };
         let plan = match self.plan_rebound_handset(applied, registry)? {
             Ok(plan) => plan,
-            Err(refused) => return Err(self.refuse_instance_change(links, refused)),
+            Err(refused) => return Err(refuse(refused)),
         };
         let instance_guard = self.instance_guard(plan.instance_id)?;
-        let until = Instant::now() + EDIT_ADMISSION_WAIT;
+        let until = if expected.is_some() {
+            Instant::now()
+        } else {
+            Instant::now() + EDIT_ADMISSION_WAIT
+        };
         let Some(admission) = self.admission_within(&instance_guard, until, None)? else {
             let others = self.others_on_device(plan.instance_id)?;
             let refused =
                 not_quiet(&plan.alias).with_aliases(others.into_iter().map(|(_, other)| other));
-            return Err(self.refuse_instance_change(links, refused));
+            return Err(refuse(refused));
         };
         // Held to the end: no instruction commits between the checks and the configuration in
         // effect over the file.
@@ -177,14 +200,32 @@ impl HostShared {
             HostLocation::ApplyInstanceChange,
         )?;
         let (checked, facts, display) =
-            match self.check_rebound_handset(&plan, &admission, &links)? {
+            match self.check_rebound_handset(&plan, &admission, links.as_ref(), expected)? {
                 Ok(passed) => passed,
                 Err(refused) => {
                     drop(config_gate);
                     drop(admission);
-                    return Err(self.refuse_instance_change(links, refused));
+                    return Err(refuse(refused));
                 }
             };
+        if let Some(expected) = expected
+            && let Some(refused) =
+                self.finish_binding_checks(&plan, expected, links.is_none(), &admission)?
+        {
+            drop(config_gate);
+            drop(admission);
+            return Err(refuse(refused));
+        }
+        let Some(links) = links else {
+            return Ok(OperationSuccess {
+                state: RuntimeReceiptState::Completed,
+                terminal: None,
+                result: RuntimeResult::InstanceChangeApplied {
+                    change: instance_change(plan.candidate, true),
+                },
+                failure_outcome: None,
+            });
+        };
         // From here on every failure is the Runtime's own.
         super::lifecycle::append_instance_binding_event(
             &self.ledger,
@@ -200,16 +241,19 @@ impl HostShared {
         let (alias, instance_id) = (plan.alias.clone(), plan.instance_id);
         let (system, is_bound) = (plan.system, plan.is_bound);
         let shared = self.own_host()?;
-        self.rebind_memory(&shared, plan, checked)?;
+        self.rebind_memory(&shared, plan, checked, expected.is_some())?;
         if let Some(display) = display {
             display.registration_changed();
         }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::InEffect)?;
-        let adopted = self
-            .instance_reassembler
-            .as_ref()
-            .is_some_and(|reassembler| reassembler.adopt(config_sha256));
+        let adopted =
+            self.instance_reassembler
+                .as_ref()
+                .is_some_and(|reassembler| match expected {
+                    Some(expected) => reassembler.adopt_binding(config_sha256, expected),
+                    None => reassembler.adopt(config_sha256),
+                });
         if !adopted {
             return Err(RequestFailure::poison_without_terminal(
                 RuntimeHostError::fatal(
@@ -325,13 +369,19 @@ impl HostShared {
         &self,
         plan: &RebindPlan,
         admission: &MutexGuard<'_, ()>,
-        links: &EventLinksDraft,
+        links: Option<&EventLinksDraft>,
+        expected: Option<&HandsetBindingExpectation>,
     ) -> RebindChecked {
         let target = crate::failure_identity::identifier_text(&plan.instance_id);
         let checked = match self.check_over_candidate(&plan.candidate, Some(target.as_str()))? {
             Ok(checked) => checked,
             Err(refused) => return Ok(Err(refused)),
         };
+        if let Some(expected) = expected
+            && let Some(refused) = self.check_binding_snapshot(plan, expected, &checked)?
+        {
+            return Ok(Err(refused));
+        }
         let invalid = |cause: Outcome| {
             Ok(Err(InstanceChangeRefusal::new(
                 InstanceChangeProblem::CandidateInvalid,
@@ -358,6 +408,12 @@ impl HostShared {
         if let Some(refused) = self.phone_in_the_way(plan, admission)? {
             return Ok(Err(refused));
         }
+        if expected.is_some() && self.binding_busy(plan)? {
+            return Ok(Err(not_quiet(&plan.alias)));
+        }
+        let Some(links) = links else {
+            return Ok(Ok((checked, facts, None)));
+        };
         let display = (plan.system == DeviceSystem::Android)
             .then(|| self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop));
         if let Some(held) = &display {
@@ -444,6 +500,7 @@ impl HostShared {
         shared: &Arc<HostShared>,
         plan: RebindPlan,
         checked: CheckedCandidate,
+        guarded: bool,
     ) -> RuntimeHostResult<()> {
         let at = HostLocation::ApplyInstanceChange;
         let RebindPlan {
@@ -456,8 +513,14 @@ impl HostShared {
             registered,
             ..
         } = plan;
-        super::device_link::forget_handset(self, instance_id)?;
-        super::device_state::forget_handset(self, instance_id)?;
+        if guarded {
+            // Already left both machines atomically at the last check. No input on the
+            // previous phone may be a reference for a gesture on this one.
+            lock(&self.touch_history, at)?.forget_instance(&alias);
+        } else {
+            super::device_link::forget_handset(self, instance_id)?;
+            super::device_state::forget_handset(self, instance_id)?;
+        }
         self.forget_troubles_of_phone(instance_id)?;
         self.take_applied_config_of_change(checked.over)?;
         {

@@ -1883,6 +1883,11 @@ fn assert_bound_anew(in_use: &InUse, candidate: &ReassembledCandidate, case: &st
 // the restart, or when the apply hands over D as it was bound before.
 #[test]
 fn hot6_a1_a_handsets_row_alone_is_its_change_and_its_registration_follows_it() {
+    use actingcommand_contract::{
+        HandsetBindingExpectation, HandsetBindingFile, HandsetBindingTarget, RuntimeHandsetBinding,
+        SecretField, SecretFingerprinter, handset_registry_sha256,
+    };
+    use actingcommand_ledger::Sha256SecretFingerprinter;
     let (d, e) = (row(D, BOUND_AT_UNIX_MS), row(E, BOUND_AT_UNIX_MS));
     let elsewhere = member_row(D);
     let serial = |row: &Value| row["serial"].as_str().expect("a serial").to_owned();
@@ -1946,6 +1951,101 @@ fn hot6_a1_a_handsets_row_alone_is_its_change_and_its_registration_follows_it() 
             .unwrap_or_else(|refusal| panic!("{case}, E changed next: {refusal:?}"));
         assert_eq!(next.instance, Some((E.to_owned(), in_use.ids[2])), "{case}");
     }
+
+    // A legacy explicit entry is not in the handset list, but can use either phone.
+    // Check the same guarded request before and after the Lab's private file swap.
+    let old = serial(&d);
+    let new = serial(&elsewhere);
+    let keys = Sha256SecretFingerprinter::new(b"0123456789abcdef").expect("the test keyer");
+    let key = |serial: &str| {
+        keys.fingerprint(SecretField::DeviceSerial, serial)
+            .expect("the device key")
+            .as_str()
+            .to_owned()
+    };
+    let occupied = Some(InstanceChangeProblem::OtherInstancesAffected);
+    for (selector, problem) in [
+        (old.as_str(), occupied),
+        (new.as_str(), occupied),
+        ("usb:1-2", Some(InstanceChangeProblem::UnsupportedChange)),
+        ("TESTSERIAL0513-elsewhere", None),
+    ] {
+        let ids = vec![instance_id(), instance_id()];
+        let mut explicit = handset(A, ids[0]);
+        explicit["device"] = Value::Null;
+        explicit["serial"] = json!(selector);
+        explicit["connect"] = json!(false);
+        let entries = vec![explicit, handset(D, ids[1])];
+        let held = in_use_bound(ids, entries, Some(vec![d.clone()]));
+        let root = held.root.path();
+        let live = root.join(LIVE);
+        let file = config::load(&live).expect("the configuration");
+        let hash = file.config_sha256().expect("its digest");
+        let target = key(&new);
+        let staged = devices::stage_android_binding(
+            &devices::AndroidBinding {
+                config: &live,
+                install_root: root,
+                alias: D,
+                device_key: &target,
+                salt: None,
+                acib: &|_, _| panic!("no iOS request"),
+                adb: &|_, _| {
+                    AdbRun::Printed(format!("List of devices attached\n{new} device usb:1-1\n"))
+                },
+            },
+            158,
+        )
+        .expect("the Lab's candidate");
+        let part = file.binding_image(Some(158)).expect("the staged rows");
+        let HandsetBindingFile::Present { sha256 } = &part.version else {
+            panic!("a candidate is present");
+        };
+        let source = RuntimeHandsetBinding {
+            instance_id: held.ids[1],
+            instance_alias: D.to_owned(),
+            system: DeviceSystem::Android,
+            device_group: None,
+            device_key: Some(key(&old)),
+        };
+        let mut expected = HandsetBindingExpectation {
+            owner_epoch: *IdentifierIssuer::new()
+                .expect("issuer")
+                .mint_owner_epoch()
+                .expect("epoch")
+                .transport(),
+            selection_observed_at_unix_ms: 1,
+            config_version: 1,
+            overrides_observed_at_unix_ms: None,
+            registry_sha256: handset_registry_sha256(std::slice::from_ref(&source)),
+            source,
+            target: HandsetBindingTarget::Bind { device_key: target },
+            previous_file: HandsetBindingFile::Present {
+                sha256: staged.read_sha256.expect("the old rows"),
+            },
+            candidate_sha256: sha256.clone(),
+            stage_ms: Some(158),
+        };
+        for dry in [true, false] {
+            if !dry {
+                fs::rename(staged.part.as_ref().expect("the part"), &staged.live)
+                    .expect("the swap");
+                expected.stage_ms = None;
+            }
+            let read = held.reader.reassemble_binding(hash, &expected, dry, &[]);
+            let check = held.reader.verify_binding(hash, &expected, dry);
+            for refusal in [read.err(), check.err()] {
+                assert_eq!(
+                    refusal.as_ref().map(InstanceChangeRefusal::problem),
+                    problem
+                );
+                let shown = format!("{refusal:?}");
+                assert!(!shown.contains(SERIAL) && !shown.contains(selector));
+            }
+        }
+        // The ordinary reader still accepts the original form of a one-row change.
+        assert!(held.reader.reassemble_configuration(hash, &[]).is_ok());
+    }
 }
 
 // hot6_a2: what is no one handset's row alone, in a dry run and in an apply's read alike: the rows of D and
@@ -1997,6 +2097,10 @@ fn hot6_a2_two_rows_another_system_and_one_of_a_group_are_no_handsets_change() {
 // hot6_a3: an iOS handset, bound by its phone's key, likewise: D bound to another phone and to none.
 #[test]
 fn hot6_a3_an_ios_handsets_row_alone_is_its_change() {
+    use actingcommand_contract::{
+        DEVICE_BINDINGS_SCHEMA, DeviceBindingsFile, HandsetBindingExpectation, HandsetBindingFile,
+        HandsetBindingTarget, RuntimeHandsetBinding, handset_registry_sha256,
+    };
     let mut elsewhere = ios_member_row(D);
     elsewhere["device_key"] = json!(format!("sha256:{}", "c4".repeat(32)));
     for (ms, now) in [(171, vec![elsewhere]), (172, Vec::new())] {
@@ -2016,6 +2120,110 @@ fn hot6_a3_an_ios_handsets_row_alone_is_its_change() {
             "{ms}"
         );
     }
+
+    // A first binding over a missing file, then an explicit unbind. The configuration stays
+    // byte-identical throughout, so its hash alone cannot identify either pending change.
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), ios_handset(D, ids[1])];
+    let in_use = in_use_of(ids, entries);
+    let root = in_use.root.path();
+    let live = root.join(LIVE);
+    let file = config::load(&live).expect("the same configuration");
+    let hash = file.config_sha256().expect("its digest");
+    let reader = &in_use.reader;
+    let source = RuntimeHandsetBinding {
+        instance_id: in_use.ids[1],
+        instance_alias: D.to_owned(),
+        system: DeviceSystem::Ios,
+        device_group: None,
+        device_key: None,
+    };
+    let phone = ios_member_row(D);
+    let key = phone["device_key"]
+        .as_str()
+        .expect("the phone key")
+        .to_owned();
+    bind(root, vec![phone]);
+    let mut expected = HandsetBindingExpectation {
+        owner_epoch: *IdentifierIssuer::new()
+            .expect("issuer")
+            .mint_owner_epoch()
+            .expect("epoch")
+            .transport(),
+        selection_observed_at_unix_ms: 1,
+        config_version: 1,
+        overrides_observed_at_unix_ms: None,
+        registry_sha256: handset_registry_sha256(std::slice::from_ref(&source)),
+        source,
+        target: HandsetBindingTarget::Bind {
+            device_key: key.clone(),
+        },
+        previous_file: HandsetBindingFile::Absent,
+        candidate_sha256: devices::live_sha256(&root.join("state"))
+            .expect("live")
+            .expect("a file"),
+        stage_ms: None,
+    };
+    let first = reader
+        .reassemble_binding(hash, &expected, false, &[])
+        .expect("a first phone");
+    assert_bound_anew(&in_use, &first.candidate, "first binding");
+    assert!(!reader.adopt(hash));
+    let mut other = expected.clone();
+    other.config_version += 1;
+    assert!(!reader.adopt_binding(hash, &other));
+    assert!(reader.adopt_binding(hash, &expected));
+    assert!(
+        reader
+            .reassemble_binding(hash, &expected, false, &[])
+            .is_err()
+    );
+
+    let staged = devices::stage_unbinding(&live, D, 173).expect("the Lab stages the unbind");
+    assert_eq!(
+        staged.read_sha256.as_ref(),
+        Some(&expected.candidate_sha256)
+    );
+    let empty = serde_json::to_vec_pretty(&DeviceBindingsFile {
+        schema: DEVICE_BINDINGS_SCHEMA.to_owned(),
+        bindings: Vec::new(),
+    })
+    .expect("the unbound document");
+    expected.source.device_key = Some(key);
+    expected.registry_sha256 = handset_registry_sha256(std::slice::from_ref(&expected.source));
+    expected.previous_file = HandsetBindingFile::Present {
+        sha256: expected.candidate_sha256,
+    };
+    expected.candidate_sha256 =
+        actingcommand_runtime_config::sha256_text(&empty)["sha256:".len()..].to_owned();
+    expected.target = HandsetBindingTarget::Unbind;
+    expected.stage_ms = Some(173);
+    let before = listing(root);
+    let dry = reader
+        .reassemble_binding(hash, &expected, true, &[])
+        .expect("exact part");
+    assert_bound_anew(&in_use, &dry.candidate, "staged unbind");
+    assert!(reader.verify_binding(hash, &expected, true).is_ok());
+    assert_eq!(listing(root), before);
+    let mut apply = expected.clone();
+    apply.stage_ms = None;
+    assert!(!reader.adopt_binding(hash, &apply));
+    assert!(reader.reassemble_binding(hash, &apply, false, &[]).is_err());
+    config::write_private_file_for_test(&root.join("state"), &empty);
+    assert!(reader.verify_binding(hash, &expected, true).is_err());
+    let done = reader
+        .reassemble_binding(hash, &apply, false, &[])
+        .expect("live unbind");
+    assert_eq!(done.candidate, dry.candidate);
+    bind(root, Vec::new());
+    assert!(
+        reader.verify_binding(hash, &apply, false).is_err(),
+        "same rows, other bytes"
+    );
+    config::write_private_file_for_test(&root.join("state"), &empty);
+    assert!(reader.verify_binding(hash, &apply, false).is_ok());
+    assert!(reader.adopt_binding(hash, &apply));
+    assert!(!reader.adopt_binding(hash, &apply));
 }
 
 // hot6_a4: D and E, the applications of one phone, in use. The Lab's own `devices bind` of D to another
@@ -2055,10 +2263,10 @@ fn hot6_a4_the_lab_binds_a_phones_group_whole_and_a_start_takes_it() {
     let assembly = crate::assemble_configuration(read)
         .unwrap_or_else(|error| panic!("a start takes it: {}", error.outcome()));
     assert!(assembly.unbound_handsets.is_empty());
-    let rows = assembly.device_bindings.expect("the rows it bound by");
+    let image = assembly.device_bindings.expect("the rows it bound by");
     let elsewhere = format!("{SERIAL}-hot6");
     for alias in [D, E] {
-        let bound_to = rows.get(alias).and_then(|row| row.serial());
+        let bound_to = image.rows.get(alias).and_then(|row| row.serial());
         assert_eq!(bound_to, Some(elsewhere.as_str()), "{alias}");
     }
 }

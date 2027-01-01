@@ -182,6 +182,7 @@
 // Explicit window control: the same floor, updating from [18, 47] to [18, 48].
 // Pause deadlines on request: the same floor, updating from [18, 48] to [18, 49].
 // Handset bindings on request: the same floor, updating from [18, 49] to [18, 50].
+// A conditional change of a handset binding: the same floor, from [18, 50] to [18, 51].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -252,22 +253,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_50_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 50]));
+fn pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 51]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(50).contains("declares [18, 50]"),
-        "the row of revision 50 states the range"
+        client_row(51).contains("declares [18, 51]"),
+        "the row of revision 51 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build with pause deadlines, before the handset registry read.
-    let previous = with_client([18, 49]);
+    // The build with the handset registry read alone.
+    let previous = with_client([18, 50]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -308,7 +309,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 50]},
+                {"party": "I", "source": "declaration", "range": [18, 51]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

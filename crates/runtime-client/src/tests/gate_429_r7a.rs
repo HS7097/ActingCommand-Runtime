@@ -286,6 +286,108 @@ fn r7a_prepare_writes_nothing_and_submit_writes_the_prepared_request_once() {
             0
         );
     }
+
+    // A prepared binding cannot cross handles. When the one write loses its receipt it
+    // keeps the original failure and both ids, with no reconnect, replay or status fallback.
+    use actingcommand_contract::{
+        ChannelBinding, DeviceSystem, HandsetBindingExpectation, HandsetBindingFile,
+        HandsetBindingTarget, Initiator, RuntimeHandsetBinding, TerminalEvent,
+        handset_registry_sha256,
+    };
+    let root = TempDir::new().expect("tempdir");
+    let terminal = TerminalEvent {
+        sequence: 10,
+        event_id: *ids().mint_event_id().unwrap().transport(),
+    };
+    let runtime = ScriptedRuntime::start(root.path(), |_| {
+        vec![
+            ScriptedConnection::new()
+                .request(move |request| {
+                    let denied = RuntimeReceipt::error(
+                        request,
+                        RuntimeReceiptState::Denied,
+                        Some(terminal),
+                        RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false),
+                    )
+                    .unwrap()
+                    .with_channel(Some(ChannelBinding::new(RuntimeChannel::Cli)));
+                    ScriptedAnswer::Receipt(Box::new(denied))
+                })
+                .request(|_| ScriptedAnswer::Close),
+            ScriptedConnection::new(),
+        ]
+    });
+    let lab = || {
+        RuntimeClient::connect(
+            RuntimeClientConfig::new(
+                root.path(),
+                RuntimeChannel::Lab,
+                EventActor::Cli,
+                EventSource::Cli,
+            )
+            .with_initiator(Initiator::LabRescue)
+            .with_io_timeout(IO),
+        )
+        .expect("installed Lab")
+    };
+    let (first, second) = (lab(), lab());
+    let source = RuntimeHandsetBinding {
+        instance_id: *ids().mint_instance_id().unwrap().transport(),
+        instance_alias: INSTANCE.to_owned(),
+        system: DeviceSystem::Ios,
+        device_group: None,
+        device_key: Some(format!("sha256:{}", "a".repeat(64))),
+    };
+    let expected = HandsetBindingExpectation {
+        owner_epoch: runtime.owner_epoch(),
+        selection_observed_at_unix_ms: 10,
+        config_version: 1,
+        overrides_observed_at_unix_ms: None,
+        registry_sha256: handset_registry_sha256(std::slice::from_ref(&source)),
+        source,
+        target: HandsetBindingTarget::Unbind,
+        previous_file: HandsetBindingFile::Present {
+            sha256: "b".repeat(64),
+        },
+        candidate_sha256: "c".repeat(64),
+        stage_ms: None,
+    };
+    let config = format!("sha256:{}", "d".repeat(64));
+    let wrong = first
+        .prepare_handset_binding(&config, expected.clone())
+        .unwrap();
+    assert!(second.submit_handset_binding(wrong).is_err());
+    let refused = first
+        .prepare_handset_binding(&config, expected.clone())
+        .unwrap();
+    let refused_id = refused.request_id();
+    let error = first.submit_handset_binding(refused).expect_err("denied");
+    let receipt = error.received_receipt().expect("original receipt");
+    assert_eq!(receipt.request_id(), refused_id);
+    assert_eq!(receipt.terminal(), Some(terminal));
+    let write = first.prepare_handset_binding(&config, expected).unwrap();
+    let identity = (write.request_id(), write.correlation_id());
+    let lost = first.submit_handset_binding(write).expect_err("no receipt");
+    assert_eq!(lost.code(), ClientCode::RuntimeReceiptHeaderFailed.code());
+    assert_eq!(first.health().expect_err("latched"), lost);
+    drop((first, second));
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty());
+    let [_, _, attempted, sent] = record.connections[0].requests.as_slice() else {
+        panic!("one send per submission")
+    };
+    assert_eq!(attempted.request_id(), refused_id);
+    assert_eq!((sent.request_id(), sent.correlation_id()), identity);
+    assert!(matches!(
+        sent.operation(),
+        RuntimeOperation::ApplyInstanceChange {
+            expected_binding: Some(_),
+            dry_run: false,
+            part: None,
+            ..
+        }
+    ));
+    assert_eq!(record.connections[1].requests.len(), 2, "handshake only");
 }
 
 // 2, 3: an older Runtime drops the frame: same epoch, no revision-4 sign: A7 / R8,

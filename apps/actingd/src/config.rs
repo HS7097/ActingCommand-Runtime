@@ -53,7 +53,7 @@ mod device_group;
 pub(crate) use device_group::DeviceGroups;
 // Workflow #384 D2-S2.
 pub(super) mod recognition_package;
-pub(crate) use device_binding::{DeviceRefusal, SupposedBindings};
+pub(crate) use device_binding::{BindingImage, DeviceRefusal, SupposedBindings};
 // Test-only: Workflow #513 B1-H1, the private binding rows of the gate of the daemon's reader.
 #[cfg(test)]
 pub(crate) use device_binding::write_private_file_for_test;
@@ -452,6 +452,9 @@ pub(super) struct ActingdConfigFile {
     /// in place of the state root's private file; a start never sets it.
     #[serde(skip)]
     device_bindings_override: Option<PathBuf>,
+    /// The guarded reader pins one read for the refusal detail and the assembly alike.
+    #[serde(skip)]
+    binding_image: Option<Arc<BindingImage>>,
     /// Workflow #513 (`instance_change.rs`): what the dry run of a change of a handset supposes of the
     /// private binding file; a start, check-config and an apply suppose nothing.
     #[serde(skip)]
@@ -1334,7 +1337,7 @@ pub(super) struct RuntimeAssembly {
     pub(super) mismatched_handsets: Vec<String>,
     /// Workflow #513 B1-1a: the private binding file's rows the assembly bound the handsets by;
     /// `None` without a handset, when the file is not read.
-    pub(super) device_bindings: Option<actingcommand_contract::DeviceBindings>,
+    pub(super) device_bindings: Option<Arc<BindingImage>>,
     /// Workflow #479 F-3a: the configured iOS handsets when `acib` is not where their captures run
     /// it from (`check-config` notes it, `device_acib_missing`; a start goes on).
     pub(super) acib_missing: Option<AcibMissing>,
@@ -1913,6 +1916,11 @@ impl ActingdConfigFile {
         self
     }
 
+    pub(super) fn with_binding_image(mut self, image: Arc<BindingImage>) -> Self {
+        self.binding_image = Some(image);
+        self
+    }
+
     /// Workflow #513 (`instance_change.rs`): the dry run of a change of a handset: the private binding
     /// file read as `supposed` says, as the change's own swap of that file will leave it.
     pub(super) fn supposing(mut self, supposed: SupposedBindings) -> Self {
@@ -2157,6 +2165,7 @@ impl ActingdConfigFile {
                 let mut bound = device_binding::bind_handsets(
                     &self.state_root,
                     self.device_bindings_override.as_deref(),
+                    self.binding_image.as_ref(),
                     &handsets,
                     &self.supposed_bindings,
                 )
@@ -2173,7 +2182,7 @@ impl ActingdConfigFile {
                     bound.unbound,
                     bound.unused,
                     bound.mismatched,
-                    Some(bound.rows),
+                    Some(bound.image),
                 )
             };
         // Workflow #479 F-3a (`contracts/device-binding.md`, "An iOS handset"): an iOS handset's
@@ -2620,7 +2629,13 @@ impl ActingdConfigFile {
         }
         let file = self.device_bindings_override.as_deref();
         let supposed = &self.supposed_bindings;
-        match device_binding::bind_handsets(&self.state_root, file, &handsets, supposed) {
+        match device_binding::bind_handsets(
+            &self.state_root,
+            file,
+            self.binding_image.as_ref(),
+            &handsets,
+            supposed,
+        ) {
             Err(refused) => Some(DeviceRefusal::BindingFile(refused)),
             // Workflow #479 F-2 fix round 1: a row of another device system than its handset's,
             // which a start ignores (that handset unbound, with a warning), is the refusal

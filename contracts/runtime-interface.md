@@ -1124,16 +1124,62 @@ The client rejects a missing or unsolicited array and an answer from another own
 comparing against a file, `verify_current_owner(state_root)` checks the client's root and the
 complete Runtime discovery record again without switching owners. A read grants no write access.
 
+### Conditional handset binding
+
+Only the installed Lab's explicit binding operation sends `ApplyInstanceChange.expected_binding`
+(`runtime-client` 51). The caller first checks the running owner and its installed capability.
+The connection must be bound to `lab` without `via`, with a CLI, MCP, authoring or rescue initiator
+and the installer's CLI envelope. The recorded channel is therefore `cli` or `mcp` under the usual
+channel map. This does not admit an instruction on a UI connection.
+
+The outer `config_sha256` names the exact configuration in use (`sha256:` followed by 64 lowercase
+hex digits). No configuration file changes: omit `part`, `with_device` and `with_paused_tasks`.
+The condition is a closed object; a null condition is invalid. It carries:
+
+- `owner_epoch`, the `config.selection` record's `selection_observed_at_unix_ms`, the effective
+  `config_version` and `overrides_observed_at_unix_ms` of `host.config_overrides` (explicit null
+  if absent). These integer values must round-trip exactly.
+- `registry_sha256`: SHA-256 of the bytes `actingcommand.handset-registry.v1` followed by LF and
+  the compact UTF-8 JSON array of all [effective handset bindings](#effective-handset-bindings)
+  sorted by alias. The field order is `instance_id`, `instance_alias`, `system`, `device_group`,
+  `device_key`; the two nullable fields are never omitted.
+- `source`, one exact row of that registry with no group (even a named group of one is excluded).
+  `target` is `{"kind":"bind","device_key":"…"}` on the same system or `{"kind":"unbind"}`.
+  No change of key is a no-op handled before submission. A key is an installation fingerprint,
+  never an address, transport number or raw identifier.
+- `previous_file`, either `{"kind":"absent"}` or `{"kind":"present","sha256":"…"}`, and
+  `candidate_sha256` of the entire replacement. The two file digests and the registry digest are
+  64 lowercase hex digits without a prefix. Only a dry run sends `stage_ms`, the positive numeric
+  suffix of the staged binding file beside the live one. No path is accepted.
+
+The dry run checks the candidate without changing anything. The live apply checks the same
+selection, original registration, availability and exact new file again. Both replies use the
+existing `InstanceChangeApplied`: the same configuration digest and `dry_run`, kind `change`,
+the same instance id and alias, only `device_binding` changed and no device or task list.
+A preflight success has no terminal event. A live success has one.
+
+`prepare_handset_binding` fixes the request and correlation ids before the installer records
+possible dispatch. `submit_handset_binding` consumes it on that same connection once. A lost
+receipt is not an unsupported read and causes no reconnect, retry, restart or rollback.
+The installer keeps ids and comparison digests, never the request, a binding row or a salt.
+On a fresh connection to the same owner, `handset_binding_terminal` looks up the original pair
+of ids in the ledger. It requires one `command.received` followed by exactly one
+`command.validated` with effect `performed` or `command.rejected` with effect `not_performed`,
+linked to that instance. The terminal sequence and event id must match any original receipt.
+Absent or conflicting evidence stays unresolved. A terminal alone does not establish which
+files and registration are current; the caller checks both again.
+
 ### Changing one instance while the Runtime runs
 
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
-`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?}`, a general
+`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?, expected_binding?}`, a general
 instruction not on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
 kind, instance_alias?, instance_id?, changed_members?, paused_tasks?, device?}` (`with_device` and
 `device`: "A change of an entry", "The emulator"), `kind` one of `unchanged`, `add`,
 `remove`, `change` and (Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one
-change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too). The
-Runtime
+change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too).
+The [conditional binding](#conditional-handset-binding) above has its own preflight and apply.
+Without `expected_binding`, the Runtime
 reads the file as its start reads its configuration (the same reader, assembly, adb requirement
 and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
 instance's alone, so a package of another instance broken on disk since the start is refused only

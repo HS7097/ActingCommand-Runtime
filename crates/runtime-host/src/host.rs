@@ -2546,6 +2546,7 @@ impl RuntimeHost {
             .store(agent_forward_held, Ordering::Release);
         let shared = Arc::new(HostShared {
             owner_epoch,
+            has_installation_claim: state_root_claim.is_some(),
             shutdown_target: info.shutdown_target(),
             lifecycle_admission: Mutex::new(lifecycle_admission),
             lifecycle_settled: Condvar::new(),
@@ -8122,9 +8123,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
-    /// Identity of this registration for a pinned window. An alias and even an instance id
-    /// can come back after retirement; clones of a current record keep the same pin.
-    window_registration: Arc<()>,
+    /// The registration pin shared by windows and requests. A guarded phone replacement
+    /// seals the old pin under queue order before publishing the new registration.
+    window_registration: Arc<OnceLock<()>>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,
     /// Mirrors the registry: emulator control (re)binds a discovery-bound instance and
@@ -8455,7 +8456,7 @@ fn registered_instance_of(
     RegisteredInstance {
         instance_alias,
         instance_id: resolved.instance_id(),
-        window_registration: Arc::new(()),
+        window_registration: Arc::default(),
         audit_endpoint: resolved.audit_endpoint().to_string(),
         provenance: resolved.provenance(),
         adb_endpoint: resolved.adb_endpoint().cloned(),
@@ -8492,6 +8493,9 @@ type CalibrationDeadlineHook = Box<dyn FnOnce(u64) + Send>;
 
 struct HostShared {
     owner_epoch: actingcommand_contract::OwnerEpoch,
+    /// This start checked and claimed the installation's state root. A fact retained from
+    /// a previous installed start is not evidence about a standalone process.
+    has_installation_claim: bool,
     shutdown_target: actingcommand_contract::RuntimeShutdownTarget,
     // One owner serializes root admission, drain, held startup and exact-owner shutdown.
     lifecycle_admission: Mutex<installation::LifecycleAdmission>,

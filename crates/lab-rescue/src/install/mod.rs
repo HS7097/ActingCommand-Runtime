@@ -50,6 +50,7 @@ pub(crate) mod runner_version;
 pub(crate) mod runner_host;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
+pub(crate) mod instance_binding;
 // Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
 // restart: its dry run, its step `apply_change` and the undo's refusal after it (Workflow #513
 // B1-3b: and its `instance remove`'s).
@@ -719,6 +720,10 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         CurrentState::None => return Err(unusable("--operation")),
     }
     let operation = Operation::load(host, &paths, operation_id, InstallLocation::Resume)?;
+    if instance_binding::is_binding(operation.journal()) {
+        return instance_binding::recover(operation, None)
+            .map(|answer| resumed(operation_id, answer));
+    }
     if operation.ended() {
         // Workflow #463 S3-18 fix round 1: an undo of a placement that ended its steps answers
         // the lists its record holds and their warnings, as the undo itself answered them.

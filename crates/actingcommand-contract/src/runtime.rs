@@ -89,6 +89,8 @@ pub use emulator_host::*;
 // the Runtime runs, the answer of `ApplyInstanceChange`.
 mod instance_change;
 pub use instance_change::*;
+mod handset_binding;
+pub use handset_binding::*;
 // Workflow #392 (since 0.12.137; `runtime-client` 22): how the Runtime's own frame gate judges a
 // frame of a size on an instance, the answer of `DisplayRuleView`.
 mod display_rule;
@@ -273,6 +275,8 @@ pub use task_pause_lift::*;
 // Without it the request and answer stay as in revision 48; `min` stays 18, declared [18, 49].
 // Revision 50: only a Status with `with_handset_bindings` gets the registered phones. Earlier
 // requests and their answers retain their bytes; `min` stays 18, declared [18, 50].
+// Revision 51: `ApplyInstanceChange.expected_binding` guards a single handset change. Earlier
+// requests and their answers retain their bytes; `min` stays 18, declared [18, 51].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -5086,6 +5090,14 @@ pub enum RuntimeOperation {
         with_paused_tasks: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_device: bool,
+        /// Revision 51: a binding-only change against an exact earlier selection. Never
+        /// combine with a configuration candidate or either of the other extensions.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "handset_binding::present_member"
+        )]
+        expected_binding: Option<Box<HandsetBindingExpectation>>,
     },
     // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
     // size is judged under on an instance, a read no client of revision 21 sends.
@@ -5750,7 +5762,21 @@ impl RuntimeOperation {
             // Workflow #513 B1-1a: the part's name and the file's sha256 are judged against the
             // configuration file the Runtime reads, which only the Runtime knows
             // (`instance_change_refused`).
-            Self::ApplyInstanceChange { .. } => Ok(()),
+            Self::ApplyInstanceChange {
+                config_sha256,
+                part,
+                dry_run,
+                with_paused_tasks,
+                with_device,
+                expected_binding: Some(expected),
+            } => {
+                validate_canonical_sha256(config_sha256)?;
+                if part.is_some() || *with_paused_tasks || *with_device || !expected.is_well_formed(*dry_run) {
+                    return Err(RuntimeContractError::new(RuntimeErrorCode::InvalidRequest));
+                }
+                Ok(())
+            }
+            Self::ApplyInstanceChange { expected_binding: None, .. } => Ok(()),
             // Workflow #392: the alias, a game a root's directory may be named (one path segment),
             // a frame of at least one pixel a side and a base of both sides, each at least one
             // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
@@ -7265,7 +7291,9 @@ impl RuntimeReceipt {
             initiator: None,
         };
         receipt.validate()?;
-        if !receipt.matches_handset_bindings(request.operation()) {
+        if !receipt.matches_handset_bindings(request.operation())
+            || !receipt.matches_handset_binding_change(request.operation())
+        {
             return Err(RuntimeContractError::new(
                 RuntimeContractCode::InvalidReceiptOutcome,
             ));

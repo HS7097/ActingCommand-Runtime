@@ -299,6 +299,40 @@ impl InstanceReassembler for FileReader {
         answer.as_ref()()
     }
 
+    fn reassemble_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetBindingExpectation,
+        _dry_run: bool,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        self.reassemble_configuration(config_sha256, discovered)
+    }
+
+    fn verify_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetBindingExpectation,
+        _dry_run: bool,
+    ) -> Result<(), InstanceChangeRefusal> {
+        let asked = self.asked.lock().expect("questions");
+        if asked.last().map(String::as_str) == Some(config_sha256) {
+            Ok(())
+        } else {
+            Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::ConfigChanged,
+            ))
+        }
+    }
+
+    fn adopt_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetBindingExpectation,
+    ) -> bool {
+        self.adopt(config_sha256)
+    }
+
     fn adopt(&self, config_sha256: &str) -> bool {
         self.adopted
             .lock()
@@ -474,6 +508,7 @@ fn apply(
             dry_run: false,
             with_paused_tasks: false,
             with_device: false,
+            expected_binding: None,
         },
     )
 }

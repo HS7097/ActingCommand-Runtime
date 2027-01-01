@@ -237,6 +237,7 @@ tests = [
 incident = ["#429 R-7a"]
 
 # Workflow #429 R-7a (0.12.35; register §1.233; design R-7a §3.3.2, §7.1): the runtime client's player hold methods over the scripted Runtime: prepare writes nothing and fixes the request id the attempt names, submit writes once and never again, another handle is refused runtime_player_hold_prepared_client_mismatch unsent; a frame an older Runtime drops is A7 / R8 runtime_operation_unsupported with the settlement and the handle usable; a dropped receipt of a finished acquire is A2 runtime_player_hold_settled, not uncertain, class runtime, its values on the outcome; a receipt-read deadline that passes is runtime_receipt_timeout and timed_out (A1, A9, R1, R6), the old connection closed and the handle usable, also under a shorter session deadline; another epoch settles through a temporary client (A11) and leaves the handle latched runtime_owner_epoch_changed; an unreadable status is P1, not final, the handle latched; a real receipt (player_hold_interrupted, not_implemented) is returned unsettled and the stored attempt settles A11 later; the two codes' class; the socket timeout is the whole wait formula and the deadline the formula without IO; at the IPC layer a close before the deadline is the header failure and after it the timeout
+# Revision 51: a prepared handset apply cannot move between clients and retains both original ids on a dropped receipt, without reconnect or replay.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -575,6 +576,7 @@ incident = ["#336 PKG-S4"]
 # Revision 48: no second window input after a lost reply; a reply for another view latches the client.
 # A dropped window close, renew or status keeps its original transport error without a reconnect.
 # Revision 50: an empty handset registry is explicit; a missing, unsolicited or stale registry latches the client.
+# Revision 51: only a matching received command and one performed or refused terminal establish a conditional binding result.
 [[gate]]
 key = "R2"
 coverage = "Y"
@@ -1311,6 +1313,7 @@ tests = [
 incident = ["client reads 45"]
 
 # Workflow #513, an emulator renumbered, the contract's half (since 0.12.200; runtime-client 46; contracts/component-interfaces.md, the row of revision 46), no Runtime and no clock: an ApplyInstanceChange without with_device is the text of revision 45, one that spells it false reads back as one without it, and asked it carries true (k1); a reader of 45, which refuses unknown members, reads the answer to a request that did not ask and not the one with device, whose two sides are written with an emulator's index, name and running or a handset's system (k2); only an apply of a change names a device, each side with the members of its kind, same_name what the two names say, two without a name being alike (k3); instance_index, instance_name and nemu_app_index need the instance quiet and are no handset's (k4)
+# Revision 51: an explicit expected_binding is closed and mutually exclusive with other options; the receipt names exactly the guarded change, with its terminal only on apply.
 [[gate]]
 coverage = "Y"
 tests = [

@@ -46,6 +46,7 @@ fn request(with_device: bool) -> RuntimeOperation {
         dry_run: false,
         with_paused_tasks: false,
         with_device,
+        expected_binding: None,
     }
 }
 
@@ -120,6 +121,151 @@ fn instance_device_k1_a_request_that_does_not_ask_is_revision_45s_and_one_that_d
         assert!(read == request(asks), "{written}");
         read.validate().expect("a request of either form");
     }
+
+    // Revision 51: only an explicit, complete condition selects the binding-only operation.
+    // An explicit null must not turn a guarded write into an ordinary apply.
+    let ids = crate::IdentifierIssuer::new().expect("issuer");
+    let source = RuntimeHandsetBinding {
+        instance_id: instance_id(),
+        instance_alias: ALIAS.to_owned(),
+        system: DeviceSystem::Android,
+        device_group: None,
+        device_key: None,
+    };
+    let key = format!("sha256:{}", "3".repeat(64));
+    let expected = HandsetBindingExpectation {
+        owner_epoch: *ids.mint_owner_epoch().expect("owner").transport(),
+        selection_observed_at_unix_ms: 100,
+        config_version: i64::MAX as u64,
+        overrides_observed_at_unix_ms: None,
+        registry_sha256: handset_registry_sha256(std::slice::from_ref(&source)),
+        source: source.clone(),
+        target: HandsetBindingTarget::Bind {
+            device_key: key.clone(),
+        },
+        previous_file: HandsetBindingFile::Absent,
+        candidate_sha256: "2".repeat(64),
+        stage_ms: None,
+    };
+    let config_sha256 = format!("sha256:{}", "1".repeat(64));
+    let guarded = RuntimeOperation::ApplyInstanceChange {
+        config_sha256: config_sha256.clone(),
+        part: None,
+        dry_run: false,
+        with_paused_tasks: false,
+        with_device: false,
+        expected_binding: Some(Box::new(expected.clone())),
+    };
+    assert!(!format!("{expected:?} {guarded:?}").contains(&key));
+    let wire = serde_json::to_value(&guarded).expect("guarded apply");
+    assert_eq!(
+        serde_json::from_value::<RuntimeOperation>(wire.clone()).unwrap(),
+        guarded
+    );
+    guarded.validate().expect("an initial binding");
+    for (path, value) in [
+        ("part", json!("arbitrary.part")),
+        ("with_paused_tasks", json!(true)),
+        ("with_device", json!(true)),
+        ("dry_run", json!(true)),
+        ("expected_binding", Value::Null),
+    ] {
+        let mut bad = wire.clone();
+        bad[path] = value;
+        assert!(
+            !serde_json::from_value::<RuntimeOperation>(bad)
+                .is_ok_and(|request| request.validate().is_ok()),
+            "{path}"
+        );
+    }
+    for (field, value) in [
+        (
+            "previous_file",
+            json!({"kind": "absent", "sha256": "1".repeat(64)}),
+        ),
+        ("target", json!({"kind": "unbind", "device_key": key})),
+        ("target", json!({"kind": "bind", "device_key": "not a key"})),
+        ("stage_ms", Value::Null),
+        ("candidate_sha256", json!("short")),
+    ] {
+        let mut bad = wire.clone();
+        bad["expected_binding"][field] = value;
+        assert!(
+            !serde_json::from_value::<RuntimeOperation>(bad)
+                .is_ok_and(|request| request.validate().is_ok()),
+            "{field}"
+        );
+    }
+    let mut missing = wire;
+    missing["expected_binding"]
+        .as_object_mut()
+        .unwrap()
+        .remove("overrides_observed_at_unix_ms");
+    assert!(serde_json::from_value::<RuntimeOperation>(missing).is_err());
+
+    let mut replace = expected;
+    replace.previous_file = HandsetBindingFile::Present {
+        sha256: "4".repeat(64),
+    };
+    replace.source.device_key = Some(key);
+    assert!(!replace.is_well_formed(false), "same key");
+    replace.target = HandsetBindingTarget::Unbind;
+    replace.stage_ms = Some(100);
+    assert!(replace.is_well_formed(true));
+    assert!(!replace.is_well_formed(false));
+    replace.source.device_group = Some("alone".to_owned());
+    assert!(!replace.is_well_formed(true), "even a group of one");
+
+    let request = RuntimeRequest::new(
+        ids.mint_request_id().unwrap(),
+        ids.mint_correlation_id().unwrap(),
+        None,
+        EventActor::Cli,
+        EventSource::Cli,
+        1,
+        guarded,
+    )
+    .unwrap();
+    let terminal = TerminalEvent {
+        sequence: 10,
+        event_id: *ids.mint_event_id().unwrap().transport(),
+    };
+    let change = InstanceChange {
+        config_sha256,
+        instance_id: Some(source.instance_id),
+        changed_members: vec![DEVICE_BINDING_MEMBER.to_owned()],
+        ..answer(None)
+    };
+    let receipt = |change, terminal| {
+        RuntimeReceipt::success(
+            &request,
+            RuntimeReceiptState::Completed,
+            terminal,
+            RuntimeResult::InstanceChangeApplied { change },
+        )
+    };
+    receipt(change.clone(), Some(terminal)).expect("one exact binding changed");
+    assert!(receipt(change.clone(), None).is_err());
+    assert!(
+        receipt(
+            InstanceChange {
+                instance_id: Some(instance_id()),
+                ..change.clone()
+            },
+            Some(terminal)
+        )
+        .is_err()
+    );
+    assert!(
+        receipt(
+            InstanceChange {
+                changed_members: vec!["device".to_owned()],
+                ..change
+            },
+            Some(terminal)
+        )
+        .is_err()
+    );
 }
 
 #[test]

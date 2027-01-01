@@ -953,6 +953,12 @@ pub(crate) fn resume(mut operation: Operation<'_>) -> Result<Answer, Outcome> {
             .map_err(|cause| operation.interrupted(cause))?,
         )
     };
+    let _binding_writer = super::config_swap::resume_binding_writer(
+        &operation,
+        &loaded.state_root,
+        InstallLocation::Resume,
+    )
+    .map_err(|cause| operation.interrupted(cause))?;
     let cold = match operation.journal().kind {
         OperationKind::PackPlace => super::place::is_cold(&operation),
         OperationKind::ConfigReplace => super::config_swap::is_cold(&operation),

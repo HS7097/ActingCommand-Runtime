@@ -429,6 +429,10 @@ pub static HANDED: [Handed; 16] = [
             flag("key_salt", devices::KEY_SALT_FLAG),
             flag("key_salt_env", devices::KEY_SALT_ENV_FLAG),
             Part::Param("with_runtime", Written::Switch(devices::WITH_RUNTIME_FLAG)),
+            Part::Param(
+                "binding_ticket",
+                Written::Switch(devices::BINDING_TICKET_FLAG),
+            ),
             Part::Further,
         ],
     ),

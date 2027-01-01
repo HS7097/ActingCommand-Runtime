@@ -89,7 +89,8 @@
 use crate::binding_apply::Asked;
 use crate::cli_line;
 use crate::codes::{
-    ActingctlCode, ArgumentProblem, DeviceRowProblem, InstallLocation, IosListProblem,
+    ActingctlCode, ArgumentProblem, DeviceRowProblem, InstallLocation, InstallRefusal,
+    IosListProblem,
 };
 use crate::front::Connection;
 use crate::{overview, runtime_facts};
@@ -99,11 +100,14 @@ use actingcommand_contract::codes::{
 };
 use actingcommand_contract::outcome::{CauseRelation, Code, Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
-    CONFIG_SELECTION_FACT_KEY, DEVICE_BINDINGS_FILE, DeviceBinding, DeviceBindingProblem,
-    DeviceBindings, DeviceBindingsFile, DeviceBoundVia, DeviceLinkState, DeviceSystem, FactValue,
-    InstanceDeviceKind, InstanceId, MAX_DEVICE_BINDINGS_FILE_BYTES, RuntimeControlPlaneStatus,
-    RuntimeErrorCode, RuntimeFactRecord, SecretField, SecretFingerprinter, device_bindings_path,
-    device_bindings_schema, device_key_valid, parse_device_bindings, read_device_bindings,
+    CONFIG_OVERRIDES_FACT_KEY, CONFIG_SELECTION_FACT_KEY, DEVICE_BINDINGS_FILE, DeviceBinding,
+    DeviceBindingProblem, DeviceBindings, DeviceBindingsFile, DeviceBoundVia, DeviceLinkState,
+    DeviceSystem, FactValue, HandsetBindingExpectation, HandsetBindingFile, HandsetBindingTarget,
+    InstanceDeviceKind, InstanceId, MAX_DEVICE_BINDINGS_FILE_BYTES, OwnerEpoch,
+    RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRecord, RuntimeFactScope,
+    RuntimeHandsetBinding, SecretField, SecretFingerprinter, device_bindings_path,
+    device_bindings_schema, device_key_valid, handset_registry_sha256, parse_device_bindings,
+    read_device_bindings,
 };
 use actingcommand_host_metrics::{
     LoopbackListener, ProcessImage, loopback_listener, process_image,
@@ -123,6 +127,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod guarded;
+pub use guarded::{
+    BindingSnapshot, PreparedBinding, binding_snapshot, binding_ticket_valid, prepare_binding,
+};
+
 pub const COMMAND: &str = "devices";
 pub const LIST: &str = "list";
 pub const BIND: &str = "bind";
@@ -141,6 +150,8 @@ pub const KEY_SALT_FLAG: &str = "--key-salt";
 pub const KEY_SALT_ENV_FLAG: &str = "--key-salt-env";
 /// Ask for the effective bindings beside this listing, only in the installed key domain.
 pub const WITH_RUNTIME_FLAG: &str = "--with-runtime";
+/// Only a complete, matching comparison can supply a confirmation for a later binding change.
+pub const BINDING_TICKET_FLAG: &str = "--binding-ticket";
 /// #398 DB-2: `bind`'s device key, in place of its handle.
 pub const DEVICE_KEY_FLAG: &str = "--device-key";
 /// #398 DB-2: the shortest salt, in bytes: the bound actingd holds the installation's own secret
@@ -1326,7 +1337,9 @@ pub fn list_with_acib(
         binding: secret.as_deref(),
         removed: request.key_salt.and_then(|salt| salt.variable.as_deref()),
     };
-    let (devices, unlisted) = discovered(
+    let Discovered {
+        devices, unlisted, ..
+    } = discovered(
         &Devices {
             tools: &tools,
             run,
@@ -1362,6 +1375,15 @@ pub fn list_with_acib(
     Ok(Value::Object(answer))
 }
 
+/// A new binding may use the Android row of this exact listing, never a second scan. Only
+/// the public rows leave this module.
+#[derive(Default)]
+struct Discovered {
+    devices: Vec<Value>,
+    unlisted: Option<IosListProblem>,
+    android: Vec<Listed>,
+}
+
 /// The single listing both forms use. The comparison never asks a device for anything else.
 fn discovered(
     source: &Devices<'_>,
@@ -1370,7 +1392,7 @@ fn discovered(
     salts: &AcibSalts<'_>,
     ios_configured: bool,
     with_runtime: bool,
-) -> Result<(Vec<Value>, Option<IosListProblem>), Outcome> {
+) -> Result<Discovered, Outcome> {
     let unread = DeviceBindings::default();
     let listed = listing_for(
         source.tools,
@@ -1396,7 +1418,11 @@ fn discovered(
         }
         Some(Err(problem)) => Some(problem),
     };
-    Ok((devices, unlisted))
+    Ok(Discovered {
+        devices,
+        unlisted,
+        android: listed,
+    })
 }
 
 /// The same byte image supplies the listing and every file key, including phones that are
@@ -1416,6 +1442,17 @@ fn binding_image(state_root: &Path) -> Result<Option<Vec<u8>>, Outcome> {
         }
         Ok(_) => overview::read_bounded(&path, MAX_DEVICE_BINDINGS_FILE_BYTES).map(Some),
     }
+}
+
+fn rows_from_image(state_root: &Path, file: Option<&[u8]>) -> Result<DeviceBindings, Outcome> {
+    file.map(parse_device_bindings)
+        .transpose()
+        .map(Option::unwrap_or_default)
+        .map_err(|problem| {
+            Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+                .path(device_bindings_path(state_root))
+                .device_binding_problem(problem)
+        })
 }
 
 fn same_place(left: &Path, right: &Path) -> bool {
@@ -1454,6 +1491,7 @@ enum BindingProblem {
     AmbiguousUsbDevice,
     UsbBindingMismatch,
     BindingGroupMismatch,
+    EvidenceUnavailable,
 }
 
 impl BindingProblem {
@@ -1484,12 +1522,13 @@ impl BindingProblem {
             Self::AmbiguousUsbDevice => "ambiguous_usb_device",
             Self::UsbBindingMismatch => "usb_binding_mismatch",
             Self::BindingGroupMismatch => "binding_group_mismatch",
+            Self::EvidenceUnavailable => "binding_evidence_unavailable",
         }
     }
 }
 
-fn binding_read_manifest(root: &Path) -> Result<Value, BindingProblem> {
-    match runtime_facts::runtime_manifest_for(root, 50) {
+fn binding_read_manifest(root: &Path, ticket: bool) -> Result<Value, BindingProblem> {
+    match runtime_facts::runtime_manifest_for(root, if ticket { 51 } else { 50 }) {
         Ok(Some(manifest)) => Ok(manifest),
         Ok(None) => Err(BindingProblem::Registered(
             ClientCode::RuntimeOperationUnsupported.code(),
@@ -1621,17 +1660,37 @@ fn binding_owner(
 
 /// One complete config.selection fact on the same connection, including the observation and
 /// config version, so a change during the read cannot be silently folded into the comparison.
+#[derive(PartialEq, Eq)]
+struct BindingSelection {
+    record: RuntimeFactRecord,
+    version: u64,
+    overrides: Option<RuntimeFactRecord>,
+}
+
 fn binding_selection(
     client: &RuntimeClient,
     hash: &str,
-) -> Result<(RuntimeFactRecord, u64), BindingProblem> {
+    ticket: bool,
+) -> Result<BindingSelection, BindingProblem> {
+    let keys = [CONFIG_SELECTION_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY];
     let facts = client
-        .runtime_fact_snapshot_kept(&[CONFIG_SELECTION_FACT_KEY], true)
+        .runtime_fact_snapshot_kept(if ticket { &keys[..] } else { &keys[..1] }, true)
         .map_err(|error| BindingProblem::Registered(error.code()))?;
     let snapshot = &facts.snapshot;
-    let [record] = snapshot.records.as_slice() else {
+    let record = snapshot
+        .records
+        .iter()
+        .find(|record| record.key == CONFIG_SELECTION_FACT_KEY)
+        .ok_or(BindingProblem::ConfigSelectionUnavailable)?;
+    let overrides = snapshot
+        .records
+        .iter()
+        .find(|record| record.key == CONFIG_OVERRIDES_FACT_KEY);
+    if snapshot.records.len() != 1 + usize::from(overrides.is_some())
+        || (!ticket && overrides.is_some())
+    {
         return Err(BindingProblem::ConfigSelectionUnavailable);
-    };
+    }
     let version = facts
         .config_version
         .ok_or(BindingProblem::ConfigSelectionUnavailable)?;
@@ -1647,20 +1706,56 @@ fn binding_selection(
             ActingctlCode::ConfigGenerationMismatch.code(),
         ));
     }
-    Ok((record.clone(), version))
+    if ticket && !guarded::complete_selection(record, overrides, version) {
+        return Err(BindingProblem::ConfigSelectionUnavailable);
+    }
+    Ok(BindingSelection {
+        record: record.clone(),
+        version,
+        overrides: overrides.cloned(),
+    })
 }
 
-/// An installed listing only. A missing comparison leaves the usual discovery rows and says
-/// exactly why no conclusion can be drawn. Neither the Runtime nor either file is changed.
-fn list_with_runtime(
+struct BindingProof {
+    view: Value,
+    status: RuntimeControlPlaneStatus,
+    selection: BindingSelection,
+    manifest: Value,
+    hash: String,
+    file: Option<Vec<u8>>,
+}
+
+struct BindingRead {
+    discovery: Discovered,
+    proof: Result<BindingProof, BindingProblem>,
+    bindings: DeviceBindings,
+    keyer: Keyer,
+}
+
+struct Enumeration<'a> {
+    run: &'a dyn Fn(&Path, u16) -> AdbRun,
+    acib: &'a dyn Fn(&Path, &AcibCall) -> AcibRun,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadFor {
+    Comparison,
+    Ticket,
+    Change,
+}
+
+/// The same owner, files, selection and registry checks for listing, preparation and settlement.
+/// An unbind or a check of an existing operation does not enumerate any device.
+fn read_bindings(
     installed: &Path,
     root: &Path,
     state_root: &Path,
     connection: Connection<'_>,
-    run: &dyn Fn(&Path, u16) -> AdbRun,
-    acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
-) -> Result<Map<String, Value>, Outcome> {
+    enumeration: Option<Enumeration<'_>>,
+    purpose: ReadFor,
+) -> Result<BindingRead, Outcome> {
     const CONFIG_LIMIT: u64 = 1024 * 1024; // locate::configured_state_root
+    let ticket = purpose != ReadFor::Comparison;
     if !same_place(installed, root) {
         return Err(cli_line::usage_invalid(
             Some("--root"),
@@ -1679,60 +1774,60 @@ fn list_with_runtime(
         .ok_or_else(|| Outcome::new(ActingctlCode::DeviceBindingSecretMissing))?;
     let keyer = Keyer::new(&secret)?;
     let file = binding_image(state_root)?;
-    let bindings = file
-        .as_deref()
-        .map(parse_device_bindings)
-        .transpose()
-        .map_err(|problem| {
-            Outcome::new(ActingctlCode::DeviceBindingsInvalid)
-                .path(device_bindings_path(state_root))
-                .device_binding_problem(problem)
-        })?
-        .unwrap_or_default();
+    let bindings = rows_from_image(state_root, file.as_deref())?;
     let tools = tools.on(server_port_of(&document)?);
     let hash = actingcommand_runtime_config::sha256_text(&bytes);
-    let before = binding_read_manifest(installed).and_then(|manifest| {
+    let before = binding_read_manifest(installed, ticket).and_then(|manifest| {
         let client = connection
             .reach(state_root, |config| config)
             .map_err(|error| BindingProblem::Registered(error.code()))?;
         let owner = binding_owner(&client, installed, state_root)?;
         check_binding_program(Path::new(&owner.image.path), owner.program.size, &manifest)?;
-        let selection = binding_selection(&client, &hash)?;
+        let selection = binding_selection(&client, &hash, ticket)?;
         Ok((client, owner, selection, manifest))
     });
+    if purpose == ReadFor::Change
+        && let Err(why) = &before
+    {
+        return Err(guarded::unconfirmed(*why));
+    }
     // adb may mention a phone that is no longer in the file. Its raw error text cannot be
     // made safe by substituting only the serials still bound.
-    let redacted_run = |path: &Path, port| match run(path, port) {
-        AdbRun::Failed { exit_code, .. } => AdbRun::Failed {
-            exit_code,
-            stderr: "[redacted]".to_owned(),
-        },
-        other => other,
+    let discovery = if let Some(Enumeration { run, acib }) = enumeration {
+        let redacted_run = |path: &Path, port| match run(path, port) {
+            AdbRun::Failed { exit_code, .. } => AdbRun::Failed {
+                exit_code,
+                stderr: "[redacted]".to_owned(),
+            },
+            other => other,
+        };
+        discovered(
+            &Devices {
+                tools: &tools,
+                run: &redacted_run,
+                acib,
+            },
+            Some(&bindings),
+            Some(&keyer),
+            &AcibSalts {
+                key: Some(&secret),
+                binding: Some(&secret),
+                removed: None,
+            },
+            ios_configured(&document),
+            true,
+        )?
+    } else {
+        Discovered::default()
     };
-    let (devices, unlisted) = discovered(
-        &Devices {
-            tools: &tools,
-            run: &redacted_run,
-            acib,
-        },
-        Some(&bindings),
-        Some(&keyer),
-        &AcibSalts {
-            key: Some(&secret),
-            binding: Some(&secret),
-            removed: None,
-        },
-        ios_configured(&document),
-        true,
-    )?;
-    let comparison = before.and_then(|(client, owner, selection, manifest)| {
-        if unlisted.is_some() {
+    let proof = before.and_then(|(client, owner, selection, manifest)| {
+        if discovery.unlisted.is_some() {
             return Err(BindingProblem::IosDevicesUnlisted);
         }
         if binding_owner(&client, installed, state_root)? != owner {
             return Err(BindingProblem::RuntimeProcessMismatch);
         }
-        if binding_read_manifest(installed)? != manifest {
+        if binding_read_manifest(installed, ticket)? != manifest {
             return Err(BindingProblem::RuntimeFilesChanged);
         }
         let status = client
@@ -1740,7 +1835,7 @@ fn list_with_runtime(
             .map_err(|error| BindingProblem::Registered(error.code()))?;
         if status.source().is_none()
             || status.owner_epoch() != client.runtime_info().owner_epoch()
-            || binding_selection(&client, &hash)? != selection
+            || binding_selection(&client, &hash, ticket)? != selection
             || binding_owner(&client, installed, state_root)? != owner
         {
             return Err(BindingProblem::RuntimeSelectionChanged);
@@ -1754,17 +1849,67 @@ fn list_with_runtime(
         {
             return Err(BindingProblem::BindingInputsChanged);
         }
-        if binding_read_manifest(installed)? != manifest {
+        if binding_read_manifest(installed, ticket)? != manifest {
             return Err(BindingProblem::RuntimeFilesChanged);
         }
-        compare_bindings(
+        let view = compare_bindings(
             &status,
             &document,
             &bindings,
             file.is_some(),
             &keyer,
-            &devices,
-        )
+            &discovery.devices,
+        )?;
+        Ok(BindingProof {
+            view,
+            status,
+            selection,
+            manifest,
+            hash,
+            file,
+        })
+    });
+    Ok(BindingRead {
+        discovery,
+        proof,
+        bindings,
+        keyer,
+    })
+}
+
+/// An installed listing only. A missing comparison leaves the usual discovery rows and says
+/// exactly why no conclusion can be drawn. Neither the Runtime nor either file is changed.
+fn list_with_runtime(
+    installed: &Path,
+    root: &Path,
+    state_root: &Path,
+    connection: Connection<'_>,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
+    acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
+    ticket: bool,
+) -> Result<Map<String, Value>, Outcome> {
+    let purpose = if ticket {
+        ReadFor::Ticket
+    } else {
+        ReadFor::Comparison
+    };
+    let read = read_bindings(
+        installed,
+        root,
+        state_root,
+        connection,
+        Some(Enumeration { run, acib }),
+        purpose,
+    )?;
+    let Discovered {
+        devices, unlisted, ..
+    } = read.discovery;
+    let comparison = read.proof.and_then(|mut proof| {
+        if ticket && proof.view["state"] == "matched" {
+            let value = guarded::ticket(installed, state_root, &proof, &devices)?;
+            proof.view["binding_ticket"] = json!(value);
+        }
+        Ok(proof.view)
     });
     let mut answer = Map::new();
     answer.insert("devices".to_owned(), Value::Array(devices));
@@ -2122,6 +2267,7 @@ pub fn bind(
 ) -> Result<Value, Outcome> {
     let against = Against::StateRoot(state_root.to_path_buf());
     bind_against(&against, root, None, &request.by_handle(), run, &run_acib)
+        .map(|(answer, _)| answer)
 }
 
 /// #398 DB-2 (`contracts/device-binding.md`, "Choosing a device"): the binding `request` against
@@ -2143,7 +2289,7 @@ fn bind_against(
     request: &Request<'_>,
     run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
-) -> Result<Value, Outcome> {
+) -> Result<(Value, WrittenBindings), Outcome> {
     match against {
         Against::StateRoot(state_root) => {
             let (config, tools) = install(root)?;
@@ -2156,7 +2302,8 @@ fn bind_against(
                 run,
                 acib,
             };
-            bound(state_root, &devices, &instances, request, &secret).map(Value::Object)
+            bound(state_root, &devices, &instances, request, &secret)
+                .map(|(answer, written)| (Value::Object(answer), written))
         }
         Against::Candidate(file) => {
             let tools = candidate_tools(root, program)?;
@@ -2168,7 +2315,7 @@ fn bind_against(
                 run,
                 acib,
             };
-            let mut answer = bound(
+            let (mut answer, written) = bound(
                 &candidate.state_root,
                 &devices,
                 &candidate.instances,
@@ -2179,7 +2326,7 @@ fn bind_against(
                 CONFIG_MEMBER.to_owned(),
                 Value::String(file.to_string_lossy().into_owned()),
             );
-            Ok(Value::Object(answer))
+            Ok((Value::Object(answer), written))
         }
         Against::Unnamed => Err(cli_line::usage_invalid(
             Some("--state-root"),
@@ -2226,6 +2373,7 @@ pub fn bind_candidate_from(
         run,
         &run_acib,
     )
+    .map(|(answer, _)| answer)
 }
 
 /// Workflow #479 F-2: where a bind lists the devices: the install root's tools and the runs of its
@@ -2251,7 +2399,7 @@ fn bound(
     instances: &[ConfigInstance],
     request: &Request<'_>,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
-) -> Result<Map<String, Value>, Outcome> {
+) -> Result<(Map<String, Value>, WrittenBindings), Outcome> {
     let instance = instances
         .iter()
         .find(|instance| instance.alias == request.alias)
@@ -2267,11 +2415,12 @@ fn bound(
     if instance.ios_handset() {
         return bound_ios(state_root, devices, instances, request, secret);
     }
+    let (original, bindings) = OriginalBindings::read(state_root)?;
     let (mut kept, listed) = android_binding_rows(
-        state_root, devices, instances, request, declared, secret, None,
+        state_root, devices, instances, request, declared, secret, &bindings,
     )?;
     let changed = with_group(instances, request.alias, &mut kept);
-    write(state_root, kept)?;
+    let written = original.write(state_root, kept)?;
     let mut answer = Map::new();
     answer.insert("alias".to_owned(), json!(request.alias));
     match request.chosen {
@@ -2290,7 +2439,7 @@ fn bound(
     }
     name_changed(&mut answer, &changed);
     answer.insert(RESTART_REQUIRED_MEMBER.to_owned(), json!(true));
-    Ok(answer)
+    Ok((answer, written))
 }
 
 /// Workflow #513 hot slice 6 (since 0.12.200; `contracts/device-binding.md`, "Choosing a device"): the
@@ -2356,7 +2505,7 @@ fn android_binding_rows(
     request: &Request<'_>,
     declared: &str,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
-    staged_from: Option<&DeviceBindings>,
+    bindings: &DeviceBindings,
 ) -> Result<(Vec<DeviceBinding>, Listed), Outcome> {
     let finder = match request.chosen {
         Chosen::Handle(handle) => Finder::Handle(handle),
@@ -2367,14 +2516,6 @@ fn android_binding_rows(
                 keyer,
                 key_salt,
             }
-        }
-    };
-    let live;
-    let bindings = match staged_from {
-        Some(read) => read,
-        None => {
-            live = bindings(state_root)?;
-            &live
         }
     };
     let rows = listing(devices.tools, bindings, devices.run)?;
@@ -2475,24 +2616,19 @@ fn bound_ios(
     instances: &[ConfigInstance],
     request: &Request<'_>,
     secret: &dyn Fn() -> Result<Option<Vec<u8>>, Outcome>,
-) -> Result<Map<String, Value>, Outcome> {
-    let (mut kept, device_key) = ios_binding_rows(
-        state_root,
-        devices,
-        instances,
-        request,
-        secret,
-        &bindings(state_root)?,
-    )?;
+) -> Result<(Map<String, Value>, WrittenBindings), Outcome> {
+    let (original, bindings) = OriginalBindings::read(state_root)?;
+    let (mut kept, device_key) =
+        ios_binding_rows(state_root, devices, instances, request, secret, &bindings)?;
     let changed = with_group(instances, request.alias, &mut kept);
-    write(state_root, kept)?;
+    let written = original.write(state_root, kept)?;
     let mut answer = Map::new();
     answer.insert("alias".to_owned(), json!(request.alias));
     answer.insert(DEVICE_KEY_MEMBER.to_owned(), json!(device_key));
     answer.insert(SYSTEM_MEMBER.to_owned(), json!(DeviceSystem::Ios.as_str()));
     name_changed(&mut answer, &changed);
     answer.insert(RESTART_REQUIRED_MEMBER.to_owned(), json!(true));
-    Ok(answer)
+    Ok((answer, written))
 }
 
 /// Workflow #479 INST-H: the rows of the private file of `state_root` once the iOS handset
@@ -2693,10 +2829,18 @@ fn link_state(state: &str) -> DeviceLinkState {
 /// warning of the answer (`warnings`); an A/B installation's `root` is no such one: it is refused before
 /// anything is written, as [`bind`] refuses it (`locate::refuse_ab_root`).
 pub fn unbind(state_root: &Path, root: Option<&Path>, alias: &str) -> Result<Value, Outcome> {
+    unbind_held(state_root, root, alias).map(|(answer, _)| answer)
+}
+
+fn unbind_held(
+    state_root: &Path,
+    root: Option<&Path>,
+    alias: &str,
+) -> Result<(Value, Option<WrittenBindings>), Outcome> {
     if let Some(root) = root {
         crate::locate::refuse_ab_root(InstallLocation::Status, root)?;
     }
-    let bindings = bindings(state_root)?;
+    let (original, bindings) = OriginalBindings::read(state_root)?;
     let (together, unread) = phone_applications(root, &bindings, alias);
     if together.len() > 1 {
         return Err(Outcome::new(ActingctlCode::DeviceBindingsInvalid)
@@ -2705,21 +2849,25 @@ pub fn unbind(state_root: &Path, root: Option<&Path>, alias: &str) -> Result<Val
             .aliases(together));
     }
     let unbound = bindings.get(alias).is_some();
-    if unbound {
-        write(
-            state_root,
-            bindings
-                .iter()
-                .filter(|binding| binding.alias != alias)
-                .cloned()
-                .collect(),
-        )?;
-    }
+    let written = if unbound {
+        Some(
+            original.write(
+                state_root,
+                bindings
+                    .iter()
+                    .filter(|binding| binding.alias != alias)
+                    .cloned()
+                    .collect(),
+            )?,
+        )
+    } else {
+        None
+    };
     let mut answer = json!({"alias": alias, "unbound": unbound, "restart_required": unbound});
     if let Some(unread) = unread {
         answer["warnings"] = json!([cli_line::warning(&unread)]);
     }
-    Ok(answer)
+    Ok((answer, written))
 }
 
 /// Workflow #513 hot slice 6: the applications of the phone of `alias`, which a start takes bound to it
@@ -2829,27 +2977,283 @@ fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
     })
 }
 
-/// Writes `bindings` as the private file of `state_root`, checked by the file's own rules first
-/// (each alias once; Workflow #479 G1: a device bound twice is [`within_group`]'s, before this);
-/// the file is replaced whole through a temporary sibling.
-fn write(state_root: &Path, bindings: Vec<DeviceBinding>) -> Result<(), Outcome> {
-    let bytes = checked_bytes(&device_bindings_path(state_root), bindings)?;
-    replace(state_root, &bytes)
+/// All cooperating writers of one state root contend in its private directory, not on the file a
+/// rename replaces. The installer takes this *after* its own writer lock. A direct bind,
+/// including one against a candidate of another installation, takes only this guard.
+pub struct BindingWriter {
+    state_root: PathBuf,
+    directory: PathBuf,
+    // Release the writer before unpinning its directory.
+    #[cfg(windows)]
+    _exclusive: fs::File,
+    _held: fs::File,
 }
 
-/// The private file of `state_root` replaced whole by `bytes`, through a temporary sibling.
-fn replace(state_root: &Path, bytes: &[u8]) -> Result<(), Outcome> {
+#[cfg(windows)]
+fn hold_directory(directory: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ADD_FILE: u32 = 2;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    // Pin the directory against deletion or replacement. Its child renames need
+    // shared write access even when this process itself holds the directory.
+    fs::OpenOptions::new()
+        .access_mode(FILE_ADD_FILE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(directory)
+}
+
+#[cfg(windows)]
+const BINDING_WRITER_FILE: &str = "device-bindings.lock";
+
+#[cfg(windows)]
+fn claim_writer(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_WRITE_DATA: u32 = 2;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    // The default handle is non-inheritable. Only a successful exclusive creation
+    // gives us a handle: never open, truncate or remove a pre-existing name.
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .access_mode(FILE_WRITE_DATA | DELETE)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(path)
+}
+
+#[cfg(not(windows))]
+fn hold_directory(directory: &Path) -> std::io::Result<fs::File> {
+    let file = fs::File::open(directory)?;
+    file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => std::io::Error::from(std::io::ErrorKind::WouldBlock),
+        fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(file)
+}
+
+/// Takes the binding writer immediately or refuses. No persistent lock or lock service.
+pub fn binding_writer(state_root: &Path) -> Result<BindingWriter, Outcome> {
+    let directory = private_folder(state_root);
+    let failed = |error: std::io::Error, op, at: &Path| {
+        Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
+            .path(device_bindings_path(state_root))
+            .caused_by(Outcome::from_io_error(&error, op).path(at))
+    };
+    fs::create_dir_all(&directory).map_err(|error| failed(error, IoOp::CreateDir, &directory))?;
+    let canonical = fs::canonicalize(&directory)
+        .map_err(|error| failed(error, IoOp::Canonicalize, &directory))?;
+    let held = hold_directory(&canonical).map_err(|error| failed(error, IoOp::Lock, &directory))?;
+    #[cfg(windows)]
+    let exclusive = {
+        check_binding_directory(state_root, &canonical)?;
+        let path = canonical.join(BINDING_WRITER_FILE);
+        claim_writer(&path).map_err(|error| failed(error, IoOp::Lock, &path))?
+    };
+    let writer = BindingWriter {
+        state_root: state_root.to_path_buf(),
+        #[cfg(windows)]
+        _exclusive: exclusive,
+        _held: held,
+        directory: canonical,
+    };
+    writer.check()?;
+    Ok(writer)
+}
+
+fn check_binding_directory(state_root: &Path, directory: &Path) -> Result<(), Outcome> {
+    let changed = || {
+        Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
+            .path(device_bindings_path(state_root))
+    };
+    let resolve = |path: &Path| {
+        fs::canonicalize(path).map_err(|error| {
+            changed().caused_by(Outcome::from_io_error(&error, IoOp::Canonicalize).path(path))
+        })
+    };
+    if resolve(&private_folder(state_root))? != directory
+        || resolve(directory.parent().ok_or_else(changed)?)? != resolve(state_root)?
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+impl BindingWriter {
+    /// Recheck the destination before a commit. A handle on an old directory is no proof
+    /// that a changed link still resolves to that directory.
+    pub fn check(&self) -> Result<(), Outcome> {
+        check_binding_directory(&self.state_root, &self.directory)
+    }
+
+    /// The sole destination this guard covers, including a first binding.
+    pub fn live(&self) -> PathBuf {
+        device_bindings_path(&self.state_root)
+    }
+
+    pub fn version(&self) -> Result<HandsetBindingFile, Outcome> {
+        self.check()?;
+        Ok(file_version(binding_image(&self.state_root)?.as_deref()))
+    }
+
+    fn candidate(&self, rows: Vec<DeviceBinding>) -> Result<Vec<u8>, Outcome> {
+        let live = self.live();
+        let bytes = checked_bytes(&live, rows)?;
+        if bytes.len() as u64 > MAX_DEVICE_BINDINGS_FILE_BYTES {
+            return Err(Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+                .path(live)
+                .device_binding_problem(DeviceBindingProblem::Malformed));
+        }
+        Ok(bytes)
+    }
+
+    /// Keep the installer's exact previous version in a new sibling, never at a supplied
+    /// arbitrary path. A different live image or a pre-existing destination refuses.
+    pub fn backup(&self, old: &Path, expected: &str) -> Result<(), Outcome> {
+        self.check()?;
+        let failure = || Outcome::new(ActingctlCode::DeviceBindingsWriteFailed).path(self.live());
+        let ms = old
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(DEVICE_BINDINGS_FILE))
+            .and_then(|suffix| suffix.strip_prefix(".prev-"))
+            .and_then(|suffix| suffix.parse::<u64>().ok())
+            .filter(|ms| *ms != 0)
+            .ok_or_else(failure)?;
+        let kept = self
+            .directory
+            .join(format!("{DEVICE_BINDINGS_FILE}.prev-{ms}"));
+        if old.file_name() != kept.file_name()
+            || !old
+                .parent()
+                .is_some_and(|parent| same_place(parent, &self.directory))
+        {
+            return Err(failure());
+        }
+        let changed = || {
+            Outcome::new(ActingctlCode::InstallCommandRefused)
+                .operation(InstallLocation::InstanceBinding)
+                .install_refusal(InstallRefusal::BindingsChanged)
+        };
+        let bytes = binding_image(&self.state_root)?.ok_or_else(changed)?;
+        if binding_digest(&bytes) != expected {
+            return Err(changed());
+        }
+        let failed = |error: std::io::Error, op| {
+            failure().caused_by(Outcome::from_io_error(&error, op).path(&kept))
+        };
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&kept)
+            .map_err(|error| failed(error, IoOp::Create))?;
+        output
+            .write_all(&bytes)
+            .map_err(|error| failed(error, IoOp::Write))?;
+        output
+            .sync_all()
+            .map_err(|error| failed(error, IoOp::Sync))?;
+        self.check()?;
+        if binding_image(&self.state_root)?.as_ref() != Some(&bytes) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+fn file_version(bytes: Option<&[u8]>) -> HandsetBindingFile {
+    match bytes {
+        None => HandsetBindingFile::Absent,
+        Some(bytes) => HandsetBindingFile::Present {
+            sha256: binding_digest(bytes),
+        },
+    }
+}
+
+struct OriginalBindings {
+    writer: Option<BindingWriter>,
+    before: Option<Vec<u8>>,
+}
+
+/// The guard stays held through the existing live apply, including any put-back. Keep the
+/// bytes actually written: a later read must never make somebody else's edit ours to undo.
+struct WrittenBindings {
+    writer: BindingWriter,
+    before: Option<Vec<u8>>,
+    written: Vec<u8>,
+}
+
+impl OriginalBindings {
+    fn read(state_root: &Path) -> Result<(Self, DeviceBindings), Outcome> {
+        // A refused pre-install bind must create nothing. If the folder isn't there, acquire
+        // the guard at the first write and check that the file is still absent under it.
+        match fs::symlink_metadata(private_folder(state_root)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((
+                    Self {
+                        writer: None,
+                        before: None,
+                    },
+                    DeviceBindings::default(),
+                ));
+            }
+            Err(error) => {
+                return Err(Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+                    .path(device_bindings_path(state_root))
+                    .device_binding_problem(DeviceBindingProblem::Unreadable)
+                    .caused_by(Outcome::from_io_error(&error, IoOp::Read)));
+            }
+            Ok(_) => {}
+        }
+        let writer = Some(binding_writer(state_root)?);
+        let before = binding_image(state_root)?;
+        let rows = rows_from_image(state_root, before.as_deref())?;
+        Ok((Self { writer, before }, rows))
+    }
+
+    fn write(
+        self,
+        state_root: &Path,
+        bindings: Vec<DeviceBinding>,
+    ) -> Result<WrittenBindings, Outcome> {
+        let written = checked_bytes(&device_bindings_path(state_root), bindings)?;
+        let writer = match self.writer {
+            Some(writer) => writer,
+            None => binding_writer(state_root)?,
+        };
+        replace(&writer, self.before.as_deref(), &written)?;
+        Ok(WrittenBindings {
+            writer,
+            before: self.before,
+            written,
+        })
+    }
+}
+
+/// The private file replaced whole by `bytes`, through a temporary sibling.
+fn replace(writer: &BindingWriter, expected: Option<&[u8]>, bytes: &[u8]) -> Result<(), Outcome> {
+    let state_root = &writer.state_root;
     let path = device_bindings_path(state_root);
     let write_failed = |error: &std::io::Error, op: IoOp, at: &Path| {
         Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
             .path(&path)
             .caused_by(Outcome::from_io_error(error, op).path(at))
     };
-    let directory = path.parent().unwrap_or(state_root);
-    fs::create_dir_all(directory)
-        .map_err(|error| write_failed(&error, IoOp::CreateDir, directory))?;
+    let unchanged = || {
+        writer.check()?;
+        if binding_image(state_root)?.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(Outcome::new(ActingctlCode::DeviceBindingsWriteFailed).path(&path))
+        }
+    };
+    unchanged()?;
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, bytes).map_err(|error| write_failed(&error, IoOp::Write, &temporary))?;
+    unchanged()?;
     fs::rename(&temporary, &path).map_err(|error| write_failed(&error, IoOp::Rename, &path))
 }
 
@@ -3092,7 +3496,7 @@ pub fn stage_android_binding(
         &request,
         declared,
         &secret,
-        Some(&live),
+        &live,
     )?;
     // The alias bound to that device already is no change (the new row is the last).
     let bound_already = rows
@@ -3249,13 +3653,23 @@ fn stage(
     ms: u64,
     read_sha256: Option<String>,
 ) -> Result<StagedBindings, Outcome> {
+    let bytes = checked_bytes(&device_bindings_path(state_root), bindings)?;
+    stage_bytes(state_root, &bytes, ms, read_sha256).map(|(staged, _)| staged)
+}
+
+/// Also return the actual suffix. A part with the proposed number can already exist.
+fn stage_bytes(
+    state_root: &Path,
+    bytes: &[u8],
+    ms: u64,
+    read_sha256: Option<String>,
+) -> Result<(StagedBindings, u64), Outcome> {
     let live = device_bindings_path(state_root);
     let write_failed = |error: &std::io::Error, op: IoOp, at: &Path| {
         Outcome::new(ActingctlCode::DeviceBindingsWriteFailed)
             .path(&live)
             .caused_by(Outcome::from_io_error(error, op).path(at))
     };
-    let bytes = checked_bytes(&live, bindings)?;
     let directory = live.parent().unwrap_or(state_root);
     fs::create_dir_all(directory)
         .map_err(|error| write_failed(&error, IoOp::CreateDir, directory))?;
@@ -3268,17 +3682,22 @@ fn stage(
             .open(&part)
         {
             Ok(mut file) => {
-                file.write_all(&bytes)
+                file.write_all(bytes)
                     .map_err(|error| write_failed(&error, IoOp::Write, &part))?;
                 file.sync_all()
                     .map_err(|error| write_failed(&error, IoOp::Sync, &part))?;
-                return Ok(StagedBindings {
-                    live: live.clone(),
-                    part: Some(part),
-                    read_sha256,
-                });
+                return Ok((
+                    StagedBindings {
+                        live: live.clone(),
+                        part: Some(part),
+                        read_sha256,
+                    },
+                    ms,
+                ));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && ms < u64::MAX => {
+                ms += 1
+            }
             Err(error) => return Err(write_failed(&error, IoOp::Create, &part)),
         }
     }
@@ -3296,6 +3715,7 @@ fn now_unix_ms() -> Result<u64, Outcome> {
 struct Parsed {
     action: &'static str,
     with_runtime: bool,
+    binding_ticket: bool,
     alias: Option<String>,
     handle: Option<String>,
     /// #398 DB-2: `bind --device-key <key>`, in place of the handle.
@@ -3398,6 +3818,7 @@ fn parse(
     let mut bound_via = None;
     let mut device_key = None;
     let mut with_runtime = false;
+    let mut binding_ticket = false;
     // #398 DB-2: the salt and the flag that gave it.
     let mut key_salt: Option<(KeySalt, &str)> = None;
     while index < arguments.len() {
@@ -3407,11 +3828,16 @@ fn parse(
         let Some(flag) = takes.iter().copied().find(|flag| *flag == text) else {
             return Err(usage(text, ArgumentProblem::Unknown));
         };
-        if flag == WITH_RUNTIME_FLAG {
-            if with_runtime {
+        if flag == WITH_RUNTIME_FLAG || flag == BINDING_TICKET_FLAG {
+            let switch = if flag == WITH_RUNTIME_FLAG {
+                &mut with_runtime
+            } else {
+                &mut binding_ticket
+            };
+            if *switch {
                 return Err(usage(flag, ArgumentProblem::Repeated));
             }
-            with_runtime = true;
+            *switch = true;
             index += 1;
             continue;
         }
@@ -3496,9 +3922,13 @@ fn parse(
     if with_runtime && (key_salt.is_some() || matches!(against, Against::Candidate(_))) {
         return Err(usage(WITH_RUNTIME_FLAG, ArgumentProblem::Conflicting));
     }
+    if binding_ticket && !with_runtime {
+        return Err(usage(BINDING_TICKET_FLAG, ArgumentProblem::Conflicting));
+    }
     Ok(Parsed {
         action,
         with_runtime,
+        binding_ticket,
         alias,
         handle,
         device_key,
@@ -3594,8 +4024,7 @@ pub fn dispatch_live_in(
 /// Workflow #513 hot slice 6: a change of the private binding file of `state_root` the Runtime is asked
 /// to take: the file as it was before (`None`: it was not there), and what asks.
 struct LiveChange<'a> {
-    state_root: &'a Path,
-    before: Option<Vec<u8>>,
+    change: WrittenBindings,
     ask: AskRuntime<'a>,
 }
 
@@ -3646,7 +4075,6 @@ impl LiveChange<'_> {
         mut answer: Map<String, Value>,
         code: ActingctlCode,
     ) -> cli_line::Exit {
-        let written = private_bytes(self.state_root);
         match (self.ask)(root) {
             Asked::NoRuntime => return cli_line::success(answer, &Outcome::new(code)),
             Asked::InEffect => {
@@ -3661,8 +4089,8 @@ impl LiveChange<'_> {
                     cli_line::outcome_value(&why, detail),
                 );
             }
-            Asked::InUse(refused) => return self.given_up(written, refused, IN_USE_TEXTS),
-            Asked::NoStartTakes(refused) => return self.given_up(written, refused, NO_START_TEXTS),
+            Asked::InUse(refused) => return self.given_up(refused, IN_USE_TEXTS),
+            Asked::NoStartTakes(refused) => return self.given_up(refused, NO_START_TEXTS),
             Asked::Unknown(outcome) => return FileNow::New.refused(&outcome, UNKNOWN_TEXT),
         }
         answer.insert(BINDING_FILE_MEMBER.to_owned(), json!(FileNow::New.as_str()));
@@ -3673,14 +4101,9 @@ impl LiveChange<'_> {
     /// file put back and the refusal, exit 1. A file another hand changed meanwhile is left as it is; one
     /// that cannot be put back is `device_bindings_write_failed`, the refusal beside it, and stays the one
     /// `written`. `texts`: the developer's line of the three, in that order.
-    fn given_up(
-        &self,
-        written: Result<Option<Vec<u8>>, Outcome>,
-        refused: Outcome,
-        texts: [&str; 3],
-    ) -> cli_line::Exit {
+    fn given_up(&self, refused: Outcome, texts: [&str; 3]) -> cli_line::Exit {
         let [restored, elsewhere, kept] = texts;
-        match self.put_back(written) {
+        match self.put_back() {
             Ok(true) => FileNow::Restored.refused(&refused, restored),
             Ok(false) => FileNow::ChangedElsewhere.refused(&refused, elsewhere),
             Err(failed) => {
@@ -3691,13 +4114,23 @@ impl LiveChange<'_> {
 
     /// The private file as it was before the change, one that was not there as a file that binds
     /// nothing; `false`, and nothing written, when it is no longer the one the change wrote (`written`).
-    fn put_back(&self, written: Result<Option<Vec<u8>>, Outcome>) -> Result<bool, Outcome> {
-        if private_bytes(self.state_root)? != written? {
+    fn put_back(&self) -> Result<bool, Outcome> {
+        let WrittenBindings {
+            writer,
+            before,
+            written,
+        } = &self.change;
+        let state_root = &writer.state_root;
+        if binding_image(state_root)?.as_ref() != Some(written) {
             return Ok(false);
         }
-        match &self.before {
-            Some(before) => replace(self.state_root, before)?,
-            None => write(self.state_root, Vec::new())?,
+        match before {
+            Some(before) => replace(writer, Some(written), before)?,
+            None => replace(
+                writer,
+                Some(written),
+                &checked_bytes(&device_bindings_path(state_root), Vec::new())?,
+            )?,
         }
         Ok(true)
     }
@@ -3772,7 +4205,15 @@ fn dispatch_answer(
             return Some(cli_line::refused(unlocated.unwrap_or(&unresolved), None));
         };
         return Some(
-            match list_with_runtime(located, root, state_root, connection, run, acib) {
+            match list_with_runtime(
+                located,
+                root,
+                state_root,
+                connection,
+                run,
+                acib,
+                parsed.binding_ticket,
+            ) {
                 Ok(answer) => {
                     cli_line::success(answer, &Outcome::new(ActingctlCode::DeviceListReported))
                 }
@@ -3781,19 +4222,6 @@ fn dispatch_answer(
         );
     }
     let program = std::env::current_exe().and_then(fs::canonicalize).ok();
-    let live = match (&parsed.against, ask) {
-        (Against::StateRoot(state_root), Some(ask)) if parsed.action != LIST => {
-            match private_bytes(state_root) {
-                Ok(before) => Some(LiveChange {
-                    state_root,
-                    before,
-                    ask,
-                }),
-                Err(outcome) => return Some(cli_line::failure(&outcome, None)),
-            }
-        }
-        _ => None,
-    };
     let answer = match (parsed.action, parsed.alias.as_deref()) {
         (BIND, Some(alias)) => {
             // #398 DB-2: by the handle, or by the device key under the caller's salt.
@@ -3823,11 +4251,11 @@ fn dispatch_answer(
                 run,
                 acib,
             )
-            .map(|answer| (answer, ActingctlCode::DeviceBindingChanged))
+            .map(|(answer, write)| (answer, ActingctlCode::DeviceBindingChanged, Some(write)))
         }
         (UNBIND, Some(alias)) => match &parsed.against {
-            Against::StateRoot(state_root) => unbind(state_root, root, alias)
-                .map(|answer| (answer, ActingctlCode::DeviceBindingChanged)),
+            Against::StateRoot(state_root) => unbind_held(state_root, root, alias)
+                .map(|(answer, write)| (answer, ActingctlCode::DeviceBindingChanged, write)),
             // `--config` is `bind`'s and `list`'s alone (`flags_of`): `unbind` refuses it as
             // unknown, and a state root is required.
             Against::Candidate(_) => Err(cli_line::usage_invalid(
@@ -3847,16 +4275,17 @@ fn dispatch_answer(
                 unlocated,
             };
             list_with_acib(&request, program.as_deref(), run, acib)
-                .map(|answer| (answer, ActingctlCode::DeviceListReported))
+                .map(|answer| (answer, ActingctlCode::DeviceListReported, None))
         }
     };
     Some(match answer {
-        Ok((answer, code)) => {
+        Ok((answer, code, written)) => {
             let members = cli_line::members(answer, COMMAND);
             // An unbind that found no binding wrote nothing the Runtime could take.
-            let changed = members.get(RESTART_REQUIRED_MEMBER) == Some(&Value::Bool(true));
-            match live {
-                Some(live) if changed => live.settled(root, members, code),
+            match (parsed.against, ask, written) {
+                (Against::StateRoot(_), Some(ask), Some(change)) => {
+                    LiveChange { change, ask }.settled(root, members, code)
+                }
                 _ => cli_line::success(members, &Outcome::new(code)),
             }
         }
@@ -3924,8 +4353,7 @@ mod tests {
     #[test]
     fn rd1c_t1_list_answers_each_device_by_handle_and_never_its_serial() {
         use actingcommand_contract::{
-            ExecutionBackendProvenance, IdentifierIssuer, RuntimeHandsetBinding,
-            RuntimeInstanceStatus,
+            ExecutionBackendProvenance, IdentifierIssuer, RuntimeInstanceStatus,
         };
 
         let (install, state) = roots();
@@ -4038,6 +4466,150 @@ mod tests {
         assert_eq!(read["instances"][2]["file_device_key"], ios);
         assert_eq!(read["instances"][3]["effective_usb"], "unbound");
         assert!(read["instances"][3]["effective_device_key"].is_null());
+
+        // Condition the existing listing on its exact file, registration and selection. An
+        // authorized second Android phone can be chosen without changing any other row.
+        let writer = binding_writer(state.path()).expect("installer's guard");
+        fs::write(writer.live(), &bytes).expect("the compared file");
+        let hash = actingcommand_runtime_config::sha256_text(document.to_string().as_bytes());
+        let selection = actingcommand_contract::ConfigSelection {
+            config_sha256: hash.clone(),
+            defaults_sha256: actingcommand_runtime_config::shipped_defaults_sha256(),
+            config_generation: None,
+        }
+        .to_fact_record(42, actingcommand_contract::OriginModule::Runtime);
+        let proof = || BindingProof {
+            status: matched.clone(),
+            view: read.clone(),
+            hash: hash.clone(),
+            file: Some(bytes.clone()),
+            manifest: json!({}),
+            selection: BindingSelection {
+                record: selection.clone(),
+                version: 9_007_199_254_740_992,
+                overrides: None,
+            },
+        };
+        let input = |enumerate| {
+            let discovery = if enumerate {
+                let android = parse_listing(&LISTING.replace("unauthorized", "device"));
+                let devices = rows(&android, Some(&saved), Some(&keyer)).expect("both phones");
+                Discovered {
+                    android,
+                    devices,
+                    unlisted: None,
+                }
+            } else {
+                Discovered::default()
+            };
+            BindingRead {
+                discovery,
+                proof: Ok(proof()),
+                bindings: saved.clone(),
+                keyer: Keyer::new(b"neutral-list-domain").expect("installation keyer"),
+            }
+        };
+        let ticket_for = |proof: &BindingProof, devices: &[Value]| {
+            guarded::ticket(install.path(), state.path(), proof, devices).expect("ticket")
+        };
+        let mut both = input(true).discovery.devices;
+        let ticket = ticket_for(&proof(), &both);
+        assert!(binding_ticket_valid(&ticket));
+        assert!(!binding_ticket_valid(&format!("{ticket}:")));
+        assert!(!ticket.contains("TESTSERIAL") && !ticket.contains(&key));
+        both[0]["handle"] = json!("usb:100");
+        both.reverse();
+        assert_eq!(ticket_for(&proof(), &both), ticket);
+        let mut later = proof();
+        later.selection.version += 1;
+        assert_ne!(ticket_for(&later, &both), ticket);
+        let mut same = input(true);
+        same.discovery.devices.extend(ios_device_rows(
+            &[IosListed {
+                connection: USB.to_owned(),
+                device_key: Some(ios.clone()),
+                binding_key: Some(ios.clone()),
+            }],
+            Some(&saved),
+        ));
+        let same_ticket = ticket_for(&proof(), &same.discovery.devices);
+        let unchanged = guarded::prepare(
+            &writer,
+            install.path(),
+            same,
+            "node.tablet",
+            &same_ticket,
+            &HandsetBindingTarget::Bind {
+                device_key: ios.clone(),
+            },
+            23,
+        )
+        .expect("already on that phone");
+        assert!(unchanged.staged.part.is_none() && unchanged.expected.is_none());
+        let chosen = HandsetBindingTarget::Bind {
+            device_key: keyer.device_key("TESTSERIAL0002").expect("other phone"),
+        };
+        let attempt = |alias: &str, expect: &str, target: &HandsetBindingTarget| {
+            guarded::prepare(
+                &writer,
+                install.path(),
+                input(target.device_key().is_some()),
+                alias,
+                expect,
+                target,
+                23,
+            )
+        };
+        assert!(attempt(PHONE, &ticket, &chosen).is_err(), "a group");
+        assert!(
+            attempt("node.tablet", &ticket, &chosen).is_err(),
+            "different system"
+        );
+        assert!(
+            attempt(
+                "node.unbound",
+                &ticket,
+                &HandsetBindingTarget::Bind {
+                    device_key: key.clone()
+                }
+            )
+            .is_err(),
+            "occupied"
+        );
+        assert!(
+            attempt("node.unbound", &ticket_for(&proof(), &devices), &chosen).is_err(),
+            "USB state changed"
+        );
+        let prepared = attempt("node.unbound", &ticket, &chosen).expect("first bind");
+        let expected = prepared.expected.expect("dry run");
+        assert_eq!(expected.stage_ms, Some(23));
+        assert_eq!(expected.previous_file, writer.version().expect("original"));
+        let staged = fs::read(prepared.staged.part.expect("part")).expect("read part");
+        assert_eq!(binding_digest(&staged), expected.candidate_sha256);
+        let staged = parse_device_bindings(&staged).expect("new file");
+        assert!(saved.iter().eq(staged.iter().take(3)));
+        assert_eq!(
+            staged.get("node.unbound").and_then(DeviceBinding::serial),
+            Some("TESTSERIAL0002")
+        );
+        let removed = attempt("node.tablet", &ticket, &HandsetBindingTarget::Unbind)
+            .expect("release the unlisted phone without discovery");
+        assert_eq!(removed.expected.expect("dry run").stage_ms, Some(24));
+        let removed = fs::read(removed.staged.part.expect("part")).expect("read part");
+        assert!(
+            parse_device_bindings(&removed)
+                .expect("unbound")
+                .iter()
+                .eq(saved.iter().take(2))
+        );
+        assert!(fs::read(writer.live()).expect("unchanged live") == bytes);
+        let mut elsewhere = bytes.clone();
+        elsewhere.push(b'\n');
+        fs::write(writer.live(), &elsewhere).expect("another hand's edit");
+        assert!(attempt("node.unbound", &ticket, &chosen).is_err());
+        assert!(fs::read(writer.live()).expect("foreign edit") == elsewhere);
+        drop(writer);
+
         let old = keyer.device_key("neutral-previous").expect("offline phone");
         for phone in &mut phones[..2] {
             phone.device_key = Some(old.clone());
@@ -4077,6 +4649,20 @@ mod tests {
         .expect("no file and no binding");
         assert_eq!(first["file_state"], "absent");
         assert_eq!(first["state"], "matched");
+        let missing = BindingProof {
+            view: first,
+            status: empty,
+            file: None,
+            ..proof()
+        };
+        let absent_ticket = ticket_for(&missing, &[]);
+        let present = BindingProof {
+            file: Some(
+                checked_bytes(&device_bindings_path(state.path()), vec![]).expect("empty file"),
+            ),
+            ..missing
+        };
+        assert_ne!(ticket_for(&present, &[]), absent_ticket);
         document["instances"][0]["instance_id"] = document["instances"][1]["instance_id"].clone();
         assert_eq!(
             compare(&matched, &document),
@@ -4107,6 +4693,36 @@ mod tests {
             (Some("TESTSERIAL0001"), DeviceBoundVia::Cli)
         );
         assert!(binding.bound_at_unix_ms > 0);
+        #[cfg(windows)]
+        {
+            // The first bind left no permanent lock. A file we did not create must
+            // prevent another write, retain its bytes and leave the binding readable.
+            let path = private_folder(state.path()).join(BINDING_WRITER_FILE);
+            fs::File::create_new(&path)
+                .expect("the writer released its name")
+                .write_all(b"already here")
+                .expect("unrelated content");
+            let blocked = unbind(state.path(), Some(install.path()), PHONE)
+                .expect_err("never reuse an existing name");
+            assert!(blocked.is(ActingctlCode::DeviceBindingsWriteFailed));
+            let [cause] = blocked.causes() else {
+                panic!("the original lock failure: {blocked}");
+            };
+            assert!(cause.outcome().is(ContractCode::ForeignOsError));
+            assert_eq!(
+                cause.outcome().value("io_op"),
+                Some(&json!(IoOp::Lock.as_str()))
+            );
+            assert!(cause.outcome().value("os_error").is_some());
+            assert_eq!(
+                fs::read(&path).expect("still there").as_slice(),
+                b"already here"
+            );
+            assert_eq!(
+                read_device_bindings(state.path()).expect("readable"),
+                bindings
+            );
+        }
     }
 
     // T3: an unlisted handle is device_handle_unknown, an alias that is no handset
@@ -4181,6 +4797,40 @@ mod tests {
         document["state_root"] = json!(state.path());
         document[SECRET_MEMBER] = json!("neutral-secret-key");
         fs::write(&config, document.to_string()).expect("installed configuration");
+        {
+            // Same directory through a different spelling, and through the pre-install
+            // candidate path. Holding one guard must reject both, but still allow reads.
+            let writer = binding_writer(state.path()).expect("binding writer");
+            let other = private_folder(state.path()).join("..");
+            assert!(same_place(state.path(), &other));
+            assert!(binding_writer(&other).is_err());
+            let original = binding_image(state.path()).expect("file").expect("bound");
+            let blocked =
+                bind_candidate_from(&config, root, None, &request(PHONE, "usb:7"), &listed)
+                    .expect_err("candidate writer blocked");
+            assert!(blocked.is(ActingctlCode::DeviceBindingsWriteFailed));
+            assert!(unbind(&other, root, PHONE).is_err());
+            assert_eq!(
+                binding_image(state.path()).expect("readable"),
+                Some(original.clone())
+            );
+            let version = binding_digest(&original);
+            let kept = writer.live().with_extension("json.prev-1");
+            assert!(writer.backup(&kept, &binding_digest(b"another")).is_err());
+            assert!(!kept.exists());
+            writer.backup(&kept, &version).expect("same version");
+            assert!(writer.backup(&kept, &version).is_err());
+            assert!(fs::read(&kept).expect("kept") == original);
+            // The same guard must allow the writer's own rename and put-back
+            // without admitting another writer against the new file in between.
+            let empty = checked_bytes(&writer.live(), Vec::new()).expect("empty bindings");
+            replace(&writer, Some(&original), &empty).expect("replace under the guard");
+            assert!(binding_writer(&other).is_err());
+            assert!(binding_image(&other).expect("new file").as_deref() == Some(empty.as_slice()));
+            replace(&writer, Some(&empty), &original).expect("put back under the guard");
+            assert!(binding_image(&other).expect("original file") == Some(original));
+        }
+        drop(binding_writer(state.path()).expect("the guard releases"));
         let manifest = runtime_facts::manifest_of(installed);
         fs::create_dir_all(manifest.parent().expect("folder")).expect("runtime folder");
         // The capability of a replacement executable cannot be used for an older one.
@@ -4210,6 +4860,7 @@ mod tests {
                     AdbRun::Printed(output.to_owned())
                 },
                 &|_, _| panic!("no iOS handset"),
+                false,
             )
         };
         assert!(read(state.path(), state.path(), LISTING).is_err());
@@ -4255,6 +4906,22 @@ mod tests {
             let answer = read(installed, state.path(), text).expect("complete listing");
             assert_eq!(answer["devices"].as_array().expect("rows").len(), count);
         }
+        // The last manifest admits the comparison but not a binding ticket. No Runtime
+        // discovery or new request may be attempted for that ticket.
+        let refused = list_with_runtime(
+            installed,
+            installed,
+            state.path(),
+            Connection::per_call(),
+            &listed,
+            &|_, _| panic!("no iOS handset"),
+            true,
+        )
+        .expect("listing with unsupported ticket");
+        assert_eq!(
+            refused["runtime_bindings"],
+            json!({"state": "unavailable", "why": "runtime_operation_unsupported"})
+        );
         let lossy = String::from_utf8_lossy(b"List of devices attached\nTESTSERIAL\xff device\n");
         for text in [
             "",
