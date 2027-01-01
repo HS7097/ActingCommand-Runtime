@@ -4,6 +4,7 @@
 // they run `actingctl install` on. Every name is neutral; no file is a real program.
 
 use super::host::{Host, Installer, Listener, NotFinished, NotRan, Ran, RunningImage};
+use super::instance_hot::{Member, Owner, Pause, Reply, View};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
     BindingSession, ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen,
@@ -21,7 +22,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun, AliasRow, handset_in, row_of};
 use actingcommand_lab_ops::initiator;
-use actingcommand_runtime_client::ClientCode;
+use actingcommand_runtime_client::{ClientCode, InstallInstanceWrite};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -1388,6 +1389,9 @@ pub(super) struct FakeRuntime {
     pub(super) change_root: RefCell<Option<PathBuf>>,
     pub(super) changes: RefCell<VecDeque<FakeChange>>,
     pub(super) selection: RefCell<Option<String>>,
+    pub(super) hot_selected_at: Cell<u64>,
+    pub(super) hot_overrides_at: Cell<Option<u64>>,
+    pub(super) hot_connection_failure: Cell<Option<super::journal::StepKind>>,
     /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
     /// id (none by default), and whether an apply that registers its instance records its link
     /// `unwatched` (a handset whose watch could not start; unset by default).
@@ -1688,6 +1692,9 @@ impl FakeRuntime {
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
             selection: RefCell::new(None),
+            hot_selected_at: Cell::new(1),
+            hot_overrides_at: Cell::new(None),
+            hot_connection_failure: Cell::new(None),
             links: RefCell::new(BTreeMap::new()),
             unwatches_added: Cell::new(false),
             instance_ids: RefCell::new(BTreeMap::new()),
@@ -2152,6 +2159,149 @@ fn answered_unquiet(alias: &str) -> Outcome {
 }
 
 impl RuntimeLink for FakeRuntime {
+    fn hot_view(&self, root: &Path, state_root: &Path) -> Result<View, Outcome> {
+        let seen = self.status(state_root)?.ok_or_else(|| {
+            super::refusal(
+                crate::codes::InstallLocation::ConfigReplace,
+                crate::codes::InstallRefusal::RuntimeNotRunning,
+            )
+        })?;
+        let config = self.config(state_root, root)?;
+        let pause = |pause: PauseSeen| Pause {
+            reason: pause.reason,
+            revision: pause.revision,
+            deadline: pause.expires_at_unix_ms,
+            released: pause.released,
+        };
+        let mut instances = BTreeMap::new();
+        for row in seen.instances {
+            let id = self
+                .instance_ids
+                .borrow()
+                .get(&row.alias)
+                .cloned()
+                .ok_or_else(refused)?;
+            instances.insert(
+                row.alias,
+                Member {
+                    id,
+                    pause: row.pause.map(pause),
+                },
+            );
+        }
+        Ok(View {
+            owner: Owner {
+                epoch: seen.owner_epoch,
+                pid: seen.pid,
+                started: seen.started_at_unix_ms,
+            },
+            instances,
+            global: seen.global_pause.map(pause),
+            pause_rows: config.paused,
+            selection: config.selection.ok_or_else(refused)?,
+            selected_at: self.hot_selected_at.get(),
+            version: 1,
+            overrides_at: self.hot_overrides_at.get(),
+            instructions: config.instruction_rows,
+        })
+    }
+
+    fn hot_write(
+        &self,
+        state_root: &Path,
+        owner: &Owner,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(
+            actingcommand_contract::RequestId,
+            actingcommand_contract::CorrelationId,
+        ) -> Result<(), Outcome>,
+    ) -> Result<Reply, Outcome> {
+        if self.owner.borrow().epoch != owner.epoch {
+            return Err(refused());
+        }
+        if matches!(
+            (self.hot_connection_failure.get(), write),
+            (
+                Some(super::journal::StepKind::GuardInstance),
+                InstallInstanceWrite::Pause { .. }
+            ) | (
+                Some(super::journal::StepKind::ApplyChange),
+                InstallInstanceWrite::Apply { .. }
+            )
+        ) {
+            self.hot_connection_failure.set(None);
+            return Err(refused());
+        }
+        let ids = actingcommand_contract::IdentifierIssuer::new().expect("issuer");
+        let request = *ids.mint_request_id().expect("request").transport();
+        let correlation = *ids.mint_correlation_id().expect("correlation").transport();
+        record(request, correlation)?;
+        let terminal = actingcommand_contract::TerminalEvent {
+            sequence: 1,
+            event_id: *ids.mint_event_id().expect("event").transport(),
+        };
+        let denied = |cause: Outcome, terminal| {
+            Ok(Reply::Denied {
+                terminal,
+                cause: cause.envelope(Detail::Full),
+            })
+        };
+        match write {
+            InstallInstanceWrite::Pause { alias, drain_ms } => {
+                let reason = super::instance_remove::pause_reason()?;
+                match self.pause_receipt(state_root, alias, &reason, drain_ms) {
+                    Ok(answer) => Ok(Reply::Paused {
+                        revision: answer.revision,
+                    }),
+                    Err(PauseFailed::Failed(cause)) => denied(cause, None),
+                    Err(error) => Err(error.into_outcome()),
+                }
+            }
+            InstallInstanceWrite::Apply { config_sha256 } => {
+                match self.apply_instance_change(state_root, config_sha256, None, false) {
+                    Ok(change) => {
+                        self.hot_selected_at.set(self.hot_selected_at.get() + 1);
+                        let dropped = self.drops_at_apply.take();
+                        let set = self.sets_at_apply.take();
+                        if !dropped.is_empty() || !set.is_empty() {
+                            let mut rows = self.instructions.borrow_mut();
+                            rows.retain(|(key, _)| !dropped.contains(key));
+                            rows.extend(set);
+                            self.hot_overrides_at
+                                .set(Some(self.hot_overrides_at.get().unwrap_or(0) + 1));
+                        }
+                        if change.kind == InstanceChangeKind::Add {
+                            let id = json!(change.instance_id);
+                            self.instance_ids.borrow_mut().insert(
+                                change.instance_alias.clone().expect("added"),
+                                id.as_str().expect("id").to_owned(),
+                            );
+                        }
+                        Ok(Reply::Applied {
+                            terminal,
+                            change: Box::new(change),
+                        })
+                    }
+                    Err(ChangeFailed::Refused(cause)) => denied(cause, Some(terminal)),
+                    Err(ChangeFailed::Unsupported(cause) | ChangeFailed::Unknown(cause)) => {
+                        Err(cause)
+                    }
+                }
+            }
+            InstallInstanceWrite::Return { alias, revision } => {
+                match self.resume(state_root, alias, &owner.epoch, revision) {
+                    Ok(Resumed::Lifted(selfcheck)) => Ok(Reply::Returned {
+                        revision: revision + 1,
+                        selfcheck,
+                    }),
+                    Ok(Resumed::HeldAgain { .. }) => Err(refused()),
+                    Err(ResumeFailed::Refused(cause)) => denied(cause, None),
+                    Err(ResumeFailed::Unanswered(cause)) => Err(cause),
+                }
+            }
+        }
+    }
+
     fn binding_session(
         &self,
         root: &Path,

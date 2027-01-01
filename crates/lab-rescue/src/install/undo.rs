@@ -185,6 +185,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     if super::instance_binding::is_binding(operation.journal()) {
         return super::instance_binding::recover(operation, Some(face));
     }
+    if super::instance_hot::guarded(operation.journal()) {
+        return super::instance_hot::recover(operation, Some(face));
+    }
     // Workflow #453 S4: the rescue module's `new` sets aside what it wrote by its own table.
     if kind == OperationKind::New {
         return super::new::undo(operation, host, face);
@@ -614,6 +617,7 @@ pub(crate) fn reverse_step(
                     .install_operation_id(operation.id()),
             );
         }
+        StepKind::GuardInstance => return Err(super::unusable("--operation")),
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
         // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513
         // B1-2: an apply changes no file (an undo after it was sent is judged before this). #503

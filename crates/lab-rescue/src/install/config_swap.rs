@@ -1042,6 +1042,16 @@ fn steps(
         .filter(|staged| staged.apply)
         .map(|staged| ApplyKind::of(staged.input));
     let mut steps: Vec<PlannedStep> = Vec::new();
+    if let Some(staged) = staged
+        && matches!(staged.input, Some(ADDED_INPUT | REMOVED_INPUT))
+        && staged.added.get(super::instance_change::HOT_ONLY) == Some(&Value::Bool(true))
+    {
+        steps.push((
+            StepKind::GuardInstance,
+            "runtime".to_owned(),
+            json!({"input": staged.input}),
+        ));
+    }
     if let Some((begun, loaded)) = hold {
         steps.push((
             StepKind::Pause,

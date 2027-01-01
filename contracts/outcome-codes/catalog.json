@@ -11224,6 +11224,9 @@
         "apply_group_binding": {
           "description": "Ask the running Runtime to move every member of one named group to a different unused USB phone of the same system in one request. Do not infer success from a file swap, submission or individual member records. Verify that the original owner recorded exactly one command.received and a matching command.validated with effect_disposition set to performed. Confirm the intended live registration of the entire group and the matching private file. Recovery never resends the request."
         },
+        "guard_instance": {
+          "description": "Verify the original Runtime owner, selected configuration, settings, instance registrations and pauses before adding or removing one ungrouped emulator with --hot-only. Record the request and correlation IDs before each send. This step does not apply the change."
+        },
         "prune": {
           "description": "Clean up surplus kept builds and old program files after a successful update, preserving protected builds and rollback targets."
         },
