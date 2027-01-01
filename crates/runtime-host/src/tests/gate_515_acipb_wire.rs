@@ -54,7 +54,7 @@ const SERIAL: &str = "TESTSERIAL5151";
 const QUIET_MS: u64 = 3_600_000;
 
 /// The device failure of an ACIPB operation with `problem` on the handset `alias`.
-fn acipb_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
+pub(super) fn acipb_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
     DeviceError::transient("neutral acipb failure")
         .with_acipb_failure(AcipbFailure::of(problem, handset_label(alias)))
 }
@@ -508,7 +508,7 @@ fn acipb_wire_fix1_a_refusal_the_session_meets_is_recorded_not_performed() {
 
 /// The failure of an ACIPB touch open with `problem` on the handset `alias`, its failed report
 /// attached as the open records it.
-fn acipb_open_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
+pub(super) fn acipb_open_failure(problem: AcipbProblem, alias: &str) -> DeviceError {
     let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Input);
     report.source = BackendOpenSource::Native;
     report.requested = "acipb".to_owned();

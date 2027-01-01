@@ -3,6 +3,7 @@
 use crate::codes::ExecutionKernelCode;
 use crate::display_stream::DisplayStreams;
 use crate::frame_tap::FrameTaps;
+use crate::session::{CaptureDelivery, InputChecks};
 use crate::{
     CaptureLinks, DisplayStreamFailure, ExecutionBackendProvider, ExecutionInputOutcome,
     ExecutionKernelError, ExecutionKernelResult, ExecutionResourceCloseOutcome, ExecutionSession,
@@ -221,8 +222,38 @@ impl ExecutionKernel {
         let session = self.session(instance_alias)?;
         drop(registration_guard);
         session
-            .input_prepared_in_frame(action, frame, check, step)
+            .input_prepared_in_frame(action, frame, InputChecks::Native(check), step)
             .map_err(|error| error.with_instance_id(session.resolved().instance_id()))
+    }
+
+    /// A window may only send through the precise session which supplied its
+    /// committed frame. Do not create a replacement when that session is gone.
+    pub fn input_on_control_frame<G>(
+        &self,
+        producer: &CaptureGeometrySessionRef,
+        action: PreparedInputAction,
+        frame: InputFrameReference,
+        check: Arc<dyn InputOperationCheck>,
+        step: Arc<FencedWrite>,
+        registration_guard: G,
+    ) -> ExecutionKernelResult<ExecutionInputOutcome> {
+        let session = {
+            let state = self.lock_state()?;
+            state
+                .sessions
+                .get(&producer.instance_id)
+                .filter(|session| {
+                    !state.closed
+                        && step.token().instance_id() == producer.instance_id
+                        && Weak::ptr_eq(&producer.session, &Arc::downgrade(session))
+                })
+                .cloned()
+        };
+        drop(registration_guard);
+        session
+            .ok_or_else(crate::session::missing_control_frame)?
+            .input_prepared_in_frame(action, Some(frame), InputChecks::Window(check), step)
+            .map_err(|error| error.with_instance_id(producer.instance_id))
     }
 
     pub fn capture(&self, instance_alias: &str) -> ExecutionKernelResult<Frame> {
@@ -250,7 +281,7 @@ impl ExecutionKernel {
         self.capture_owned_frame(
             instance_alias,
             CaptureLinks::default(),
-            owner,
+            CaptureDelivery::Shared(owner),
             None,
             registration_guard,
             memory,
@@ -272,7 +303,7 @@ impl ExecutionKernel {
         self.capture_owned_frame(
             instance_alias,
             links.into(),
-            owner,
+            CaptureDelivery::Shared(owner),
             None,
             registration_guard,
             memory,
@@ -311,7 +342,33 @@ impl ExecutionKernel {
         self.capture_owned_frame(
             instance_alias,
             links.into(),
-            FrameOwner::Lease,
+            CaptureDelivery::Shared(FrameOwner::Lease),
+            floor,
+            registration_guard,
+            memory,
+        )
+    }
+
+    /// A host observation with its producing session. A private control refresh must
+    /// acquire after the call even on a retained stream, not just after the last input.
+    pub fn capture_for_observation<G>(
+        &self,
+        instance_alias: &str,
+        links: CaptureLinks,
+        delivery: CaptureDelivery,
+        registration_guard: G,
+        memory: actingcommand_device::FrameMemoryBudget,
+    ) -> ExecutionKernelResult<(Frame, CaptureGeometrySessionRef)> {
+        let floor = matches!(delivery, CaptureDelivery::Control).then(|| {
+            actingcommand_device::CaptureFloor {
+                after: Some(self.provider.session_now()),
+                after_sequence: None,
+            }
+        });
+        self.capture_owned_frame(
+            instance_alias,
+            links,
+            delivery,
             floor,
             registration_guard,
             memory,
@@ -322,7 +379,7 @@ impl ExecutionKernel {
         &self,
         instance_alias: &str,
         links: CaptureLinks,
-        owner: FrameOwner,
+        delivery: CaptureDelivery,
         floor: Option<actingcommand_device::CaptureFloor>,
         registration_guard: G,
         memory: actingcommand_device::FrameMemoryBudget,
@@ -330,7 +387,7 @@ impl ExecutionKernel {
         let session = self.session(instance_alias)?;
         drop(registration_guard);
         let frame = session
-            .capture_frame_retained(links, owner, Some(memory), floor)
+            .capture_frame_retained(links, delivery, Some(memory), floor)
             .map_err(|error| error.with_instance_id(session.resolved().instance_id()))?;
         let reference = CaptureGeometrySessionRef {
             instance_id: session.resolved().instance_id(),

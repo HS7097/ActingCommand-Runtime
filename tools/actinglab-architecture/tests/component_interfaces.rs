@@ -585,7 +585,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `device`, which only a request that asks sends and gets; every request without it is byte for byte
 ///   that of 45 and answered as before, so `min` stays: [18, 46]. Read-only device windows raise
 ///   `max` to 47: `OpenLiveView.request.window_for` asks for video on demand. The ordinary preview
-///   omits it and all four answers keep their shapes, so `min` stays: [18, 47].
+///   omits it and all four answers keep their shapes, so `min` stays: [18, 47]. Explicit control of
+///   a device window adds `LiveViewControl` and `LiveViewControlled` only for clients asking for
+///   control, so `max` rises to 48 and `min` stays: [18, 48].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -598,7 +600,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 47]),
+    ("runtime-client", [18, 48]),
     ("runtime-outcomes", [1, 1]),
 ];
 

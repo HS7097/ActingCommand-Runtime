@@ -27357,6 +27357,166 @@
       "common_causes": "The latest frame may be from a fixture, the configured backend may not be supported, or a window_for request may lack a usable Android binding.",
       "handling": "Check the active capture source for alias. For a video window check the current emulator or Android handset binding. A working preview alone does not establish video support."
     },
+    "live_view_control_invalid": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The window and its control request do not identify the same live binding on this connection.",
+      "common_causes": "The view is an ordinary preview, the connection or target changed, the window ended or the control id is not current.",
+      "handling": "Disable input. Check the fixed target and the window on its original connection. Never carry a control id across a reconnect or a change of target."
+    },
+    "live_view_control_busy": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The device group or this window already has an operation that prevents the requested control step.",
+      "common_causes": "Another takeover owns or is waiting for the group, a handoff is incomplete or an operation on this control is still in progress.",
+      "handling": "Keep input disabled. Let the outstanding operation finish. For a queued takeover, poll its existing control id instead of submitting another takeover."
+    },
+    "live_view_control_unavailable": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The host cannot serve this window control operation under current device or surface conditions.",
+      "common_causes": "The group is fenced, lent or otherwise unavailable, cleanup is incomplete or the window could not publish a control frame.",
+      "handling": "Check the receipt and view status. Leave existing holds in place and keep input disabled until the device and window are available and control is confirmed."
+    },
+    "live_view_control_expired": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The window's queue or control lease deadline passed.",
+      "common_causes": "The wait for exclusive access timed out or the control lease expired. Renewing the view does not extend either deadline.",
+      "handling": "Discard the control id and its frames. Reconcile any outstanding input before explicitly requesting a new takeover."
+    },
+    "live_view_control_lost": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The scheduler no longer grants this window exclusive control of the device group.",
+      "common_causes": "The grant was preempted or revoked, or the scheduler no longer recognizes the window's private holder.",
+      "handling": "Disable input and discard the old frame. Check the device and the last action's terminal record before a new takeover. Do not replay an uncertain input."
+    },
+    "live_view_control_frame_stale": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The host could not confirm a fresh, unused control frame and its geometry for this input session.",
+      "common_causes": "The frame expired, was consumed or superseded, the identifiers do not match or the session or geometry changed.",
+      "handling": "Discard the picture as an input reference. With control confirmed and no unresolved action, request a fresh frame and match its id and both sequences to the surface."
+    },
+    "live_view_control_unsupported": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there.",
+      "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities.",
+      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route."
+    },
+    "live_view_control_point_outside": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "A gesture point falls outside the image of the refreshed control frame.",
+      "common_causes": "The point includes a window border, padding or a scaling offset, or one endpoint of a swipe lies beyond the picture.",
+      "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height; do not clamp them to the edge."
+    },
     "live_view_surface_mapped": {
       "category": "info",
       "ladder_class": "none",
