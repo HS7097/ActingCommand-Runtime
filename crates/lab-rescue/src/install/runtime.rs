@@ -20,8 +20,8 @@ use actingcommand_contract::{
     CONFIG_START_FACT_KEY, ContainedRunState, ControlGateCode, CorrelationId, DEVICE_LINK_FACT_KEY,
     ExternalDeviceAccess, FactScalar, FactValue, InstanceChange, InstanceId, InstancePauseStage,
     MAX_QUERY_RUNS_ROWS, OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow,
-    RequestId, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
-    ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
+    RequestId, RuntimeControlPlaneStatus, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState,
+    RuntimeResult, ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
     SchedulingPauseReason, SchedulingPauseScope, SchedulingResumeSelfCheck,
 };
 use actingcommand_lab_ops::initiator::Initiator;
@@ -755,12 +755,12 @@ fn resume_seen(
         .map_err(|error| ResumeFailed::of(&error))
 }
 
-/// A connection alone does not identify the installed owner. Its epoch, process and
-/// start must agree with the locked, active owner record for the selected state root.
+/// The owner journal is unreadable while locked. Only the current connection
+/// can attest to the owner; never substitute an unlocked historical record.
 fn instance_client(
     state_root: &Path,
     initiator: Option<Initiator>,
-) -> Result<(RuntimeClient, Owner), Outcome> {
+) -> Result<(RuntimeClient, Owner, RuntimeControlPlaneStatus), Outcome> {
     let unavailable = || {
         super::refusal(
             crate::codes::InstallLocation::ConfigReplace,
@@ -768,31 +768,35 @@ fn instance_client(
         )
         .path(state_root)
     };
-    let (lock, journal) = observe::owner_journal(state_root)?;
-    let record = match (lock, journal) {
-        (OwnerLock::Locked, OwnerJournal::Record { record, .. }) if record.active => record,
+    match observe::owner_journal(state_root)? {
+        (OwnerLock::Locked, OwnerJournal::Absent) => {}
         (_, OwnerJournal::Unrecognised { failure }) => return Err(unavailable().caused_by(failure)),
         _ => return Err(unavailable()),
-    };
+    }
     let client = connect(state_root, initiator)?;
-    let info = client.runtime_info();
-    if record.owner_epoch != epoch_text(info.owner_epoch())
-        || record.pid != info.pid()
-        || record.started_at_unix_ms != info.started_at_unix_ms()
-        || client
-            .channel_unsupported()
-            .map_err(|error| error.outcome())?
+    if client
+        .channel_unsupported()
+        .map_err(|error| error.outcome())?
     {
         return Err(unavailable());
     }
-    Ok((
-        client,
-        Owner {
-            epoch: record.owner_epoch,
-            pid: record.pid,
-            started: record.started_at_unix_ms,
-        },
-    ))
+    let status = client.status().map_err(|error| error.outcome())?;
+    let info = client.runtime_info();
+    let current = observe::runtime_info(state_root).ok_or_else(unavailable)?;
+    if observe::owner_journal(state_root)?.0 != OwnerLock::Locked
+        || status.owner_epoch() != info.owner_epoch()
+        || current["owner_epoch"] != json!(info.owner_epoch())
+        || current["pid"] != info.pid()
+        || current["started_at_unix_ms"] != info.started_at_unix_ms()
+    {
+        return Err(unavailable());
+    }
+    let owner = Owner {
+        epoch: epoch_text(info.owner_epoch()),
+        pid: info.pid(),
+        started: info.started_at_unix_ms(),
+    };
+    Ok((client, owner, status))
 }
 
 fn unexpected() -> Outcome {
@@ -801,11 +805,7 @@ fn unexpected() -> Outcome {
 
 impl RuntimeLink for SystemRuntime {
     fn hot_view(&self, root: &Path, state_root: &Path) -> Result<View, Outcome> {
-        let (client, owner) = instance_client(state_root, self.initiator)?;
-        let status = client.status().map_err(|error| error.outcome())?;
-        if epoch_text(status.owner_epoch()) != owner.epoch {
-            return Err(unexpected());
-        }
+        let (client, owner, status) = instance_client(state_root, self.initiator)?;
         let read =
             actingcommand_lab_ops::runtime_facts::read(&client, &CONFIG_FACT_PREFIXES, Some(root))
                 .map_err(|error| error.outcome())?;
@@ -860,7 +860,7 @@ impl RuntimeLink for SystemRuntime {
             selected_at: observed(CONFIG_SELECTION_FACT_KEY)?.ok_or_else(unexpected)?,
             version: read.config_version.ok_or_else(unexpected)?,
             overrides_at: observed(CONFIG_OVERRIDES_FACT_KEY)?,
-            instructions: super::instance_hot::digest(&config.instruction_rows)?,
+            instructions: config.instruction_rows,
         })
     }
 
@@ -871,7 +871,7 @@ impl RuntimeLink for SystemRuntime {
         write: InstallInstanceWrite<'_>,
         record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
     ) -> Result<Reply, Outcome> {
-        let (client, current) = instance_client(state_root, self.initiator)?;
+        let (client, current, _) = instance_client(state_root, self.initiator)?;
         if &current != owner {
             return Err(unexpected());
         }
@@ -932,18 +932,17 @@ impl RuntimeLink for SystemRuntime {
                     selfcheck,
                 }),
             ) if instance_alias == alias
-                && receipt.outcome().is(ReceiptCode::ResumeSchedulingCompleted)
-                && selfcheck
-                    .as_ref()
-                    .is_none_or(|check| check.failure_code.is_none()) =>
+                && receipt.outcome().is(ReceiptCode::ResumeSchedulingCompleted) =>
             {
                 Ok(Reply::Returned {
                     revision: *revision,
+                    selfcheck: selfcheck.clone(),
                 })
             }
             _ => Err(unexpected().caused_by(receipt.outcome().clone())),
         }
     }
+
     fn status(&self, state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome> {
         let (lock, _) = observe::owner_journal(state_root)?;
         if lock != OwnerLock::Locked {

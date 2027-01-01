@@ -1379,13 +1379,17 @@ restore` ([lab-operations.json](lab-operations.json)).
     dry run, or a change of another instance refuses the operation. An addition starts
     paused (`instance.added`). A removal uses only its target's existing lasting pause
     or takes one quiet pause (`instance.removing`). A deadline pause is not borrowed.
-    A successful removal takes the target's pause with it.
+    A successful removal takes the target's pause and only its own run-time instructions
+    with it. Every remaining instruction must still match in full. The owner lock must
+    be held and the current connection's status must identify the same owner as the
+    installation's runtime-info. An unlocked journal entry cannot substitute for it.
 
     The v1 `config_replace` journal starts with `guard_instance`, followed by the
     configuration's `stage_file`, `swap_file` and `apply_change`. Older Labs reject the
     unknown step before executing any step. The guard records the owner, selection,
     settings, target id, comparison of the other registrations and pauses, and each
-    request's ids before delivery. A completed apply needs its terminal, exact kind,
+    request's ids in the same write as its send boundary. A connection failure before
+    that write leaves the request unsent. A completed apply needs its terminal, exact kind,
     alias, id and file hash, the matching live selection, registration and pause
     checks and unchanged peers. The answer identifies the operation, `hot_only: true`
     and `runtime_restarted: false`.
@@ -1397,7 +1401,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     another owner's state, a changed file or missing proof keeps the operation
     interrupted with its original error. Neither a matching reason nor the old or
     new selection alone settles a request. An answered success can be checked again
-    without sending it again. No recovery suggestion drops the restriction.
+    without sending it again. If the pause was returned but the reconnect self-check
+    failed, the answer reports failure and keeps the return revision, the original
+    failure and the self-check cause. Recovery does not return the pause again.
+    No recovery suggestion drops the restriction.
   - **Without a restart** (Workflow #513 B1-2, since 0.12.132; the coordinator's rulings 27 to 31
     on board #513, and 32 to 38 of its fix round 1, not the owner's words). With a running Runtime
     whose root's Runtime manifest declares `runtime-client` 21 or later, an emulator's candidate

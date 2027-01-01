@@ -19,8 +19,8 @@ use crate::cli_line;
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    CorrelationId, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind, RequestId,
-    TerminalEvent, validate_instance_alias,
+    CorrelationId, FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
+    RequestId, SchedulingResumeSelfCheck, TerminalEvent, validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::diagnose::same_directory;
@@ -97,7 +97,7 @@ pub(crate) struct View {
     pub selected_at: u64,
     pub version: u64,
     pub overrides_at: Option<u64>,
-    pub instructions: String,
+    pub instructions: Vec<Value>,
 }
 
 /// The peer comparison deliberately excludes dynamic lease/queue counts. No
@@ -111,9 +111,40 @@ impl View {
             .collect::<Vec<_>>();
         digest(&(&self.global, others))
     }
+
+    /// The host drops precisely the removed instance's settings. Hash every
+    /// field of the retained rows, including their original bases and stamps.
+    fn after_removal(&self, id: &str) -> Result<Option<String>, Outcome> {
+        let mut kept = Vec::new();
+        let mut seen = BTreeSet::new();
+        for row in &self.instructions {
+            let key = row
+                .get(actingcommand_runtime_config::OVERRIDE_CONFIG_KEY)
+                .ok_or_else(changed)?;
+            let FactScalar::String(key) =
+                serde_json::from_value(key.clone()).map_err(|error| files::json_failure(&error))?
+            else {
+                return Err(changed());
+            };
+            let (_, target) = actingcommand_runtime_config::find_row(&key).ok_or_else(changed)?;
+            if target != Some(id) {
+                kept.push(row);
+            }
+            if !seen.insert(key) {
+                return Err(changed());
+            }
+        }
+        if kept.len() == self.instructions.len() {
+            return Ok(None);
+        }
+        if self.overrides_at.is_none() {
+            return Err(changed());
+        }
+        digest(&kept).map(Some)
+    }
 }
 
-pub(crate) fn digest(value: &impl Serialize) -> Result<String, Outcome> {
+fn digest(value: &impl Serialize) -> Result<String, Outcome> {
     let bytes = serde_json::to_vec(value).map_err(|error| files::json_failure(&error))?;
     Ok(files::sha256_bytes(&bytes))
 }
@@ -184,6 +215,8 @@ struct Guard {
     version: u64,
     overrides_at: Option<u64>,
     instructions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_removal: Option<String>,
     state_root: String,
     alias: String,
     id: String,
@@ -218,11 +251,18 @@ impl Guard {
     }
 
     fn check(&self, view: &View, applied: bool, own_pause: Option<u64>) -> Result<(), Outcome> {
-        if self.owner != view.owner
-            || self.peers != view.peers(&self.alias)?
-            || self.instructions != view.instructions
-            || self.overrides_at != view.overrides_at
-        {
+        let instructions = digest(&view.instructions)?;
+        let same_settings = match (&self.after_removal, self.remove && applied) {
+            (Some(retained), true) => {
+                instructions == *retained
+                    && matches!(
+                        (self.overrides_at, view.overrides_at),
+                        (Some(before), Some(after)) if after > before
+                    )
+            }
+            _ => instructions == self.instructions && self.overrides_at == view.overrides_at,
+        };
+        if self.owner != view.owner || self.peers != view.peers(&self.alias)? || !same_settings {
             return Err(changed());
         }
         let target = view.instances.get(&self.alias);
@@ -393,6 +433,11 @@ pub(crate) fn change(
             )
         }
     };
+    let after_removal = if remove {
+        view.after_removal(&id)?
+    } else {
+        None
+    };
     let part = instance_add::stage(host, paths, &bytes)?;
     let sha = files::sha256_bytes(&bytes);
     let candidate = config_swap::candidate(
@@ -411,7 +456,8 @@ pub(crate) fn change(
         selected_at: view.selected_at,
         version: view.version,
         overrides_at: view.overrides_at,
-        instructions: view.instructions,
+        instructions: digest(&view.instructions)?,
+        after_removal,
         state_root: files::plain(&loaded.state_root),
         alias: alias.clone(),
         id,
@@ -494,6 +540,8 @@ pub(crate) enum Reply {
     },
     Returned {
         revision: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selfcheck: Option<SchedulingResumeSelfCheck>,
     },
     Applied {
         terminal: TerminalEvent,
@@ -593,7 +641,20 @@ impl Progress {
                     correlation_id,
                     reply: None,
                 });
-                self.save(operation)
+                // The step and ids become visible together, immediately before
+                // the only frame. A connection failure never crosses this line.
+                let start = match write {
+                    InstallInstanceWrite::Pause { .. } => Some(GUARD),
+                    InstallInstanceWrite::Apply { .. } => Some(APPLY),
+                    InstallInstanceWrite::Return { .. } => None,
+                };
+                let saved = serde_json::to_value(&*self)
+                    .map_err(|error| files::json_failure(&error))
+                    .and_then(|evidence| operation.record_instance_request(GUARD, start, evidence));
+                if saved.is_err() {
+                    *self.attempt(write) = None;
+                }
+                saved
             },
         )?;
         self.attempt(write).as_mut().ok_or_else(unresolved)?.reply = Some(reply);
@@ -602,6 +663,16 @@ impl Progress {
 
     fn error(&self) -> Option<Outcome> {
         self.first_error.clone().map(OutcomeEnvelope::into_outcome)
+    }
+
+    fn return_failure(&self) -> Option<String> {
+        match self.hand_back.as_ref()?.reply.as_ref()? {
+            Reply::Returned {
+                selfcheck: Some(check),
+                ..
+            } => instance_change::failure_of(check),
+            _ => None,
+        }
     }
 
     fn interrupted(&self, operation: &Operation<'_>, cause: Outcome) -> Answer {
@@ -802,7 +873,6 @@ impl Transaction<'_> {
         require_file(&part, &self.swap.sha256)?;
         require_file(&paths.config(), original)?;
         self.check(operation, false, None)?;
-        operation.start(GUARD)?;
         if guard.remove && guard.pause.is_none() {
             self.progress.send(
                 operation,
@@ -842,7 +912,6 @@ impl Transaction<'_> {
         operation.done(SWAP, None)?;
         self.check(operation, false, own)?;
         self.installed(&paths)?;
-        operation.start(APPLY)?;
         self.progress.send(
             operation,
             self.loaded,
@@ -889,6 +958,7 @@ impl Transaction<'_> {
         digest(&(
             view.selected_at,
             view.version,
+            view.overrides_at,
             view.instances.get(&guard.alias),
         ))
     }
@@ -1069,6 +1139,14 @@ fn transact(
     let complete =
         |progress: &Progress, outcome: Outcome, applied: bool| -> Result<Answer, Outcome> {
             let mut answer = progress.answer(&id, outcome).with("applied", applied)?;
+            if let Some(cause) = progress.return_failure() {
+                answer = answer
+                    .with("failed_checks", json!([instance_change::SELF_CHECK]))?
+                    .with(
+                        "selfchecks_failed",
+                        json!([{"alias":guard.alias,"cause":cause}]),
+                    )?;
+            }
             if progress.apply.is_none() {
                 answer = answer.with("not_submitted", true)?;
             }
@@ -1164,16 +1242,41 @@ fn transact(
     };
     let applied = post.is_some();
     let undo = matches!(end, End::Undone);
-    let outcome = match end {
-        End::Applied(_) => super::done(guard.command())
+    // A successful hand-back proves the pause was lifted. A failed reconnect
+    // is a separate failure, never grounds for issuing that hand-back again.
+    let health = work
+        .progress
+        .return_failure()
+        .map(|code| Outcome::relayed(&code));
+    let health_failed = health.is_some();
+    let outcome = match (end, health) {
+        (End::Applied(_), _) => super::done(guard.command())
             .install_operation_id(id.clone())
             .installation_changed(true)
             .alias(guard.alias.clone()),
-        End::Undone => super::done(InstallLocation::Undo)
+        (End::Undone, Some(cause)) => {
+            let failure = super::refusal(InstallLocation::Undo, InstallRefusal::PostCheckFailed)
+                .install_operation_id(id.clone())
+                .alias(guard.alias.clone())
+                .count(1_u32)
+                .joined(CauseRelation::CausedBy, cause);
+            match work.progress.error() {
+                Some(first) => failure.joined(CauseRelation::Related, first),
+                None => failure,
+            }
+        }
+        (End::Undone, None) => super::done(InstallLocation::Undo)
             .install_operation_id(id.clone())
             .installation_changed(true),
-        End::Refused(cause) => {
-            let failure = cause.install_operation_id(id.clone());
+        (End::Refused(cause), health) => {
+            let mut failure = cause.install_operation_id(id.clone());
+            if let Some(health) = health {
+                let reconnect = super::refusal(guard.command(), InstallRefusal::PostCheckFailed)
+                    .alias(guard.alias.clone())
+                    .count(1_u32)
+                    .joined(CauseRelation::CausedBy, health);
+                failure = failure.joined(CauseRelation::Related, reconnect);
+            }
             match work.progress.error() {
                 Some(first) => failure.joined(CauseRelation::Related, first),
                 None => failure,
@@ -1197,6 +1300,11 @@ fn transact(
         operation.finish(&outcome)
     };
     if let Err(cause) = finished {
+        let cause = if applied || (undo && !health_failed) {
+            cause
+        } else {
+            cause.joined(CauseRelation::Related, outcome)
+        };
         return Ok(work.progress.pending(&id, cause));
     }
     complete(&work.progress, outcome, applied)

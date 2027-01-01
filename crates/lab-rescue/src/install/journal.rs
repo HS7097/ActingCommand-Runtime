@@ -413,6 +413,30 @@ impl<'h> Operation<'h> {
         self.write()
     }
 
+    /// The hot-only guard owns the ids of the pause, apply and hand-back.
+    /// Persist the send boundary and the corresponding ids in one v1 write.
+    /// A failed write must not be revived by a later first-error checkpoint.
+    pub(super) fn record_instance_request(
+        &mut self,
+        guard: usize,
+        start: Option<usize>,
+        evidence: Value,
+    ) -> Result<(), Outcome> {
+        let previous = self.journal.steps[guard - 1].evidence.replace(evidence);
+        let prior_state = start.map(|n| {
+            let state = &mut self.journal.steps[n - 1].state;
+            (n, std::mem::replace(state, StepState::Started))
+        });
+        if let Err(cause) = self.write() {
+            self.journal.steps[guard - 1].evidence = previous;
+            if let Some((n, state)) = prior_state {
+                self.journal.steps[n - 1].state = state;
+            }
+            return Err(cause);
+        }
+        Ok(())
+    }
+
     /// Records step `n` done with its evidence, then lets the host stop the operation there (a
     /// crash in a test).
     pub(crate) fn done(&mut self, n: usize, evidence: Option<Value>) -> Result<(), Outcome> {
@@ -680,11 +704,21 @@ impl<'h> Operation<'h> {
     /// result; `install_command_done` of `install undo` for an undo). A failure is
     /// `install_operation_interrupted`.
     pub(crate) fn retire_ended(self) -> Result<Outcome, Outcome> {
+        // A guarded undo can have returned its file and pause but failed
+        // the reconnect self-check. Preserve its own recorded outcome.
         let ended = match &self.journal.undo {
-            Some(_) => super::done(InstallLocation::Undo)
-                .install_operation_id(self.id())
-                .installation_changed(true),
-            None => {
+            Some(_)
+                if !self
+                    .journal
+                    .steps
+                    .iter()
+                    .any(|step| step.kind == StepKind::GuardInstance) =>
+            {
+                super::done(InstallLocation::Undo)
+                    .install_operation_id(self.id())
+                    .installation_changed(true)
+            }
+            _ => {
                 let result = self.journal.result.clone().ok_or_else(|| {
                     state_invalid(InstallLocation::Resume, self.paths.journal(self.id()), None)
                 })?;

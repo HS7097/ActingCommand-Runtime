@@ -1388,6 +1388,8 @@ pub(super) struct FakeRuntime {
     pub(super) changes: RefCell<VecDeque<FakeChange>>,
     pub(super) selection: RefCell<Option<String>>,
     pub(super) hot_selected_at: Cell<u64>,
+    pub(super) hot_overrides_at: Cell<Option<u64>>,
+    pub(super) hot_connection_failure: Cell<Option<super::journal::StepKind>>,
     /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
     /// id (none by default), and whether an apply that registers its instance records its link
     /// `unwatched` (a handset whose watch could not start; unset by default).
@@ -1686,6 +1688,8 @@ impl FakeRuntime {
             changes: RefCell::new(VecDeque::new()),
             selection: RefCell::new(None),
             hot_selected_at: Cell::new(1),
+            hot_overrides_at: Cell::new(None),
+            hot_connection_failure: Cell::new(None),
             links: RefCell::new(BTreeMap::new()),
             unwatches_added: Cell::new(false),
             instance_ids: RefCell::new(BTreeMap::new()),
@@ -2192,8 +2196,8 @@ impl RuntimeLink for FakeRuntime {
             selection: config.selection.ok_or_else(refused)?,
             selected_at: self.hot_selected_at.get(),
             version: 1,
-            overrides_at: None,
-            instructions: super::instance_hot::digest(&config.instruction_rows)?,
+            overrides_at: self.hot_overrides_at.get(),
+            instructions: config.instruction_rows,
         })
     }
 
@@ -2208,6 +2212,19 @@ impl RuntimeLink for FakeRuntime {
         ) -> Result<(), Outcome>,
     ) -> Result<Reply, Outcome> {
         if self.owner.borrow().epoch != owner.epoch {
+            return Err(refused());
+        }
+        if matches!(
+            (self.hot_connection_failure.get(), write),
+            (
+                Some(super::journal::StepKind::GuardInstance),
+                InstallInstanceWrite::Pause { .. }
+            ) | (
+                Some(super::journal::StepKind::ApplyChange),
+                InstallInstanceWrite::Apply { .. }
+            )
+        ) {
+            self.hot_connection_failure.set(None);
             return Err(refused());
         }
         let ids = actingcommand_contract::IdentifierIssuer::new().expect("issuer");
@@ -2239,6 +2256,15 @@ impl RuntimeLink for FakeRuntime {
                 match self.apply_instance_change(state_root, config_sha256, None, false) {
                     Ok(change) => {
                         self.hot_selected_at.set(self.hot_selected_at.get() + 1);
+                        let dropped = self.drops_at_apply.take();
+                        let set = self.sets_at_apply.take();
+                        if !dropped.is_empty() || !set.is_empty() {
+                            let mut rows = self.instructions.borrow_mut();
+                            rows.retain(|(key, _)| !dropped.contains(key));
+                            rows.extend(set);
+                            self.hot_overrides_at
+                                .set(Some(self.hot_overrides_at.get().unwrap_or(0) + 1));
+                        }
                         if change.kind == InstanceChangeKind::Add {
                             let id = json!(change.instance_id);
                             self.instance_ids.borrow_mut().insert(
@@ -2259,8 +2285,9 @@ impl RuntimeLink for FakeRuntime {
             }
             InstallInstanceWrite::Return { alias, revision } => {
                 match self.resume(state_root, alias, &owner.epoch, revision) {
-                    Ok(Resumed::Lifted(_)) => Ok(Reply::Returned {
+                    Ok(Resumed::Lifted(selfcheck)) => Ok(Reply::Returned {
                         revision: revision + 1,
+                        selfcheck,
                     }),
                     Ok(Resumed::HeldAgain { .. }) => Err(refused()),
                     Err(ResumeFailed::Refused(cause)) => denied(cause, None),
