@@ -597,6 +597,49 @@ fn sqlite_owner_and_read_only_snapshot_preserve_live_writer_and_bounds() {
             .err()
             .expect("legacy startup requires migration");
         assert_eq!(refused.code(), "ledger_migration_required");
+        // #285 D2b-II: a Segment source keeps the original page gate, after the verified
+        // source and the creation of the destination. Only a formal ledger can refuse early.
+        let page_charge = {
+            let state = RuntimeDatabase::open_existing(source_root.path(), true).expect("State");
+            let connection = state
+                .connection(DatabaseLocation::OpenExistingDatabase.location())
+                .expect("State connection");
+            let count: i64 = connection
+                .pragma_query_value(None, "page_count", |row| row.get(0))
+                .expect("State pages");
+            let size: i64 = connection
+                .pragma_query_value(None, "page_size", |row| row.get(0))
+                .expect("State page size");
+            let count = u64::try_from(count).expect("nonnegative SQLite page count");
+            let size = u64::try_from(size).expect("nonnegative SQLite page size");
+            count
+                .checked_mul(size)
+                .filter(|&bytes| bytes > 0)
+                .expect("positive State page charge")
+        };
+        let undersized = external.path().join("segment-over-limit");
+        let refused = RuntimeHost::maintain_ledger(
+            config(&source_root),
+            actingcommand_runtime_host::LedgerMaintenanceRequest {
+                operation: actingcommand_runtime_host::LedgerMaintenanceOperation::Backup,
+                backup: Some(undersized.clone()),
+                target: None,
+                artifact_root: None,
+                limits: actingcommand_runtime_database::MaintenanceLimits {
+                    max_bytes: page_charge - 1,
+                    ..Default::default()
+                },
+                frame_query: false,
+                full: false,
+            },
+        )
+        .expect_err("the original copy gate still stops a Segment backup");
+        assert_eq!(
+            refused.outcome().code().as_str(),
+            "maintenance_budget_exceeded"
+        );
+        assert!(undersized.is_dir());
+        assert!(!undersized.join("backup.json").exists());
         let frozen = maintenance(
             actingcommand_runtime_host::LedgerMaintenanceOperation::Backup,
             None,

@@ -81,6 +81,14 @@ database on a read-only connection of its own and never takes the writer's share
 a scrub that cannot start ends the writer and fails the open, and the close stops it first,
 within one chunk ([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)).
 
+When the SQLite ledger tables are first created (#285 D2b-I), the non-unique indexes
+`ledger_links_causation` and `ledger_links_recognition` keep their keys
+(`causation_id, sequence` and `recognition_id, sequence`) but omit entries where the
+respective ID is NULL. Every event still has its complete link row, including NULLs.
+Equality and `IN` on the ID can use the same index names. Opening an existing ledger
+leaves its full indexes in place. Neither the stored record bytes nor the format change;
+this saves only those absent IDs' index entries, not space in existing files.
+
 The formal SQLite constructor (#422 LN-8, LEAN-L §3.2 step 2) reads, in one read
 transaction, the format and marker, the keyed metadata row (its head sequence and
 head record hash), `MAX(sequence)` through the primary key (the stored rows end at

@@ -20,6 +20,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         return Err(ActingdError::config(ActingdCode::MaintenanceUsageInvalid));
     }
     let operation = match arguments.get(1).and_then(|value| value.to_str()) {
+        Some("usage") => return usage(&arguments[2..]),
+        Some("archive-plan") => return archive_plan(&arguments[2..]),
         Some("dry-run") => LedgerMaintenanceOperation::DryRun,
         Some("import") => LedgerMaintenanceOperation::Import,
         Some("verify") => LedgerMaintenanceOperation::Verify,
@@ -74,31 +76,13 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     }
     let config =
         config.ok_or_else(|| ActingdError::config(ActingdCode::MaintenanceConfigMissing))?;
-    // Workflow #453 S11: run from an installation root (the directory of `--config` holding the
-    // installer's `install\state.json`), every pass, `verify` without flags included, takes the
-    // owner and so checks the state root's installation record before it does; nothing is minted
-    // or claimed.
-    let installation_root = actingcommand_runtime_host::installation_root_of_config(&config)
-        .map_err(|error| {
-            ActingdError::runtime(error).with_report("activated", serde_json::Value::Bool(false))
-        })?;
-    let file = config::load(&config).map_err(ActingdError::config)?;
-    // #422 LN-VERIFY: the bounded `verify` reads how many records the start authenticates; every
-    // other pass reads no key through the configuration mechanism, as before.
-    let bounded_manifest = (matches!(operation, LedgerMaintenanceOperation::Verify)
-        && !full
-        && !frame_query
-        && !structure)
-        .then(|| file.maintenance_manifest())
-        .transpose()
-        .map_err(ActingdError::config)?;
-    let mut config = file.maintenance_config().map_err(ActingdError::config)?;
-    if let Some(manifest) = bounded_manifest {
-        config = config.with_config_manifest(manifest);
-    }
-    if let Some(root) = installation_root {
-        config = config.with_installation_root(root);
-    }
+    let config = load_config(
+        &config,
+        matches!(operation, LedgerMaintenanceOperation::Verify)
+            && !full
+            && !frame_query
+            && !structure,
+    )?;
     let request = LedgerMaintenanceRequest {
         operation,
         backup,
@@ -136,6 +120,97 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             checked.accounted
         ));
     }
+    completed(&receipt)
+}
+
+fn load_config(path: &Path, bounded_verify: bool) -> Result<RuntimeHostConfig, ActingdError> {
+    // Workflow #453 S11: run from an installation root (the directory of `--config` holding the
+    // installer's `install\state.json`), every pass, `verify` without flags included, takes the
+    // owner and so checks the state root's installation record before it does; nothing is minted
+    // or claimed.
+    let installation_root =
+        actingcommand_runtime_host::installation_root_of_config(path).map_err(|error| {
+            ActingdError::runtime(error).with_report("activated", serde_json::Value::Bool(false))
+        })?;
+    let file = config::load(path).map_err(ActingdError::config)?;
+    // #422 LN-VERIFY: the bounded `verify` reads how many records the start authenticates; every
+    // other pass reads no key through the configuration mechanism, as before.
+    let bounded_manifest = bounded_verify
+        .then(|| file.maintenance_manifest())
+        .transpose()
+        .map_err(ActingdError::config)?;
+    let mut config = file.maintenance_config().map_err(ActingdError::config)?;
+    if let Some(manifest) = bounded_manifest {
+        config = config.with_config_manifest(manifest);
+    }
+    if let Some(root) = installation_root {
+        config = config.with_installation_root(root);
+    }
+    Ok(config)
+}
+
+fn measurement_config(path: &Path) -> Result<RuntimeHostConfig, ActingdError> {
+    load_config(path, false).map_err(|error| {
+        if error.runtime.is_some() {
+            // The installation marker could not be inspected; do not disclose its path.
+            ActingdError::refused(
+                ActingdCode::LedgerMaintenanceFailed,
+                error.outcome().codes_only(),
+            )
+            .with_report("activated", false.into())
+        } else {
+            error
+        }
+    })
+}
+
+fn usage(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let [flag, path] = options else {
+        return Err(ActingdError::config(ActingdCode::MaintenanceOptionInvalid));
+    };
+    if flag != "--config" || path.is_empty() || path.to_string_lossy().starts_with("--") {
+        return Err(ActingdError::config(ActingdCode::MaintenanceOptionInvalid));
+    }
+    let receipt = RuntimeHost::ledger_usage(measurement_config(Path::new(path))?)
+        .map_err(|error| ActingdError::maintenance(error).with_report("activated", false.into()))?;
+    completed(&receipt)
+}
+
+/// #285 D2c: no implicit endpoints or destination. Each of the three options occurs once.
+fn archive_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let invalid = || ActingdError::config(ActingdCode::MaintenanceOptionInvalid);
+    let (pairs, remaining) = options.as_chunks::<2>();
+    if pairs.len() != 3 || !remaining.is_empty() {
+        return Err(invalid());
+    }
+    let number = |value: &std::ffi::OsStr| {
+        value
+            .to_str()
+            .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|text| text.parse::<u64>().ok())
+            .ok_or_else(invalid)
+    };
+    let (mut path, mut after, mut through) = (None, None, None);
+    for pair in pairs {
+        let value = &pair[1];
+        match pair[0].to_str() {
+            Some("--config")
+                if path.is_none()
+                    && !value.is_empty()
+                    && !value.to_string_lossy().starts_with("--") =>
+            {
+                path = Some(Path::new(value));
+            }
+            Some("--after") if after.is_none() => after = Some(number(value)?),
+            Some("--through") if through.is_none() => through = Some(number(value)?),
+            _ => return Err(invalid()),
+        }
+    }
+    let (Some(path), Some(after), Some(through)) = (path, after, through) else {
+        return Err(invalid());
+    };
+    let receipt = RuntimeHost::ledger_archive_plan(measurement_config(path)?, after, through)
+        .map_err(|error| ActingdError::maintenance(error).with_report("activated", false.into()))?;
     completed(&receipt)
 }
 
