@@ -21,12 +21,23 @@ impl HostShared {
         request: &RuntimeRequest,
         connection_id: ConnectionId,
     ) -> RuntimeHostResult<RuntimeReceipt> {
-        self.process_request_observed(
+        let receipt = self.process_request_observed(
             request,
             connection_id,
             None,
             MaterialReadContext::for_request(request, DEFAULT_RUNTIME_MAX_FRAME_BYTES)?,
-        )
+        )?;
+        if matches!(
+            request.operation(),
+            RuntimeOperation::LiveViewControl {
+                action: actingcommand_contract::LiveViewControlAction::TakeOver {},
+                ..
+            }
+        ) && receipt.state() == RuntimeReceiptState::Completed
+        {
+            self.direct_control_for_test(connection_id, request.request_id())?;
+        }
+        Ok(receipt)
     }
 
     pub(super) fn process_request_observed(
@@ -315,9 +326,16 @@ impl HostShared {
                 },
                 failure_outcome: None,
             }),
-            RuntimeOperation::Status { with_pending_move } => {
-                self.control_plane_status(validated.channel(), *with_pending_move)
-            }
+            RuntimeOperation::Status {
+                with_pending_move,
+                with_pause_expiry,
+                with_handset_bindings,
+            } => self.control_plane_status(
+                validated.channel(),
+                *with_pending_move,
+                *with_pause_expiry,
+                *with_handset_bindings,
+            ),
             RuntimeOperation::DiscoverInstances => self.discover_instances(validated),
             RuntimeOperation::ProjectInterface { request } => self.project_interface(request),
             RuntimeOperation::ProjectPolicyInputIdentity {
@@ -460,12 +478,12 @@ impl HostShared {
             } => {
                 self.require_physical_instance_alias(instance_alias)?;
                 self.queue_lease(
-                    request,
-                    validated,
+                    (request, validated),
                     instance_alias,
                     *holder_id,
                     *policy,
                     connection_id,
+                    None,
                 )
             }
             RuntimeOperation::PollQueuedLease { queued_request_id } => {
@@ -943,10 +961,39 @@ impl HostShared {
             // the apply of one instance added, recorded as a general instruction is.
             RuntimeOperation::ApplyInstanceChange {
                 config_sha256,
+                dry_run,
+                expected_group_binding: Some(expected),
+                ..
+            } => self.guarded_group_binding(
+                request,
+                validated,
+                self.connection_channel(connection_id)?,
+                config_sha256,
+                expected,
+                *dry_run,
+            ),
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256,
+                dry_run,
+                expected_binding: Some(expected),
+                expected_group_binding: None,
+                ..
+            } => self.guarded_binding(
+                request,
+                validated,
+                self.connection_channel(connection_id)?,
+                config_sha256,
+                expected,
+                *dry_run,
+            ),
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256,
                 part,
                 dry_run,
                 with_paused_tasks,
                 with_device,
+                expected_binding: None,
+                expected_group_binding: None,
             } => self.apply_instance_change(
                 request,
                 validated,
@@ -1025,11 +1072,31 @@ impl HostShared {
                 self.renew_live_view(connection_id, *view_id)
             }
             RuntimeOperation::CloseLiveView { view_id } => {
-                self.close_live_view(connection_id, *view_id)
+                let closed = self.close_live_view(connection_id, *view_id);
+                match (closed, self.return_closed_window(connection_id, *view_id)) {
+                    (closed, Ok(())) => closed,
+                    (Ok(_), Err(cleanup)) => Err(cleanup),
+                    (Err(first), Err(cleanup)) if cleanup.poison_runtime => {
+                        Err(first.replace_with_poison(*cleanup.error))
+                    }
+                    (Err(first), Err(cleanup)) => Err(first.with_cleanup_failure(*cleanup.error)),
+                }
             }
             RuntimeOperation::LiveViewStatus { view_id } => {
                 self.live_view_status(connection_id, *view_id)
             }
+            RuntimeOperation::LiveViewControl {
+                instance_alias,
+                view_id,
+                action,
+            } => self.live_view_control(
+                request,
+                validated,
+                connection_id,
+                instance_alias,
+                *view_id,
+                *action,
+            ),
             // A pause lifted by hand (`runtime-client` 36; `task_lift.rs`): the pair's pause, the
             // one the request names, recorded once as lifted and lifted in memory.
             RuntimeOperation::LiftTaskPause {
@@ -1533,12 +1600,19 @@ fn connection_loop(
         .set_nodelay(true)
         .map_err(|_| protocol_error(HostLocation::SetTcpNodelay))?;
     let mut cache = RequestCache::default();
+    let mut controls = live_control::ControlWatch::new();
     while !shared.fatal.is_shutdown_requested() {
-        context.stage = Some(ConnectionFailureStage::RequestRead);
         context.links = EventLinksDraft::default();
         context.timing = ConnectionTiming::default();
+        if controls.due() {
+            context.stage = Some(ConnectionFailureStage::Dispatch);
+            controls.check(shared, connection_id)?;
+        }
+        context.stage = Some(ConnectionFailureStage::RequestRead);
         context.timing.receive.begin();
-        let received = match wait_frame_start(stream, || shared.fatal.is_shutdown_requested()) {
+        let received = match wait_frame_start(stream, || {
+            shared.fatal.is_shutdown_requested() || controls.due()
+        }) {
             Ok(FrameStart::Ready) => {
                 // Time the frame itself, not the idle wait before it.
                 context.timing.receive.begin();
@@ -1551,7 +1625,7 @@ fn connection_loop(
         context.timing.receive.finish(received.is_ok());
         let frame = match received {
             Ok(FrameRead::Data(frame)) => frame,
-            // Only after FrameStart::Stopped: the loop condition then ends the connection.
+            // A control return runs on this connection before the next frame.
             Ok(FrameRead::Idle) => continue,
             Ok(FrameRead::Closed) => {
                 #[cfg(feature = "test-observation")]
@@ -1614,19 +1688,27 @@ fn connection_loop(
             Ok(Some(receipt)) => Ok(receipt),
             Ok(None) => {
                 context.stage = Some(ConnectionFailureStage::Dispatch);
-                shared
-                    .process_request_observed(
-                        &request,
-                        connection_id,
-                        Some(&mut context.timing),
-                        None,
-                    )
+                controls
+                    .dispatch(&request, connection_id, stream, || {
+                        shared.process_request_observed(
+                            &request,
+                            connection_id,
+                            Some(&mut context.timing),
+                            None,
+                        )
+                    })
                     .inspect(|receipt| {
                         cache.insert(request.clone(), receipt.clone());
                     })
             }
             Err(error) => Err(error),
         };
+        if matches!(
+            request.operation(),
+            RuntimeOperation::LiveViewControl { .. } | RuntimeOperation::CloseLiveView { .. }
+        ) {
+            controls.track(shared, connection_id)?;
+        }
         // The line of the requests' times (`request_timing.rs`): counted whatever its answer, once
         // every lock of its handling is let go.
         shared

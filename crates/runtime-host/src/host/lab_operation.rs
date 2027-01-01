@@ -2283,6 +2283,7 @@ impl LabOperationRuntime<'_> {
                 before_frame_id: reference.map(|reference| reference.frame_id),
                 input_frame: reference,
                 input_control: None,
+                live: None,
             },
         ) {
             Ok((success, _)) => (success.terminal, None),

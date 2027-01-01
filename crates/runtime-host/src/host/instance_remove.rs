@@ -707,6 +707,7 @@ impl HostShared {
         }
         self.remove_fact_refresh_binding(alias)?;
         if keyed_device {
+            self.invalidate_display_binding(instance_id);
             super::host_claims::retire_instance_worker(self, instance_id)?;
         }
         lock(&self.person_waits, at)?.remove(&instance_id);

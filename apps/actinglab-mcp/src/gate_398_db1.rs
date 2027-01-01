@@ -11,7 +11,8 @@
 //!   adapted: and `device_key`, the handle no longer required, register §1.467); it has no
 //!   `bound_via` (the front leaves it out, `tools::SUPPLIED`) and no `via`. The front hands an
 //!   absolute `config` on as given and adds no `bound_via`; a `bound_via` or a `via` sent is refused
-//!   `arguments_invalid`, `unknown`, as any argument the tool does not know.
+//!   `arguments_invalid`, `unknown`, as any argument the tool does not know. The conditional
+//!   binding is a separate rescue tool on Windows; requesting a ticket remains a read.
 //!
 //! The embedded table and this server's own code only: no Runtime, no device, no clock.
 
@@ -48,6 +49,67 @@ fn db1_t5_the_mcp_tool_takes_config_and_leaves_bound_via_out() {
     let table = table::operation_table().expect("the operation table this build embeds reads");
     let catalog = Catalog::of(&table).expect("the table's tools are generated");
     let listed = catalog.listed(&Listing::Named(vec![OperationModule::Core]), &unrooted);
+    let listing = listed
+        .iter()
+        .find(|definition| definition["name"] == "ac_devices")
+        .expect("the read-only listing");
+    assert_eq!(
+        listing["inputSchema"]["properties"]["with_runtime"]["type"],
+        "boolean"
+    );
+    assert_eq!(
+        listing["inputSchema"]["properties"]["binding_ticket"]["type"],
+        "boolean"
+    );
+    assert_eq!(
+        listing["inputSchema"]["properties"]["group_binding_ticket"]["type"],
+        "string"
+    );
+    assert_eq!(listing["annotations"]["readOnlyHint"], true);
+    #[cfg(windows)]
+    {
+        let rescue = catalog.listed(&Listing::Named(vec![OperationModule::Rescue]), &unrooted);
+        let binding = rescue
+            .iter()
+            .find(|definition| definition["name"] == "ac_instance_binding")
+            .expect("conditional binding is a rescue tool");
+        let schema = &binding["inputSchema"];
+        assert_eq!(schema["required"], json!(["alias", "expect"]));
+        assert_eq!(schema["additionalProperties"], false);
+        let members = schema["properties"].as_object().expect("binding arguments");
+        assert_eq!(
+            members.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            BTreeSet::from(["alias", "expect", "device_key", "unbind"])
+        );
+        assert_eq!(members["unbind"]["type"], "boolean");
+        assert_eq!(binding["annotations"]["readOnlyHint"], false);
+        assert_eq!(binding["annotations"]["destructiveHint"], true);
+
+        let group = rescue
+            .iter()
+            .find(|definition| definition["name"] == "ac_instance_group_binding")
+            .expect("a group is a separate rescue operation");
+        let schema = &group["inputSchema"];
+        assert_eq!(
+            schema["required"],
+            json!(["device_group", "member", "expect", "device_key"])
+        );
+        assert_eq!(schema["additionalProperties"], false);
+        let properties = schema["properties"].as_object().expect("group arguments");
+        assert_eq!(
+            properties
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["device_group", "member", "expect", "device_key"])
+        );
+        let members = &properties["member"];
+        assert_eq!(members["type"], "array");
+        assert_eq!(members["items"]["type"], "string");
+        assert_eq!(members["minItems"], 1);
+        assert_eq!(group["annotations"]["readOnlyHint"], false);
+        assert_eq!(group["annotations"]["destructiveHint"], true);
+    }
     let tool = listed
         .iter()
         .find(|definition| definition["name"] == TOOL)

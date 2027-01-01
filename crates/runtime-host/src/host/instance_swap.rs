@@ -190,15 +190,30 @@ impl HostShared {
         instance_id: InstanceId,
         leave: bool,
     ) -> RuntimeHostResult<bool> {
+        self.phone_members_free_to_leave(&[instance_id], leave)
+    }
+
+    /// One sample can cover several applications. Check every ticket before removing even
+    /// one member, and keep both locks from the first check through the last removal.
+    pub(super) fn phone_members_free_to_leave(
+        &self,
+        members: &[InstanceId],
+        leave: bool,
+    ) -> RuntimeHostResult<bool> {
         let at = HostLocation::ApplyInstanceChange;
         let mut links = lock(&self.device_links, at)?;
         let mut states = lock(&self.device_states, at)?;
-        if links.working.busy(instance_id) || states.sampling.busy(instance_id) {
+        if members
+            .iter()
+            .any(|id| links.working.busy(*id) || states.sampling.busy(*id))
+        {
             return Ok(false);
         }
         if leave {
-            links.leave_for_swap(instance_id);
-            states.leave_for_swap(instance_id);
+            for id in members {
+                links.leave_for_swap(*id);
+                states.leave_for_swap(*id);
+            }
         }
         Ok(true)
     }

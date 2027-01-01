@@ -382,6 +382,20 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   Runtime 0.12.197 always), and `instance device --handset android --device-group`: a stop
   between their two swaps leaves the new member unbound beside bound members, the case of a
   group of several above, until `op resume` or `undo`.
+- The Lab's `instance binding` changes just the private file for an existing, ungrouped
+  handset. Its [conditional write](#conditional-handset-binding) requires an answering Runtime
+  and verifies that the active binding changed before reporting success. The separate
+  [group operation](#conditional-handset-group-binding) moves all members of a named group
+  in the same private file.
+- Lab writers coordinate on the private directory of the resolved state root, including a
+  `devices bind --config` against a candidate pointing to that root. The installer takes its
+  writer lock first. On Windows the Lab pins the directory without blocking child renames and
+  exclusively creates an empty `device-bindings.lock` there. If the name already exists,
+  the Lab refuses the write and leaves the existing file alone. It holds the new file open
+  until the operation finishes, including any rollback. Windows removes it on close.
+  Recovery uses the journal and file versions, never the lock file, to determine what ran.
+  A replacement checks the destination and the file version again;
+  a non-cooperating writer's edits are not protected by the Lab's lock.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
   the configuration has a handset. A change takes effect at the next start. Workflow #513 B1-H1
   (since 0.12.134; the coordinator's rulings of 12-05): and each `ApplyInstanceChange` the
@@ -396,8 +410,9 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   check, manifest parameter or defaults file carries it, and the evidence export, the ledger
   maintenance archive, the kept-frame folders, the forensic reads and the diagnostic paths never
   read it (architecture guard RD-1b-T10: the file's path constants and reader are named only in
-  `crates/actingcommand-contract/src/device_binding.rs` and actingd's binding reader
-  `apps/actingd/src/config/device_binding.rs`). A new state root needs its own binding.
+  `crates/actingcommand-contract/src/device_binding.rs`, actingd's binding reader
+  `apps/actingd/src/config/device_binding.rs` and the Lab's `crates/lab-ops/src/devices.rs`).
+  A new state root needs its own binding.
 - Absent, the file binds nothing.
 - Workflow #479 F-2 (since 0.12.74): an iOS handset's row is `{alias, system: "ios", device_key,
   bound_at_unix_ms, bound_via}`, its `device_key` the phone's key under the installation's own
@@ -497,12 +512,44 @@ the Lab's MCP server:
 | CLI | MCP | Answer |
 |---|---|---|
 | `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
+| `actinglab devices --with-runtime [--root <same install root>]` | `ac_devices {with_runtime: true}` | the same listing and `runtime_bindings` (below) |
+| `actinglab devices --with-runtime --binding-ticket` | `ac_devices {with_runtime: true, binding_ticket: true}` | also `runtime_bindings.binding_ticket` on a complete, verified match (see [Conditional handset binding](#conditional-handset-binding)) |
+| `actinglab devices --with-runtime --group-binding-ticket <group>` | `ac_devices {with_runtime: true, group_binding_ticket: group}` | also `runtime_bindings.group` and `runtime_bindings.group_binding_ticket` on a complete, eligible match (see [Conditional handset group binding](#conditional-handset-group-binding)) |
 | `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, changed_aliases?, restart_required: true}`; by key `{alias, device_key, handle?, model?, changed_aliases?, restart_required: true}` |
 | `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required, warnings?}` |
 
 - They never start the Runtime and record nothing in the ledger; the next start records a binding
   by fingerprint in `runtime.instance_bound`, so a change takes effect at the next start
   (`restart_required`).
+- **Comparing effective bindings** (`runtime-client` 50). Only `--with-runtime` asks for this read.
+  The installed Lab uses the selected configuration and its own salt; another root or state root,
+  `--config`, `--key-salt` and `--key-salt-env` are refused. Discovery runs once as usual:
+  `devices[].bound_aliases` always describes the file, never what the Runtime has taken in use.
+  For this comparison the adb listing must have exactly one `List of devices attached` heading
+  and complete lines (LF or CRLF). Blank lines and `* daemon …` notices are not device rows.
+  A heading with no rows is an empty list. Every row needs a serial and a state, but no optional
+  metadata. A missing heading, incomplete row, unterminated last line or UTF-8 replacement character
+  refuses the whole read (`device_list_failed` with `adb_path`, no adb text).
+  A plain listing retains its previous decoding and row handling.
+  The additional `runtime_bindings` compares three separate observations:
+  - `instances`: every registered handset, in alias order, even one not listed. Each row names
+    `instance_id`, `instance_alias`, `system`, `device_group` (null for none), `effective_device_key`
+    from the running registry and `file_device_key` from the same file image that supplied the
+    listing. A null key means unbound. Each key uses the installation's device fingerprint.
+    `effective_usb` and `file_usb` are `unbound`, `listed` or `not_listed` for the respective key.
+    Neither absence from USB nor an offline device implies an unbound handset.
+  - `usb`: each USB row in listing order, by `system` and `device_key`, with `effective_aliases`
+    and `file_aliases` in alias order (empty when unused). Presence says nothing about readiness:
+    the ordinary row's transport and state, the self-check and the usual binding rules still apply.
+  - `state` is `matched` or `different` for each pair of keys and each pair of alias sets. The
+    overall state is `matched` only when every instance agrees. `owner_epoch` identifies the single
+    Status read. `file_state` is `present` or `absent`: a confirmed absent file binds nothing,
+    which can differ from the running registrations. The file must be absent at both checks:
+    this agrees with an entirely unbound first installation, not one still using an earlier phone.
+  - If the comparison cannot be verified, the command refuses or gives
+    `runtime_bindings: {state: "unavailable", why}` without a partial comparison. A missing member,
+    truncated answer, help text or earlier epoch proves no match. This read grants no permission
+    to change anything and is not a version check for a later write.
 - **The Runtime that runs** (Workflow #513 hot slice 6, since 0.12.200). `bind` and `unbind` write the
   file, then ask the Runtime that runs on the state root to take it
   ([runtime-interface.md](runtime-interface.md), "A handset bound anew"). A member `binding_file` says
@@ -728,6 +775,89 @@ the Lab's MCP server:
   `[device:handset:<alias>]` and `raw_text_redacted`.
 - The subcommands take the flags of their row and nothing else (Workflow #382 A1-FLAG): an
   unknown or repeated flag or a stray word is `actingctl_usage_invalid` naming it.
+
+## Conditional handset binding
+
+Use the installed Lab on Windows and a running Runtime that supports `runtime-client` 51.
+Check `actinglab --json help devices` for the `binding_ticket` switch and
+`actinglab --json help instance binding` for the separate write. If either is missing, do
+not substitute `devices bind`, `devices unbind` or `instance device`: their preconditions
+and recovery rules are different.
+
+1. Ask for `devices --with-runtime --binding-ticket`. Review the complete comparison,
+   including the original row and the phone to use. Only `runtime_bindings.state: matched`
+   with a `binding_ticket` provides a basis for this operation. A partial reply, an absent
+   ticket, `different` or `unavailable` cannot be used. Requesting a ticket without
+   `--with-runtime` is a conflicting argument. A Runtime without revision 51 is
+   `unavailable` for the ticket (`runtime_operation_unsupported`). Without the new switch
+   the revision 50 read keeps its original shape; an ordinary listing still makes no
+   Runtime connection.
+2. Use the exact alias, the complete ticket and **one** explicit choice:
+
+   | CLI | MCP |
+   |---|---|
+   | `actinglab instance binding <alias> --expect <ticket> --device-key <key>` | `ac_instance_binding {alias, expect, device_key}` |
+   | `actinglab instance binding <alias> --expect <ticket> --unbind` | `ac_instance_binding {alias, expect, unbind: true}` |
+
+   The source must be an existing handset with no declared device group. Its registered
+   binding must match the private file. A confirmed missing file and a registration with
+   no key can describe a first binding. A phone absent from USB can still be bound.
+   `--unbind` requires an existing binding; it refuses an already unbound source.
+   A target is an installation fingerprint from the listing, never a handle, serial, port,
+   name or row number. It must identify one usable USB phone of the same system, not held
+   by any other alias. Android requires state `device`; iOS requires the matching USB key
+   under the installation's own secret. No caller-supplied salt or candidate root is accepted.
+3. A ticket has the form `b1:<comparison>:<usb>`, two 64-digit lowercase hexadecimal digests.
+   Treat the whole string as opaque. The first part binds the installation, owner epoch,
+   selected configuration and settings versions, original file state and complete registry.
+   The second covers the usable USB keys independently of listing handles or order. A bind
+   or rebind rechecks both parts and the chosen key. Unbinding rechecks the first part and
+   the exact old row without needing to enumerate phones again. A mismatch requires a fresh
+   review; the Lab cannot silently substitute another ticket.
+
+The [installer's journal and recovery rules](install-cli.md#conditional-handset-binding)
+distinguish an unchanged target, an applied change, a confirmed refusal and an unresolved
+request. A binding change never edits the configuration, restarts the Runtime or changes
+scheduling pauses.
+
+## Conditional handset group binding
+
+To move a **named group**, including one with a single member, check the installed Lab's
+`--json help devices` for `group_binding_ticket`, and `--json help instance group-binding`
+for the group write. The ticket read and write require the same running installation with
+`runtime-client` 52. Revision 51's conditional operation still handles only an ungrouped
+handset. Never construct a group move from individual writes.
+
+1. Ask for `devices --with-runtime --group-binding-ticket <group>`. The option takes the
+   exact group name and cannot be combined with `--binding-ticket`. The installed root and
+   salt rules of the comparison still apply. A complete match adds these two members to
+   `runtime_bindings`:
+
+   - `group`: `{device_group, system, device_key, members: [{instance_alias, instance_id}]}`.
+     The key identifies the **current** phone. All members must already be bound to it on
+     the same system, in both the private file and the running registry. The list is sorted
+     by alias, independently of configuration order or device handles.
+   - `group_binding_ticket`: `g1:<comparison>:<usb>`, two 64-digit lowercase hexadecimal
+     digests. It covers the same evidence as the [single ticket](#conditional-handset-binding)
+     plus the requested name and complete ordered membership. It cannot replace a `b1` ticket
+     or be used for a different group.
+
+2. Review all members and select a **different**, available USB phone of the same system
+   from this listing. The installation key must identify it uniquely. A phone already
+   assigned to any instance is not eligible, including one temporarily absent from USB.
+3. Repeat `--member` once per member in the order shown, even if the smallest id comes last.
+   Missing, extra, repeated or out-of-order ids are refused. Only the binding moves; there
+   is no unbind, merge, split or change of group.
+
+   | CLI | MCP |
+   |---|---|
+   | `actinglab instance group-binding <device_group> --member <instance_id> ... --expect <ticket> --device-key <key>` | `ac_instance_group_binding {device_group, member: [id, ...], expect, device_key}` |
+
+A `different` comparison gives no ticket. On an otherwise matching comparison, an unknown,
+unbound or ineligible group gives `unavailable` with `why: binding_source_invalid`.
+Earlier listing or registry failures keep their own refusal or `unavailable` reason. A
+Runtime without revision 52 gives `unavailable` with `why: runtime_operation_unsupported`.
+Never act on a partial answer. See [group apply and recovery](install-cli.md#conditional-handset-group-binding).
 
 ## An iOS handset (Workflow #479 F-2, since 0.12.74)
 

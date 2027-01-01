@@ -102,9 +102,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.190",
-      "description": "An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: the Runtime never opens a stream for the console's live views because of it. config_value_problem says why: instance_unknown, no application has that alias; emulator_required, the application is on a handset or is a simulation, and only one on an emulator gets such a stream. Nothing is refused, the configuration is used as it is, and the list's other entries work. It is a note of check-config and a line of the daemon's log, at each start and when an instruction sets the list; it is never recorded in the ledger.",
+      "description": "An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: the Runtime never opens a stream for the console's live views because of it. config_value_problem says why: instance_unknown, no application has that alias; emulator_required, the application is on a handset or is a simulation, and only an emulator can use the list to request a stream. Nothing is refused, the configuration is used as it is, and the list's other entries work. It is a note of check-config and a line of the daemon's log, at each start and when an instruction sets the list; it is never recorded in the ledger.",
       "common_causes": "The alias is mistyped, the application was renamed or removed while the list kept its name, or a handset was put in the list.",
-      "handling": "Correct the entry alias names, or take it out of live_view.display_stream.instances, by an instruction or in the configuration file. Views opened after the change use the new list. Until then the views of that application show what they show without a stream; nothing else is affected."
+      "handling": "Correct the alias or take it out of live_view.display_stream.instances, by an instruction or in the configuration file. Ordinary previews opened after the change use the new list. Video windows requested with window_for do not depend on it."
     },
     "config_override_base_changed": {
       "category": "warning",

@@ -57,6 +57,7 @@
     {"kind": "RenewLiveView", "class": "read", "console_today": false},
     {"kind": "CloseLiveView", "class": "read", "console_today": false},
     {"kind": "LiveViewStatus", "class": "read", "console_today": false},
+    {"kind": "LiveViewControl", "class": "write", "console_today": false},
     {"kind": "LiftTaskPause", "class": "write", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
@@ -76,6 +77,7 @@
     {"kind": "PromoteProposal", "reason": "unsent", "note": "the planning session; nothing starts a session"},
     {"kind": "RecordAuthoringEvent", "reason": "unsent", "note": "no front end sends it today"},
     {"kind": "RecordDebugEvent", "reason": "unsent", "note": "no front end sends it today"},
+    {"kind": "LiveViewControl", "reason": "unsent", "note": "exclusive control of a device window on its own connection (runtime-client 48); no Lab operation sends it"},
     {"kind": "GoalPageView", "reason": "unsent", "note": "the goal page's records, options and positions in pages (#455 RR4b-1, runtime-client 15), and its needs, items and lines (#455 RR4b-2, runtime-client 16); no Lab operation sends it in these slices, and the console's next release reads it"}
   ],
   "operations": [
@@ -996,15 +998,18 @@
         {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration: the bindings are read in the state root it names and the device keys made with its secret; no selected configuration is needed"},
         {"name": "root", "form": "option", "type": "dir", "required": false, "note": "the install root whose adb lists the devices, where none is located or its configuration is not selected yet; it stands for the located root"},
         {"name": "key_salt", "form": "option", "type": "string", "required": false, "note": "16 to 1024 bytes of text the device keys are made with, never printed or written; a command line is visible to the user's other processes, so give it by key_salt_env instead where it must not be. Not offered through MCP"},
-        {"name": "key_salt_env", "form": "option", "type": "string", "required": false, "note": "the name of an environment variable of the Lab's own process that holds the salt (16 to 1024 bytes), the form for a salt no other process may see; not with key_salt. Not offered through MCP"}
+        {"name": "key_salt_env", "form": "option", "type": "string", "required": false, "note": "the name of an environment variable of the Lab's own process that holds the salt (16 to 1024 bytes), the form for a salt no other process may see; not with key_salt. Not offered through MCP"},
+        {"name": "with_runtime", "form": "switch", "type": "boolean", "required": false, "note": "compare effective and file handset bindings in runtime_bindings (matched, different or unavailable); installed root only, without config or a custom salt. A match does not authorize a change"},
+        {"name": "binding_ticket", "form": "switch", "type": "boolean", "required": false, "note": "requires with_runtime and runtime-client 51. Ask for runtime_bindings.binding_ticket on a complete match, to compare the same installation and bindings later with instance binding"},
+        {"name": "group_binding_ticket", "form": "option", "type": "string", "required": false, "note": "the exact name of a bound handset group; requires with_runtime and runtime-client 52, never with binding_ticket. Ask for runtime_bindings.group and group_binding_ticket to review every member before moving the group"}
       ],
       "help": "Lists the devices the installation's adb sees now, with their handles, device keys and bound aliases, also before anything is selected; no row names a serial.",
-      "output": "the device list, from the installation's adb",
+      "output": "the device list; with_runtime adds a comparison of effective and file bindings and their USB rows; an explicit ticket request on a verified match gives the single or group comparison requested",
       "writes": false,
       "irreversible": false,
-      "runtime": "offline",
-      "entries": ["lab"],
-      "requests": [],
+      "runtime": "optional",
+      "entries": ["lab", "ui"],
+      "requests": ["RuntimeFactSnapshot", "Status"],
       "source": ["actinglab devices (retired)"],
       "slice": "LAB-1",
       "status": "planned",
@@ -3863,12 +3868,12 @@
       "output": "the undo's steps; of a pack_place operation also schedule_changes, and with plan only what it would reverse and schedule_changes; of an external runner's change external_runner {runner, undone, applied, also_takes_effect, paused_tasks}, applied whether a running Runtime took the file from before (null: an apply of the undo got no answer and it is not known); left, the files another hand replaced since, which stay (0.12.198); refused swap_not_reversed with pair {alias, in_configuration, in_device_bindings, note} and next where the configuration and the private binding file would not agree after it",
       "writes": true,
       "irreversible": true,
-      "runtime": "offline",
+      "runtime": "optional",
       "entries": ["lab"],
-      "requests": [],
+      "requests": ["Status", "RuntimeFactSnapshot"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: install undo; the journal's undo record carries the initiator. #463 S3-18 (0.12.69): the undo of a pack_place operation computes, before its first step and by the placement plan's own judgement, the packages it makes enter or leave scheduling, from the game root as it is to the game root as it leaves it, and answers them as schedule_changes (packages, enters, leaves, content_only, unread; no list when the game root as it leaves it cannot be read); the warning install_caveat_noted undo_enters_scheduling names the packages that enter (names), undo_scheduling_unknown says that no list is known (the failure as its cause); the undo record gains schedule_changes {enters, leaves}, null when not known, which op status shows, a record an earlier build wrote loading without it; plan answers the same without undoing; the undo asks for no authorization, whether it must is open; the undo of every other kind is unchanged"
+      "notes": "LAB-3: install undo; the journal's undo record carries the initiator. #463 S3-18 (0.12.69): the undo of a pack_place operation computes, before its first step and by the placement plan's own judgement, the packages it makes enter or leave scheduling, from the game root as it is to the game root as it leaves it, and answers them as schedule_changes (packages, enters, leaves, content_only, unread; no list when the game root as it leaves it cannot be read); the warning install_caveat_noted undo_enters_scheduling names the packages that enter (names), undo_scheduling_unknown says that no list is known (the failure as its cause); the undo record gains schedule_changes {enters, leaves}, null when not known, which op status shows, a record an earlier build wrote loading without it; plan answers the same without undoing; the undo asks for no authorization, whether it must is open; the undo of every other kind is unchanged. A conditional handset binding needs the original running owner to verify the previous selection and registration before returning an unsent swap. An unresolved submission stays interrupted."
     },
     {
       "name": "op status",
@@ -3899,12 +3904,12 @@
       "output": "the resumed operation's steps; of an external runner's change also paused_tasks, the tasks their own rule keeps paused over the runner registered, when there are any (null: the change took effect and its answer was lost, so they are not known: read schedule)",
       "writes": true,
       "irreversible": false,
-      "runtime": "offline",
+      "runtime": "optional",
       "entries": ["lab"],
-      "requests": [],
+      "requests": ["Status", "RuntimeFactSnapshot", "QueryEvents"],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: install resume; a resumed operation keeps the rules of the face it began with (its journal's initiator). Workflow #513 hot slice 1 (0.12.196; contracts/install-cli.md, The base, looked at again): an operation of instance add, instance remove or a change of one entry looks at the live file again before each close, stage and swap until the configuration is swapped in: another hand's change since the candidate was composed ends it config_base_changed (path), that file left, a handset's binding file put back, its own pauses handed back, nothing unfinished; and a refused apply whose file from before a person copied back already ends with the refusal, no longer swap_not_reversed. Fix round 1: with no Runtime running, one whose apply got no answer is done only while the live files are the ones it swapped in; another hand's (the file from before put back, or another) ends it config_base_changed, or bindings_changed for a handset's binding file alone, that file left, hold naming the pause that waits for the next start, next naming start and release_hold; and the return of an operation whose new file did not start takes a file from before that a person copied back as put back and goes on to its start"
+      "notes": "LAB-3: install resume; a resumed operation keeps the rules of the face it began with (its journal's initiator). Workflow #513 hot slice 1 (0.12.196; contracts/install-cli.md, The base, looked at again): an operation of instance add, instance remove or a change of one entry looks at the live file again before each close, stage and swap until the configuration is swapped in: another hand's change since the candidate was composed ends it config_base_changed (path), that file left, a handset's binding file put back, its own pauses handed back, nothing unfinished; and a refused apply whose file from before a person copied back already ends with the refusal, no longer swap_not_reversed. Fix round 1: with no Runtime running, one whose apply got no answer is done only while the live files are the ones it swapped in; another hand's (the file from before put back, or another) ends it config_base_changed, or bindings_changed for a handset's binding file alone, that file left, hold naming the pause that waits for the next start, next naming start and release_hold; and the return of an operation whose new file did not start takes a file from before that a person copied back as put back and goes on to its start. A conditional handset binding needs the original running owner. Reconcile any submission through the recorded request and correlation ids, the unique terminal and the effective registration. Never repeat the apply."
     },
     {
       "name": "leftovers",
@@ -4217,9 +4222,10 @@
         {"name": "device_key", "form": "option", "type": "string", "required": false, "note": "#479 INST-H, required with handset: the phone's device key from devices (#479 INST-HA: an Android phone's, its adb row's); its row is written into the private binding file in the same operation, by devices bind's rules"},
         {"name": "key_salt_env", "form": "option", "type": "string", "required": false, "note": "#479 INST-H, a handset's only: the name of an environment variable of the Lab's own process holding the salt device_key was listed under; absent, the installation's own secret. Not offered through MCP"},
         {"name": "android_user_id", "form": "option", "type": "unsigned", "required": false, "note": "#515 T3, beside handset android only (else conflicting): the Android user the application is installed for, 0 to 4294967295 (a clone's user, for example 999), written as the entry's android_user_id; absent, none is written and the user is 0"},
-        {"name": "launch_component", "form": "option", "type": "string", "required": false, "note": "#515 T3, beside handset android only (else conflicting): the launcher activity as <package>/<activity> of the application id, written as the entry's launch_component and started as it is; absent, the phone resolves it at each launch. Its form is check-config's to judge"}
+        {"name": "launch_component", "form": "option", "type": "string", "required": false, "note": "#515 T3, beside handset android only (else conflicting): the launcher activity as <package>/<activity> of the application id, written as the entry's launch_component and started as it is; absent, the phone resolves it at each launch. Its form is check-config's to judge"},
+        {"name": "hot_only", "form": "switch", "type": "boolean", "required": false, "note": "One ungrouped emulator only. Require the running installation to accept the exact addition with start_paused. Never take the stopped or restart path. An unanswered apply stays interrupted by operation id and is never sent again."}
       ],
-      "help": "Adds an emulator or a handset (iOS or Android, by key), --like copying a sibling's packages; hot if the Runtime applies it, else under a hold; stopped: paused.",
+      "help": "Adds an emulator or handset, --like copying a sibling's packages. --hot-only requires a live add of one ungrouped emulator, without a restart.",
       "output": "the operation id, the instance added, the backup kept and each step's result; never the file's content",
       "writes": true,
       "irreversible": true,
@@ -4260,12 +4266,55 @@
       "notes": "Workflow #479 INST-H (0.12.117; contracts/install-cli.md, Instances, the first slice, What device drives an instance): only with a Runtime answering (none: runtime_not_running before anything is written, since the run-time instructions it holds cannot be read); a start_emulator instruction of an instance made a handset is instance_instruction_conflict with alias and its config_key; fix round 1: every other run-time instruction is judged in the hold, after the pause and before the close, by the live build's check-config --instructions restoring the running Runtime's rows over the candidate as a start does: one it would not restore as it was (any instance's) ends the operation instance_instruction_conflict (alias, count, a caused_by link per key with its code, never a value), the hold handed back and nothing changed; the rows' file is a part in the state root's private folder; the command clears no instruction. The candidate changes the entry alone, the members taken out replaced at the place of the first, the application_id in its place (fix round 1: to a handset the entry's own idle of action stop_emulator taken out too; changed names the members removed and written, by name; the explicit emulator form writes only the index, the two backends and the application id). Fix round 1: restore, without device parameters, puts the emulator's entry back from the copy the newest instance device to a handset kept (members and places; device_change_unrecorded, device_change_backup_unusable), and with the entry unchanged in between a change there and back by it gives the file's bytes again; a binding file another hand changed since its part was staged is bindings_changed; a handset bound to that phone already stages no binding part, and with the entry unchanged the answer is unchanged. Committed as instance add's: under the writer lock the binding file's part staged (the handset's row by devices bind's rules, or the emulator's row taken out) and judged with the candidate by check-config (--device-bindings); one config_replace operation (input instance_device) under a hold with its global pause swaps the configuration then the binding file for a handset, the binding file then the configuration for an emulator, each kept as .prev-<ms>; a failure of the second swap puts the first back, or answers swap_not_reversed naming the copy kept. After the start the hold's own pause of the instance is lifted while the global pause holds and the instance paused with instance.device_changed (step pause_changed), so the release leaves it paused until a person resumes it. Workflow #479 INST-HA (0.12.126; contracts/install-cli.md, What device drives an instance): handset android makes the instance an Android handset: mumu_index beside it conflicting, touch_backend and capture_backend required; the entry's discovery keys, endpoint, start_emulator and backends (and an idle of action stop_emulator) taken out, the members only a device reached through adb has kept, and touch_backend, capture_backend and device {kind handset, transport usb} put at the place of the first; its private row the Android row of the device whose adb row carries device_key, by devices bind's rules; changed names the two backends beside device; Workflow #437 AG-2 (0.12.135): device_group beside it as beside handset ios, on the restart path wherever the Runtime takes no such change; restore puts the emulator's entry back as for an iOS handset. #503 INST-DISK (0.12.132; contracts/install-cli.md, \"The state disk before a restart\"): on the restart path, after check-config and the writer lock and before the hold, a state disk below the configuration's soft line refuses state_disk_low (path, free_bytes, limit_bytes) or state_disk_unreadable, the staged parts kept. Workflow #513 (0.12.201; contracts/install-cli.md, Between an emulator and a handset without a restart; the coordinator's rulings of 12-28): a running Runtime whose root's Runtime manifest declares runtime-client 46 or later is asked a dry run (ApplyInstanceChange with the part) after check-config; the change of that one entry is applied without a restart (steps check_config, dry_run, pause, apply; one config_replace journal), and by default every other answer, a refusal, an unknown request or none, takes the restart path unchanged, the step dry_run naming why (restart_keys); a move from one phone to another is not asked. The hold of that one instance with instance.device_changed, drained to released, before a file is moved (another party's pause or an earlier change's stays and none is set; one with a deadline refuses with waiting_for and next handback, then instance_device); the instructions judged in it as above; the binding file swapped before the configuration to a handset and after it to an emulator; apply_change and its checks bindings, config, instructions and pauses. Nothing of the command ends the pause: next.resume names the instance's resume, and release-hold of the reason is hold_not_owned. The answer on a completed change: runtime_restarted and kept_members {members, note} (those of display_layout, display_safe_area and execution the entry has, which the command leaves) on either path; without a restart device {alias, from?, to?, same_name?, pause_reason?, due_at_unix_ms?, note, change_back?} (same_name between two emulators alone, the note identifying an emulator left running), and hold {reason, kept} for a device-change pause. A pause with a deadline does not pass the check. A refused apply puts both files back, the last swapped first, and hands back the pause the command set, next naming instance_device again, way_out the restart that ends a fence no self-check can; by default unsupported_change goes on to the restart in the same call; with another hand's configuration in place that has or may have the change the pause stays. Before sending, the instructions are checked against the installed pair. op resume of an unanswered apply checks the new selection without sending; only in the default mode may it retry from the exact old selection with a lasting pause. A replay refusal is settled by reading the selection again. An unidentified selection leaves the operation interrupted; with the Runtime proven stopped, an unconfirmed move is reversed and refused, next naming up and instance_device after inspection. undo puts both files back before the apply is sent or once no Runtime runs, else change_applied with next op resume or the change back. Workflow #518: hot_only (including with restore) forbids the restart path. No supported dry run of the exact change: interface_edge or config_refused_by_target before a hold or live swap. A refused apply retains the original operation and recovery result. An unanswered pause or apply stays interrupted with its first failure. The initial pause, a replacement pause and the apply are each sent at most once. An empty queue or the old selection does not settle a lost receipt; a hold is owned only under the answering epoch and revision. The journal keeps hot_only true and suggested device commands retain --hot-only, without a restart or config restore suggestion."
     },
     {
+      "name": "instance binding",
+      "module": "rescue",
+      "params": [
+        {"name": "alias", "form": "positional", "type": "string", "required": true, "note": "the exact alias of an existing handset instance with no device group"},
+        {"name": "expect", "form": "option", "type": "string", "required": true, "note": "the complete binding_ticket from devices --with-runtime --binding-ticket for the installation and bindings reviewed"},
+        {"name": "device_key", "form": "option", "type": "string", "required": false, "note": "the installation's key of the selected USB phone on the same system; give exactly one of device_key or unbind"},
+        {"name": "unbind", "form": "switch", "type": "boolean", "required": false, "note": "remove this handset's binding instead of giving a device_key; no USB listing is needed to release it"}
+      ],
+      "help": "Binds or unbinds one ungrouped handset if the reviewed state still matches. It never restarts the Runtime or changes a pause.",
+      "output": "alias, changed, applied and restart_required (false); a journalled change also identifies its operation_id and the prepared apply's request_id and correlation_id",
+      "writes": true,
+      "irreversible": false,
+      "disruptive": true,
+      "runtime": "required",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange", "QueryEvents"],
+      "slice": "G1a",
+      "status": "planned",
+      "notes": "Requires runtime-client 51 and the same verified owner and file versions. Only the private binding changes. An unresolved apply stays in its journal for op resume; never resubmit it."
+    },
+    {
+      "name": "instance group-binding",
+      "module": "rescue",
+      "params": [
+        {"name": "device_group", "form": "positional", "type": "string", "required": true, "note": "the exact name of the existing handset group, including a named group of one"},
+        {"name": "member", "form": "option", "type": "string", "required": true, "repeat": true, "note": "each instance_id exactly once, in the alias order of runtime_bindings.group.members; repeat --member on the command line, use a nonempty array in JSON"},
+        {"name": "expect", "form": "option", "type": "string", "required": true, "note": "the complete group_binding_ticket from devices --with-runtime --group-binding-ticket for this group"},
+        {"name": "device_key", "form": "option", "type": "string", "required": true, "note": "the installation key of a different, unused USB phone of the same system from the reviewed listing"}
+      ],
+      "help": "Moves every confirmed member of a named handset group to another USB phone of the same system in one operation, without restarting the Runtime.",
+      "output": "device_group, members (instance_alias and instance_id in alias order), changed, applied and restart_required (false); a journalled move also identifies operation_id, request_id and correlation_id",
+      "writes": true,
+      "irreversible": false,
+      "disruptive": true,
+      "runtime": "required",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange", "QueryEvents"],
+      "slice": "G1b",
+      "status": "planned",
+      "notes": "Requires runtime-client 52. All members must already be bound to one phone. No unbind, partial move or change of membership. Use op resume for an unresolved request; never resubmit it."
+    },
+    {
       "name": "instance remove",
       "module": "rescue",
       "params": [
-        {"name": "alias", "form": "positional", "type": "string", "required": true, "note": "the instance's alias, registered by the running Runtime: an emulator or fixture instance in no device group, or (Runtime 0.12.197) a handset, alone on its phone or beside others but the one whose id is the smallest; its entry and its policy.facts.instances row are taken out of the configuration and a handset's row out of the private binding file, nothing else of it"}
+        {"name": "alias", "form": "positional", "type": "string", "required": true, "note": "the instance's alias, registered by the running Runtime: an emulator or fixture instance in no device group, or (Runtime 0.12.197) a handset, alone on its phone or beside others but the one whose id is the smallest; its entry and its policy.facts.instances row are taken out of the configuration and a handset's row out of the private binding file, nothing else of it"},
+        {"name": "hot_only", "form": "switch", "type": "boolean", "required": false, "note": "One ungrouped emulator only. Pin the installed owner and instance id. No restart or config replace fallback. Never resend an unanswered pause, apply or hand-back. Inspect the original operation by id."}
       ],
-      "help": "Removes an instance, a handset with its binding row, from this root's configuration while the Runtime runs; what needs a restart is refused, naming the way.",
+      "help": "Removes an instance while the Runtime runs. --hot-only limits removal to one ungrouped emulator and never suggests a restart.",
       "output": "the operation id, the backup kept and each step's result; never the file's content",
       "writes": true,
       "irreversible": true,

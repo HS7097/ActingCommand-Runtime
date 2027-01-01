@@ -1056,6 +1056,8 @@ install config discard       --root <root>
 install config restore       --root <root> --prev <actingd.config.json.prev-<ms>>
 actinglab instance add <alias> --game <g> --server <s> (--mumu-index <n> --touch-backend <b> --capture-backend <b> | --handset ios|android …) [--like <alias>] [--application-id <id>]
 actinglab instance remove <alias>
+actinglab instance binding <alias> --expect <ticket> (--device-key <key> | --unbind)
+actinglab instance group-binding <device_group> --member <instance_id> ... --expect <ticket> --device-key <key>
 install pack plan    --root <root> --zip <bundle.zip> --sums <SHA256SUMS> [--facts <file>] [--hot]
 install pack place   --root <root> --zip … --sums … [--facts …] --plan <id> [--hot [--known-pause …]] [--accept-restart-needed] [--ack-guard <id>]...
 install pack remove  plan|apply --root <root> --game <game> [--plan <id>] [--hot]
@@ -1064,7 +1066,7 @@ actinglab new <new_root> --build <kept build dir or verified release dir> [--new
 ```
 
 These are the installer's commands as the model names them; the last line is the Lab's rescue
-row `new` (Workflow #453 S4), and the two `instance` lines are the Lab's rescue rows, which
+row `new` (Workflow #453 S4), and the `instance` lines are the Lab's rescue rows, which
 compose and commit each change in one call, below (INST-5's planned `install instance
 add|remove --root <root> --alias <a> … [--commit-plan]` is not built). Of the others `install
 config restore` and `install pack plan|place` are not built, and the Lab's own rows `config
@@ -1087,7 +1089,10 @@ restore` ([lab-operations.json](lab-operations.json)).
 - **Instances** (INST-5, on INST-R, as planned and not built: `add` and `remove` writing the
   candidate only, a commit following). What is built is the rescue module's: `instance add`
   (since 0.12.52), `instance device` (since 0.12.117) and `instance remove` (since 0.12.139), each
-  composing its candidate and committing it in one call, below. A minted `instance_id` is never
+  composing its candidate and committing it in one call, below. The separate
+  [conditional handset binding](#conditional-handset-binding) changes the private binding
+  of an ungrouped instance; [group binding](#conditional-handset-group-binding) moves a
+  complete named group. A minted `instance_id` is never
   reused; there is no default backend; no device serial is read or written; an instance the
   configuration does not have as asked is refused `instance_invalid`.
 - **Instances, the first slice** (Workflow #421 INST-5, since 0.12.52; register §1.300; the
@@ -1370,6 +1375,41 @@ restore` ([lab-operations.json](lab-operations.json)).
     `added` and the journal input then name `like` and `copied` (the members taken, by name).
     Without `--like` an emulator's candidate, journal input and answer are those of before; a
     handset's `--like` is unchanged (its two members, from an entry of the same game).
+  - **Requiring a hot addition or removal** (Workflow #513). Add `--hot-only` to
+    `instance add <alias> …` or `instance remove <alias>` (Lab serve and MCP:
+    `hot_only: true`). Only one ungrouped emulator is eligible. The default behavior
+    below applies without the switch. There is no offline commit, global pause, shutdown,
+    start, change of the private binding file, or fallback to `config replace` with it.
+    An unsupported Runtime, a different owner or selection, a rejected check-config or
+    dry run, or a change of another instance refuses the operation. An addition starts
+    paused (`instance.added`). A removal uses only its target's existing lasting pause
+    or takes one quiet pause (`instance.removing`). A deadline pause is not borrowed.
+    A successful removal takes the target's pause and only its own run-time instructions
+    with it. Every remaining instruction must still match in full. The owner lock must
+    be held and the current connection's status must identify the same owner as the
+    installation's runtime-info. An unlocked journal entry cannot substitute for it.
+
+    The v1 `config_replace` journal starts with `guard_instance`, followed by the
+    configuration's `stage_file`, `swap_file` and `apply_change`. Older Labs reject the
+    unknown step before executing any step. The guard records the owner, selection,
+    settings, target id, comparison of the other registrations and pauses, and each
+    request's ids in the same write as its send boundary. A connection failure before
+    that write leaves the request unsent. A completed apply needs its terminal, exact kind,
+    alias, id and file hash, the matching live selection, registration and pause
+    checks and unchanged peers. The answer identifies the operation, `hot_only: true`
+    and `runtime_restarted: false`.
+
+    After an interruption use `op status <id>` and `op resume <id>`. Recovery never
+    sends a pause or apply. With no apply sent, or a confirmed rejection, it can put
+    back only the operation's own file and return only its own pause by the answering
+    epoch and revision, once. `undo` cannot bypass a possibly sent apply. A lost reply,
+    another owner's state, a changed file or missing proof keeps the operation
+    interrupted with its original error. Neither a matching reason nor the old or
+    new selection alone settles a request. An answered success can be checked again
+    without sending it again. If the pause was returned but the reconnect self-check
+    failed, the answer reports failure and keeps the return revision, the original
+    failure and the self-check cause. Recovery does not return the pause again.
+    No recovery suggestion drops the restriction.
   - **Without a restart** (Workflow #513 B1-2, since 0.12.132; the coordinator's rulings 27 to 31
     on board #513, and 32 to 38 of its fix round 1, not the owner's words). With a running Runtime
     whose root's Runtime manifest declares `runtime-client` 21 or later, an emulator's candidate
@@ -1995,6 +2035,93 @@ restore` ([lab-operations.json](lab-operations.json)).
   §8.3) and `--lab-debugging` is refused as an unknown option, so a wizard passes
   `--lab-authoring` alone. No flag of an existing command changes.
 
+## Conditional handset binding
+
+`actinglab instance binding <alias> --expect <ticket> (--device-key <key> | --unbind)`
+is the rescue operation for a single handset outside any device group. The
+[device listing](device-binding.md#conditional-handset-binding) defines the ticket and
+target. It requires the running owner of this installation, with `runtime-client` 51.
+It never falls back to a restart, asks for a pause or releases one.
+
+The Lab takes the installation writer lock before the binding writer guard. It checks the
+reviewed versions and the actual registration again, including a confirmed absent file for
+an unbound installation. It stages only the private file. A dry run checks that precise
+candidate against the unchanged selection, settings and registration. The Runtime checks
+again on apply. No other instance, group, backend or configuration member can change.
+An outstanding lease, queue entry or unresolved resource on the affected device blocks
+the change. The old device's video window cannot follow the new binding.
+
+Success gives `alias`, `changed`, `applied` and `restart_required: false`. Selecting the
+phone already bound answers `changed: false`, `applied: false` without a write. A journalled
+change also has an `operation_id`; `request_id` and `correlation_id` identify the prepared
+apply. The presence of those ids does not prove it was sent. A file swap alone is never a
+successful apply.
+
+**Journal.** The operation is a `config_replace` in `actingcommand.install-operation.v1`.
+Its `inputs.instance_binding` records the instance identity and the comparison needed for
+recovery, including the original request identifiers before submission. The journal stores
+no binding row, device key, serial, salt or request body. It contains the private file's
+`swap_file` and a distinct `apply_binding` step from the start. There is no configuration
+swap or `apply_change`: both versions have the same configuration hash. A Lab that cannot
+read the new step refuses to resume or undo this operation before running any step.
+The unfinished marker continues to hold off a start as for any other `config_replace`.
+
+**Recovery.** Read `op status <operation_id>`. Use `op resume <operation_id>` to reconcile
+the original request; it never submits an apply. A still `planned` apply proves it was not
+sent. Once the owner, registration and files are verified, recovery restores the original
+file state, including absence, and reports `binding_not_submitted`. Once submission is
+possible, a read of the old state alone cannot rule out a late apply. Require a unique
+`command.received` and its `command.validated` or `command.rejected` with the original owner,
+request and correlation. Check the effect, terminal identity, registration and file versions.
+
+- A validated apply with the intended registration and file completes the change. To
+  reverse it, review a new comparison and issue a separate conditional change.
+- A confirmed rejection with the original registration and this operation's file still
+  in place permits returning that file. Keep the refusal and its cause.
+- Missing or conflicting evidence, an unconfirmed owner or a file replaced by another
+  writer leaves the change unresolved. Keep the original error and identifiers. Neither
+  `op resume` nor `undo` may overwrite another writer's change or replay an uncertain apply.
+
+## Conditional handset group binding
+
+`instance group-binding` requires `runtime-client` 52. Use the
+[group ticket and member list](device-binding.md#conditional-handset-group-binding)
+for the exact named group, even a group of one. The private file and running registry must
+already bind the whole group to one phone. The target must be a different, unused USB phone
+of the same system. This operation cannot bind an unbound group or remove its bindings.
+
+Under the same locks as [single binding](#conditional-handset-binding), the Lab rechecks the
+ticket, all member ids in alias order and the destination. It stages one file with the same
+row order, replacing only the selected group's bindings. A single dry run and at most one
+apply cover the whole candidate. Both must match the
+[group result](runtime-interface.md#conditional-handset-group-binding), including every
+alias and id in order. No member can be busy, leased, queued or awaiting resource cleanup.
+Old windows and the old phone's input authority cannot transfer. The configuration, original
+member order, scheduling key, priorities, idle settings and pauses stay unchanged.
+
+Success gives `device_group`, `members` (each `instance_alias` and `instance_id` in alias
+order), `changed: true`, `applied: true` and `restart_required: false`. The journalled move
+identifies one `operation_id`, `request_id` and `correlation_id`. The smallest member id links
+the command to the scheduler's key. The caller must still confirm every member.
+
+**Recovery.** The v1 `config_replace` journal contains one private `swap_file` and a distinct
+`apply_group_binding` from the start. An older Lab cannot load it to perform an ordinary
+`apply_change` or a single `apply_binding`. The journal's `inputs.instance_group_binding`
+records identities and comparison digests but no ticket, device key, binding rows or request
+body. Use `op status <operation_id>` and
+`op resume <operation_id>`. Neither recovery nor undo sends a replacement request.
+
+- To restore the old file, verify the original registration of **every** member and the
+  operation's file versions. Require proof either that the apply never started or that the
+  original request ended in a confirmed rejection.
+- After submission, require the original owner's unique received command and validated terminal,
+  the corresponding selection and file versions and the complete adopted registry for success.
+  Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a committed
+  group to its former phone requires a new reviewed group move.
+- A missing answer, conflicting evidence, partial registration, changed owner or outside edit
+  cannot justify replay or overwriting another writer's file. Keep the original cause and both
+  request identifiers. While unresolved, `next.resume` names only the original operation.
+
 ## The Lab's rescue module (Workflow #434 LAB-3, since 0.12.48)
 
 [lab-two-entries.md](lab-two-entries.md) §5 to §7; the rows of module `rescue` in
@@ -2020,7 +2147,7 @@ with the rescue face. The rows that run the installer's commands:
 | `install start` | `up` |
 | `install release-hold --reason <reason>` | `release-hold <reason>` |
 | `install guards --for stop\|start` | `guards --for stop\|start` |
-| the composites of the module | `config replace <file> [--sha <sha256>]`, `config restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one; the installer's `install config restore` is not built), `instance add <alias> …`, `instance device <alias> …`, `instance remove <alias>`, `place <bundle> [--sums <file>] [--facts <file>] [--plan]` (the installer's `install pack plan\|place` is not built), `new <new_root> --build <dir> …` |
+| the composites of the module | `config replace <file> [--sha <sha256>]`, `config restore <backup> [--sha <sha256>]` (the kept file put back as `config replace` puts one; the installer's `install config restore` is not built), `instance add <alias> …`, `instance device <alias> …`, `instance binding <alias> …`, `instance group-binding <device_group> …`, `instance remove <alias>`, `place <bundle> [--sums <file>] [--facts <file>] [--plan]` (the installer's `install pack plan\|place` is not built), `new <new_root> --build <dir> …` |
 
 The rescue face:
 
@@ -3891,6 +4018,8 @@ table says, and its postconditions are unchanged.
 | `write_config` | Workflow #453 S4 (`new`): `actingd.config.json` is in place | check the part (written first when it is not there) with the live build's check-config, then rename it in | `actingd.config.json` → `.rolledback-<ms2>`; its part → `.abandoned-<ms2>` |
 | `create_state_root` | Workflow #453 S4 (`new`): the state root's folder is there | create it | the folder → `<folder>.rolledback-<ms2>` when the operation made it |
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
+| `apply_binding` | The original command's terminal and the live registration confirm this one private binding change | [Reconcile by id](#conditional-handset-binding), never send again | Return only an unsent change with verified ownership; never reverse a committed apply |
+| `apply_group_binding` | One command terminal, the private file and the entire registered group agree | [Reconcile the original group move](#conditional-handset-group-binding), never send again | Never undo one member or reverse a committed group move |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
 | `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
@@ -4299,6 +4428,17 @@ the fragment registers, names the command.
   new. Workflow #479 INST-HA (since 0.12.126; "An Android handset"): `device_group_unsupported`
   (`alias`, `config_key` `device_group`; nothing read or written); no key is new. Workflow #437
   AG-2 (0.12.135) retired it, with no compatibility: an Android handset joins a device group.
+- **Conditional handset binding**: location `install_instance_binding`, with `install_refusal`
+  `binding_ticket_changed` (the reviewed version changed), `binding_source_invalid` (not an
+  eligible ungrouped handset), `binding_target_invalid` (the chosen USB key does not identify
+  one available phone of the same system), `binding_not_submitted` (an unsent change was
+  returned to its original state) or `binding_outcome_unconfirmed` (the original apply
+  cannot yet be reconciled, a cause of `install_operation_interrupted`). A refusal returned
+  after the file was put back keeps `config_refused_by_target` and the Runtime's cause.
+- **Conditional handset group binding**: location `install_instance_group_binding`, with the
+  same five refusal words. `binding_source_invalid` concerns the entire named group, including
+  its exact ordered membership. `binding_target_invalid` also rejects the source phone.
+  `binding_outcome_unconfirmed` includes a move lacking proof for even one member.
 - **Workflow #513 B1-2** (since 0.12.132; "Without a restart"): `install_refusal`
   `change_applied` (`alias`, `install_operation_id`; the undo of an `instance add` whose apply was
   sent while a Runtime answers, nothing moved) and the journal step `apply_change`; fix round 1:

@@ -54,6 +54,7 @@ use crate::codes::{InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, FileState, IoOp, Outcome, Record};
 use actingcommand_lab_ops::devices::{self, AliasRow};
+use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_config::ConfigCode;
 use serde_json::{Map, Value, json};
@@ -303,6 +304,100 @@ pub(crate) struct BindingsSwap {
     pub(crate) part: PathBuf,
     pub(crate) read_sha256: Option<String>,
     pub(crate) first: bool,
+}
+
+/// All binding swaps, including an older operation resumed by this Lab, share the
+/// directory writer with direct binds. The file itself may be absent or between
+/// renames. Compare its name and its actual parent, not a spelling of the root.
+pub(crate) fn guarded_destination(
+    writer: &devices::BindingWriter,
+    destination: &Path,
+    command: InstallLocation,
+) -> Result<(), Outcome> {
+    writer.check()?;
+    let live = writer.live();
+    if !destination.is_absolute()
+        || live.file_name() != destination.file_name()
+        || !matches!((live.parent(), destination.parent()),
+            (Some(left), Some(right)) if same_directory(left, right))
+    {
+        return Err(super::refusal(command, InstallRefusal::BindingsChanged).path(destination));
+    }
+    Ok(())
+}
+
+pub(crate) fn needs_binding_writer(log: &journal::Journal) -> bool {
+    log.kind == OperationKind::ConfigReplace
+        && (log
+            .steps
+            .iter()
+            .any(|step| step.kind == StepKind::SwapFile && step.target != CONFIG_FILE)
+            || log
+                .inputs
+                .get(DEVICE_INPUT)
+                .is_some_and(|input| input.get(FIXED_BINDINGS).is_some()))
+}
+
+/// Called under the install writer, before any resumed step or undo. A config
+/// replacement can move to another state root; then only its checked candidate
+/// can identify the other directory. Never take a path in a swap as a root.
+pub(crate) fn resume_binding_writer(
+    operation: &Operation<'_>,
+    state_root: &Path,
+    command: InstallLocation,
+) -> Result<Option<devices::BindingWriter>, Outcome> {
+    let log = operation.journal();
+    if !needs_binding_writer(log) {
+        return Ok(None);
+    }
+    let Some(step) = log
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::SwapFile && step.target != CONFIG_FILE)
+    else {
+        return devices::binding_writer(state_root).map(Some);
+    };
+    let changed = || super::refusal(command, InstallRefusal::BindingsChanged);
+    let intent: SwapIntent = operation.intent(step.n)?;
+    let destination = Path::new(&intent.dst);
+    if step.target != intent.dst
+        || !destination.is_absolute()
+        || intent
+            .part
+            .strip_prefix(&format!("{}.new-", intent.dst))
+            .and_then(|rest| rest.strip_suffix(".part"))
+            .is_none_or(|ms| ms.parse::<u64>().is_err())
+        || intent.old
+            != intent
+                .old_sha256
+                .as_ref()
+                .map(|_| format!("{}.prev-{}", intent.dst, operation.ms()))
+    {
+        return Err(changed());
+    }
+    let folder = destination.parent().ok_or_else(changed)?;
+    let root = if same_directory(folder, &devices::private_folder(state_root)) {
+        state_root.to_path_buf()
+    } else {
+        let config = log
+            .steps
+            .iter()
+            .find(|step| step.kind == StepKind::SwapFile && step.target == CONFIG_FILE)
+            .ok_or_else(changed)?;
+        let config: SwapIntent = operation.intent(config.n)?;
+        let candidate = operation.paths().step(&config.part);
+        if !file_is(&candidate, Some(&config.sha256)) {
+            return Err(changed());
+        }
+        let root = actingcommand_lab_ops::locate::configured_state_root(&candidate)?;
+        if !same_directory(folder, &devices::private_folder(&root)) {
+            return Err(changed());
+        }
+        root
+    };
+    let writer = devices::binding_writer(&root)?;
+    guarded_destination(&writer, destination, command)?;
+    Ok(Some(writer))
 }
 
 /// Workflow #479 INST-H fix round 1 (`contracts/install-cli.md`, "A handset"): before the operation
@@ -947,6 +1042,16 @@ fn steps(
         .filter(|staged| staged.apply)
         .map(|staged| ApplyKind::of(staged.input));
     let mut steps: Vec<PlannedStep> = Vec::new();
+    if let Some(staged) = staged
+        && matches!(staged.input, Some(ADDED_INPUT | REMOVED_INPUT))
+        && staged.added.get(super::instance_change::HOT_ONLY) == Some(&Value::Bool(true))
+    {
+        steps.push((
+            StepKind::GuardInstance,
+            "runtime".to_owned(),
+            json!({"input": staged.input}),
+        ));
+    }
     if let Some((begun, loaded)) = hold {
         steps.push((
             StepKind::Pause,

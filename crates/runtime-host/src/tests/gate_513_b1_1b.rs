@@ -49,6 +49,7 @@ const C: &str = "b1_1b.c";
 const IN_USE: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 const APPLIED: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
 const SALT: &[u8] = b"runtime-host-test-salt";
+const NEXT_GROUP_PHONE: &str = "TESTGROUPPHONE52";
 /// The fact of the held pauses and the fact of the entries whose first-start pause was applied.
 const PAUSES: &str = "host.scheduling_pause";
 const APPLIED_FACT: &str = "host.start_pause_applied";
@@ -299,6 +300,103 @@ impl InstanceReassembler for FileReader {
         answer.as_ref()()
     }
 
+    fn reassemble_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetBindingExpectation,
+        _dry_run: bool,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedConfiguration, InstanceChangeRefusal> {
+        self.reassemble_configuration(config_sha256, discovered)
+    }
+
+    fn verify_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetBindingExpectation,
+        _dry_run: bool,
+    ) -> Result<(), InstanceChangeRefusal> {
+        let asked = self.asked.lock().expect("questions");
+        if asked.last().map(String::as_str) == Some(config_sha256) {
+            Ok(())
+        } else {
+            Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::ConfigChanged,
+            ))
+        }
+    }
+
+    fn adopt_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetBindingExpectation,
+    ) -> bool {
+        self.adopt(config_sha256)
+    }
+
+    fn reassemble_group_binding(
+        &self,
+        config_sha256: &str,
+        expected: &actingcommand_contract::HandsetGroupBindingExpectation,
+        _dry_run: bool,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedGroupBinding, InstanceChangeRefusal> {
+        use super::gate_398_rd1b::{bound, handset_registration};
+        use actingcommand_contract::{DeviceBoundVia, DeviceSystem, Sha256Fingerprint};
+
+        let file = self.reassemble_configuration(config_sha256, discovered)?;
+        let members = expected
+            .source
+            .members
+            .iter()
+            .map(|member| {
+                let phone = match member.system {
+                    DeviceSystem::Android => bound(&member.instance_alias, NEXT_GROUP_PHONE),
+                    DeviceSystem::Ios => HandsetEndpoint::Ios(Some(KeyedHandsetBinding::new(
+                        Sha256Fingerprint::stored(format!("sha256:{}", "5a".repeat(32)))
+                            .expect("the new phone"),
+                        POLICY_NOW_UNIX_MS,
+                        DeviceBoundVia::Cli,
+                    ))),
+                };
+                InstanceSpec::real(handset_registration(
+                    &member.instance_alias,
+                    member.instance_id,
+                    phone,
+                ))
+            })
+            .collect();
+        Ok(AppliedGroupBinding {
+            candidate: file.candidate,
+            host: file.host,
+            members,
+        })
+    }
+
+    fn verify_group_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetGroupBindingExpectation,
+        _dry_run: bool,
+    ) -> Result<(), InstanceChangeRefusal> {
+        let asked = self.asked.lock().expect("questions");
+        if asked.last().map(String::as_str) == Some(config_sha256) {
+            Ok(())
+        } else {
+            Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::ConfigChanged,
+            ))
+        }
+    }
+
+    fn adopt_group_binding(
+        &self,
+        config_sha256: &str,
+        _expected: &actingcommand_contract::HandsetGroupBindingExpectation,
+    ) -> bool {
+        self.adopt(config_sha256)
+    }
+
     fn adopt(&self, config_sha256: &str) -> bool {
         self.adopted
             .lock()
@@ -317,6 +415,29 @@ struct Table {
 }
 
 impl InstanceRegistry for Table {
+    fn stage_replacement(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
+        ExecutionBackendRegistry::from_assembly(ProviderAssembly {
+            instances: Vec::new(),
+            vision: None,
+            discovery: None,
+        })?
+        .stage_instance(spec)
+    }
+
+    fn replace_registered_group(
+        &self,
+        staged: &[StagedInstance],
+        dry_run: bool,
+    ) -> RuntimeHostResult<()> {
+        if !dry_run {
+            let mut entries = self.provider.replaced.lock().expect("the replacements");
+            for member in staged {
+                entries.insert(member.alias().to_owned(), member.resolved().clone());
+            }
+        }
+        Ok(())
+    }
+
     fn stage_instance(&self, spec: InstanceSpec) -> RuntimeHostResult<StagedInstance> {
         let resolved = self
             .provider
@@ -474,6 +595,8 @@ fn apply(
             dry_run: false,
             with_paused_tasks: false,
             with_device: false,
+            expected_binding: None,
+            expected_group_binding: None,
         },
     )
 }

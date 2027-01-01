@@ -11,7 +11,8 @@
 //   `invalid_scheduling_pause_expiry_mode`; the bounds against the Runtime's clock are the
 //   declarations of one minute and one day.
 // - c3: an instance's pause without a deadline has no `expires_at_unix_ms` in a status, as under
-//   revision 27; one with it carries the member and round-trips.
+//   revision 27; one with it carries the member and round-trips. Revision 49: asking for it
+//   is independent of asking for the pending move; neither changes earlier request bytes.
 
 use super::*;
 use serde_json::{Value, json};
@@ -142,6 +143,36 @@ fn pause_expiry_c2_only_a_tools_instance_hold_takes_a_deadline_and_it_round_trip
 
 #[test]
 fn pause_expiry_c3_a_status_pause_carries_its_deadline_only_when_it_has_one() {
+    for (request, bytes) in [
+        (RuntimeOperation::status(), r#"{"operation":"status"}"#),
+        (
+            RuntimeOperation::status_with_pending_move(),
+            r#"{"operation":"status","with_pending_move":true}"#,
+        ),
+        (
+            RuntimeOperation::status_with_pause_expiry(false),
+            r#"{"operation":"status","with_pause_expiry":true}"#,
+        ),
+        (
+            RuntimeOperation::status_with_pause_expiry(true),
+            r#"{"operation":"status","with_pending_move":true,"with_pause_expiry":true}"#,
+        ),
+        (
+            RuntimeOperation::status_with_handset_bindings(),
+            r#"{"operation":"status","with_handset_bindings":true}"#,
+        ),
+    ] {
+        assert_eq!(serde_json::to_string(&request).expect("Status"), bytes);
+        assert_eq!(
+            serde_json::from_str::<RuntimeOperation>(bytes).expect("Status"),
+            request
+        );
+    }
+    let off = serde_json::from_value::<RuntimeOperation>(json!({
+        "operation": "status", "with_pause_expiry": false, "with_handset_bindings": false
+    }))
+    .expect("the flag is off");
+    assert_eq!(off, RuntimeOperation::status());
     let state = |expires_at_unix_ms: Option<u64>| InstancePauseState {
         revision: 2,
         pause_reason: SchedulingPauseReason::new("lab-hold").expect("reason"),

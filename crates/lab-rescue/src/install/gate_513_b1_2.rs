@@ -508,9 +508,76 @@ fn request_words(host: &FakeHost) -> Vec<String> {
         .collect()
 }
 
+fn guarded(base: &Path, name: &str, client: [u64; 2]) -> (FakeHost, PathBuf) {
+    let host = FakeHost::new(&base.join(format!("work-{name}")));
+    let root = running(base, name, &host, client);
+    for (alias, id) in [("neutral.a", ID_A), ("neutral.b", ID_B)] {
+        host.runtime
+            .instance_ids
+            .borrow_mut()
+            .insert(alias.to_owned(), id.to_owned());
+    }
+    (host, root)
+}
+
+fn add_only(host: &FakeHost, root: &Path) -> (Value, u8) {
+    rescue_line(
+        host,
+        root,
+        "instance add",
+        json!({
+            "alias":ADDED,"game":GAME,"server":SERVER,"mumu_index":2,
+            "touch_backend":"neutral-touch","capture_backend":"neutral-capture","hot_only":true,
+        }),
+    )
+}
+
 #[test]
 fn b12_t1_the_hot_path_applies_without_a_hold_or_a_restart() {
     let temp = TempDir::new().expect("tempdir");
+    let (host, root) = guarded(temp.path(), "guarded", APPLIES);
+    host.runtime.pause_as("neutral.b", "neutral.person");
+    host.runtime.pause_global_as("neutral.global");
+    let old = config_of(&root);
+    let before = journals(&root);
+    let (line, exit) = add_only(&host, &root);
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["runtime_restarted"], false);
+    assert_eq!(line["added"]["start_paused"], true);
+    assert_eq!(
+        host.runtime.pause_of(ADDED).as_deref(),
+        Some("instance.added")
+    );
+    assert_eq!(
+        host.runtime.pause_of("neutral.b").as_deref(),
+        Some("neutral.person")
+    );
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
+    let mut now = config_of(&root);
+    for pointer in ["/instances", "/policy/facts/instances"] {
+        now.pointer_mut(pointer)
+            .and_then(Value::as_array_mut)
+            .expect("list")
+            .pop();
+    }
+    assert_eq!(now, old);
+    let written = new_journals(&root, &before);
+    let (id, log) = &written[0];
+    assert_eq!(written.len(), 1);
+    assert_eq!(line["operation_id"], *id);
+    assert_eq!(log["inputs"]["instance_add"]["hot_only"], true);
+    assert_eq!(
+        step_kinds(log),
+        [
+            ("guard_instance", "done"),
+            ("stage_file", "done"),
+            ("swap_file", "done"),
+            ("apply_change", "done")
+        ]
+    );
+    assert!(line["apply"]["reply"]["applied"]["terminal"]["event_id"].is_string());
+    assert_eq!(rescue_line(&host, &root, "undo", json!({"op":id})).1, 1);
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "hot", &host, APPLIES);
     let old = fs::read(root.join("actingd.config.json")).expect("the configuration");
@@ -601,6 +668,55 @@ fn b12_t1_the_hot_path_applies_without_a_hold_or_a_restart() {
 #[test]
 fn b12_t2_below_21_or_a_restart_problem_takes_the_restart_path() {
     let temp = TempDir::new().expect("tempdir");
+    let (unsupported, root) = guarded(temp.path(), "guarded-handset", APPLIES);
+    let untouched = tree(&root);
+    let (answer, exit) = rescue_line(
+        &unsupported,
+        &root,
+        "instance add",
+        json!({
+            "alias":ADDED,"game":GAME,"server":SERVER,"hot_only":true,
+            "handset":"android","key_salt_env":"NEUTRAL_NOT_READ",
+        }),
+    );
+    assert_ne!(exit, 0);
+    assert_eq!(top_value(&answer, "argument_problem"), "conflicting");
+    assert_eq!(tree(&root), untouched);
+    assert!(calls(&unsupported).is_empty());
+    for (case, client) in [
+        ("old", BEFORE),
+        ("offline", APPLIES),
+        ("dry", APPLIES),
+        ("identity", APPLIES),
+    ] {
+        let (host, root) = guarded(temp.path(), &format!("guarded-{case}"), client);
+        match case {
+            "offline" => host.runtime.running.set(false),
+            "dry" => host
+                .runtime
+                .changes
+                .borrow_mut()
+                .push_back(FakeChange::Refused("unsupported_change")),
+            "identity" => {
+                host.runtime
+                    .instance_ids
+                    .borrow_mut()
+                    .insert("neutral.b".to_owned(), ID_A.to_owned());
+            }
+            _ => {}
+        }
+        let before = (file_hash(&root), journals(&root));
+        let (answer, exit) = add_only(&host, &root);
+        assert_ne!(exit, 0, "{case}: {answer}");
+        assert!(answer.get("next").is_none());
+        assert_eq!((file_hash(&root), journals(&root)), before);
+        if case == "dry" {
+            assert_eq!(request_words(&host), ["dry run"]);
+            assert!(link_of(&answer["outcome"], "instance_change_refused").is_some());
+        } else {
+            assert!(calls(&host).is_empty());
+        }
+    }
     // A Runtime that declares 20: no dry run, and the candidate and requests of before.
     let host = FakeHost::new(&temp.path().join("work-before"));
     let root = running(temp.path(), "before", &host, BEFORE);
@@ -737,6 +853,23 @@ fn b12_t3_another_dry_run_refusal_refuses_and_changes_nothing() {
 #[test]
 fn b12_t4_a_refused_apply_puts_the_file_back() {
     let temp = TempDir::new().expect("tempdir");
+    let (host, root) = guarded(temp.path(), "guarded-unsupported", APPLIES);
+    let before = file_hash(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Refused("unsupported_change"),
+    ]);
+    let (answer, exit) = add_only(&host, &root);
+    assert_eq!(exit, 1, "{answer}");
+    assert_eq!(
+        top_value(&answer, "install_refusal"),
+        "config_refused_by_target"
+    );
+    assert!(link_of(&answer["outcome"], "instance_change_refused").is_some());
+    assert!(answer.get("next").is_none());
+    assert_eq!(file_hash(&root), before);
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
+    assert!(!unfinished(&root));
     let expected = without_added_pause(&restart_calls(temp.path()));
 
     // `unsupported_change`, the one problem of an apply the restart path answers (ruling 34): the
@@ -906,6 +1039,41 @@ fn b12_t4_a_refused_apply_puts_the_file_back() {
 #[test]
 fn b12_t5_an_unanswered_apply_is_finished_by_op_resume() {
     let temp = TempDir::new().expect("tempdir");
+    // Neither selection is a receipt. A later owner and a stopped Runtime
+    // cannot turn the unknown delivery into an offline success either.
+    for applied in [false, true] {
+        let (host, root) = guarded(temp.path(), &format!("guarded-lost-{applied}"), APPLIES);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied },
+        ]);
+        let (line, exit) = add_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        let id = &line["operation_id"];
+        assert!(line["apply"]["request_id"].is_string());
+        assert!(line["apply"]["correlation_id"].is_string());
+        assert!(line["apply"]["reply"].is_null());
+        let swapped = file_hash(&root);
+        for (action, live) in [
+            ("op resume", true),
+            ("undo", true),
+            ("op resume", false),
+            ("op resume", true),
+        ] {
+            host.runtime.running.set(live);
+            let (answer, exit) = rescue_line(&host, &root, action, json!({"op":id}));
+            assert_ne!(exit, 0, "{answer}");
+            assert_eq!(answer["next"], json!({"resume":["op","resume",id]}));
+            assert_eq!(answer["apply"], line["apply"]);
+            assert!(link_of(&answer["outcome"], "shutdown_wait_timeout").is_some());
+            assert_eq!(file_hash(&root), swapped);
+            assert!(unfinished(&root));
+            if !live {
+                host.runtime.owner.borrow_mut().epoch = "epoch-replaced".to_owned();
+            }
+        }
+        assert_eq!(request_words(&host), ["dry run", "apply"]);
+    }
     // The old file in use: the apply is sent again; the new one: nothing is sent.
     for (case, applied) in [("old", false), ("new", true)] {
         let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
@@ -1022,6 +1190,24 @@ fn b12_t5_an_unanswered_apply_is_finished_by_op_resume() {
 #[test]
 fn b12_t6_undo_puts_the_file_back_before_the_apply_and_refuses_after() {
     let temp = TempDir::new().expect("tempdir");
+    for foreign in [false, true] {
+        let (host, root) = guarded(temp.path(), &format!("guarded-before-{foreign}"), APPLIES);
+        let old = file_hash(&root);
+        host.crash_after.set(Some(3));
+        let (line, exit) = add_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        let id = &line["operation_id"];
+        assert_ne!(file_hash(&root), old);
+        if foreign {
+            touch(&root.join("actingd.config.json"));
+        }
+        let before = file_hash(&root);
+        let (answer, exit) = rescue_line(&host, &root, "undo", json!({"op":id}));
+        assert_eq!(exit == 0, !foreign, "{answer}");
+        assert_eq!(file_hash(&root), if foreign { before } else { old });
+        assert_eq!(unfinished(&root), foreign);
+        assert_eq!(request_words(&host), ["dry run"]);
+    }
     // Stopped after the swap, the apply not sent: the old file back.
     let host = FakeHost::new(&temp.path().join("work-before"));
     let root = running(temp.path(), "undo-before", &host, APPLIES);
@@ -1134,6 +1320,60 @@ fn b12_t6_undo_puts_the_file_back_before_the_apply_and_refuses_after() {
 #[test]
 fn b12_t7_each_check_after_the_apply_fails_alone() {
     let temp = TempDir::new().expect("tempdir");
+    let (host, root) = guarded(temp.path(), "guarded-before-retire", APPLIES);
+    host.crash_before_retire.set(true);
+    let (line, exit) = add_only(&host, &root);
+    assert_ne!(exit, 0, "{line}");
+    let id = &line["operation_id"];
+    let owner = host.runtime.owner.borrow().epoch.clone();
+    host.runtime.owner.borrow_mut().epoch = "epoch-other".to_owned();
+    let resume = || rescue_line(&host, &root, "op resume", json!({"op":id}));
+    assert_ne!(resume().1, 0);
+    host.runtime.owner.borrow_mut().epoch = owner;
+    host.runtime
+        .instance_ids
+        .borrow_mut()
+        .insert("neutral.a".to_owned(), ID_B.to_owned());
+    assert_ne!(resume().1, 0);
+    host.runtime
+        .instance_ids
+        .borrow_mut()
+        .insert("neutral.a".to_owned(), ID_A.to_owned());
+    host.runtime.hot_selected_at.set(1);
+    assert_ne!(resume().1, 0);
+    host.runtime.hot_selected_at.set(3);
+    assert_ne!(resume().1, 0);
+    host.runtime.hot_selected_at.set(2);
+    let (answer, exit) = resume();
+    assert_eq!(exit, 0, "{answer}");
+    assert_eq!(answer["apply"], line["apply"]);
+    assert_eq!(request_words(&host), ["dry run", "apply"]);
+    assert!(!unfinished(&root));
+    for (i, skip) in [Skip::Registration, Skip::Hold, Skip::Selection]
+        .into_iter()
+        .enumerate()
+    {
+        let (host, root) = guarded(temp.path(), &format!("guarded-post-{i}"), APPLIES);
+        host.runtime
+            .changes
+            .borrow_mut()
+            .extend([FakeChange::Judged(Skip::Nothing), FakeChange::Judged(skip)]);
+        let (line, exit) = add_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        assert!(refusal_of(&line["outcome"], "post_check_failed").is_some());
+        assert_ne!(
+            rescue_line(
+                &host,
+                &root,
+                "op resume",
+                json!({"op":line["operation_id"]})
+            )
+            .1,
+            0
+        );
+        assert!(unfinished(&root));
+        assert_eq!(request_words(&host), ["dry run", "apply"]);
+    }
     for (index, (skip, check)) in [
         (Skip::Registration, "bindings"),
         (Skip::Hold, "pauses"),

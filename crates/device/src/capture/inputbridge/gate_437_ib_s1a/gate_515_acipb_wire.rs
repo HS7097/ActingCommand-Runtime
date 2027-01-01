@@ -228,6 +228,18 @@ fn acipb_wire_2_a_handshake_not_done_is_the_opens_failure_with_its_cause() {
             "{problem}"
         );
         assert_eq!(launcher.launches(), launches, "{problem}: asked once");
+        assert_eq!(
+            error.acipb_failure().expect("open cause").no_press,
+            matches!(
+                problem,
+                AcipbProblem::WriterBusy
+                    | AcipbProblem::InputUnavailable
+                    | AcipbProblem::VersionUnsupported
+                    | AcipbProblem::PolicyQuarantined
+            )
+            .then_some(crate::AcipbNoPress::Opening),
+            "{problem}: only an observed refusal"
+        );
         let observations = error.backend_open_observations();
         let [observation] = observations else {
             panic!("{problem}: one open report: {observations:?}");
@@ -253,6 +265,50 @@ fn acipb_wire_2_a_handshake_not_done_is_the_opens_failure_with_its_cause() {
                 launcher.lines(3)
             );
         }
+    }
+    // The same seat word is not a definite refusal without its disposition
+    // and a confirmed close. A lost capabilities reply is not a refusal either.
+    let unknown = Script {
+        replies: vec![Reply::closing(
+            &samples::BUSY.replace("REJECTED_NOT_EXECUTED", "UNKNOWN"),
+            2,
+        )],
+        ..hello(samples::HELLO.to_owned())
+    };
+    let unconfirmed = Script {
+        replies: vec![Reply::done(samples::BUSY)],
+        on_close: None,
+        ..hello(samples::HELLO.to_owned())
+    }
+    .unconfirmed();
+    for (script, problem, known, pending) in [
+        (unknown, AcipbProblem::WriterBusy, false, false),
+        (unconfirmed, AcipbProblem::WriterBusy, false, true),
+        (
+            Script::session(vec![Reply::Silent]),
+            AcipbProblem::CapabilitiesUnanswered,
+            false,
+            false,
+        ),
+        (
+            Script::session(vec![Reply::done(samples::UNKNOWN_COMMAND)]),
+            AcipbProblem::CapabilitiesUnanswered,
+            true,
+            false,
+        ),
+    ] {
+        let (launcher, error) = open_failure(with(script));
+        let detail = error.acipb_failure().expect("handshake failure");
+        assert_eq!(
+            (detail.problem, detail.no_press),
+            (problem, known.then_some(crate::AcipbNoPress::Opening))
+        );
+        assert_eq!(
+            error.resource_quiescence() == Some(crate::DeviceResourceQuiescence::Unconfirmed),
+            pending
+        );
+        assert_eq!(launcher.launches(), 4);
+        assert!(launcher.lines(3).len() <= 2);
     }
     assert_eq!(AcipbProblem::WriterBusy.landing(), AcipbLanding::InUse);
     assert_eq!(

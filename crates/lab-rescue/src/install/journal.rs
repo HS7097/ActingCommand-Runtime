@@ -64,6 +64,15 @@ pub(crate) enum StepKind {
     // Workflow #513 B1-2: the running Runtime asked to apply the instance the rescue module's
     // `instance add` swapped in (`ApplyInstanceChange`), then checked (`super::instance_change`).
     ApplyChange,
+    // A guarded binding has no configuration swap. Older readers reject this journal
+    // at load, before they can execute any of its file steps.
+    ApplyBinding,
+    // A named group, including one member, is never a single-application
+    // authorization. A reader that only knows apply_binding must also stop.
+    ApplyGroupBinding,
+    // A hot-only addition/removal carries its owner and registration guard from
+    // opening. Older readers reject the journal before any file or hold step.
+    GuardInstance,
     // #503 INST-KEEP: the last step of an update that succeeded, journalled when it is reached:
     // the kept builds and the renamed program files beyond their limits removed, the listing of
     // kept builds aligned with their folders (`super::keep`).
@@ -360,7 +369,13 @@ impl<'h> Operation<'h> {
         let path = paths.journal(operation_id);
         let journal: Journal = files::read_json(&path)
             .map_err(|cause| state_invalid(command, path.clone(), Some(cause)))?;
-        if journal.schema_version != OPERATION_SCHEMA || journal.operation_id != operation_id {
+        // A config edit and a private binding swap cannot be one transaction.
+        // Refuse mixed markers on both the initial read and the locked re-read.
+        if journal.schema_version != OPERATION_SCHEMA
+            || journal.operation_id != operation_id
+            || (super::instance_binding::is_binding(&journal)
+                && super::instance_hot::guarded(&journal))
+        {
             return Err(state_invalid(command, path, None));
         }
         Ok(Self {
@@ -408,6 +423,30 @@ impl<'h> Operation<'h> {
     pub(crate) fn start(&mut self, n: usize) -> Result<(), Outcome> {
         self.journal.steps[n - 1].state = StepState::Started;
         self.write()
+    }
+
+    /// The hot-only guard owns the ids of the pause, apply and hand-back.
+    /// Persist the send boundary and the corresponding ids in one v1 write.
+    /// A failed write must not be revived by a later first-error checkpoint.
+    pub(super) fn record_instance_request(
+        &mut self,
+        guard: usize,
+        start: Option<usize>,
+        evidence: Value,
+    ) -> Result<(), Outcome> {
+        let previous = self.journal.steps[guard - 1].evidence.replace(evidence);
+        let prior_state = start.map(|n| {
+            let state = &mut self.journal.steps[n - 1].state;
+            (n, std::mem::replace(state, StepState::Started))
+        });
+        if let Err(cause) = self.write() {
+            self.journal.steps[guard - 1].evidence = previous;
+            if let Some((n, state)) = prior_state {
+                self.journal.steps[n - 1].state = state;
+            }
+            return Err(cause);
+        }
+        Ok(())
     }
 
     /// Records step `n` done with its evidence, then lets the host stop the operation there (a
@@ -677,11 +716,21 @@ impl<'h> Operation<'h> {
     /// result; `install_command_done` of `install undo` for an undo). A failure is
     /// `install_operation_interrupted`.
     pub(crate) fn retire_ended(self) -> Result<Outcome, Outcome> {
+        // A guarded undo can have returned its file and pause but failed
+        // the reconnect self-check. Preserve its own recorded outcome.
         let ended = match &self.journal.undo {
-            Some(_) => super::done(InstallLocation::Undo)
-                .install_operation_id(self.id())
-                .installation_changed(true),
-            None => {
+            Some(_)
+                if !self
+                    .journal
+                    .steps
+                    .iter()
+                    .any(|step| step.kind == StepKind::GuardInstance) =>
+            {
+                super::done(InstallLocation::Undo)
+                    .install_operation_id(self.id())
+                    .installation_changed(true)
+            }
+            _ => {
                 let result = self.journal.result.clone().ok_or_else(|| {
                     state_invalid(InstallLocation::Resume, self.paths.journal(self.id()), None)
                 })?;

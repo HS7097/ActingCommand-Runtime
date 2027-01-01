@@ -2721,7 +2721,7 @@ fn backends_opened(check: &SchedulingResumeSelfCheck) -> Option<bool> {
 /// Hot slice 4 fix round 1: the code of what `check` failed at: its own, or, for backends that did not
 /// open whose check names none, the failed side's check, as the Runtime's `device.self_check` names it.
 /// `None` for one that passed or never ran.
-fn failure_of(check: &SchedulingResumeSelfCheck) -> Option<String> {
+pub(super) fn failure_of(check: &SchedulingResumeSelfCheck) -> Option<String> {
     check.failure_code.clone().or_else(|| {
         let failure = if check.capture.ok {
             DeviceSelfCheckFailure::InputCheckFailed

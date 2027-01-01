@@ -66,7 +66,7 @@ pub(super) fn status_with_pending_move_of(
 }
 
 // The answer of `operation`, a `Status`, on `client`'s connection, its envelope `(actor, source)`.
-fn status_asked(
+pub(super) fn status_asked(
     client: &mut TestClient,
     actor: EventActor,
     source: EventSource,

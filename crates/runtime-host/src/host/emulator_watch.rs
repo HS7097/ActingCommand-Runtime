@@ -786,7 +786,15 @@ impl HostShared {
         // instance is held, and what it still has open is closed once it is free.
         match self.judge_emulator_state(instance_id, alias, &mut state)? {
             EmulatorNameVerdict::Its => {}
-            EmulatorNameVerdict::Unread(_) | EmulatorNameVerdict::Unsettled(_) => return Ok(None),
+            EmulatorNameVerdict::Unread(_) | EmulatorNameVerdict::Unsettled(_) => {
+                // An uncertain name grants nothing, but a conflicting port still rules out
+                // continuing to serve video from the old endpoint.
+                let registry = lock(&self.registered_instances, EmulatorWatchLocation::Watch)?;
+                if let Some(record) = registry.get(&instance_id) {
+                    self.observe_display_binding(record, state.adb_port, None);
+                }
+                return Ok(None);
+            }
             EmulatorNameVerdict::Other(_) => {
                 self.settle_other_emulator(instance_id, &admission)?;
                 return Ok(None);
@@ -800,6 +808,8 @@ impl HostShared {
                 return Ok(None);
             };
             let changed = reading_of(record.emulator_state) != Some(running);
+            // Do this on every reading, even On -> On, before a pause can skip recognition.
+            self.observe_display_binding(record, state.adb_port, state.instance_name.as_deref());
             record.emulator_state = EmulatorRunningState::observed(running, observed_at_unix_ms);
             changed
         };

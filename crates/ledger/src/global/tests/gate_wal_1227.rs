@@ -866,13 +866,12 @@ fn wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_
     // A NULL in a column its table declares NOT NULL: no chunk of the scrub reads it, the whole-file
     // check does. (Not a row that a CHECK constraint refuses: the scrub's connection is read-only,
     // and there SQLite leaves those out of the schema it reads, so `quick_check` has none to check.)
-    root.write(
-        "CREATE TABLE fixture_checked (v INTEGER);
+    let damage = "CREATE TABLE fixture_checked (v INTEGER);
          INSERT INTO fixture_checked (v) VALUES (NULL);
          PRAGMA writable_schema = ON;
          UPDATE sqlite_schema SET sql = 'CREATE TABLE fixture_checked (v INTEGER NOT NULL)' WHERE type = 'table' AND name = 'fixture_checked';
-         PRAGMA writable_schema = OFF;",
-    );
+         PRAGMA writable_schema = OFF;";
+    root.write(damage);
     // The log is short, so nothing stops the check.
     let probe = root.probe();
     clocks.round(0);
@@ -917,6 +916,59 @@ fn wal_t7_the_whole_file_check_keeps_its_own_interval_and_its_finding_stops_the_
         "a finding is no stopped check"
     );
     ledger.close().expect("close the writer");
+
+    // The last poll saw nothing. The same damage has already stopped the scrub
+    // before the close starts; it is now the close's responsibility.
+    let root = Root::new();
+    let clocks = Clocks::new();
+    let ledger = root.open(&clocks, PASS_INTERVAL_MS);
+    root.write(damage);
+    clocks.round(1);
+    clocks.before_pass(1);
+    assert!(ledger.scrub_finding().is_none());
+    clocks.before_pass(2);
+    assert!(clocks.scrub.has_ended());
+    let late = ledger.close().expect_err("the last poll missed the damage");
+    assert!(late.is_fatal());
+    assert_eq!(late.code(), finding.code());
+    assert_eq!(late.operation(), finding.operation());
+    assert_eq!(late.detail(), finding.detail());
+    let cause = late.outcome_values().expect("the cause for the host");
+    assert!(cause.is(DatabaseCode::StateDatabaseCorrupt));
+    assert_eq!(
+        cause.value("operation").and_then(serde_json::Value::as_str),
+        Some(finding.operation())
+    );
+    let [native] = cause.causes() else {
+        panic!("the table behind the finding: {cause:?}");
+    };
+    assert_eq!(
+        native
+            .outcome()
+            .value("raw_text")
+            .and_then(serde_json::Value::as_str),
+        finding.detail()
+    );
+
+    // A writer close timeout still leads with its bound and stage. The unread
+    // finding remains attached in full rather than replacing the timeout.
+    let timeout = crate::global::GlobalLedgerError::close_timed_out(
+        Duration::from_millis(CLOSE_BOUND_MS),
+        Some((LedgerLocation::QueryEvents.location(), ROUND_MS)),
+    );
+    let both = finding.scrub_at_close(Err(timeout));
+    assert_eq!(both.code(), LedgerCode::LedgerCloseTimeout.as_str());
+    let top = both.outcome_values().expect("the original timeout");
+    assert_eq!(integer(top, "timeout_ms"), Some(CLOSE_BOUND_MS));
+    assert_eq!(
+        top.value("stage").and_then(serde_json::Value::as_str),
+        Some(LedgerLocation::QueryEvents.as_str())
+    );
+    let [secondary] = top.causes() else {
+        panic!("one secondary finding: {top:?}");
+    };
+    assert!(*secondary.relation() == actingcommand_contract::outcome::CauseRelation::Secondary);
+    assert_eq!(secondary.outcome(), cause);
 }
 
 #[test]
@@ -925,13 +977,17 @@ fn wal_t8_a_close_whose_copy_does_not_end_waits_one_bound_and_leaves_the_log_to_
     let clocks = Clocks::new();
     let copy = FaultyClock::over(&clocks.wal);
     let writer = Arc::clone(&copy);
-    let ledger = root.start_with(&clocks, copy, DAY_MS, |plan| {
+    let ledger = root.start_with(&clocks, copy, PASS_INTERVAL_MS, |plan| {
         plan.with_close_timeout(Duration::from_millis(CLOSE_BOUND_MS))
             .with_clock(Arc::new(move || writer.writer_ms.load(Ordering::SeqCst)))
     });
     root.furnish(&ledger);
     let probe = root.probe();
-    clocks.round(0);
+    clocks.round(1);
+    // A scrub warning that nobody polled must reach the same close as the WAL timeout.
+    clocks.scrub.set_whole_file_memory(Err(5));
+    clocks.before_pass(2);
+    assert!(!clocks.scrub.has_ended());
     root.ballast(8);
     append(&ledger);
     let head = ledger.latest_sequence().expect("head");
@@ -945,9 +1001,11 @@ fn wal_t8_a_close_whose_copy_does_not_end_waits_one_bound_and_leaves_the_log_to_
         .expect("the close ends at its bound while the copy's thread does not");
     closed.expect("a copy left behind fails no close");
     assert!(!clocks.wal.has_ended(), "its thread is left behind");
-    let [left] = said.as_slice() else {
-        panic!("one report of the copy left behind: {said:?}");
+    let [warning, left] = said.as_slice() else {
+        panic!("one unread warning and the copy left behind: {said:?}");
     };
+    assert!(warning.outcome.is(LedgerCode::LedgerCheckBudgetUnavailable));
+    assert!(warning.developer.contains("os_error=5"));
     assert!(left.outcome.is(LedgerCode::LedgerCloseTimeout), "{left:?}");
     assert_eq!(left.outcome.category(), Category::Error);
     assert_eq!(integer(&left.outcome, "timeout_ms"), Some(CLOSE_BOUND_MS));

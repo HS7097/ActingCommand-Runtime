@@ -62,7 +62,7 @@ const OTHER_ID: &str = "00112233445566778899aabbccddeeff";
 const CLAIMED_AT_UNIX_MS: u64 = 1_800_000_000_000;
 
 /// An installation root: its `install` folder holds the installer's own `state.json`.
-fn installation_root() -> TempDir {
+pub(super) fn installation_root() -> TempDir {
     let root = TempDir::new().expect("tempdir");
     fs::create_dir_all(root.path().join("install")).expect("the install folder");
     fs::write(root.path().join("install").join("state.json"), b"{}")
@@ -800,6 +800,22 @@ fn s11_a_bare_verify_on_another_installations_state_root_is_refused_with_the_jou
     )
     .expect_err("a bare verify refuses another installation's state root");
     assert_eq!(refused.outcome().code().as_str(), MISMATCH, "{refused}");
+    let usage =
+        RuntimeHost::ledger_usage(config(&state).with_installation_root(installation.path()))
+            .expect_err("usage also refuses another installation's state root");
+    assert_eq!(usage.outcome().code().as_str(), MISMATCH);
+    assert!(usage.outcome().value("path").is_none());
+    let plan = RuntimeHost::ledger_archive_plan(
+        config(&state).with_installation_root(installation.path()),
+        0,
+        1,
+    )
+    .expect_err("archive-plan refuses another installation before opening the owner");
+    assert_eq!(plan.outcome(), usage.outcome());
+    assert_eq!(plan.to_string(), usage.to_string());
+    let shown = format!("{} {}", usage, usage.outcome());
+    assert!(!shown.contains(THIS_ID) && !shown.contains(OTHER_ID));
+    assert!(!shown.contains(&state.path().display().to_string()));
     assert_eq!(
         fs::read(state.path().join("owner.lock")).ok(),
         Some(journal_before),

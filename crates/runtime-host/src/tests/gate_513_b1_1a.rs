@@ -236,6 +236,8 @@ fn dry_run_of(
             dry_run,
             with_paused_tasks: false,
             with_device: false,
+            expected_binding: None,
+            expected_group_binding: None,
         },
     );
     assert_eq!(

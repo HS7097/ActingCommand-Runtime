@@ -1194,20 +1194,47 @@ impl ExecutionBackendEntry {
         ))
     }
 
-    /// The console's live view, S6 (`contracts/live-view.md`, "The managed stream"): a scrcpy
-    /// stream of the entry's emulator for the live views alone, through the adb and the target of
-    /// its application commands; its own capture is not looked at. `None` for a handset, Android
-    /// or iOS, bound or not (this slice opens none on a phone, whatever the configuration names),
-    /// and while the endpoint is pending (a stopped emulator has no port).
+    /// The console's read-only scrcpy stream, through the adb and target of the application's
+    /// commands, independent of its capture. Only an explicit window can ask for a bound Android
+    /// handset. Take its target and check the binding under the same lock: a replacement between
+    /// the view's check and its keeper's open must never direct the open to the new device.
     fn open_display_stream(
         &self,
+        expected: Option<&ResolvedAdbEndpoint>,
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
         let target = {
             let endpoint = self.endpoint();
-            if endpoint.handset().is_some() || endpoint.state.bound().is_none() {
+            let Some(bound) = endpoint.state.bound() else {
                 return Ok(None);
+            };
+            // The host owns the current accepted emulator name (bind_observed_endpoint);
+            // the provider keeps the discovery's original name. Match the entire binding
+            // with that one host-owned member supplied by the pin.
+            if let Some(expected) = expected
+                && expected != bound
+                && !expected.discovered_binding().is_some_and(|binding| {
+                    endpoint
+                        .state
+                        .clone()
+                        .with_instance_name(binding.instance_name())
+                        .bound()
+                        == Some(expected)
+                })
+            {
+                return Ok(None);
+            }
+            if let Some(handset) = bound.handset() {
+                let Some(binding) = handset.binding() else {
+                    return Ok(None);
+                };
+                if expected.is_none()
+                    || endpoint.application_target.connect
+                    || endpoint.application_target.serial.as_ref() != Some(binding.serial())
+                {
+                    return Ok(None);
+                }
             }
             endpoint.application_target.clone()
         };
@@ -2145,6 +2172,17 @@ pub trait InstanceRegistry: Send + Sync {
         let _ = staged;
         Err(entry_not_held())
     }
+
+    /// Check all replacements in alias order, or commit all of them under one table lock.
+    /// A registry that cannot do both refuses the preview as well as the apply.
+    fn replace_registered_group(
+        &self,
+        staged: &[StagedInstance],
+        dry_run: bool,
+    ) -> RuntimeHostResult<()> {
+        let _ = (staged, dry_run);
+        Err(entry_not_held())
+    }
 }
 
 /// The failure of a change of an entry the table does not hold as the caller names it.
@@ -2338,6 +2376,33 @@ impl InstanceRegistry for ExecutionBackendRegistry {
             return Err(entry_not_held());
         }
         entries.insert(alias, entry);
+        Ok(())
+    }
+
+    fn replace_registered_group(
+        &self,
+        staged: &[StagedInstance],
+        dry_run: bool,
+    ) -> RuntimeHostResult<()> {
+        if staged.is_empty() || staged.windows(2).any(|pair| pair[0].alias >= pair[1].alias) {
+            return Err(entry_not_held());
+        }
+        let mut entries = self.entries();
+        let mut replacements = Vec::with_capacity(staged.len());
+        for member in staged {
+            let entry = member.entry.as_ref().ok_or_else(entry_not_held)?;
+            if entry.instance_id() != member.instance_id
+                || !holds(&entries, member.alias(), member.instance_id)
+            {
+                return Err(entry_not_held());
+            }
+            replacements.push((member.alias.clone(), Arc::clone(entry)));
+        }
+        if !dry_run {
+            for (alias, entry) in replacements {
+                entries.insert(alias, entry);
+            }
+        }
         Ok(())
     }
 
@@ -2656,6 +2721,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn open_display_stream(
         &self,
         instance_alias: &str,
+        expected: Option<&ResolvedAdbEndpoint>,
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
@@ -2663,7 +2729,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
             return Ok(None);
         };
         match &*entry {
-            RegistryEntry::Real(entry) => entry.open_display_stream(settings, stopped),
+            RegistryEntry::Real(entry) => entry.open_display_stream(expected, settings, stopped),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Ok(None),
         }

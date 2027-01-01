@@ -12,14 +12,14 @@ Clock and fact triggers · Visual execution · Device arbitration · SQLite even
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202"><img src="https://img.shields.io/badge/release-v0.12.202%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.202 pre-release"></a>
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.203"><img src="https://img.shields.io/badge/release-v0.12.203%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.203 pre-release"></a>
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand">Project overview</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202">Download Runtime / Tools</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.203">Download Runtime / Tools</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI">Console</a> ·
   <a href="distribution/windows/INSTALL.md">Windows installation</a> ·
   <a href="apps/actinglab-mcp/MANUAL.md">MCP manual</a> ·
@@ -32,7 +32,7 @@ Clock and fact triggers · Visual execution · Device arbitration · SQLite even
 
 ## Release and single-root installation
 
-[Runtime v0.12.202](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.202) (pre-release, `a32c9b8d`). Both ZIPs use the same full commit as `<sha>`. `SHA256SUMS` covers the archives; each `BUILD-MANIFEST.json` binds the source, files and interfaces.
+[Runtime v0.12.203](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.203) (pre-release). Both ZIPs use the same full commit as `<sha>`. `SHA256SUMS` covers the archives; each `BUILD-MANIFEST.json` binds the source, files and interfaces.
 
 | Archive | Payload |
 |---|---|
@@ -60,7 +60,7 @@ $lab = "$PWD\AC\tools\actinglab.exe"
 |---|---|
 | [Composition](contracts/standard-pack-schedule.md) / [scheduling](contracts/scheduling/README.md) | `schedule.json` combines clock and fact triggers with goals, reserves, benefit, blackouts and concurrency limits. `schedule` explains deferrals. |
 | [Packages](contracts/package-reference.md) / [linear steps](contracts/linear-steps.md) | Page graphs and step sequences support templates, color, OCR and list selection. `run start <alias> <path>` acts on the device; failures can trigger recovery or [task suspension](contracts/policy-suspension.md). |
-| [Bindings](contracts/device-binding.md) / [groups](contracts/device-group.md) | One queue and lease per device; `takeover` / `handback` for timed control. `instance device`: MuMu emulator (index) ↔ phone (`devices` key), hot if preflight permits. |
+| [Bindings](contracts/device-binding.md) / [groups](contracts/device-group.md) | One queue and lease per device; `takeover` / `handback` for timed control. `instance device`: MuMu emulator (index) ↔ phone (`devices` key), hot if preflight permits. Add `--hot-only` to rule out a restart. |
 | [Capture and input](contracts/input-receipt-wait.md) | Android supports ADB / scrcpy capture and ADB / MaaTouch / minitouch input; MuMu adds DroidCast capture and Nemu IPC (input requires matching capture), while Android phones support `acipb` with InputBridge. iOS uses `acib` for capture and touch, without key or text input. |
 | [Live view](contracts/live-view.md) / [display mapping](contracts/display-adapter.md) | The console reads frames from shared memory. Anchors and safe areas map recognition and input on wide screens; **translated layouts support execution but not direct recording**. |
 | [Recording](contracts/lab-recording.md) | `--instance <alias>` throughout: `record start` → `capture --record` → `record mark` → `do --capture --record`. Above 1280×720: game ID and pure scaling; v0.12.202 `--display-frame-id` cites an existing ACIPB/ACIB observation, no first-frame capture. |
@@ -75,13 +75,13 @@ $lab = "$PWD\AC\tools\actinglab.exe"
 
 ## Compatibility and upgrades
 
-[UI v0.12.94](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.94) (pre-release) was built against Runtime v0.12.198 libraries and ships `acui.exe` and `acsetup.exe` without an installation set. [Shared revisions](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.94/component-interfaces.json) for single-root installs do not guarantee newer operations or include unreleased UI `main` features.
+[UI v0.12.95](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.95) (pre-release) was built against Runtime v0.12.202 libraries and ships `acui.exe` and `acsetup.exe` without an installation set. The [shared revisions](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/component-interfaces.json) for single-root installs cover ordinary previews. [Device windows](contracts/live-view.md) require `runtime-client` 47 for viewing and 48 for explicit takeover. Both are beyond UI v0.12.95.
 
-| Interface | Runtime / Tools v0.12.202 | Shared with UI v0.12.94 |
+| Interface | Runtime / Tools v0.12.203 | Shared with UI v0.12.95 |
 |---|---|---|
-| `actingd-config` | `[5, 78]` | `[5, 77]` |
+| `actingd-config` | `[5, 79]` | `[5, 78]` |
 | `ledger` | `[3, 21]` | `[3, 21]` |
-| `runtime-client` | `[18, 46]` | `[18, 45]` |
+| `runtime-client` | `[18, 48]` | `[18, 46]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 The [full declaration](distribution/windows/component-interfaces.json) also covers `package [3, 59]`, `external-proxy [1, 1]`, `install-selection [0, 0]` and `install-control [0, 0]`. A bundle's maximum `package` revision must fit both installer and Runtime ranges. Releases since v0.12.168 omit `actingctl` and the first-generation MCP entry.

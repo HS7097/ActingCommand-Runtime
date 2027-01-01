@@ -1030,20 +1030,32 @@ cannot tell it apart on a connection; the console pinned v0.12.73 before this re
 - The receipt's cause and the records of "A pause's life in the ledger" stay what they are: a
   receipt answers its caller at once, the records are the pause's history.
 
-PAUSE-EXPIRY (`runtime-client` 28; "Persistence and expiry" below): the instance's `pause` gains
-`expires_at_unix_ms`, the deadline of a pause that has one (a tool's hold its request gave one, or
-one restored with it), absent for every other pause. `InstancePauseState` denies unknown members
-and a reader of revision 27 or lower refuses a status that carries it, and the Runtime cannot tell
-a client's revision, so, as Workflow #511 HOSTDESK-1 kept `emulator_host` from them, **it is
-answered on no connection bound to `ui`** (the console's), and never in the project interface's
-status; every other connection (the Lab's, the installer's, a connection bound to no channel)
-gets it. Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI
-(`actinglab --via ui`, a Lab process the console started) gets it too: its reader is the Lab of
-the same build, which reads the member, so a recording the console starts through the Lab sees
-the deadline and refuses to borrow the pause. The console reads every status as before, so `min`
-stays 18. The Lab's `status` row carries it in an instance row's `pause` as the status answers it,
-but in what a Lab process the console started prints (`--via ui`), whose reader may be a console of
-revision 27 or lower: there the row leaves it out. A known limit: a reader of revision 27 or lower
+PAUSE-EXPIRY (`runtime-client` 28; "Persistence and expiry" below): `instances[].pause.expires_at_unix_ms`
+is the deadline on the Runtime's clock, from the same pause table as its reason and revision.
+It is absent for a pause without a deadline. A takeover holds a pause only when its reason is
+`lab-takeover-<deadline>` and the decimal timestamp (no sign or leading zero) matches the deadline.
+A borrowed pause whose reason looks like a takeover's has no such deadline. The Runtime's own pause after
+hand-back has reason `takeover.running_out` and its own deadline ("A battle that runs out").
+Reaching the deadline does not prove the pause has been lifted; read the status again.
+
+**Console connections (`ui`).** Only a `Status` with `with_pause_expiry: true` gets deadlines.
+This option applies to that request alone and combines with `with_pending_move`. False is omitted.
+The old reads keep their bytes: `InstancePauseState` refuses unknown members and a console of
+revision 27 or lower cannot read a deadline. Neither a refusal's values nor the project interface's
+status exposes it to the console.
+
+Call `RuntimeClient::status_with_pause_expiry(with_pending_move)` only when the manifest of the
+connected Runtime declares `runtime-client` revision 49. Otherwise use the earlier status read.
+If the connection ends after the frame and before its receipt header, the client reports
+`runtime_operation_unsupported` once a reconnect reaches the same owner epoch. It does not
+repeat the read or turn the failure into an answer without deadlines.
+
+**Other connections.** The Lab, the installer and a connection bound to no channel get deadlines
+as before without asking. The Lab connection of `actinglab --via ui` gets them too, so a recording
+the console starts through the Lab refuses to borrow a pause with a deadline. The Lab leaves
+the deadline out of what it prints for the console, as before.
+
+A known limit: a reader of revision 27 or lower
 on a connection not bound to the console (an older Lab, an older rescue module or installer
 program kept beside the new build) cannot decode a status that carries a deadline at all, so
 before a kept older tool is used against a Runtime of this build, check that no pause with a
@@ -1304,8 +1316,8 @@ hold on every application of the device is then replaced by an instance pause of
   `scheduling.realtime.run_out_within_ms` (20 minutes by default) from the hand-over; no request set it,
   so its mode reads `stand`. The rows of `host.scheduling_pause` are recorded first; then the table
   changes under one lock, each lift and each hold at the scope's next revision, so no application is
-  without a pause in between and nothing is dispatched to it. A console shows the reason as it shows
-  every reason; the deadline is in the status of a connection not bound to it, as every deadline is.
+  without a pause in between and nothing is dispatched to it. A console gets the reason as it gets
+  every reason, and the deadline when it asks for pause deadlines ("Status").
 - **What it does.** What every instance pause does: no dispatch, no idle action, no ladder, no probe,
   no placement or recording. A person's resume lifts it, a person's pause takes its place, a tool's
   without a deadline is refused (`scheduling_pause_held_until_deadline`).

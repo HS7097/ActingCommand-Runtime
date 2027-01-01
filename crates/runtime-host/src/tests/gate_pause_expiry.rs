@@ -62,10 +62,11 @@
 //!   reach `released` and its request ends quiet: no end is noted, and the record says `released`.
 //! - T16 (fix round 2, the review's G3): a Lab connection that came through the console reads C's
 //!   deadline, which a recording's start reads to refuse the pause, and the pause it would send is
-//!   refused with the holding pause's values; a connection bound to `ui` reads none.
+//!   refused with the holding pause's values. A console gets deadlines only on the Status that
+//!   asks for them (revision 49); a takeover-like reason does not give a person's pause one.
 
 use super::gate_386_sr4a3::{once, silence_manifest};
-use super::gate_511_hostdesk1::{bound, status_of};
+use super::gate_511_hostdesk1::{bound, status_asked, status_of};
 use super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use crate::codes::HostCode;
@@ -1161,6 +1162,16 @@ fn pause_expiry_t11_a_tools_pause_of_a_held_instance_is_refused_and_changes_noth
     assert_held_until(&held.hold(C, held.now() + 2 * MINUTE_MS), Some(deadline));
     // The console's connection is refused the same way, and answered no deadline.
     let mut ui = bound(&held.host, RuntimeChannel::Ui);
+    let status = status_asked(
+        &mut ui,
+        EventActor::Ui,
+        EventSource::Ui,
+        RuntimeOperation::status_with_pause_expiry(false),
+    );
+    assert_eq!(
+        pause_in(&status, C).expect("C is held").expires_at_unix_ms,
+        Some(deadline)
+    );
     let request = ui.request(pause(
         C,
         "tool.hold",
@@ -1564,6 +1575,13 @@ fn pause_expiry_t16_a_recording_started_through_the_console_reads_the_deadline_a
     let held = Expiring::start();
     let deadline = held.now() + MINUTE_MS;
     assert_quiet(&held.hold(C, deadline));
+    // A person's pause can be borrowed. Its reason alone proves no deadline.
+    assert_quiet(&held.send(pause(
+        D,
+        &format!("lab-takeover-{deadline}"),
+        SchedulingPauseMode::Stand,
+        None,
+    )));
     let shown = held.pause_of(C).expect("C is held");
     // The Lab's connection that came through the console reads the deadline, which a recording's
     // start reads to refuse the pause before it sends anything.
@@ -1578,11 +1596,40 @@ fn pause_expiry_t16_a_recording_started_through_the_console_reads_the_deadline_a
     );
     assert_held_until(&lab.send(&request), Some(deadline));
     drop(lab);
-    // A connection bound to `ui` still reads no deadline.
+    // A connection bound to `ui` still reads no deadline unless that particular Status asks.
     let mut ui = bound(&held.host, RuntimeChannel::Ui);
     let console = status_of(&mut ui, EventActor::Cli, EventSource::Cli);
     let console_pause = pause_in(&console, C).expect("C's pause in the console's status");
     assert_eq!(console_pause.expires_at_unix_ms, None);
+    // With no BindChannel, the source of the first request still supplies the channel.
+    let mut legacy = TestClient::connect(&held.host);
+    let implicit = status_of(&mut legacy, EventActor::Ui, EventSource::Ui);
+    assert_eq!(pause_in(&implicit, C).as_ref(), Some(&console_pause));
+    drop(legacy);
+    for with_move in [false, true] {
+        let status = status_asked(
+            &mut ui,
+            EventActor::Ui,
+            EventSource::Ui,
+            RuntimeOperation::status_with_pause_expiry(with_move),
+        );
+        assert_eq!(pause_in(&status, C).as_ref(), Some(&answered));
+        let manual = pause_in(&status, D).expect("D's pause");
+        assert_eq!(manual.expires_at_unix_ms, None);
+        assert!(
+            serde_json::to_value(manual)
+                .expect("a pause")
+                .get("expires_at_unix_ms")
+                .is_none()
+        );
+    }
+    let old = status_asked(
+        &mut ui,
+        EventActor::Ui,
+        EventSource::Ui,
+        RuntimeOperation::status_with_pending_move(),
+    );
+    assert_eq!(pause_in(&old, C), Some(console_pause));
     drop(ui);
     // Nothing changed.
     assert_eq!(held.pause_of(C), Some(shown));

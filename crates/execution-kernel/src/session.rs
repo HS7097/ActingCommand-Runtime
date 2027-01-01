@@ -126,6 +126,14 @@ pub enum FrameOwner {
     Observer,
 }
 
+/// A control refresh is a lease capture handed only to its requester, after commit. In
+/// particular it must not enter the device-wide tap before the host has admitted the frame.
+#[derive(Clone, Copy)]
+pub enum CaptureDelivery {
+    Shared(FrameOwner),
+    Control,
+}
+
 /// What the ledger names a capture's frame by: the frame's identity, by which it becomes its owner's
 /// pending input frame, and (since 0.12.198, the console's live view) the run that takes it. A run's
 /// capture gives both; a capture of no run (a Lab operation's, a read-only observe's) the frame's
@@ -381,19 +389,23 @@ impl TryFrom<InputAction> for PreparedInputAction {
     }
 }
 
+pub(crate) enum InputChecks {
+    Native(Option<Arc<dyn InputOperationCheck>>),
+    Window(Arc<dyn InputOperationCheck>),
+}
+
 enum SessionCommand {
     Input {
         action: PreparedInputAction,
         frame: Option<InputFrameReference>,
-        check: Option<Arc<dyn InputOperationCheck>>,
+        check: InputChecks,
         step: Arc<FencedWrite>,
         response: SyncSender<ExecutionKernelResult<ExecutionInputOutcome>>,
     },
     Capture {
         /// What the ledger names the frame by, when anything does.
         links: CaptureLinks,
-        /// #411 A49: whose input frame the capture makes.
-        owner: FrameOwner,
+        delivery: CaptureDelivery,
         memory: Option<actingcommand_device::FrameMemoryBudget>,
         /// #398 R1 §5.2 (RD-3i): the floor the caller asks the captured frame to meet. Workflow
         /// #515 S2a: the worker raises it to the session's last input ([`floor_after_input`]), so
@@ -649,14 +661,14 @@ impl ExecutionSession {
         action: PreparedInputAction,
         step: Arc<FencedWrite>,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
-        self.input_prepared_in_frame(action, None, None, step)
+        self.input_prepared_in_frame(action, None, InputChecks::Native(None), step)
     }
 
     pub(crate) fn input_prepared_in_frame(
         &self,
         action: PreparedInputAction,
         frame: Option<InputFrameReference>,
-        check: Option<Arc<dyn InputOperationCheck>>,
+        check: InputChecks,
         step: Arc<FencedWrite>,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
         let mut state =
@@ -710,13 +722,18 @@ impl ExecutionSession {
     }
 
     pub(crate) fn capture_retained(&self) -> ExecutionKernelResult<Frame> {
-        self.capture_frame_retained(CaptureLinks::default(), FrameOwner::Lease, None, None)
+        self.capture_frame_retained(
+            CaptureLinks::default(),
+            CaptureDelivery::Shared(FrameOwner::Lease),
+            None,
+            None,
+        )
     }
 
     pub(crate) fn capture_frame_retained(
         &self,
         links: CaptureLinks,
-        owner: FrameOwner,
+        delivery: CaptureDelivery,
         memory: Option<actingcommand_device::FrameMemoryBudget>,
         floor: Option<actingcommand_device::CaptureFloor>,
     ) -> ExecutionKernelResult<Frame> {
@@ -732,7 +749,7 @@ impl ExecutionSession {
             })?
             .send(SessionCommand::Capture {
                 links,
-                owner,
+                delivery,
                 memory,
                 floor,
                 response,
@@ -1291,11 +1308,15 @@ fn run_session(
             }
             SessionCommand::Capture {
                 links,
-                owner,
+                delivery,
                 memory,
                 floor,
                 response,
             } => {
+                let owner = match delivery {
+                    CaptureDelivery::Shared(owner) => owner,
+                    CaptureDelivery::Control => FrameOwner::Lease,
+                };
                 input_frames.capture_started(owner);
                 let result = execute_capture(
                     provider.as_ref(),
@@ -1325,7 +1346,7 @@ fn run_session(
                 // looks at its capture backend's live stream and hands the point another one when
                 // it changed. A backend that keeps no stream costs one call answering none and one
                 // comparison: no lock, no allocation.
-                if let Ok(frame) = &result {
+                if let (CaptureDelivery::Shared(_), Ok(frame)) = (delivery, &result) {
                     tap.offer(frame, links);
                     stream_hand_over.look(backends.capture().and_then(CaptureBackend::live_stream));
                 }
@@ -1942,6 +1963,14 @@ fn observed_open_error(
     ExecutionKernelError::device_acquisition(code, &error)
 }
 
+/// A control frame lost its original session or its seat before a press.
+pub(crate) fn missing_control_frame() -> ExecutionKernelError {
+    let stopped =
+        DeviceError::fatal("the control frame is no longer committed on its original session")
+            .with_input_unsupported();
+    ExecutionKernelError::device(ExecutionKernelCode::InputFrameNotCommitted.code(), &stopped)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_input(
     provider: &dyn ExecutionBackendProvider,
@@ -1950,9 +1979,18 @@ fn execute_input(
     action: PreparedInputAction,
     frame: Option<InputFrameReference>,
     committed_frame: Option<&InputFrameContext>,
-    check: Option<Arc<dyn InputOperationCheck>>,
+    checks: InputChecks,
     witness: &FencedWrite,
 ) -> ExecutionKernelResult<ExecutionInputOutcome> {
+    let (check, window) = match checks {
+        InputChecks::Native(check) => (check, false),
+        InputChecks::Window(check) => {
+            if committed_frame.is_none() {
+                return Err(missing_control_frame());
+            }
+            (Some(check), true)
+        }
+    };
     let mut observations = backends.prepare(provider, instance_alias, None)?;
     let execute = || -> ExecutionKernelResult<ExecutionInputOutcome> {
         let context = match backends {
@@ -1988,6 +2026,12 @@ fn execute_input(
                 Some(InputExecutionContext {
                     geometry,
                     check: check?,
+                })
+            }
+            SessionBackends::Independent { .. } if window => {
+                check.map(|check| InputExecutionContext {
+                    geometry: None,
+                    check,
                 })
             }
             _ => None,
@@ -2029,7 +2073,10 @@ fn execute_input(
         );
         let recovery = backend.take_adb_recovery();
         let started = Instant::now();
-        let executed = execute_action(backend, witness, &action, context.as_ref());
+        let executed = context
+            .as_ref()
+            .map_or(Ok(()), |context| context.check.before_press(None))
+            .and_then(|()| execute_action(backend, witness, &action, context.as_ref()));
         let touch_response_us = Instant::now()
             .checked_duration_since(started)
             .and_then(|span| u64::try_from(span.as_micros()).ok());

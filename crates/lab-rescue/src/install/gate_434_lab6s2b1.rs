@@ -79,6 +79,186 @@ fn send_every_kind(host: &SystemHost, state: &std::path::Path, owner_epoch: &str
 
 #[test]
 fn lab6s2b1_rescue_module_client_binds_lab_with_its_word_and_the_cli_envelope() {
+    // #513, 89ff94f5: the observer reads no journal record under the
+    // owner lock. Bind the real session to its handshake, status and root.
+    use crate::watchdog::decide::{Journal, OwnerLock};
+    use actingcommand_contract::{
+        IdentifierIssuer, RuntimeControlPlaneStatus, RuntimeResult, SchedulingPauseScope,
+    };
+    use actingcommand_runtime_client::{InstallInstanceWrite, RuntimeClient};
+    use std::io::Write;
+    for foreign in [false, true] {
+        let temp = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(temp.path(), |epoch| {
+            let status_epoch = if foreign {
+                *IdentifierIssuer::new()
+                    .expect("issuer")
+                    .mint_owner_epoch()
+                    .expect("other owner")
+                    .transport()
+            } else {
+                epoch
+            };
+            let connection = ScriptedConnection::new().request(move |request| {
+                let status =
+                    RuntimeControlPlaneStatus::new(status_epoch, Vec::new()).expect("status");
+                ScriptedAnswer::completed(request, RuntimeResult::Status { status })
+            });
+            if foreign {
+                return vec![connection];
+            }
+            vec![connection.request(move |request| {
+                let RuntimeOperation::ResumeScheduling {
+                    expected: Some(expected),
+                    ..
+                } = request.operation()
+                else {
+                    panic!("only the conditional hand-back");
+                };
+                assert_eq!(expected.owner_epoch, epoch);
+                assert_eq!(expected.revision, 3);
+                ScriptedAnswer::completed(
+                    request,
+                    RuntimeResult::SchedulingResumed {
+                        scope: SchedulingPauseScope::Instance {
+                            instance_alias: ALIAS.to_owned(),
+                        },
+                        revision: 4,
+                        selfcheck: Some(super::gate_513_b1_4::reconnect(Some(
+                            "capture_check_failed",
+                        ))),
+                    },
+                )
+            })]
+        });
+        let host = SystemHost::of(Some(Initiator::LabRescue));
+        let owner = super::instance_hot::Owner {
+            epoch: json!(runtime.owner_epoch())
+                .as_str()
+                .expect("epoch")
+                .to_owned(),
+            pid: std::process::id(),
+            started: 1,
+        };
+        let mut lock =
+            std::fs::File::create(temp.path().join("owner.lock")).expect("owner journal");
+        let historical = json!({
+            "schema_version": "actingcommand.runtime-owner.v2", "revision": 1,
+            "owner_epoch": owner.epoch, "pid": owner.pid, "started_at_unix_ms": owner.started,
+            "active": true, "active_instances": [], "closed_at_unix_ms": null,
+            "resource_disposition": "in_use",
+        });
+        writeln!(lock, "{historical}").expect("active record");
+        let observation =
+            || crate::watchdog::observe::owner_journal(temp.path()).expect("lock and journal");
+        assert!(matches!(
+            observation(),
+            (OwnerLock::Unlocked, Journal::Record { .. })
+        ));
+        let write = InstallInstanceWrite::Return {
+            alias: ALIAS,
+            revision: 3,
+        };
+        assert!(
+            host.runtime()
+                .hot_write(temp.path(), &owner, write, &mut |_, _| panic!(
+                    "unlocked history"
+                ))
+                .is_err()
+        );
+        lock.lock().expect("live owner");
+        assert!(matches!(
+            observation(),
+            (OwnerLock::Locked, Journal::Absent)
+        ));
+        let mut ids = None;
+        let result =
+            host.runtime()
+                .hot_write(temp.path(), &owner, write, &mut |request, correlation| {
+                    ids = Some((request, correlation));
+                    Ok(())
+                });
+        if foreign {
+            assert!(result.is_err(), "a status of another epoch");
+            assert!(ids.is_none());
+        } else {
+            let reply = result.expect("the return was answered");
+            let super::instance_hot::Reply::Returned {
+                revision,
+                selfcheck: Some(check),
+            } = reply
+            else {
+                panic!("a returned pause with a failed check");
+            };
+            assert_eq!(revision, 4);
+            assert_eq!(check.failure_code.as_deref(), Some("capture_check_failed"));
+            assert!(ids.is_some());
+        }
+        drop(lock);
+        let record = runtime.finish();
+        assert!(record.unscripted.is_empty());
+        assert_eq!(record.connections.len(), 1);
+        assert_eq!(
+            record.connections[0].requests.len(),
+            if foreign { 3 } else { 4 }
+        );
+    }
+
+    // Each guarded write records the actual pair of ids before the peer sees its
+    // first frame. A closed connection must not result in another connection.
+    use std::sync::{Arc, Mutex};
+    let sha = format!("sha256:{}", "a".repeat(64));
+    for write in [
+        InstallInstanceWrite::Pause {
+            alias: ALIAS,
+            drain_ms: 60_000,
+        },
+        InstallInstanceWrite::Apply {
+            config_sha256: &sha,
+        },
+        InstallInstanceWrite::Return {
+            alias: ALIAS,
+            revision: 3,
+        },
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let recorded = Arc::new(Mutex::new(None));
+        let sent = Arc::clone(&recorded);
+        let runtime = ScriptedRuntime::start(temp.path(), move |_| {
+            vec![ScriptedConnection::new().request(move |request| {
+                assert_eq!(
+                    *sent.lock().expect("record"),
+                    Some((request.request_id(), request.correlation_id()))
+                );
+                assert_eq!(
+                    (request.actor(), request.source()),
+                    (EventActor::Cli, EventSource::Cli)
+                );
+                ScriptedAnswer::Close
+            })]
+        });
+        let client = RuntimeClient::connect(crate::runtime_start::client_config(
+            temp.path(),
+            Some(Initiator::LabRescue),
+        ))
+        .expect("client");
+        let delivered = client.install_instance_once(write, &mut |request, correlation| {
+            assert!(
+                recorded
+                    .lock()
+                    .expect("record")
+                    .replace((request, correlation))
+                    .is_none()
+            );
+            Ok(())
+        });
+        assert!(delivered.is_err());
+        drop(client);
+        let record = runtime.finish();
+        assert!(record.unscripted.is_empty());
+        assert_eq!(record.connections.len(), 1);
+        assert_eq!(record.connections[0].requests.len(), 3);
+    }
     // The module's word (a command line's, and the MCP server's), and `actingctl install`'s none
     // (until LAB-6S2-B2; no product caller declares none since).
     for (initiator, binding) in [

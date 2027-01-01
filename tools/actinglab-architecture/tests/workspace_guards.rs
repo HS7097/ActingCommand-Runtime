@@ -2396,6 +2396,8 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     "RenewLiveView",
     "CloseLiveView",
     "LiveViewStatus",
+    // A general instruction. The host checks the window's connection, binding and control id.
+    "LiveViewControl",
     // A pause lifted by hand (`runtime-client` 36): a general instruction that takes no origin
     // gate here; the channel decides at the door (the UI list holds it).
     "LiftTaskPause",
@@ -3140,6 +3142,7 @@ fn rd1b_t10_export_archive_and_diagnostics_never_read_the_private_bindings() {
         "crates/runtime-host/src/host/evidence_export.rs",
         "crates/artifact-store/src/",
         "crates/runtime-host/src/ledger_maintenance.rs",
+        "crates/runtime-host/src/ledger_maintenance/archive.rs",
         "apps/actingd/src/ledger_maintenance.rs",
         "crates/ledger-forensics/src/",
         "apps/ledger-forensics/src/",
