@@ -59,6 +59,7 @@
 //! The device state takes only the stream's own lock, to ask whether it lives. The list of keepers
 //! is taken alone. Nothing calls the kernel or waits for a Manager read under these locks.
 
+use super::live_control::Control;
 use super::*;
 use crate::codes::LiveViewCode;
 use actingcommand_contract::{EmulatorInstanceAction, EmulatorRunningState, LiveViewEnd};
@@ -117,6 +118,8 @@ struct DeviceState {
     /// Mark the old pin withdrawn before replacing it. A writer may be sampling outside its
     /// view lock and must not take this state lock to check its pin at publication.
     registration: Arc<AtomicBool>,
+    /// Revocation only: the control owner and its lease live in the host's control path.
+    window_control: Weak<Control>,
     /// A poll can see a new port while a pause prevents recognition. Block the whole device
     /// until each conflicting application has had its binding checked, even with no view open.
     awaiting_binding: BTreeSet<InstanceId>,
@@ -142,7 +145,7 @@ struct DeviceState {
 
 enum Demand {
     Preview { linger_ms: u64 },
-    Window,
+    Window(Arc<VideoPhase>),
 }
 
 #[derive(Default)]
@@ -198,14 +201,22 @@ struct WindowTarget {
     endpoint: ResolvedAdbEndpoint,
     instance: Arc<()>,
     registration: Arc<AtomicBool>,
-    /// Clones of this window's display share only this window's permission to read a video.
-    video: Arc<Mutex<WindowVideo>>,
+    /// The keeper and every outstanding serve retain the phase they started in.
+    video: Arc<VideoPhase>,
+}
+
+#[derive(Default)]
+struct VideoPhase {
+    retired: AtomicBool,
+    evidence: Mutex<WindowVideo>,
 }
 
 #[derive(Default)]
 enum WindowVideo {
     #[default]
     Unchecked,
+    /// After a grant, even an in-flight check of the same borrowed stream is too old.
+    Resumed,
     Checking(Arc<WindowRead>),
     Confirmed(LiveStream),
     Refused,
@@ -233,12 +244,15 @@ enum TargetReading {
 
 impl WindowTarget {
     fn video(&self) -> MutexGuard<'_, WindowVideo> {
-        self.video.lock().unwrap_or_else(PoisonError::into_inner)
+        self.video
+            .evidence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn remember(&self, video: WindowVideo) {
         let mut current = self.video();
-        if !matches!(*current, WindowVideo::Closed) {
+        if !self.video.retired.load(Ordering::Acquire) && !matches!(*current, WindowVideo::Closed) {
             *current = video;
         }
     }
@@ -246,8 +260,8 @@ impl WindowTarget {
 
 impl ViewDisplay {
     fn demand(&self) -> Demand {
-        if self.window.is_some() {
-            Demand::Window
+        if let Some(target) = &self.window {
+            Demand::Window(Arc::clone(&target.video))
         } else {
             Demand::Preview {
                 linger_ms: self.settings.linger_ms,
@@ -267,6 +281,48 @@ impl ViewDisplay {
         self.window
             .as_ref()
             .is_some_and(|target| target.registration.load(Ordering::Acquire))
+    }
+
+    /// Register for synchronous revocation on a binding change. No view lock is held here.
+    pub(super) fn watch_control(&self, control: &Arc<Control>) -> bool {
+        let mut state = self.device.state();
+        if self.window.is_none()
+            || !self.matches(&state)
+            || state.controls != 0
+            || state
+                .window_control
+                .upgrade()
+                .is_some_and(|previous| !previous.revoked())
+        {
+            return false;
+        }
+        state.window_control = Arc::downgrade(control);
+        true
+    }
+
+    /// Retire under the view's state lock. No other window or device generation is changed.
+    pub(super) fn retire_video(&self) {
+        if let Some(target) = &self.window {
+            target.video.retired.store(true, Ordering::Release);
+        }
+    }
+
+    pub(super) fn video_retired(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|target| target.video.retired.load(Ordering::Acquire))
+    }
+
+    /// Keep the binding pin but never reuse a previous viewer's check or an opener's reply.
+    pub(super) fn resumed(&self) -> Self {
+        let mut resumed = self.clone();
+        if let Some(target) = &mut resumed.window {
+            target.video = Arc::new(VideoPhase {
+                retired: AtomicBool::new(false),
+                evidence: Mutex::new(WindowVideo::Resumed),
+            });
+        }
+        resumed
     }
 
     pub(super) fn checks_video(&self) -> bool {
@@ -364,6 +420,11 @@ impl DeviceStream {
     }
 
     fn invalidate_held_binding(&self, state: &mut DeviceState, change: BindingChange) {
+        // A confirmed stop or conflict can retire the pin under this same lock.
+        // Revoke its control before a new registration can become visible.
+        if let Some(control) = state.window_control.upgrade() {
+            control.revoke();
+        }
         state.awaiting_restart = matches!(change, BindingChange::Stopped);
         match change {
             BindingChange::Replaced => state.awaiting_binding.clear(),
@@ -458,7 +519,16 @@ impl DeviceState {
     }
 
     /// The view `view_id` wants the stream no more; whether it was the last that did.
-    fn leave(&mut self, view_id: u64, now_ms: u64) -> bool {
+    fn leave(&mut self, view_id: u64, display: &ViewDisplay, now_ms: u64) -> bool {
+        // A delayed serve of this view must not remove the next phase's demand.
+        if let Some(Demand::Window(phase)) = self.users.get(&view_id)
+            && !display
+                .window
+                .as_ref()
+                .is_some_and(|target| Arc::ptr_eq(phase, &target.video))
+        {
+            return false;
+        }
         let Some(demand) = self.users.remove(&view_id) else {
             return false;
         };
@@ -471,7 +541,7 @@ impl DeviceState {
             self.preview_until_ms = now_ms.saturating_add(linger_ms);
         }
         let last = self.users.is_empty();
-        if last && matches!(demand, Demand::Window) && now_ms >= self.preview_until_ms {
+        if last && matches!(demand, Demand::Window(_)) && now_ms >= self.preview_until_ms {
             self.taken_down = true;
         }
         last
@@ -606,6 +676,15 @@ impl HostShared {
         instance_id: InstanceId,
         alias: &str,
     ) -> RuntimeHostResult<bool> {
+        self.check_window_target(instance_id, alias, None)
+    }
+
+    fn check_window_target(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        viewing: Option<&ViewDisplay>,
+    ) -> RuntimeHostResult<bool> {
         let Some(device) = self.known_display(instance_id) else {
             return Ok(false);
         };
@@ -635,7 +714,7 @@ impl HostShared {
             state.begin_check(&current.window_registration, endpoint, None)
         };
         let result = self.read_window_emulator(alias, &read)?;
-        self.accept_window_read(instance_id, alias, &device, &read, result)
+        self.accept_window_read(instance_id, alias, &device, &read, result, viewing)
     }
 
     /// The status and name rule of `emulator_name.rs`, read-only: confirm a different name
@@ -707,6 +786,7 @@ impl HostShared {
         device: &DeviceStream,
         read: &WindowRead,
         result: TargetReading,
+        viewing: Option<&ViewDisplay>,
     ) -> RuntimeHostResult<bool> {
         let registry = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?;
         let Some(current) = registry.get(&instance_id) else {
@@ -724,7 +804,8 @@ impl HostShared {
         // Check and retire the very same generation under one lock, never a successor
         // opened between testing the pin and applying a late result.
         let mut state = device.state();
-        if !Arc::ptr_eq(&state.registration, &read.registration)
+        if viewing.is_some_and(ViewDisplay::video_retired)
+            || !Arc::ptr_eq(&state.registration, &read.registration)
             || state.controls != 0
             || (read.stream.is_none()
                 && matches!(state.phase, StreamPhase::Opening)
@@ -766,6 +847,9 @@ impl HostShared {
         };
         let (read, start) = {
             let mut video = target.video();
+            if display.video_retired() {
+                return Ok(false);
+            }
             match &*video {
                 WindowVideo::Confirmed(previous) if previous.same_stream(stream) => {
                     return Ok(true);
@@ -779,7 +863,9 @@ impl HostShared {
                         return Ok(false);
                     }
                     let (read, start) = match state.checking() {
-                        Some(read) if same(&read) => (read, false),
+                        Some(read) if !matches!(*video, WindowVideo::Resumed) && same(&read) => {
+                            (read, false)
+                        }
                         Some(_) => return Ok(false),
                         None => (
                             state.begin_check(
@@ -825,6 +911,9 @@ impl HostShared {
         // The window may have closed or switched sources during the read. Do not apply an
         // old verdict to either the new source or a new registration with the same alias.
         let mut video = target.video();
+        if display.video_retired() {
+            return Ok(false);
+        }
         match &*video {
             WindowVideo::Checking(current) if Arc::ptr_eq(current, &read) => {}
             WindowVideo::Confirmed(current) => return Ok(current.same_stream(stream)),
@@ -840,6 +929,7 @@ impl HostShared {
                 &display.device,
                 &read,
                 result,
+                Some(display),
             )
             .map_err(|_| LiveViewEnd::InternalFailure)?
         {
@@ -1049,7 +1139,7 @@ impl HostShared {
         let settings = &display.settings;
         let (read, start, stopped_itself) = {
             let mut state = display.device.state();
-            if !display.matches(&state) {
+            if display.video_retired() || !display.matches(&state) {
                 return DisplayRead::default();
             }
             // While the Runtime drives a control of the emulator, it is as one that is off.
@@ -1077,7 +1167,7 @@ impl HostShared {
                     state.next_try = None;
                 }
                 state.users.insert(view_id, display.demand());
-            } else if state.leave(view_id, now_ms) {
+            } else if state.leave(view_id, display, now_ms) {
                 display.device.changed.notify_all();
             }
             let start = may_open
@@ -1096,7 +1186,9 @@ impl HostShared {
                     .is_some_and(|target| target.endpoint.handset().is_some());
                 if state.handset {
                     // A preview may have checked its former emulator just before a swap.
-                    state.users.retain(|_, user| matches!(user, Demand::Window));
+                    state
+                        .users
+                        .retain(|_, user| matches!(user, Demand::Window(_)));
                 }
             }
             (state.read(may_open, now_ms), start, stopped_itself)
@@ -1104,9 +1196,9 @@ impl HostShared {
         if stopped_itself {
             display.device.changed.notify_all();
         }
-        if gone() || display.video_refused() {
+        if gone() || display.video_retired() || display.video_refused() {
             let mut state = display.device.state();
-            let last = state.leave(view_id, now_ms);
+            let last = state.leave(view_id, display, now_ms);
             if start {
                 state.phase = StreamPhase::Closed;
             }
@@ -1124,7 +1216,7 @@ impl HostShared {
     /// The view `view_id` wants `display`'s stream no more: it ended, a session's stream is there
     /// or the level allows no frame.
     pub(super) fn leave_display(&self, view_id: u64, display: &ViewDisplay, now_ms: u64) {
-        let last = display.device.state().leave(view_id, now_ms);
+        let last = display.device.state().leave(view_id, display, now_ms);
         if last {
             display.device.changed.notify_all();
         }
@@ -1315,10 +1407,10 @@ impl HostShared {
         let began = self.display_now();
         if let Some(target) = display.window.as_ref().filter(|_| display.checks_video()) {
             let confirmed = self.window_current(display, None).and_then(|current| {
-                if !current || display.device.state().taken_down {
+                if !current || display.video_retired() || display.device.state().taken_down {
                     return Ok(false);
                 }
-                self.confirm_window_target(display.instance_id, &display.alias)
+                self.check_window_target(display.instance_id, &display.alias, Some(display))
             });
             if !matches!(confirmed, Ok(true))
                 || display.window_revoked()

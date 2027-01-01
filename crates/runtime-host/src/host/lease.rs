@@ -196,17 +196,25 @@ impl HostShared {
     /// it when it lets the guard go.
     pub(super) fn queue_lease(
         &self,
-        original: &RuntimeRequest,
-        request: &ValidatedRuntimeRequest<'_>,
+        (original, request): (&RuntimeRequest, &ValidatedRuntimeRequest<'_>),
         instance_alias: &str,
         holder_id: actingcommand_contract::HolderId,
         policy: LeaseQueuePolicy,
         connection_id: ConnectionId,
+        window: Option<&live_control::Control>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let instance_id = self.resolve_instance(instance_alias)?.instance_id();
         let instance_guard = self.instance_guard(instance_id)?;
         let admission = self.try_lock_admission(&instance_guard, instance_id)?;
         let resolved = self.resolve_instance(instance_alias)?;
+        if let Some(control) = window
+            && (resolved.instance_id() != control.instance_id()
+                || instance_id != control.instance_id())
+        {
+            return Err(live_control::control_refusal(
+                crate::codes::LiveViewCode::ControlInvalid,
+            ));
+        }
         if resolved.instance_id() != instance_id {
             return Err(RequestFailure::poison_without_terminal(
                 RuntimeHostError::fatal(
@@ -230,19 +238,28 @@ impl HostShared {
         let gate = |member: InstanceId| gates.gate_of(member);
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
-        let outcome = lock(&self.scheduler, ContractLocation::QueueLease)?.request_queued_gated(
-            QueueLeaseRequest::new(
-                original.request_id(),
-                resolved.instance_id(),
-                holder_id,
-                connection_id,
-                policy.priority(),
-                policy.timeout_ms(),
-            ),
-            gate,
-            admission.is_some(),
-            self.monotonic_ms()?,
-        );
+        let outcome = {
+            let mut scheduler = lock(&self.scheduler, ContractLocation::QueueLease)?;
+            let now = self.monotonic_ms()?;
+            // No other operator can take the device between this check and the window's
+            // normal-priority entry. A window never preempts a run.
+            if let Some(control) = window {
+                control.check_admission(&scheduler, now)?;
+            }
+            scheduler.request_queued_gated(
+                QueueLeaseRequest::new(
+                    original.request_id(),
+                    resolved.instance_id(),
+                    holder_id,
+                    connection_id,
+                    policy.priority(),
+                    policy.timeout_ms(),
+                ),
+                gate,
+                admission.is_some(),
+                now,
+            )
+        };
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -647,6 +664,48 @@ impl HostShared {
             },
             failure_outcome: None,
         })
+    }
+
+    /// Retire only this window's entry. A transfer and the expiry sweep also take the order
+    /// lock: if either won we must not write a second terminal for the queued request. The
+    /// caller looks for its own granted key after this lock is gone.
+    pub(super) fn cancel_window_wait(
+        &self,
+        instance: InstanceId,
+        request: RequestId,
+        connection: ConnectionId,
+    ) -> Result<(), RequestFailure> {
+        let order_lock = self.queue_order_lock(instance)?;
+        let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        let now = self.monotonic_ms()?;
+        let removal = lock(&self.scheduler, ContractLocation::CancelQueuedLease)?
+            .cancel_queued(request, connection);
+        let removed = match removal {
+            Ok(removed) => removed,
+            Err(SchedulerError::QueueMissing) => return Ok(()),
+            Err(error) => {
+                return Err(RuntimeHostError::scheduler(
+                    ContractLocation::CancelQueuedLease,
+                    &error,
+                )
+                .into());
+            }
+        };
+        let context = self.read_queued_context_for(removed.queued())?;
+        if removed.queued().deadline_monotonic_ms() <= now {
+            self.finish_queue_expiry(&context)?;
+        } else {
+            self.finish_queue_terminal(
+                &context,
+                DiagnosticCode::LeaseQueueCancelled,
+                QueueTerminalOutcome::Cancelled {
+                    instance_id: instance,
+                },
+            )?;
+        }
+        drop(order);
+        self.pump(instance)?;
+        Ok(())
     }
 
     fn existing_queue_grant_terminal(
@@ -2479,13 +2538,29 @@ impl HostShared {
         token: &LeaseToken,
         connection_id: ConnectionId,
     ) -> RuntimeHostResult<bool> {
+        self.cleanup_expired_token(token, connection_id, false)
+    }
+
+    /// The sweep never waits. A returning owner, on its own connection after its
+    /// last device step, can join an expiry already in progress as an explicit
+    /// release would. Both paths recheck the exact token under the same guard.
+    pub(super) fn cleanup_expired_token(
+        &self,
+        token: &LeaseToken,
+        connection_id: ConnectionId,
+        returning: bool,
+    ) -> RuntimeHostResult<bool> {
         let Some(resolved) = self.cleanup_instance(token)? else {
             return Ok(true);
         };
         let instance_guard = self
             .instance_guard(token.instance_id())
             .map_err(|failure| *failure.error)?;
-        let Some(admission) = self.try_lock_admission(&instance_guard, token.instance_id())? else {
+        let admission = if returning {
+            self.lock_admission(&instance_guard, token.instance_id())?
+        } else if let Some(guard) = self.try_lock_admission(&instance_guard, token.instance_id())? {
+            guard
+        } else {
             return Ok(false);
         };
         // Workflow #458 fix round 1: a holder's own end (a disconnect) that took the guard between
@@ -3227,6 +3302,7 @@ impl HostShared {
         // The console's live view, S2: each view the connection opened ends `connection_closed`
         // first; it cannot fail and takes none of the locks below.
         self.end_live_views_of_connection(connection_id);
+        self.forget_live_controls(connection_id)?;
         // Workflow #389 U-2: the connection's channel binding leaves with it.
         self.forget_connection_channel(connection_id)?;
         // Workflow #191 ps2: a closed connection sends no further reset.

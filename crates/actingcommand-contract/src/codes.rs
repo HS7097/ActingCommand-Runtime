@@ -231,6 +231,7 @@ crate::outcome_codes! {
         RenewLiveViewCompleted => "request_renew_live_view_completed": success / none,
         CloseLiveViewCompleted => "request_close_live_view_completed": success / none,
         LiveViewStatusCompleted => "request_live_view_status_completed": success / none,
+        LiveViewControlCompleted => "request_live_view_control_completed": success / none,
         // A pause lifted by hand (since 0.12.183; `runtime-client` 36).
         LiftTaskPauseCompleted => "request_lift_task_pause_completed": success / none,
     }
@@ -980,6 +981,8 @@ crate::outcome_codes! {
         // The console's live view, S0 (`runtime-client` 34): an `OpenLiveView` whose request is
         // past a bound the contract writes.
         InvalidLiveViewRequest => "invalid_live_view_request": error / none,
+        // The window, frame sequences or gesture of a LiveViewControl are outside their bounds.
+        InvalidLiveViewControl => "invalid_live_view_control": error / none,
         // Workflow #429 R-7a (register §1.233, since 0.12.35): the player hold's contract
         // checks (contracts/player-hold.md). `invalid_player_hold_origin` is retired in 0.12.58
         // with the source gate (Workflow #434 LAB-6S1b).
@@ -1490,6 +1493,7 @@ crate::outcome_locations! {
         LiveViewRenew => "live_view_renew",
         LiveViewClose => "live_view_close",
         LiveViewStatus => "live_view_status",
+        LiveViewControl => "live_view_control",
         ReadInstanceState => "read_instance_state",
         ReadLedgerViews => "read_ledger_views",
         ReadProjectedArtifactRange => "read_projected_artifact_range",

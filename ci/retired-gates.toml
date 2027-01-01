@@ -4992,3 +4992,18 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Read-only device windows (contracts/component-interfaces.md, runtime-client revision 47: OpenLiveView.request.window_for)"
 reason = "Renamed for the declared range [18, 47] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_47_and_its_rows_say_so, in the same apps.toml row."
+
+# Explicit device window control (runtime-client [18, 48]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_47"
+ruling = "Device window control (contracts/component-interfaces.md, runtime-client revision 48: LiveViewControl)"
+reason = "Renamed for the declared range [18, 48]; the previous console [18, 47] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_48, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_47_and_its_rows_say_so"
+ruling = "Device window control (contracts/component-interfaces.md, runtime-client revision 48: LiveViewControl)"
+reason = "Renamed for the declared range [18, 48] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so, in the same apps.toml row."
