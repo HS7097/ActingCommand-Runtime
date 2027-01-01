@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A control window acts on the frame its own lease captured, never on the video
+//! surface's preceding stream. The host keeps only the binding, not another image.
+
+use super::live_control::{Control, control_refusal};
+use super::live_view::unix_ms_at;
+use super::*;
+use crate::codes::LiveViewCode;
+use actingcommand_contract::{
+    CaptureFrameTransform, CaptureGeometryObservation, CaptureGeometrySource,
+    CaptureRotationObservation, CaptureRotationSource, EmulatorCapability,
+    EmulatorCapabilityImplementation, InputFrameReference, LiveViewControlCapabilities,
+    LiveViewGesture,
+};
+use actingcommand_device::{
+    DeviceError, DeviceResult, InputBridgeGesture, InputCheckPhase, InputCheckStop,
+    InputOperationCheck,
+};
+use actingcommand_execution_kernel::{
+    CaptureDelivery, CaptureGeometrySessionRef, FrameOwner, HandsetEndpoint,
+};
+use std::sync::Weak;
+
+const FRAME_MAX_AGE_MS: u64 = 3_000;
+
+fn stale() -> RequestFailure {
+    control_refusal(LiveViewCode::ControlFrameStale)
+}
+
+fn unsupported() -> RequestFailure {
+    control_refusal(LiveViewCode::ControlUnsupported)
+}
+
+/// Only a confirmed pre-contact refusal reaches here. A missing reply keeps
+/// the ordinary backend failure and its indeterminate effect.
+pub(super) fn press_refusal(error: &ExecutionKernelError) -> RuntimeHostError {
+    let code = match error.failure_context().input_check_stop() {
+        Some(InputCheckStop::Lease) => LiveViewCode::ControlLost,
+        Some(InputCheckStop::Cancelled) => LiveViewCode::ControlInvalid,
+        Some(InputCheckStop::Deadline) | None => LiveViewCode::ControlFrameStale,
+    };
+    let refusal = RuntimeHostError::request(
+        code,
+        ContractLocation::LiveViewControl,
+        RuntimeErrorCode::InvalidRequest,
+    );
+    if error.failure_context().input_check_stop().is_some() {
+        refusal
+    } else {
+        refusal.with_caused_by(
+            RuntimeHostError::execution(HostLocation::ExecuteInputBackend, error).outcome(),
+        )
+    }
+}
+
+/// One successful publication. The owner takes it out before checking an input
+/// or requesting another frame, including on refusal.
+pub(super) struct ControlFrame {
+    pub(super) frame_id: FrameId,
+    pub(super) frame_seq: u64,
+    pub(super) geometry_seq: u64,
+    pub(super) expires_at_unix_ms: u64,
+    expires_monotonic_ms: u64,
+    backend: CaptureBackendName,
+    pub(super) producer: CaptureGeometrySessionRef,
+    pub(super) reference: InputFrameReference,
+    image_width: u32,
+    image_height: u32,
+}
+
+impl ControlFrame {
+    fn fresh(&self, now: RuntimeClockSample) -> bool {
+        now.monotonic_ms < self.expires_monotonic_ms && now.unix_ms < self.expires_at_unix_ms
+    }
+
+    /// The exact sample the hub wrote, independently for each axis because the
+    /// shorter side was rounded. Nemu's bottom-up pixels have already been flipped.
+    fn action(&self, gesture: LiveViewGesture) -> Result<InputAction, RequestFailure> {
+        let axis = |pixel: u32, image: u32, device: u32| {
+            let outside = || control_refusal(LiveViewCode::ControlPointOutside);
+            if pixel >= image {
+                return Err(outside());
+            }
+            i32::try_from(u64::from(pixel) * u64::from(device) / u64::from(image))
+                .map_err(|_| outside())
+        };
+        let x = |i| axis(i, self.image_width, self.reference.width);
+        let y = |j| axis(j, self.image_height, self.reference.height);
+        Ok(match gesture {
+            LiveViewGesture::Tap { x: i, y: j } => InputAction::Tap { x: x(i)?, y: y(j)? },
+            LiveViewGesture::LongTap {
+                x: i,
+                y: j,
+                duration_ms,
+            } => InputAction::LongTap {
+                x: x(i)?,
+                y: y(j)?,
+                duration_ms,
+            },
+            LiveViewGesture::Swipe {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                duration_ms,
+            } => InputAction::Swipe {
+                x1: x(from_x)?,
+                y1: y(from_y)?,
+                x2: x(to_x)?,
+                y2: y(to_y)?,
+                duration_ms,
+            },
+            LiveViewGesture::Back {} => return Err(unsupported()),
+        })
+    }
+}
+
+/// Only the paired Nemu SDK and the ACIPB frame header provide a touch fence
+/// for exactly the image shown. No default-display inference from size or number.
+fn same_screen(frame: &Frame, backend: CaptureBackendName) -> bool {
+    let CaptureGeometryObservation::Observed(geometry) = &frame.geometry else {
+        return false;
+    };
+    if frame.backend_name != backend
+        || geometry.backend != backend
+        || geometry.logical_display_extent.width() != frame.width
+        || geometry.logical_display_extent.height() != frame.height
+    {
+        return false;
+    }
+    match (
+        backend,
+        &geometry.source,
+        geometry.frame_transform,
+        geometry.rotation,
+    ) {
+        (
+            CaptureBackendName::NemuIpc,
+            CaptureGeometrySource::NemuSdkDisplay { .. },
+            Some(CaptureFrameTransform::FlipVertical),
+            CaptureRotationObservation::NotProvidedBySource,
+        ) => frame
+            .selection
+            .as_ref()
+            .and_then(|selection| selection.nemu_frame.as_ref())
+            .is_some_and(|native| native.dimensions() == (frame.width, frame.height)),
+        (
+            CaptureBackendName::Acipb,
+            CaptureGeometrySource::AcipbFrameHeader,
+            Some(CaptureFrameTransform::Identity),
+            CaptureRotationObservation::Observed {
+                source: CaptureRotationSource::FrameHeader,
+                ..
+            },
+        ) => true,
+        _ => false,
+    }
+}
+
+impl HostShared {
+    fn control_pair(
+        &self,
+        registered: &RegisteredInstance,
+    ) -> Result<CaptureBackendName, RequestFailure> {
+        let resolved = self.resolve_registered_backend(registered)?;
+        let config = resolved.configuration().ok_or_else(unsupported)?;
+        let endpoint = registered.bound_adb_endpoint().ok_or_else(unsupported)?;
+        let backend = match (endpoint.handset(), config.input_backend.as_str()) {
+            (None, "nemu_ipc") => CaptureBackendName::NemuIpc,
+            (Some(HandsetEndpoint::Bound(_)), "acipb") => CaptureBackendName::Acipb,
+            _ => return Err(unsupported()),
+        };
+        let profile = resolved.capabilities().ok_or_else(unsupported)?;
+        let implemented = [
+            EmulatorCapability::CaptureFrame,
+            EmulatorCapability::InputTap,
+            EmulatorCapability::InputLongTap,
+            EmulatorCapability::InputSwipe,
+        ]
+        .into_iter()
+        .all(|kind| {
+            let row = profile.evidence(kind);
+            row.implementation() == Some(EmulatorCapabilityImplementation::Supported)
+                && row.evidence_ref() == backend.as_str()
+        });
+        if !implemented
+            || config.capture_backend != backend.as_str()
+            || registered.provenance() != ExecutionBackendProvenance::PhysicalDevice
+            || registered.unresolved_emulator().is_some()
+        {
+            return Err(unsupported());
+        }
+        Ok(backend)
+    }
+
+    pub(super) fn live_input_capabilities(
+        &self,
+        alias: &str,
+    ) -> Result<LiveViewControlCapabilities, RequestFailure> {
+        self.control_pair(&self.resolve_instance(alias)?)?;
+        Ok(LiveViewControlCapabilities {
+            tap: true,
+            long_tap: true,
+            swipe: true,
+            // Both pairs send keys through adb. Neither proves that the key
+            // goes to the display of this capture.
+            back: false,
+        })
+    }
+
+    pub(super) fn capture_control_frame(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        conn: ConnectionId,
+        control: &Arc<Control>,
+    ) -> Result<ControlFrame, RequestFailure> {
+        let instance = token.instance_id();
+        let guard = self.instance_guard(instance)?;
+        let admission = self
+            .try_lock_admission(&guard, instance)?
+            .ok_or_else(|| control_refusal(LiveViewCode::ControlBusy))?;
+        self.check_live_control(control, token)?;
+        let registered = self.validated_instance(request, token, conn)?;
+        if registered.instance_id() != control.instance_id()
+            || registered.instance_alias != control.alias()
+        {
+            return Err(control_refusal(LiveViewCode::ControlInvalid));
+        }
+        let backend = self.control_pair(&registered)?;
+        self.prepare_live_control_capture(request, control, token, &admission)?;
+        self.check_live_control(control, token)?;
+        let issued = self
+            .events
+            .issuer()
+            .mint_frame_id()
+            .map_err(|_| runtime_identifier_error())?;
+        let frame_id = *issued.transport();
+        let links = request
+            .event_links(Some(instance), Some(token.lease_id()), None)
+            .with_frame_id(issued);
+        // Use the start, not publication, as the conservative age bound. A
+        // retained stream also receives this refresh's own lower bound.
+        let began = self.runtime_clock_sample()?;
+        let capture = self.capture_session_frame(
+            control.alias(),
+            &links,
+            CaptureDelivery::Control,
+            &admission,
+        )?;
+        let frame = capture.frame;
+        self.append_capture_completed(
+            links,
+            frame.width,
+            frame.height,
+            frame.capture_acquire_us(),
+        )?;
+        self.check_live_control(control, token)?;
+        if capture.producer.instance_id() != instance || !same_screen(&frame, backend) {
+            return Err(stale());
+        }
+        let reference = InputFrameReference {
+            frame_id,
+            width: frame.width,
+            height: frame.height,
+        };
+        reference.validate().map_err(|_| stale())?;
+        self.execution()?
+            .commit_input_frame(control.alias(), reference, FrameOwner::Lease)
+            .map_err(|error| {
+                RequestFailure::frame_handoff(
+                    HostLocation::CommitCaptureInputFrame,
+                    &error,
+                    Some(instance),
+                )
+            })?;
+        drop(admission);
+        let expires_monotonic_ms = began
+            .monotonic_ms
+            .saturating_add(FRAME_MAX_AGE_MS)
+            .min(token.expires_at_monotonic_ms());
+        let expires_at_unix_ms = unix_ms_at(expires_monotonic_ms, began).min(control.view_expiry());
+        self.check_live_control(control, token)?;
+        let now = self.runtime_clock_sample()?;
+        if now.monotonic_ms >= expires_monotonic_ms || now.unix_ms >= expires_at_unix_ms {
+            return Err(stale());
+        }
+        let (frame_seq, geometry_seq, image_width, image_height) = self.publish_live_control(
+            conn,
+            control.view_id(),
+            control.id(),
+            control.alias(),
+            frame_id,
+            &frame,
+        )?;
+        let published = ControlFrame {
+            frame_id,
+            frame_seq,
+            geometry_seq,
+            expires_at_unix_ms,
+            expires_monotonic_ms,
+            backend,
+            producer: capture.producer,
+            reference,
+            image_width,
+            image_height,
+        };
+        if !published.fresh(self.runtime_clock_sample()?) {
+            return Err(stale());
+        }
+        Ok(published)
+    }
+
+    pub(super) fn send_control_input(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        conn: ConnectionId,
+        frame: ControlFrame,
+        gesture: LiveViewGesture,
+        control: &Arc<Control>,
+    ) -> Result<OperationSuccess, RequestFailure> {
+        let action = frame.action(gesture)?;
+        // Nemu's tap hold belongs to the paired backend, not the host. Its
+        // worker checks the configured value in the actual plan before Down.
+        let requested = match action {
+            InputAction::Tap { x, y } if frame.backend == CaptureBackendName::Acipb => {
+                Some(InputBridgeGesture::Tap { at: (x, y) }.planned().0)
+            }
+            InputAction::Tap { .. } => None,
+            InputAction::LongTap { duration_ms, .. } | InputAction::Swipe { duration_ms, .. } => {
+                Some(Duration::from_millis(duration_ms))
+            }
+            _ => return Err(unsupported()),
+        };
+        let context = RuntimeInputContext {
+            input_frame: Some(frame.reference),
+            live: Some(LiveInput {
+                frame: Arc::new(frame),
+                control: Arc::clone(control),
+                requested,
+                host: self
+                    .own_handle
+                    .get()
+                    .cloned()
+                    .ok_or_else(|| control_refusal(LiveViewCode::ControlUnavailable))?,
+            }),
+            ..RuntimeInputContext::default()
+        };
+        self.input(
+            request,
+            token,
+            &action,
+            conn,
+            ExecutionBackendProvenance::PhysicalDevice,
+            context,
+        )
+        .map(|(success, _)| success)
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct LiveInput {
+    pub(super) frame: Arc<ControlFrame>,
+    control: Arc<Control>,
+    requested: Option<Duration>,
+    host: Weak<HostShared>,
+}
+
+impl LiveInput {
+    /// A backend-open refusal and an in-session refusal are separate stages.
+    /// Neither implies a refusal from its error code alone.
+    pub(super) fn no_press(
+        &self,
+        action: &InputAction,
+        error: &ExecutionKernelError,
+    ) -> Option<actingcommand_device::AcipbNoPress> {
+        use actingcommand_device::AcipbNoPress;
+
+        if self.frame.backend != CaptureBackendName::Acipb
+            || !matches!(
+                action,
+                InputAction::Tap { .. } | InputAction::LongTap { .. } | InputAction::Swipe { .. }
+            )
+        {
+            return None;
+        }
+        let stage = error.failure_context().acipb_failure()?.no_press?;
+        if stage == AcipbNoPress::Opening
+            && (error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed)
+                || error.secondary_code().is_some()
+                || !error.lifecycle_causes().is_empty()
+                || error.cleanup_cause().is_some())
+        {
+            return None;
+        }
+        Some(stage)
+    }
+
+    fn fits(&self, token: &LeaseToken, now: RuntimeClockSample, planned: Option<Duration>) -> bool {
+        self.requested.max(planned).is_none_or(|length| {
+            length
+                < Duration::from_millis(
+                    token
+                        .expires_at_monotonic_ms()
+                        .saturating_sub(now.monotonic_ms),
+                )
+                && length
+                    < Duration::from_millis(self.control.view_expiry().saturating_sub(now.unix_ms))
+        })
+    }
+
+    pub(super) fn validate(
+        &self,
+        host: &HostShared,
+        token: &LeaseToken,
+        registered: &RegisteredInstance,
+    ) -> Result<(), RequestFailure> {
+        host.check_live_control(&self.control, token)?;
+        let now = host.runtime_clock_sample()?;
+        if registered.instance_id() != self.control.instance_id()
+            || registered.instance_alias != self.control.alias()
+            || host.control_pair(registered)? != self.frame.backend
+            || !self.frame.fresh(now)
+        {
+            return Err(stale());
+        }
+        if !self.fits(token, now, None) {
+            return Err(control_refusal(LiveViewCode::ControlUnavailable));
+        }
+        Ok(())
+    }
+
+    pub(super) fn fenced(
+        &self,
+        witness: Arc<FencedWrite>,
+        native: Option<Arc<dyn InputOperationCheck>>,
+    ) -> Arc<dyn InputOperationCheck> {
+        Arc::new(PressCheck {
+            live: self.clone(),
+            witness,
+            native,
+        })
+    }
+}
+
+struct PressCheck {
+    live: LiveInput,
+    witness: Arc<FencedWrite>,
+    native: Option<Arc<dyn InputOperationCheck>>,
+}
+
+impl InputOperationCheck for PressCheck {
+    fn stale_frame(&self, error: DeviceError) -> DeviceError {
+        error.with_input_unsupported()
+    }
+
+    fn check(&self, phase: InputCheckPhase) -> DeviceResult<Duration> {
+        // Only the Nemu worker needs a running deadline, including for the
+        // final lift. Never cut that deadline short because the picture aged.
+        self.native
+            .as_ref()
+            .ok_or_else(|| DeviceError::fatal("missing native input check"))?
+            .check(phase)
+    }
+
+    fn before_press(&self, planned: Option<Duration>) -> DeviceResult<()> {
+        // This callback runs on the worker, after a possible backend open,
+        // without re-entering the host's admission, session or view locks.
+        let stopped = |why| {
+            DeviceError::input_check_stopped(why, "control frame no longer usable")
+                .with_input_unsupported()
+        };
+        let host = self
+            .live
+            .host
+            .upgrade()
+            .ok_or_else(|| stopped(InputCheckStop::Cancelled))?;
+        let control = &self.live.control;
+        // A handset can disconnect or become unavailable during the touch
+        // handshake. Read each in-memory hold alone, before taking the scheduler.
+        let failure = |error: RuntimeHostError| DeviceError::fatal(error.to_string());
+        for &member in control.members() {
+            if !host.control_link_ready(member).map_err(failure)?
+                || host.device_state_hold(member).map_err(failure)?.is_some()
+            {
+                control.revoke();
+                return Err(stopped(InputCheckStop::Cancelled));
+            }
+        }
+        control.check_peer().map_err(|error| {
+            DeviceError::input_check_stopped(InputCheckStop::Cancelled, error.to_string())
+                .with_input_unsupported()
+        })?;
+        let scheduler = host
+            .scheduler
+            .lock()
+            .map_err(|_| DeviceError::fatal("control scheduler is poisoned"))?;
+        let now = host
+            .runtime_clock_sample()
+            .map_err(|error| DeviceError::fatal(error.to_string()))?;
+        if host.fatal.is_shutdown_requested()
+            || control.revoked()
+            || now.unix_ms >= control.view_expiry()
+        {
+            return Err(stopped(InputCheckStop::Cancelled));
+        }
+        if !self.live.frame.fresh(now) {
+            return Err(stopped(InputCheckStop::Deadline));
+        }
+        if !self.live.fits(self.witness.token(), now, planned) {
+            control.revoke();
+            return Err(stopped(InputCheckStop::Lease));
+        }
+        scheduler
+            .validate_destructive_step(&self.witness, control.connection_id(), now.monotonic_ms)
+            .map_err(|error| {
+                if error.is_fatal() {
+                    DeviceError::fatal(error.to_string())
+                } else {
+                    stopped(InputCheckStop::Lease)
+                }
+            })?;
+        if scheduler
+            .active_lease(control.instance_id())
+            .is_none_or(|lease| lease.preempt_requested())
+        {
+            return Err(stopped(InputCheckStop::Lease));
+        }
+        Ok(())
+    }
+}

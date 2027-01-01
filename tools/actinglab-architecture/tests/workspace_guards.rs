@@ -2396,6 +2396,8 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     "RenewLiveView",
     "CloseLiveView",
     "LiveViewStatus",
+    // A general instruction. The host checks the window's connection, binding and control id.
+    "LiveViewControl",
     // A pause lifted by hand (`runtime-client` 36): a general instruction that takes no origin
     // gate here; the channel decides at the door (the UI list holds it).
     "LiftTaskPause",

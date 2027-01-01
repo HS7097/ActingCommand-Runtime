@@ -39,8 +39,9 @@ const EVIDENCE_AGE: &str = "frame_retention_evidence_max_age_days";
 /// coordinator's ruling of 12-20) adds `QueryRuns`; the console's live view, S0 (since 0.12.181,
 /// `runtime-client` 34, adapted; the coordinator's rulings of 12-20) adds the four requests of a
 /// view; a pause lifted by hand (since 0.12.183, `runtime-client` 36, adapted; the coordinator's
-/// rulings of 12-20 on lifting a pause by hand, item 11) adds `LiftTaskPause`.
-const UI_LIST: [Kind; 42] = [
+/// rulings of 12-20 on lifting a pause by hand, item 11) adds `LiftTaskPause`. Revision 48 adds
+/// `LiveViewControl` for a window, not the lease or input operations.
+const UI_LIST: [Kind; 43] = [
     Kind::Status,
     Kind::RuntimeFactSnapshot,
     Kind::ScheduleExplanation,
@@ -77,6 +78,7 @@ const UI_LIST: [Kind; 42] = [
     Kind::RenewLiveView,
     Kind::CloseLiveView,
     Kind::LiveViewStatus,
+    Kind::LiveViewControl,
     Kind::LiftTaskPause,
     Kind::RunInstanceTask,
     Kind::EditResourceTarget,

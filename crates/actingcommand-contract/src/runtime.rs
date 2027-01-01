@@ -108,6 +108,8 @@ pub use realtime::*;
 // close, status), their answers and the words of a view's state.
 mod live_view;
 pub use live_view::*;
+mod live_view_control;
+pub use live_view_control::*;
 // A pause lifted by hand (`runtime-client` 36, since 0.12.183): the request `LiftTaskPause`'s word
 // of why and its answer.
 mod task_pause_lift;
@@ -264,6 +266,9 @@ pub use task_pause_lift::*;
 // Revision 47 (a read-only device window): `OpenLiveView.request.window_for` asks for video of
 // the named instance's device on demand. Without it the request and answer are byte for byte
 // those of 46; `min` stays 18, declared [18, 47].
+// Revision 48: LiveViewControl, an explicit instruction for a device window, and its result
+// LiveViewControlled (InputCommitted for a gesture). All earlier exchanges stay as in revision
+// 47, so `min` stays 18, declared [18, 48].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -5078,6 +5083,13 @@ pub enum RuntimeOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view_id: Option<u64>,
     },
+    /// `runtime-client` 48: request or poll exclusive control, refresh the authoritative frame,
+    /// perform one gesture or hand control back. Only on the window's own connection.
+    LiveViewControl {
+        instance_alias: String,
+        view_id: u64,
+        action: LiveViewControlAction,
+    },
     // A pause lifted by hand (since 0.12.183; `runtime-client` 36; `task_pause_lift.rs`; the
     // coordinator's rulings of 12-20 on lifting a pause by hand): a request no client of revision
     // 35 sends.
@@ -5241,6 +5253,19 @@ impl RuntimeOperation {
                 request.validate().map_err(RuntimeContractError::from)
             }
             Self::RenewLiveView { .. } | Self::CloseLiveView { .. } | Self::LiveViewStatus { .. } => {
+                Ok(())
+            }
+            Self::LiveViewControl {
+                instance_alias,
+                view_id,
+                action,
+            } => {
+                validate_instance_alias(instance_alias)?;
+                if *view_id == 0 || !action.is_well_formed() {
+                    return Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidLiveViewControl,
+                    ));
+                }
                 Ok(())
             }
             // A pause lifted by hand: the alias, the task and the dispatch when given (each 1 to
@@ -5654,7 +5679,8 @@ impl RuntimeOperation {
             | Self::RealtimeControl { instance_alias, .. }
             // The console's live view, S0: the view of the device of the application it names,
             // whose failure the request door contains against that instance.
-            | Self::OpenLiveView { instance_alias, .. } => Some(instance_alias),
+            | Self::OpenLiveView { instance_alias, .. }
+            | Self::LiveViewControl { instance_alias, .. } => Some(instance_alias),
             Self::RecordClientAction { action } => action.instance_alias(),
             _ => None,
         }
@@ -5794,6 +5820,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::RenewLiveView { .. } => "RuntimeOperation::RenewLiveView(<view>)",
             Self::CloseLiveView { .. } => "RuntimeOperation::CloseLiveView(<view>)",
             Self::LiveViewStatus { .. } => "RuntimeOperation::LiveViewStatus(<view>)",
+            Self::LiveViewControl { .. } => "RuntimeOperation::LiveViewControl(<redacted>)",
             Self::LiftTaskPause { .. } => "RuntimeOperation::LiftTaskPause(<redacted>)",
         })
     }
@@ -6827,6 +6854,10 @@ pub enum RuntimeResult {
     LiveViewStatusRead {
         status: LiveViewStatusRead,
     },
+    /// `LiveViewControl` except input, which returns `InputCommitted` with its terminal.
+    LiveViewControlled {
+        answer: LiveViewControlAnswer,
+    },
     /// A pause lifted by hand (`runtime-client` 36): `LiftTaskPause`: the pause lifted.
     TaskPauseLifted {
         lifted: TaskPauseLift,
@@ -7093,6 +7124,15 @@ impl RuntimeReceipt {
             initiator: None,
         };
         receipt.validate()?;
+        if let RuntimeOperation::LiveViewControl {
+            view_id, action, ..
+        } = request.operation()
+            && !receipt.matches_live_view_control(*view_id, action)
+        {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidReceiptOutcome,
+            ));
+        }
         Ok(receipt)
     }
 
@@ -7466,6 +7506,13 @@ impl RuntimeReceipt {
                 }
             }
             Some(RuntimeResult::Status { status }) => status.validate()?,
+            Some(RuntimeResult::LiveViewControlled { answer })
+                if self.state != RuntimeReceiptState::Completed || !answer.is_well_formed() =>
+            {
+                return Err(RuntimeContractError::new(
+                    RuntimeContractCode::InvalidReceiptOutcome,
+                ));
+            }
             // Realtime S3: an answer whose judgement fell short is a failed receipt, and only it.
             Some(RuntimeResult::RealtimeControlled { answer }) => {
                 answer.validate()?;

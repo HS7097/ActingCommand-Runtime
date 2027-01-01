@@ -5088,10 +5088,10 @@ actingcommand_contract::outcome_codes! {
     /// The host's refusals of the four requests of the console's live view (S2, since 0.12.182;
     /// the coordinator's rulings of 12-20; one code for one cause, the cause's detail in a value),
     /// the two daemon lines of a view's memory and (S6, since 0.12.185) the four of a stream the
-    /// Runtime manages for the views, with one cause of its own. A request past a bound of the
-    /// contract keeps
-    /// the contract's `invalid_live_view_request`, an unknown application `instance_unknown` and a
-    /// Runtime that stops `runtime_stopping`.
+    /// Runtime manages for the views, with one cause of its own. Revision 48 adds the host's
+    /// refusals of `LiveViewControl`. A request past a bound of the contract keeps
+    /// `invalid_live_view_request` or `invalid_live_view_control`. An open of an unknown application
+    /// keeps `instance_unknown` and an open while the Runtime stops `runtime_stopping`.
     pub(crate) enum LiveViewCode {
         /// Error (since 0.12.182). An `OpenLiveView` while `live_view.max_streams` views
         /// (`limit_count`) are open already, whatever their connection or device. Denied; no
@@ -5120,6 +5120,22 @@ actingcommand_contract::outcome_codes! {
         /// no frame it can name: its session's frames are a simulation's, or the capture its
         /// session would open is none this build implements. Denied.
         Unsupported => "live_view_unsupported": error / none,
+        /// The connection, window, binding or control id no longer identifies this takeover.
+        ControlInvalid => "live_view_control_invalid": error / none,
+        /// The device group or this control already has an outstanding operation.
+        ControlBusy => "live_view_control_busy": error / none,
+        /// The device group cannot be controlled now or the window cannot publish its frame.
+        ControlUnavailable => "live_view_control_unavailable": error / none,
+        /// The queue or lease deadline has passed, even if the view itself was renewed.
+        ControlExpired => "live_view_control_expired": error / none,
+        /// The scheduler no longer grants this window exclusive control of the device group.
+        ControlLost => "live_view_control_lost": error / none,
+        /// No current, unused capture of this input session matches the frame and geometry.
+        ControlFrameStale => "live_view_control_frame_stale": error / none,
+        /// Capture and input are not known to share a display or the gesture is not supported.
+        ControlUnsupported => "live_view_control_unsupported": error / none,
+        /// A gesture names a point outside the refreshed picture, before inverse sampling.
+        ControlPointOutside => "live_view_control_point_outside": error / none,
         /// Info (since 0.12.182; the coordinator's rulings of 12-20 on S2, item 3). A view opened:
         /// the views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
         /// line only, numbers and nothing of a frame.

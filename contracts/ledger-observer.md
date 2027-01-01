@@ -1796,9 +1796,10 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     `unchecked_since_unix_ms`; `rows_checked_at_unix_ms`, the end of the latest pass, whatever became
     of the check after it; `check_tail_only`, true from that end until the check after it has ended;
     `overdue_said_unix_ms`; and `interrupted_at_unix_ms` with
-    `interrupted_by`, the latest whole-file check that was cut off.
-  - **An open looks for the newest of them** among the ledger's `ledger.health_observed` records,
-    newest first, on the scrub's thread and at `scrub_rows_per_second`, before its pass begins. As a
+    `interrupted_by`, the latest interruption by the write-ahead log or a Runtime end.
+  - **An open looks for the newest of these four progress records** among the ledger's
+    `ledger.health_observed` records, newest first, on the scrub's thread and at
+    `scrub_rows_per_second`, before its pass begins. As a
     rule it is among the first 256. The open reads 4 096 at most, about six seconds at the default
     rate; if none of them is the scrub's, it takes it that there is none, and is a first open (below):
     the pass starts at the first record, so records are read again and none is left out, and the days
@@ -1884,8 +1885,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   - **A table the log stops is put off.** A log past the check's own limit ends the table's statement:
     `ledger_whole_file_check_stopped` (info), with that limit, and with the table last in
     `check_tables_left`. The check goes on with the other tables; the next pass's end reads what is
-    left, that one from its beginning. No warning of its own says that a table is put off again and
-    again: `ledger_check_overdue` does, once the round is missing for its days.
+    left, that one from its beginning. Repeated deferrals for the log have no warning of their
+    own: `ledger_check_overdue` says when the round has been missing for too long.
   - **Between two tables the log is copied back first.** The next table begins once a round of the
     background copy has copied the whole log and the log is no longer than `wal_limit_bytes`, or no
     commit has touched it since. The check waits `wal_over_limit_ms` for that at most; then the
@@ -1898,6 +1899,48 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     part, since the latest pass. No record type, table or index changes, and `ledger` stays 21: the
     value key `check_tables_left` is added in records that exist. An earlier Runtime passes over it and
     begins the check with all tables.
+- **Resource limits during table checks.** These apply only to the background
+  `quick_check(<table>)` on the scrub's own read-only connection. The writer, startup,
+  row authentication rate and manual verification keep their existing policies.
+  - **Read pacing.** The scrub estimates logical reads from the increase in this connection's
+    SQLite page-cache misses multiplied by the database page size. It reads the size before
+    the statement. The progress callback samples the counter without resetting it or running
+    SQL. SQLite steps determine when to look, not how many bytes were read. The target is
+    32 MiB/s with a 4 MiB burst allowance shared across tables. An idle period cannot earn
+    unlimited credit. Reads between callbacks, including overflow pages, can exceed the
+    allowance. The target is not a measured throughput or a hard limit on disk I/O.
+  - **Waiting and yielding.** A pacing wait checks the stop signal and write-ahead log in
+    slices of at most 50 ms. On Windows it also checks available memory, and the priority
+    change is confined to the scrub thread during table checks. The low threshold is one eighth of
+    total physical memory, clamped to 512 MiB through 8 GiB. At or below it, the scrub yields.
+    After that it requires at least 125% of the low threshold to resume. The measurement is
+    available memory on the machine, not the Runtime's heap. A failed Windows memory sample
+    makes the budget unavailable. Other platforms use the SQLite read budget without the
+    Windows memory and thread priority policies.
+  - **Incomplete work.** If memory is low or the budget cannot be verified before or during a
+    table, the scrub holds no snapshot while it waits for recovery. It keeps completed tables
+    and the remaining order. An unfinished table is retried from its beginning only at the
+    end of a later pass, at least one minute after the resource deferral. The row pace is
+    unchanged. An interruption counts as a deferral only
+    when SQLite returns `SQLITE_INTERRUPT` for this attempt's own stop. A shutdown or a log
+    limit retains its own handling. An independent SQL failure or corruption remains a finding.
+  - **What to read.** With progress enabled, the scrub saves remaining work in a separate
+    `ledger_check_progress` record with `check_phase: waiting` and `check_tables_left`. The
+    resource warning is another `ledger.health_observed` record, not a progress record. A
+    Runtime that already reads the table list can still resume from that progress. A list
+    cut at the existing outcome limit (`check_tables_left_total` present) is not a complete
+    checkpoint: on reopen the table check starts with all tables. The last `interrupted_by`
+    still describes only a log limit or a Runtime end. There is no new interruption word.
+  - **Warnings.** Both go to the daemon's storage report, even without progress recording.
+    `operation` is `ledger_scrub`; `elapsed_ms` counts from the start of this table attempt,
+    after any wait for log copying, including budget checks and pacing waits.
+    `ledger_check_memory_low` gives available physical memory as `actual_bytes` and the
+    applicable reserve or recovery threshold as `limit_bytes`. `ledger_check_budget_unavailable`
+    identifies a failed resource check or priority change; the daemon's developer line gives
+    the source and original error. Neither warning means corruption or a completed round.
+    A failed final sample or priority restoration does not invalidate a table already checked:
+    the warning's `check_tables_left` can then be empty. Only `ledger_check_round_ended`
+    marks a completed round. Resource deferral does not reset the overdue timer.
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -2098,6 +2141,8 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `rows_checked_at_unix_ms`, `check_tail_only`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence`; since 0.12.200 `check_tables_left`, and `actual_bytes` with `limit_bytes` for a long log | 0.12.196 (§15) |
 | `ledger_check_round_ended` | info | no | `elapsed_ms`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 | `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`, `check_missing`; the members of `ledger_check_progress` | 0.12.196 (§15) |
+| `ledger_check_memory_low` | warning | no | `operation`, `elapsed_ms`, `check_tables_left`, `actual_bytes`, `limit_bytes` | Table check resource limits (§15) |
+| `ledger_check_budget_unavailable` | warning | no | `operation`, `elapsed_ms`, `check_tables_left` | Table check resource limits (§15) |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

@@ -104,7 +104,7 @@ pub use read_only::{
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::{Code, IoKind, Location};
+use actingcommand_contract::outcome::{CauseRelation, Code, IoKind, Location, Outcome};
 use actingcommand_contract::{
     CorrelationId, EventId, EventQuery, EventType, IdentifierIssuer, PerformanceLedgerUnavailable,
     PolicyExecutionEventData, ProjectedArtifactReference, ProjectedEvent, ProjectionProfile,
@@ -947,6 +947,40 @@ impl GlobalLedgerError {
         self
     }
 
+    /// The host relays the close's attached outcome as the cause of its ledger failure.
+    fn close_outcome(&self) -> Outcome {
+        let outcome = self
+            .outcome_values()
+            .cloned()
+            .unwrap_or_else(|| Outcome::relayed(self.code));
+        match Location::relayed(self.operation) {
+            Some(operation) if outcome.value("operation").is_none() => outcome.operation(operation),
+            _ => outcome,
+        }
+    }
+
+    /// A scrub finding missed by the last poll must survive shutdown. Keep the same
+    /// bounded native detail as a live finding, including the table and SQLite result.
+    /// A writer, probe or spill failure still comes first, with its original values.
+    fn scrub_at_close(self, earlier: GlobalLedgerResult<()>) -> Self {
+        let mut cause = self.close_outcome();
+        if let Some(detail) = self
+            .detail()
+            .and_then(actingcommand_contract::LifecycleNativeDetail::bounded)
+        {
+            cause = cause.caused_by(detail.outcome());
+        }
+        match earlier {
+            Ok(()) => self.with_outcome(cause),
+            Err(primary) => {
+                let outcome = primary
+                    .close_outcome()
+                    .joined(CauseRelation::Secondary, cause);
+                primary.with_close_result(Err(self)).with_outcome(outcome)
+            }
+        }
+    }
+
     /// Since 0.12.193: what the write-ahead log's background copy said beside an open that failed,
     /// in its failure's detail.
     fn with_storage_report(mut self, report: &LedgerStorageReport) -> Self {
@@ -1706,7 +1740,7 @@ pub struct GlobalLedger {
     /// log into the database file, which this writer's commits then do not make; a writer whose
     /// scrub policy names it has one.
     wal: Option<sqlite::wal_checkpoint::WalCheckpointThread>,
-    /// What that copy said and nobody took before the close ended it, for
+    /// The scrub warnings and log copy reports nobody took before the close, for
     /// [`Self::close_reporting`].
     closing_reports: Vec<LedgerStorageReport>,
     /// #422 LN-7c Q: the database the frame cleaner's queries read on their own connection (a
@@ -2513,8 +2547,8 @@ impl GlobalLedger {
     /// LN-9 (#422, LEAN-L §6.3): what the background scrub found, once it found it: the failure
     /// a full verification gives for the same damage, with its code and operation (or the failure
     /// that stopped the scrub), fatal. The Runtime's host latches it as a Global failure. `None`
-    /// while the scrub finds nothing, and for a ledger without a scrub. Does not enqueue a writer
-    /// command.
+    /// while the scrub finds nothing, and for a ledger without a scrub. A finding stays
+    /// readable; the close returns it only if no poll saw it. Does not enqueue a writer command.
     pub fn scrub_finding(&self) -> Option<GlobalLedgerError> {
         self.scrub
             .as_ref()
@@ -3838,7 +3872,7 @@ impl GlobalLedger {
         self.shutdown()
     }
 
-    /// [`Self::close`] for the Runtime, with what the write-ahead log's background copy said and
+    /// [`Self::close`] for the Runtime, with the scrub warnings and the write-ahead log's reports
     /// nobody took ([`Self::take_storage_reports`]), the close's own part included: a copy that
     /// does not end within the close bound is left behind (`ledger_close_timeout`, its `stage`
     /// `ledger_wal_checkpoint`). That fails no close: every record is in the log.
@@ -3862,7 +3896,7 @@ impl GlobalLedger {
         let scrub = self
             .scrub
             .take()
-            .map_or(Ok(()), sqlite::scrub::ScrubThread::finish);
+            .map_or(Ok(()), |scrub| scrub.finish(&mut self.closing_reports));
         // Workflow #383 AO-2 (§8.2): from here the close record is the epoch's last record; the
         // segment edges the close drain crosses are not reported after it.
         self.queue.begin_close();
@@ -3901,7 +3935,7 @@ impl GlobalLedger {
         // answer) is left behind once the bound is spent, so that the process can end and the
         // watchdog can start it again: the log stays, and the next start copies it.
         if let Some((wal, bound)) = self.wal.take().zip(bound.as_ref()) {
-            self.closing_reports = wal.finish(bound);
+            self.closing_reports.extend(wal.finish(bound));
         }
         // Workflow #383 AO-2: the spill thread stops after the writer drained the queue; then
         // the queue lets go of the writer's queue and wakes any waiter of the barrier. Incident
@@ -3931,7 +3965,11 @@ impl GlobalLedger {
         } else {
             writer.and(probe)
         };
-        ended.and(spill).and(scrub)
+        let closed = ended.and(spill);
+        match scrub {
+            Ok(()) => closed,
+            Err(finding) => Err(finding.scrub_at_close(closed)),
+        }
     }
 
     /// Incident 12-27 (`contracts/ledger-observer.md` §8.2): the end of a probe told to look no more

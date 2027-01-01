@@ -9,10 +9,12 @@ numbers and synchronisation are [live-view-surface.md](live-view-surface.md)'s. 
 take (below), and **(S3) shows a device whose capture backend keeps a continuous stream from that
 stream** ("The stream", below); **since 0.12.185 (S6) the Runtime may open a stream of an emulator
 for its views alone** ("The managed stream", below; for no application by default); **since 0.12.194
-(S5) that a view opened and that it ended are recorded** ("The two records of a view", below), and
-nothing else of a view is; frames taken for an idle view are a later slice's. Shapes:
-`crates/actingcommand-contract`, `runtime/live_view.rs` and `event/payload/live_view_ended.rs`; the
-hub: `crates/runtime-host`, `host/live_view.rs`, `host/live_view_record.rs` and
+(S5) that a view opened and that it ended are recorded** ("The two records of a view", below).
+The four reads confer no input authority. A separate instruction controls a video window
+(`runtime-client` 48, "Window control" below). Shapes:
+`crates/actingcommand-contract`, `runtime/live_view.rs`, `runtime/live_view_control.rs` and
+`event/payload/live_view_ended.rs`; the hub: `crates/runtime-host`, `host/live_view.rs`,
+`host/live_control.rs`, `host/live_view_record.rs` and
 `host/display_stream.rs`; the stream's handle: `crates/device`, `capture/live_stream.rs`. The
 coordinator's rulings of 12-20 on S2 (items 1 to 11), on S3 (items 1 to 12) and on S6 (items 1 to 9),
 and of 12-25 on the S6 review, shaped what follows.
@@ -34,17 +36,18 @@ same. Opening a window neither pauses work nor gives control of the device.
   first displays a stream that another view or a session already has, the Runtime checks the
   emulator's current name, running state and port against the same registration. A different
   name needs an immediate second reading; the second answer replaces the whole first one.
-  A conflicting port is decisive even without a name. A confirmed stop also retires all windows
-  on that binding. A new window can verify a restart under the same name and port without
+  A conflicting port is decisive even without a name. A confirmed stop or conflict retires
+  the old windows and revokes their control on that binding. A new window can verify a
+  restart under the same name and port without
   resuming work or requiring a self-check. An inconclusive check ends only the requesting
   window `stream_failed`. This read does not change work, pauses or any session.
-  Checks run off the request and writer threads, at most one at a time per device. Concurrent
+  Video checks run off the request and writer threads, at most one at a time per device. Concurrent
   first readers of the same source and registration share a check; later windows check anew.
-- **Video only.** The open answers `source: stream` and `capture_backend: scrcpy`, even while
+- **While watching.** The open answers `source: stream` and `capture_backend: scrcpy`, even while
   starting the stream. Wait for an actual picture on the surface. The window follows an existing
   session stream when available, otherwise it asks for the device's shared read-only stream
   without requiring an entry in `live_view.display_stream.instances`. It never subscribes to
-  work captures or shows `following_work`. While waiting for video the window is `paused` with
+  work captures. While waiting for video the window is `paused` with
   `backend_not_streaming`, or the applicable `host_busy`, `instance_fenced`, `device_lent` or
   `capture_failed` (with the next try's `until_unix_ms`). There is no screenshot fallback.
 - **Withdrawal.** Closing, expiry, a lost connection and every other end withdraw this window's
@@ -56,6 +59,122 @@ Send `window_for` only to a Runtime whose manifest includes revision 47. An earl
 the unknown member by closing the connection. An ordinary preview, including the Lab probe,
 omits the member and keeps its previous wire bytes and behaviour. The tap, original tier and
 configured stream rules below describe ordinary previews.
+
+## Window control (`runtime-client` 48)
+
+Send `LiveViewControl {instance_alias, view_id, action}` only when the Runtime advertises
+revision 48. It is a general instruction on the UI list, even for a poll. Use the connection
+that opened this `window_for` view and its original alias. A status read on another connection
+cannot transfer the window. An ordinary preview cannot be controlled.
+
+The wire operation is `live_view_control`. The action, gesture and answer each use a `kind`
+tag and reject unknown members. A successful receipt is `completed` with
+`request_live_view_control_completed`. Except for input, the result is
+`live_view_controlled {answer}`; every answer includes `view_id` and `control_id`.
+The latter is the `RequestId` of the initial takeover. Later calls have their own request ids.
+The Runtime keeps the scheduler's separate queue id, holder and lease token private.
+
+| Action and members | Successful answer and additional members |
+|---|---|
+| `take_over` | `waiting {expires_at_unix_ms}` while queued or awaiting handoff, or `held {expires_at_unix_ms, capabilities}` for the lease |
+| `poll {control_id}` | `waiting` or `held` for that same takeover |
+| `refresh {control_id}` | `refreshed {frame_id, frame_seq, geometry_seq, expires_at_unix_ms}` for one input frame |
+| `input {control_id, frame_id, frame_seq, geometry_seq, gesture}` | result `input_committed {action_id}` and the original input's terminal record |
+| `release {control_id}` | `released` after cancelling the wait or returning the grant |
+
+**Taking and returning control.** The Runtime admits at most one window takeover per device
+group through the normal lease queue. Work in progress can finish. Even after the scheduler
+grants the lease, the previous run must finish settling. A `waiting` window stays in video
+mode with input and refresh disabled. Its deadline is the current queue or lease deadline.
+Poll its id; do not submit another takeover. Only `held` confirms exclusive control of the
+group. Renew the view separately: its heartbeat and `RenewLiveView` extend neither deadline.
+Control never changes existing scheduling pauses, including `instance.added`. A hold awaiting
+handoff, an expiring pause, a fence or a loan on a member can prevent control of the group.
+
+For **Hand back** (交还) or closing the window, disable input first and call
+`RuntimeClient::close_device_window(view_id)` once on the owning connection. It sends one
+`CloseLiveView`, allowing for backend close and transport. Closing withdraws this window's
+video demand and cancels its own queue entry or returns its lease. Do not send `release` first:
+that would resume video.
+Use `LiveViewControl` with `release` only to cancel control and explicitly keep watching.
+Window expiry, disconnect, rebinding, loss or expiry of the grant and host shutdown also
+revoke this authority. Cleanup cannot cancel another holder, resume a paused application
+or close another viewer's stream.
+
+After the dedicated connection opens a window, a dropped renewal, status or close receipt
+leaves the original transport error latched. The client neither reconnects nor infers that
+the operation is unsupported. Keep input disabled, discard the failed connection and do not
+resend an unconfirmed command. A new window needs a new connection and a new takeover.
+An ordinary preview keeps its previous compatibility handling.
+
+**Which picture to use.** A grant lists four booleans in `capabilities`: `tap`, `long_tap`,
+`swipe`, `back`. At least one must be true. Capture and input must be paired on the same
+display (MuMu `nemu_ipc` or an Android handset's `acipb`). Neither equal sizes nor a display
+number alone establishes that. The grant applies only to this Runtime epoch and binding.
+Offer a gesture only when its flag is true, including for Back.
+
+The grant discards this window's video confirmation. Before the first control capture of
+a discovered emulator, the Runtime checks the original registration again, independently
+of any video check before the grant. Returning to video starts a new viewing period. Even a
+late result for the same stream and registration cannot authorize it or end it on failure.
+Other windows can keep using a shared stream.
+
+Losing a handset link revokes the whole group's control. Seeing `device` again does not
+restore it. Each member needs a stable current link and successful preparation or a complete
+self-check on that link. A stored result or one spanning a disconnect does not count.
+If preparation was skipped solely because of an existing `released` pause without a deadline,
+the first refresh under the grant closes any retained session of the target before capturing
+afresh. The host checks the grant again after the close. This exception does not cover a
+failed check. A window's successful opens are recorded but never restore scheduling readiness,
+lift a pause or prepare a sibling's session.
+
+While held, only this window leaves the stream. Its status is `following_work`, without
+`until_unix_ms`. The last image can still be visible. Ask for a refresh, then read a whole
+`work` frame from the [same surface](live-view-surface.md). Require its `frame_id`,
+`frame_seq` and `geometry_seq` to match the **same** successful answer. The frame is a capture
+made under the held lease, never a video picture. The Runtime checks its age, geometry,
+session and ownership again at input. A refresh invalidates the previous reference even if
+the new capture fails. Use a frame once: after a stale reference or an out-of-bounds gesture
+the client must also refresh. A moving heartbeat or an unchanged picture does not renew it.
+
+**Gestures.** Send `tap {x, y}`, `long_tap {x, y, duration_ms}`,
+`swipe {from_x, from_y, to_x, to_y, duration_ms}` or `back` (no key argument).
+The points are zero-based pixels of the surface image, measured from its upper left.
+Undo the window's zoom and padding first. For image size `w × h` and captured size `W × H`,
+the Runtime samples `(floor(x * W / w), floor(y * H / h))` for each point. It rejects points
+outside the picture and does not flip an already oriented image again.
+
+Keep only one control operation in flight. After input, check the original terminal outcome
+before requesting another picture. A committed receipt identifies the action; it does not
+by itself establish the physical effect. On a timeout, disconnect, mismatched receipt or
+unknown effect, lock input and reconcile the original action. Never resend a gesture.
+Before first contact the Runtime checks the original connection and whether the actual
+gesture plan fits the remaining control and window time. A confirmed ACIPB refusal during
+the initial input handshake or before Down executes is recorded as `not_performed`.
+An opening failure retains its original cause and cleanup. Missing replies, unconfirmed
+opening cleanup and failures after contact cannot establish that nothing ran.
+The [client wait](input-receipt-wait.md) does not extend any deadline on the host.
+
+**Refusals.** A zero `view_id`, `frame_seq` or `geometry_seq`, an unsigned coordinate above
+2147483647 or a duration outside 1 to 60000 ms is `invalid_live_view_control`.
+An invalid alias keeps `invalid_instance_alias`. The host distinguishes:
+
+| Code | Meaning |
+|---|---|
+| `live_view_control_invalid` | No matching window, connection, binding or control id |
+| `live_view_control_busy` | Conflicting operation or incomplete handoff |
+| `live_view_control_unavailable` | The group is unavailable, or a surface failure ended this window |
+| `live_view_control_expired` | Queue or lease deadline passed |
+| `live_view_control_lost` | Grant preempted or revoked |
+| `live_view_control_unsupported` | Unproven display pairing or unsupported gesture |
+| `live_view_control_frame_stale` | No fresh, matching, unused capture and geometry |
+| `live_view_control_point_outside` | A point is outside the refreshed image |
+
+Use the receipt state as well as the code. A refusal before input is not a failed device
+write. A surface write failure ends the affected window; a backend failure retains its own
+outcome. Control uses the normal command, lease, capture and input records, including the input intent
+and outcome. These are separate from the two records of watching a view. The window saves
+neither video nor a screenshot file.
 
 ## Where the frames come from (S2)
 
@@ -253,11 +372,10 @@ stream only the views read, and the work goes on with its own backend.
 A view is a device's (the coordinator's rulings of 12-20, item 8). `OpenLiveView` names an
 application (`instance_alias`), and any application on the device may name it; the view shows that
 device whichever application's session takes a frame, and the surface's slot names the alias of
-that session when it is known. A device another application on it holds is no pause. The frames
-are only shown: no frame enters a record, so no application's picture is recorded under another's
-name.
+that session when it is known. A device another application on it holds is no pause. Merely
+showing a frame adds no record and gives no authority to act on it.
 
-## The four requests
+## The four viewing requests
 
 | Request | Members | Answer |
 |---|---|---|
@@ -323,7 +441,7 @@ name.
 | `state` | Meaning | With it |
 |---|---|---|
 | `live` | frames come at the cap | — |
-| `following_work` | work holds the device and its backend gives no second reader: frames come only when the work takes one | `until_unix_ms`, when known: the work's host deadline. **An upper bound, never an estimate** of when the work ends (the coordinator's rulings of 12-20, item 12) |
+| `following_work` | work holds the device and its backend gives no second reader, or the window holds control and shows only explicit refreshes | `until_unix_ms`, when known: the work's host deadline. **An upper bound, never an estimate** of when the work ends (the coordinator's rulings of 12-20, item 12) |
 | `paused` | the view's own source gives no frame; only ordinary previews can still show frames another reader takes, within `fps_cap` (item 6) | `pause`: `host_busy`, `instance_fenced`, `device_lent`, `session_closed`, `backend_not_streaming`, `capture_failed` (with `until_unix_ms`, the next try) |
 | `ended` | the view is over; nothing comes after it | `end`: `closed`, `expired`, `connection_closed`, `instance_removed`, `runtime_stopping`, `stream_failed`, `geometry_outgrew` (a frame grew past the surface: open a new view), `internal_failure` |
 
@@ -375,8 +493,8 @@ name.
 - The surface's heartbeat moves about every 250 ms with or without a new frame, so the console
   tells a still picture (the heartbeat moves) from a stopped writer (it stops). A writer that
   follows a stream wakes at least that often too.
-- Nothing of a view is kept but its two records (below): the table of views lives in the Runtime's
-  memory and ends with it, no frame reaches the ledger, a file or the frame store, and no view
+- Watching leaves only the two records below: the table of views lives in the Runtime's
+  memory and ends with it, no video reaches the ledger, a file or the frame store, and no view
   outlives a restart. The paging file and crash dumps are outside this guarantee (the coordinator's
   rulings of 12-20, item 14).
 
@@ -384,7 +502,7 @@ name.
 
 Since 0.12.194 (`ledger` 20, one way; the coordinator's rulings of 12-20, questions 4 and 5). A view
 leaves two records, so that who watched which device, for how long, how many frames it got and why it
-ended can be looked up afterwards. Renewals, status reads, frames, the frames taken for a view and
+ended can be looked up afterwards. Renewals, status reads, frames shown for viewing alone and
 the managed stream's own opens and closes are not recorded; an open that is refused is only in its
 receipt. While no view is opened the ledger is byte for byte what it was.
 

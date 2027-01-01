@@ -14,37 +14,37 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1840
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1841
 locations are not in it, and 13 of the header's 43 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4120 |
+| active | 4132 |
 | retired | 214 |
-| all | 4334 |
+| all | 4346 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
-| success | 126 |
+| success | 127 |
 | info | 296 |
-| warning | 279 |
-| error | 3347 |
+| warning | 281 |
+| error | 3356 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4120 |
+| `common_causes` and `handling` both written | 4132 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
-| `settled` | 4120 |
+| `settled` | 4132 |
 | `pending` | 0 |
-| all active codes | 4120 |
+| all active codes | 4132 |
 
 ## By owner
 
@@ -57,13 +57,13 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
 | [adb-gate-link](adb-gate-link.md) | 15 | 15 | 15 | 15 |
 | [artifact-store](artifact-store.md) | 78 | 77 | 77 | 77 |
-| [contract](contract.md) | 967 | 901 | 901 | 901 |
+| [contract](contract.md) | 969 | 903 | 903 | 903 |
 | [device](device.md) | 40 | 40 | 40 | 40 |
 | [display-adapter](display-adapter.md) | 6 | 6 | 6 | 6 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 224 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 37 |
-| [ledger](ledger.md) | 301 | 300 | 300 | 300 |
+| [ledger](ledger.md) | 303 | 302 | 302 | 302 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 41 | 41 |
@@ -75,9 +75,9 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 51 | 51 |
-| [runtime-host](runtime-host.md) | 1332 | 1243 | 1243 | 1243 |
+| [runtime-host](runtime-host.md) | 1340 | 1251 | 1251 | 1251 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4334 | 4120 | 4120 | 4120 |
+| all | 4346 | 4132 | 4132 | 4132 |
