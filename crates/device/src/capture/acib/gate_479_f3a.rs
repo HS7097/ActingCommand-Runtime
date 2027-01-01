@@ -390,7 +390,14 @@ fn f3a_t1_sixteen_bit_samples_of_257k_become_the_eight_bit_picture_of_k() {
 fn f3a_t1_an_eight_bit_srgb_picture_passes_unchanged() {
     let samples = [255, 0, 0, 1, 2, 254];
     for space in [Space::SrgbChunk, SRGB] {
-        let converted = picture::to_srgb8(&png(2, 1, 8, &samples, space)).expect("a picture");
+        let png = png(2, 1, 8, &samples, space);
+        // With no spare capacity, decoding must borrow the original answer's PNG.
+        let output = answer(&png).into_boxed_slice().into_vec();
+        let original = output[output.len() - png.len()..].as_ptr();
+        let reply = read_answer(output, true, &bounds()).expect("a complete answer");
+        assert!(std::ptr::eq(reply.png().as_ptr(), original));
+        assert_eq!(reply.png(), png.as_slice());
+        let converted = picture::to_srgb8(reply.png()).expect("a picture");
         assert_eq!(converted.pixels, samples.map(|sample| sample as u8));
     }
 }
@@ -725,6 +732,21 @@ fn f3a_t3_each_way_the_child_fails_is_its_one_cause() {
             Cause::AcibAnswerIncomplete,
         ),
         (
+            "complete picture but unsuccessful exit",
+            Ok(Script::answering(answer(&picture), false)),
+            Cause::AcibAnswerIncomplete,
+        ),
+        (
+            "empty answer",
+            Ok(Script::answering(Vec::new(), true)),
+            Cause::AcibAnswerIncomplete,
+        ),
+        (
+            "zero bytes announced and received",
+            Ok(Script::answering(answer(&[]), true)),
+            Cause::IosPictureUnreadable,
+        ),
+        (
             "fewer bytes than announced",
             Ok(Script::answering(cut, true)),
             Cause::AcibAnswerIncomplete,
@@ -828,10 +850,13 @@ fn f3a_t4_the_caps_catch_an_oversized_answer() {
     .into_bytes();
     let mut more = answer(&picture);
     more.extend_from_slice(b"more");
+    let mut wrong_format = answer_as(&picture, "jpeg", "-");
+    wrong_format.push(0);
     for (case, output) in [
         ("a long line", long_line),
         ("a picture over the cap", announced),
         ("more than announced", more),
+        ("more than announced precedes wrong format", wrong_format),
     ] {
         let launcher = ScriptedLauncher::with(vec![Ok(Script::answering(output, true))]);
         let error = backend(&launcher).capture().expect_err(case);

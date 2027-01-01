@@ -455,8 +455,9 @@ impl CaptureBackend for AcibScreenCaptureBackend {
     }
 
     fn capture(&mut self) -> DeviceResult<Frame> {
-        let (png, asks) = take_picture(&self.source, &self.device_key)?;
-        let mut frame = frame_of(&png, asks)?;
+        let (reply, asks) = take_picture(&self.source, &self.device_key)?;
+        let mut frame = frame_of(reply.png(), asks)?;
+        drop(reply);
         // Workflow #479 IOS-RUN: the frame carries its geometry, where the host stamps a declared
         // safe area (`contracts/display-adapter.md` section 9) and a run's map reads it.
         let extent = CaptureExtent::new(frame.width, frame.height).ok_or_else(|| {
@@ -944,6 +945,18 @@ fn run_child(
     }
 }
 
+/// The checked answer owns the bytes until decoding. The PNG is its exact suffix.
+struct PictureReply {
+    answer: Box<[u8]>,
+    png_start: usize,
+}
+
+impl PictureReply {
+    fn png(&self) -> &[u8] {
+        &self.answer[self.png_start..]
+    }
+}
+
 /// The picture of the phone whose key is `device_key`, with how many `acib screenshot` children
 /// were asked for it, or the device error of its one cause. Workflow #503 IOS-SHOT-RETRY: a child
 /// that ended with its answer `screenshot_failed` is asked again by a new one, after the waits of
@@ -951,7 +964,7 @@ fn run_child(
 /// has by then used more than [`ACIB_SCREENSHOT_ASK_AGAIN_WITHIN`]; each ask again is one warning
 /// (`capture_ios_retried`). Any other end of an ask ends the capture; after more than one ask its
 /// cause says how many (`attempts`).
-fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(Vec<u8>, u32)> {
+fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(PictureReply, u32)> {
     let Some(program) = source.program().filter(|program| program.is_file()) else {
         return Err(Refused::of(IosCaptureProblem::AcibMissing).into_error());
     };
@@ -983,7 +996,7 @@ fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(V
 }
 
 /// One `acib screenshot` child of `command`: the picture's bytes, or why it gave none.
-fn ask_picture(source: &AcibCaptureSource, command: &AcibCommand) -> Result<Vec<u8>, Refused> {
+fn ask_picture(source: &AcibCaptureSource, command: &AcibCommand) -> Result<PictureReply, Refused> {
     let bounds = source.bounds;
     let output_limit = bounds
         .line_limit
@@ -1017,10 +1030,10 @@ struct AcibScreenshotLine {
 /// of a child that ended, so it never leaves anything unconfirmed, and its failure is the cause
 /// alone (`IosCaptureFailure`, a few bytes; not the device error the caller makes of it).
 fn read_answer(
-    mut answer: Vec<u8>,
+    answer: Vec<u8>,
     success: bool,
     bounds: &AcibBounds,
-) -> Result<Vec<u8>, IosCaptureFailure> {
+) -> Result<PictureReply, IosCaptureFailure> {
     let failed = IosCaptureFailure::of;
     let Some(end) = answer
         .iter()
@@ -1060,11 +1073,18 @@ fn read_answer(
     if announced > bounds.picture_limit as u64 {
         return Err(failed(IosCaptureProblem::AcibAnswerTooLong));
     }
-    let picture = answer.split_off(end + 1);
-    match (picture.len() as u64).cmp(&announced) {
+    let png_start = end + 1;
+    match (answer[png_start..].len() as u64).cmp(&announced) {
         std::cmp::Ordering::Less => Err(failed(IosCaptureProblem::AcibAnswerIncomplete)),
         std::cmp::Ordering::Greater => Err(failed(IosCaptureProblem::AcibAnswerTooLong)),
-        std::cmp::Ordering::Equal if line.format.as_deref() == Some(PNG_FORMAT) => Ok(picture),
+        std::cmp::Ordering::Equal if line.format.as_deref() == Some(PNG_FORMAT) => {
+            Ok(PictureReply {
+                // Discard the reader's spare capacity before decoding. This may reallocate
+                // a buffer with spare capacity, but an exact fit keeps its allocation.
+                answer: answer.into_boxed_slice(),
+                png_start,
+            })
+        }
         std::cmp::Ordering::Equal => Err(failed(IosCaptureProblem::IosPictureUnreadable)),
     }
 }
