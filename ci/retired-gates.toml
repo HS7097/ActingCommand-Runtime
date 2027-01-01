@@ -5052,3 +5052,18 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Conditional handset binding (contracts/component-interfaces.md, runtime-client revision 51: ApplyInstanceChange.expected_binding)"
 reason = "Renamed for the declared range [18, 51] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so, in the same apps.toml row."
+
+# Conditional handset group binding (runtime-client [18, 52]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_51"
+ruling = "Conditional handset group binding (contracts/component-interfaces.md, runtime-client revision 52: ApplyInstanceChange.expected_group_binding)"
+reason = "Renamed for the declared range [18, 52]; the previous console [18, 51] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so"
+ruling = "Conditional handset group binding (contracts/component-interfaces.md, runtime-client revision 52: ApplyInstanceChange.expected_group_binding)"
+reason = "Renamed for the declared range [18, 52] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so, in the same apps.toml row."

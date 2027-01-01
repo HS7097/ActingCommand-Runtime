@@ -277,6 +277,8 @@ pub use task_pause_lift::*;
 // requests and their answers retain their bytes; `min` stays 18, declared [18, 50].
 // Revision 51: `ApplyInstanceChange.expected_binding` guards a single handset change. Earlier
 // requests and their answers retain their bytes; `min` stays 18, declared [18, 51].
+// Revision 52: only `ApplyInstanceChange.expected_group_binding` selects an entire named
+// group and answers `HandsetGroupBindingApplied`. Earlier requests keep their bytes: [18, 52].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -5098,6 +5100,13 @@ pub enum RuntimeOperation {
             deserialize_with = "handset_binding::present_member"
         )]
         expected_binding: Option<Box<HandsetBindingExpectation>>,
+        /// Revision 52: the complete named group, instead of a single ungrouped instance.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "handset_binding::present_member"
+        )]
+        expected_group_binding: Option<Box<HandsetGroupBindingExpectation>>,
     },
     // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
     // size is judged under on an instance, a read no client of revision 21 sends.
@@ -5763,20 +5772,30 @@ impl RuntimeOperation {
             // configuration file the Runtime reads, which only the Runtime knows
             // (`instance_change_refused`).
             Self::ApplyInstanceChange {
+                expected_binding: None,
+                expected_group_binding: None,
+                ..
+            } => Ok(()),
+            Self::ApplyInstanceChange {
                 config_sha256,
                 part,
                 dry_run,
                 with_paused_tasks,
                 with_device,
-                expected_binding: Some(expected),
+                expected_binding,
+                expected_group_binding,
             } => {
                 validate_canonical_sha256(config_sha256)?;
-                if part.is_some() || *with_paused_tasks || *with_device || !expected.is_well_formed(*dry_run) {
+                let valid = match (expected_binding, expected_group_binding) {
+                    (Some(one), None) => one.is_well_formed(*dry_run),
+                    (None, Some(group)) => group.is_well_formed(*dry_run),
+                    _ => false,
+                };
+                if part.is_some() || *with_paused_tasks || *with_device || !valid {
                     return Err(RuntimeContractError::new(RuntimeErrorCode::InvalidRequest));
                 }
                 Ok(())
             }
-            Self::ApplyInstanceChange { expected_binding: None, .. } => Ok(()),
             // Workflow #392: the alias, a game a root's directory may be named (one path segment),
             // a frame of at least one pixel a side and a base of both sides, each at least one
             // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
@@ -6978,6 +6997,14 @@ pub enum RuntimeResult {
     InstanceChangeApplied {
         change: InstanceChange,
     },
+    /// One verified change of the whole named group. No member alone can answer this request.
+    HandsetGroupBindingApplied {
+        dry_run: bool,
+        config_sha256: String,
+        device_group: String,
+        members: Vec<HandsetGroupMember>,
+        candidate_sha256: String,
+    },
     /// Workflow #392 (`runtime-client` 22): `DisplayRuleView`: where the rule the frame is judged
     /// under comes from, and the kind of the frame's map or the gate's refusal.
     DisplayRuleViewed {
@@ -7998,6 +8025,30 @@ impl RuntimeReceipt {
                     ));
                 }
                 view.validate()?;
+            }
+            Some(RuntimeResult::HandsetGroupBindingApplied {
+                dry_run,
+                config_sha256,
+                device_group,
+                members,
+                candidate_sha256,
+            }) => {
+                validate_canonical_sha256(config_sha256)?;
+                validate_sha256_hex(candidate_sha256)?;
+                if self.state != RuntimeReceiptState::Completed
+                    || self.terminal.is_some() == *dry_run
+                    || !outcome.is(ReceiptCode::ApplyInstanceChangeCompleted)
+                    || !handset_binding::valid_group_identities(
+                        device_group,
+                        members
+                            .iter()
+                            .map(|row| (row.instance_alias.as_str(), row.instance_id)),
+                    )
+                {
+                    return Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidReceiptOutcome,
+                    ));
+                }
             }
             Some(RuntimeResult::SettingsConfigured { settings, .. })
                 if self.state != RuntimeReceiptState::Completed

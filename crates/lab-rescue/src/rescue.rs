@@ -189,7 +189,7 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `external-runner check`; External runners E3: and `external-runner add`, `external-runner remove`
 /// and `external-runner update`; External runners L2: and `external-runner inspect`; External runners
 /// L3: and `external-runner host place` and `external-runner host list`).
-pub const SERVED: [&str; 50] = [
+pub const SERVED: [&str; 51] = [
     "up",
     "restart",
     "down",
@@ -211,6 +211,7 @@ pub const SERVED: [&str; 50] = [
     "instance add",
     "instance device",
     "instance binding",
+    "instance group-binding",
     "instance remove",
     "place",
     "unlock",
@@ -361,6 +362,20 @@ pub(crate) fn answer_with(
                 .paths(InstallLocation::InstanceBinding)
                 .and_then(|paths| {
                     install::instance_binding::change(
+                        context.host,
+                        &paths,
+                        &context.location.state_root,
+                        context.initiator,
+                        params,
+                    )
+                });
+            line(context, changed.unwrap_or_else(Answer::new))
+        }
+        "instance group-binding" => {
+            let changed = context
+                .paths(InstallLocation::InstanceGroupBinding)
+                .and_then(|paths| {
+                    install::instance_binding::change_group(
                         context.host,
                         &paths,
                         &context.location.state_root,

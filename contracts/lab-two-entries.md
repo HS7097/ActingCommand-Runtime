@@ -441,8 +441,8 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   entry (the program, its files, its arguments, its device access) composed from files that may have
   changed since a person looked. It keeps a program nobody looked at from being registered by
   mistake; it is no protection against a caller who wants to, since `config replace` puts any file in
-  place. The separate `instance binding` comparison (§9.3) identifies the **existing**
-  binding and its versions; it is not a plan id or a confirmation flag.
+  place. The separate `instance binding` and `instance group-binding` comparisons (§9.3)
+  identify the **existing** bindings and their versions; neither is a plan id or a confirmation flag.
 - **Gone from the rescue module** (LAB-3; `actingctl install` keeps its revision-1 face unchanged
   until LAB-7 deletes it, so the console of today keeps working):
   - `--plan <id>` for apply: `deploy`, `rollback`, `config file commit`, `pack remove` and
@@ -742,7 +742,7 @@ LAB-5 the MCP tools, and LAB-1's test `lab_ops_table_complete` reads the file it
 | `output` | what the operation answers; the CLI's `--json` line, the MCP result and the serve answer are the same JSON |
 | `writes` | whether it changes anything; MCP's `readOnlyHint` is its negation |
 | `irreversible` | section 5; MCP's `destructiveHint` is `irreversible` or `disruptive` |
-| `disruptive` | optional (LAB-5A), absent is false: the operation stops or restarts something a person may be using, without being irreversible in the sense of section 5 (`emu stop`, `emu restart`, `app stop`, `app restart`, `drill`, `devices unbind`, `instance binding`) |
+| `disruptive` | optional (LAB-5A), absent is false: the operation stops or restarts something a person may be using, without being irreversible in the sense of section 5 (`emu stop`, `emu restart`, `app stop`, `app restart`, `drill`, `devices unbind`, `instance binding`, `instance group-binding`) |
 | `runtime` | `required` (refused while actingd is stopped), `optional` (works while it is stopped, does more while it runs) or `offline` (never needs it) |
 | `entries` | `["lab"]`, or `["lab", "ui"]` for a `core` operation whose every request kind is on the UI list (not counting the transitional one) |
 | `requests` | the request kinds it sends, as read from its source; the slice that moves it corrects the row from the code it moves and says so |
@@ -1879,6 +1879,16 @@ initiator and no `via`, like the other rescue rows. It adds no request to the UI
 The Lab checks the original state again under the writer lock and submits the guarded
 `ApplyInstanceChange` at most once after preflight. For a missing answer consult the
 [operation journal](install-cli.md#conditional-handset-binding), not another write.
+
+For a [named group](device-binding.md#conditional-handset-group-binding), the separate
+`devices` option `--group-binding-ticket <group>` (`group_binding_ticket` on `ac_devices`)
+requires `with_runtime` and revision 52. Never combine it with the single ticket.
+The Windows rescue row `instance group-binding` (`ac_instance_group_binding`) takes
+`device_group`, `member`, `expect` and `device_key`, all required. Each `--member` supplies
+one exact instance id. Both `serve --stdio` and MCP take `member` as a nonempty array of
+strings in the same order, even for one member. This Lab write gives the UI no direct
+access to `ApplyInstanceChange`. An interrupted move has one
+[group operation](install-cli.md#conditional-handset-group-binding) to reconcile.
 
 ### 9.4 Changing the table
 

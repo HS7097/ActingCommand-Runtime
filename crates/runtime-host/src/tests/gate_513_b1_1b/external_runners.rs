@@ -615,6 +615,7 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
                     with_paused_tasks: false,
                     with_device: false,
                     expected_binding: None,
+                    expected_group_binding: None,
                 },
             );
             assert_changed(&checked, &[ONE], true);
@@ -889,6 +890,7 @@ fn e1_5_a_change_of_the_runners_frees_their_own_rows_alone() {
                     with_paused_tasks: false,
                     with_device: false,
                     expected_binding: None,
+                    expected_group_binding: None,
                 },
             );
             assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
@@ -1494,6 +1496,7 @@ fn applied_asking(host: &RuntimeHost) -> InstanceChange {
             with_paused_tasks: true,
             with_device: false,
             expected_binding: None,
+            expected_group_binding: None,
         },
     );
     let Some(RuntimeResult::InstanceChangeApplied { change }) = receipt.result() else {

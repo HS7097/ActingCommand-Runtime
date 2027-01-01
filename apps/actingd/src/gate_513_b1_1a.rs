@@ -2232,6 +2232,13 @@ fn hot6_a3_an_ios_handsets_row_alone_is_its_change() {
 // two bound to that phone. Goes red when the Lab moves D alone.
 #[test]
 fn hot6_a4_the_lab_binds_a_phones_group_whole_and_a_start_takes_it() {
+    use actingcommand_contract::{
+        DEVICE_BINDINGS_SCHEMA, DEVICE_BINDINGS_SCHEMA_V2, HandsetBindingFile,
+        HandsetBindingTarget, HandsetGroupBindingExpectation, HandsetGroupSource,
+        RuntimeHandsetBinding, SecretField, SecretFingerprinter, handset_registry_sha256,
+    };
+    use actingcommand_ledger::Sha256SecretFingerprinter;
+    use sha2::{Digest, Sha256};
     let in_use = phone_in_use();
     let root = in_use.root.path();
     let live = root.join(LIVE);
@@ -2268,6 +2275,224 @@ fn hot6_a4_the_lab_binds_a_phones_group_whole_and_a_start_takes_it() {
     for alias in [D, E] {
         let bound_to = image.rows.get(alias).and_then(|row| row.serial());
         assert_eq!(bound_to, Some(elsewhere.as_str()), "{alias}");
+    }
+
+    // The guarded group operation, unlike the single change above, must prove the whole
+    // declaration. Confirmation uses alias order, not file order or the smallest id first.
+    let keys = Sha256SecretFingerprinter::new(b"0123456789abcdef").expect("the test keyer");
+    let key = |serial: &str| {
+        keys.fingerprint(SecretField::DeviceSerial, serial)
+            .expect("a device key")
+            .as_str()
+            .to_owned()
+    };
+    let old = format!("{SERIAL}-ag1");
+    let new = format!("{SERIAL}-other");
+    for (system, single, occupied) in [
+        (DeviceSystem::Android, false, None),
+        (DeviceSystem::Ios, false, None),
+        (DeviceSystem::Android, true, None),
+        (DeviceSystem::Ios, true, None),
+        (DeviceSystem::Android, false, Some(&old)),
+        (DeviceSystem::Android, false, Some(&new)),
+    ] {
+        let mut pair = [instance_id(), instance_id()];
+        pair.sort();
+        let [small, large] = pair;
+        let mut selected = vec![(D, large)];
+        if !single {
+            selected.push((E, small));
+        }
+        let mut entries = selected
+            .iter()
+            .rev()
+            .map(|&(alias, id)| phone_of(system, alias, id))
+            .collect::<Vec<_>>();
+        let other = instance_id();
+        entries.push(handset(C, other));
+        if let Some(serial) = occupied {
+            let mut legacy = addressed(A, instance_id());
+            legacy["serial"] = json!(serial);
+            entries.push(legacy);
+        }
+        let mut original = vec![row(C, BOUND_AT_UNIX_MS)];
+        for &(alias, _) in selected.iter().rev() {
+            original.push(phone_row(system, alias));
+        }
+        let held = in_use_bound(pair.to_vec(), entries, Some(original.clone()));
+        let root = held.root.path();
+        let state = root.join("state");
+        let file = config::load(&root.join(LIVE)).expect("the same configuration");
+        let hash = file.config_sha256().expect("its digest");
+        let reader = &held.reader;
+        let (schema, previous, target) = match system {
+            DeviceSystem::Android => (DEVICE_BINDINGS_SCHEMA, key(&old), key(&new)),
+            DeviceSystem::Ios => (
+                DEVICE_BINDINGS_SCHEMA_V2,
+                format!("sha256:{}", "c3".repeat(32)),
+                format!("sha256:{}", "c4".repeat(32)),
+            ),
+        };
+        let members = selected
+            .iter()
+            .map(|&(alias, id)| RuntimeHandsetBinding {
+                instance_id: id,
+                instance_alias: alias.to_owned(),
+                system,
+                device_group: Some(GROUP.to_owned()),
+                device_key: Some(previous.clone()),
+            })
+            .collect::<Vec<_>>();
+        let mut registry = members.clone();
+        registry.push(RuntimeHandsetBinding {
+            instance_id: other,
+            instance_alias: C.to_owned(),
+            system: DeviceSystem::Android,
+            device_group: None,
+            device_key: Some(key(&format!("{SERIAL}-{C}"))),
+        });
+        let mut next = original.clone();
+        for row in &mut next[1..] {
+            match system {
+                DeviceSystem::Android => row["serial"] = json!(new),
+                DeviceSystem::Ios => row["device_key"] = json!(target),
+            }
+            row["bound_at_unix_ms"] = json!(BOUND_AGAIN_UNIX_MS);
+        }
+        let place = |rows: &[Value], stage| {
+            let bytes =
+                serde_json::to_vec(&json!({"schema": schema, "bindings": rows})).expect("rows");
+            config::write_private_image_for_test(&state, stage, &bytes);
+            format!("{:x}", Sha256::digest(&bytes))
+        };
+        let stage = Some(181);
+        let expected = HandsetGroupBindingExpectation {
+            owner_epoch: *IdentifierIssuer::new()
+                .expect("issuer")
+                .mint_owner_epoch()
+                .expect("epoch")
+                .transport(),
+            selection_observed_at_unix_ms: 1,
+            config_version: 1,
+            overrides_observed_at_unix_ms: None,
+            registry_sha256: handset_registry_sha256(&registry),
+            source: HandsetGroupSource {
+                device_group: GROUP.to_owned(),
+                members,
+            },
+            target: HandsetBindingTarget::Bind { device_key: target },
+            previous_file: HandsetBindingFile::Present {
+                sha256: devices::live_sha256(&state)
+                    .expect("read")
+                    .expect("the file"),
+            },
+            candidate_sha256: place(&next, stage),
+            stage_ms: stage,
+        };
+        let mut apply = expected.clone();
+        apply.stage_ms = None;
+        if occupied.is_some() {
+            for (dry, request) in [(true, &expected), (false, &apply)] {
+                if !dry {
+                    place(&next, None);
+                }
+                let Err(refusal) = reader.reassemble_group_binding(hash, request, dry, &[]) else {
+                    panic!("the explicit entry holds one of the phones");
+                };
+                assert_eq!(
+                    refusal.problem(),
+                    InstanceChangeProblem::OtherInstancesAffected
+                );
+                assert!(!format!("{refusal:?}").contains(SERIAL));
+            }
+            continue;
+        }
+        let reject = |request: &HandsetGroupBindingExpectation| {
+            assert!(
+                reader
+                    .reassemble_group_binding(hash, request, true, &[])
+                    .is_err()
+            );
+            assert!(reader.verify_group_binding(hash, request, true).is_err());
+        };
+        let mut wrong = expected.clone();
+        wrong.source.members.pop();
+        reject(&wrong);
+        let mut reordered = next.clone();
+        reordered.swap(0, 1);
+        let mut unrelated = next.clone();
+        unrelated[0]["bound_at_unix_ms"] = json!(BOUND_AGAIN_UNIX_MS);
+        let mut partial = next.clone();
+        partial[1] = original[1].clone();
+        let mut changed_via = next.clone();
+        changed_via[1]["bound_via"] = json!("manual");
+        let mut invalid = vec![reordered, unrelated, partial, changed_via];
+        if !single {
+            let mut moved = next.clone();
+            moved.swap(1, 2);
+            let mut split = next.clone();
+            split[2]["bound_at_unix_ms"] = json!(BOUND_AT_UNIX_MS);
+            invalid.extend([moved, split]);
+        }
+        for rows in invalid {
+            let mut bad = expected.clone();
+            bad.candidate_sha256 = place(&rows, stage);
+            reject(&bad);
+        }
+        place(&next, stage);
+        let before = self::listing(root);
+        let dry = reader
+            .reassemble_group_binding(hash, &expected, true, &[])
+            .expect("the full group");
+        assert!(reader.verify_group_binding(hash, &expected, true).is_ok());
+        assert_eq!(self::listing(root), before);
+        assert!(!reader.adopt_group_binding(hash, &apply));
+        assert!(
+            reader
+                .reassemble_group_binding(hash, &apply, false, &[])
+                .is_err()
+        );
+        place(&next, None);
+        assert!(reader.verify_group_binding(hash, &expected, true).is_err());
+        let done = reader
+            .reassemble_group_binding(hash, &apply, false, &[])
+            .expect("the exact live group");
+        assert!(reader.verify_group_binding(hash, &apply, false).is_ok());
+        assert_eq!(done.candidate, dry.candidate);
+        assert_eq!(
+            done.candidate.instance,
+            Some(if single {
+                (D.to_owned(), large)
+            } else {
+                (E.to_owned(), small)
+            })
+        );
+        for assembled in [dry, done] {
+            let got = assembled
+                .members
+                .iter()
+                .map(|spec| (spec.alias(), spec.instance_id()))
+                .collect::<Vec<_>>();
+            assert_eq!(got, selected);
+            if system == DeviceSystem::Android {
+                for spec in assembled.members {
+                    let InstanceMode::Real(registration) = spec.mode() else {
+                        panic!("the group consists of handsets");
+                    };
+                    assert!(registration.input_target().adb_arg() == new);
+                }
+            }
+        }
+        assert!(!reader.adopt(hash));
+        let mut stale = apply.clone();
+        stale.config_version += 1;
+        assert!(!reader.adopt_group_binding(hash, &stale));
+        assert!(reader.adopt_group_binding(hash, &apply));
+        assert!(!reader.adopt_group_binding(hash, &apply));
+        assert_eq!(
+            held.judge(182, &held.json()).expect("in use").kind,
+            InstanceChangeKind::Unchanged
+        );
     }
 }
 

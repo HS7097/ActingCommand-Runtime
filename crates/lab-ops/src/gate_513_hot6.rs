@@ -498,6 +498,7 @@ fn applies(
                 with_paused_tasks: false,
                 with_device: false,
                 expected_binding: None,
+                expected_group_binding: None,
             }
         );
         answer(request)

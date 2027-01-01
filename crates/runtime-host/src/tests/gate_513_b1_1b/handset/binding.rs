@@ -548,6 +548,7 @@ fn hot6_b1_a_phone_bound_to_an_unbound_handset_is_watched_and_prepared() {
         dry_run,
         with_device: false,
         with_paused_tasks: false,
+        expected_group_binding: None,
         expected_binding: Some(Box::new(HandsetBindingExpectation {
             stage_ms: dry_run.then_some(1),
             ..expected.clone()
@@ -1061,6 +1062,42 @@ fn hot6_b11_the_registry_replaces_the_entry_it_holds_and_no_other() {
         StagedInstance::for_test(B, id, resolved_handset(B, id, To::Nothing.endpoint()));
     assert!(registry.replace_registered(of_another_table).is_err());
     assert_eq!(is_bound(), Some(true));
+
+    // A bad last entry in a batch must not replace its valid first entry either.
+    let members = [(B, id), (C, instance_id())];
+    let group = ExecutionBackendRegistry::new(
+        members.map(|(alias, id)| handset_registration(alias, id, bound(alias, "TESTBATCHOLD52"))),
+    )
+    .expect("group");
+    let stage = || {
+        members.map(|(alias, id)| {
+            let next = handset_registration(alias, id, bound(alias, "TESTBATCHNEW52"));
+            group
+                .stage_replacement(InstanceSpec::real(next))
+                .expect("replacement")
+        })
+    };
+    let on_phone = |serial| {
+        for (alias, _) in members {
+            let registration = group.resolve(alias).expect("member");
+            let phone = registration
+                .adb_endpoint()
+                .and_then(ResolvedInstanceEndpoint::bound)
+                .and_then(ResolvedAdbEndpoint::handset);
+            assert_eq!(phone, Some(&bound(alias, serial)));
+        }
+    };
+    let mut incomplete = stage();
+    incomplete[1] = StagedInstance::for_test(C, members[1].1, group.resolve(C).expect("C"));
+    assert!(group.replace_registered_group(&incomplete, false).is_err());
+    on_phone("TESTBATCHOLD52");
+    let both = stage();
+    group
+        .replace_registered_group(&both, true)
+        .expect("preview");
+    on_phone("TESTBATCHOLD52");
+    group.replace_registered_group(&both, false).expect("apply");
+    on_phone("TESTBATCHNEW52");
 }
 
 // (12) A task whose runs kept failing on B's phone, in its main package and at its entry, waits until a time

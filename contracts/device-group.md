@@ -90,8 +90,9 @@ in force from Runtime 0.12.56: [component-interfaces.md](component-interfaces.md
 - `device_group` is a name of 1 to 64 bytes under the alias rules (`validate_alias`,
   `crates/runtime-host/src/provider.rs`); any other value is refused with `name_invalid` (below).
   It names no device value: no serial, no port, no index.
-  Entries that name the same value are one group. An entry that names it alone is a group of one
-  and behaves as an entry without it.
+  Entries that name the same value are one group. The scheduler treats a named group of one
+  like an entry without a group. For a [conditional handset group binding](device-binding.md#conditional-handset-group-binding)
+  the name matters even with one member: confirm the entire group, never just an alias.
 - It is read once at assembly and is not settable. The manifest reports it as the row
   `instance.<instance id>.device_group` (section `instance`, not settable, read at assembly), as it
   reports `device_kind`. An entry without the member has no such row.

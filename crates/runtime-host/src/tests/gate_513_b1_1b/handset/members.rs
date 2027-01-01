@@ -32,7 +32,7 @@
 //   after it.
 // - hot5_h12: C joins and leaves B on an iOS phone: one device for the table and for the scheduler.
 
-use super::super::super::gate_369_s6c::pause;
+use super::super::super::gate_369_s6c::{pause, send};
 use super::super::super::gate_479_f3a::bound_ios;
 use super::*;
 use crate::codes::DeviceStateHostCode;
@@ -92,6 +92,7 @@ struct Phone {
     watches: Arc<FakeLinkWatches>,
     handset: Arc<FakeHandset>,
     ios: bool,
+    installation: Option<PathBuf>,
 }
 
 impl Phone {
@@ -195,6 +196,9 @@ fn phone_provider_of(
     )
     .with_inventory(file.present.iter().map(|at| ALL[*at].to_owned()))
     .with_link_watch(Arc::clone(&phone.watches));
+    if phone.installation.is_some() {
+        provider = provider.with_device_endpoints();
+    }
     for (alias, id) in [(B, ids[1]), (C, ids[2])] {
         let endpoint = if phone.ios {
             bound_ios()
@@ -228,6 +232,10 @@ fn start_file(
     let provider: Arc<dyn ExecutionBackendProvider> = provider;
     let settings = file_of(config(root), ids, file)
         .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>);
+    let settings = match phone.installation.as_deref() {
+        Some(root) => settings.with_installation_root(root),
+        None => settings,
+    };
     let settings = match clock {
         Some(clock) => settings.with_runtime_clock(clock),
         None => settings,
@@ -756,6 +764,14 @@ fn hot5_h5_the_last_handset_ends_the_watch_and_comes_back_to_a_new_one() {
 // or touches the watch.
 #[test]
 fn hot5_h6_no_change_moves_the_key_of_the_other_application() {
+    use actingcommand_contract::{
+        CONFIG_OVERRIDES_FACT_KEY, CONFIG_SELECTION_FACT_KEY, DEVICE_BINDING_MEMBER,
+        HandsetBindingFile, HandsetBindingTarget, HandsetGroupBindingExpectation,
+        HandsetGroupSource, Initiator, RuntimeChannel, SecretField, SecretFingerprinter,
+        handset_registry_sha256,
+    };
+    use actingcommand_ledger::Sha256SecretFingerprinter;
+
     const B_LEFT: File = File {
         present: &[0, 2],
         sha256: LEFT,
@@ -815,6 +831,157 @@ fn hot5_h6_no_change_moves_the_key_of_the_other_application() {
     assert_eq!(phone.opened(), (1, 0));
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+
+    // A complete replacement keeps that key, including when it belongs to the second
+    // alias. A named group of one still needs the group instruction.
+    for (file, ios) in [(ONE, false), (TWO, false), (TWO, true)] {
+        let root = TempDir::new().expect("tempdir");
+        let installation = super::super::super::gate_453_s11::installation_root();
+        let phone = Phone {
+            ios,
+            installation: Some(installation.path().to_owned()),
+            ..Phone::default()
+        };
+        let mut ids = ordered();
+        ids.swap(1, 2);
+        let anchor = file.present.len() - 1;
+        let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+        let bench = start_file(&root, ids, &applications(), &phone, file, Some(clock));
+        let host = &bench.host;
+        let candidate = answer(InstanceChangeKind::Change, anchor, file, &root, ids);
+        bench.reader.answer(Box::new(move || {
+            let mut next = candidate()?;
+            next.candidate.changed_members = vec![DEVICE_BINDING_MEMBER.to_owned()];
+            Ok(next)
+        }));
+        pause_released(host, B, 5450);
+        if anchor == 2 {
+            host.note_device_front_for_test(B).expect("old front");
+            assert_eq!(
+                host.device_front_for_test(C).expect("front").as_deref(),
+                Some(B)
+            );
+        }
+        let lab = |operation| send(host, operation, 5451);
+        let channel = lab(RuntimeOperation::BindChannel {
+            channel: RuntimeChannel::Lab,
+            via: None,
+            initiator: Some(Initiator::LabCli.into()),
+        });
+        assert_eq!(channel.state(), RuntimeReceiptState::Completed);
+        let read = || {
+            let receipt = lab(RuntimeOperation::status_with_handset_bindings());
+            let Some(RuntimeResult::Status { status }) = receipt.result() else {
+                panic!("registered phones");
+            };
+            status.handset_bindings().expect("bindings").to_vec()
+        };
+        let rows = read();
+        assert_eq!(rows.len(), anchor);
+        let before = summary(host);
+        let observed = |key| {
+            host.runtime_fact_for_test(&RuntimeFactScope::Runtime, key)
+                .expect("a fact")
+                .map(|record| record.observed_at_unix_ms)
+        };
+        let device_key = if ios {
+            format!("sha256:{}", "5a".repeat(32))
+        } else {
+            Sha256SecretFingerprinter::new(SALT)
+                .expect("fingerprinter")
+                .fingerprint(SecretField::DeviceSerial, NEXT_GROUP_PHONE)
+                .expect("the new phone")
+                .as_str()
+                .to_owned()
+        };
+        let expected = HandsetGroupBindingExpectation {
+            owner_epoch: host.runtime_info().owner_epoch(),
+            selection_observed_at_unix_ms: observed(CONFIG_SELECTION_FACT_KEY).expect("selection"),
+            overrides_observed_at_unix_ms: observed(CONFIG_OVERRIDES_FACT_KEY),
+            config_version: before.config_version,
+            registry_sha256: handset_registry_sha256(&rows),
+            source: HandsetGroupSource {
+                device_group: GROUP.to_owned(),
+                members: rows.clone(),
+            },
+            target: HandsetBindingTarget::Bind {
+                device_key: device_key.clone(),
+            },
+            previous_file: HandsetBindingFile::Present {
+                sha256: "23".repeat(32),
+            },
+            candidate_sha256: "34".repeat(32),
+            stage_ms: None,
+        };
+        let operation = |mut guard: HandsetGroupBindingExpectation, dry_run: bool| {
+            guard.stage_ms = dry_run.then_some(1);
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256: IN_USE.to_owned(),
+                part: None,
+                dry_run,
+                with_device: false,
+                with_paused_tasks: false,
+                expected_binding: None,
+                expected_group_binding: Some(Box::new(guard)),
+            }
+        };
+        if anchor == 2 {
+            let mut partial = expected.clone();
+            partial.source.members.remove(0);
+            let denied = lab(operation(partial, false));
+            assert_eq!(denied.state(), RuntimeReceiptState::Denied);
+            assert_refusal_records_alone(host, denied.request_id(), "not the whole phone");
+        }
+        host.hold_contained_run_for_test(ids[1], true)
+            .expect("B has a run");
+        let busy = lab(operation(expected.clone(), true));
+        assert_eq!(busy.state(), RuntimeReceiptState::Denied);
+        host.hold_contained_run_for_test(ids[1], false)
+            .expect("B's run ended");
+        let preview = lab(operation(expected.clone(), true));
+        assert_eq!(
+            preview.state(),
+            RuntimeReceiptState::Completed,
+            "{preview:?}"
+        );
+        assert!(preview.terminal().is_none());
+        assert!(of_request(host, preview.request_id()).is_empty());
+        assert_eq!(read(), rows);
+        assert_eq!(phone.opened(), if ios { (0, 0) } else { (1, 0) });
+        let applied = lab(operation(expected.clone(), false));
+        assert_eq!(applied.result(), Some(&expected.applied(IN_USE)));
+        assert!(applied.terminal().is_some());
+        let evidence = of_request(host, applied.request_id());
+        for kind in [EventType::CommandReceived, EventType::CommandValidated] {
+            let mut events = evidence.iter().filter(|event| event.event_type() == kind);
+            let event = events.next().expect("one command");
+            assert_eq!(event.links().instance_id(), Some(&ids[anchor]));
+            assert!(events.next().is_none());
+        }
+        let mut changed = rows;
+        for row in &mut changed {
+            row.device_key = Some(device_key.clone());
+        }
+        assert_eq!(read(), changed);
+        assert_eq!(host.device_front_for_test(B).expect("front"), None);
+        assert_eq!(phone.opened(), if ios { (0, 0) } else { (2, 1) });
+        assert_eq!(bench.reader.adopted.lock().expect("adoptions").len(), 1);
+        let after = summary(host);
+        assert_eq!(after.instance_table, before.instance_table);
+        assert_eq!(after.instance_pauses, before.instance_pauses);
+        assert_eq!(
+            after.scheduler_shared_devices,
+            before.scheduler_shared_devices
+        );
+        assert_eq!(after.worker_names, before.worker_names);
+        assert_eq!(after.link_handsets, before.link_handsets);
+        assert_eq!(after.state_handsets, before.state_handsets);
+        assert_eq!(
+            lab(operation(expected, true)).state(),
+            RuntimeReceiptState::Denied
+        );
+        bench.host.close().expect("close the host");
+    }
 }
 
 /// A takeover's hold and its deadline, on a manual clock that stands at 1 000.

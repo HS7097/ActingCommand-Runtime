@@ -2256,6 +2256,7 @@ impl RuntimeClient {
                 with_paused_tasks,
                 with_device,
                 expected_binding: None,
+                expected_group_binding: None,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
@@ -5169,17 +5170,35 @@ impl RuntimeClient {
             }
             // The guarded write and its refusal must both echo this Lab connection's recorded
             // channel. An untagged or differently tagged answer is not a confirmed rejection.
-            if let RuntimeOperation::ApplyInstanceChange {
-                expected_binding: Some(_),
-                ..
-            } = &operation
-                && (receipt.channel()
-                    != Some(connection.channel.recorded(request.source()).channel)
-                    || receipt.via().is_some()
-                    || receipt.initiator().is_some())
+            if matches!(
+                &operation,
+                RuntimeOperation::ApplyInstanceChange {
+                    expected_binding: Some(_),
+                    ..
+                } | RuntimeOperation::ApplyInstanceChange {
+                    expected_group_binding: Some(_),
+                    ..
+                }
+            ) && (receipt.channel()
+                != Some(connection.channel.recorded(request.source()).channel)
+                || receipt.via().is_some()
+                || receipt.initiator().is_some())
             {
                 return Err(connection.latch(RuntimeClientError::fatal(
                     ClientCode::RuntimeReceiptIdentityMismatch,
+                    operation_name,
+                )));
+            }
+            if let RuntimeOperation::ApplyInstanceChange {
+                expected_group_binding: Some(_),
+                dry_run,
+                ..
+            } = &operation
+                && receipt.error_projection().is_some()
+                && (receipt.result().is_some() || (*dry_run && receipt.terminal().is_some()))
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeResultUnexpected,
                     operation_name,
                 )));
             }

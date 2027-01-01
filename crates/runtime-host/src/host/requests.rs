@@ -962,7 +962,21 @@ impl HostShared {
             RuntimeOperation::ApplyInstanceChange {
                 config_sha256,
                 dry_run,
+                expected_group_binding: Some(expected),
+                ..
+            } => self.guarded_group_binding(
+                request,
+                validated,
+                self.connection_channel(connection_id)?,
+                config_sha256,
+                expected,
+                *dry_run,
+            ),
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256,
+                dry_run,
                 expected_binding: Some(expected),
+                expected_group_binding: None,
                 ..
             } => self.guarded_binding(
                 request,
@@ -979,6 +993,7 @@ impl HostShared {
                 with_paused_tasks,
                 with_device,
                 expected_binding: None,
+                expected_group_binding: None,
             } => self.apply_instance_change(
                 request,
                 validated,

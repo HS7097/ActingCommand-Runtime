@@ -23,7 +23,8 @@ use actingcommand_contract::{
     SchedulingPauseReason, SchedulingPauseScope, SchedulingResumeSelfCheck,
 };
 use actingcommand_contract::{
-    CorrelationId, HandsetBindingExpectation, HandsetBindingTarget, TerminalEvent,
+    CorrelationId, HandsetBindingExpectation, HandsetBindingTarget, HandsetGroupBindingExpectation,
+    TerminalEvent,
 };
 use actingcommand_lab_ops::devices::{self, BindingSnapshot, BindingWriter, PreparedBinding};
 use actingcommand_lab_ops::initiator::Initiator;
@@ -543,6 +544,23 @@ pub(crate) struct BindingDelivery {
 /// One installed Runtime connection. Preparing fixes both ids without sending; only the
 /// original session can consume that request. Recovery never prepares a replacement.
 pub(crate) trait BindingSession {
+    fn group_snapshot(&self) -> Result<BindingSnapshot, Outcome>;
+    fn group_stage(
+        &self,
+        writer: &BindingWriter,
+        ask: &devices::GroupBinding<'_>,
+        ms: u64,
+    ) -> Result<devices::PreparedGroupBinding, Outcome>;
+    fn group_dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(), Outcome>;
+    fn group_prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome>;
     fn snapshot(&self) -> Result<BindingSnapshot, Outcome>;
     fn stage(
         &self,
@@ -577,9 +595,65 @@ struct LiveBindingSession {
     root: PathBuf,
     state: PathBuf,
     prepared: Option<PreparedHandsetBinding>,
+    group_result: Option<RuntimeResult>,
 }
 
 impl BindingSession for LiveBindingSession {
+    fn group_snapshot(&self) -> Result<BindingSnapshot, Outcome> {
+        devices::group_binding_snapshot(&self.root, &self.state, &self.client)
+    }
+
+    fn group_stage(
+        &self,
+        writer: &BindingWriter,
+        ask: &devices::GroupBinding<'_>,
+        ms: u64,
+    ) -> Result<devices::PreparedGroupBinding, Outcome> {
+        devices::prepare_group_binding(writer, &self.root, &self.client, ask, ms)
+    }
+
+    fn group_dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(), Outcome> {
+        if !expected.is_well_formed(true) {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        let result = expected.applied(config_sha256);
+        let prepared = self
+            .client
+            .prepare_handset_group_binding(config_sha256, expected)
+            .map_err(|error| error.outcome())?;
+        let receipt = self
+            .client
+            .submit_handset_binding(prepared)
+            .map_err(|error| error.outcome())?;
+        if receipt.result() != Some(&result) {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        Ok(())
+    }
+
+    fn group_prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome> {
+        if !expected.is_well_formed(false) || self.prepared.is_some() {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        let result = expected.applied(config_sha256);
+        let prepared = self
+            .client
+            .prepare_handset_group_binding(config_sha256, expected)
+            .map_err(|error| error.outcome())?;
+        let ids = (prepared.request_id(), prepared.correlation_id());
+        self.prepared = Some(prepared);
+        self.group_result = Some(result);
+        Ok(ids)
+    }
+
     fn snapshot(&self) -> Result<BindingSnapshot, Outcome> {
         devices::binding_snapshot(&self.root, &self.state, &self.client)
     }
@@ -636,9 +710,13 @@ impl BindingSession for LiveBindingSession {
             .take()
             .ok_or_else(|| Outcome::new(ClientCode::RuntimeResultUnexpected))?;
         let ids = (prepared.request_id(), prepared.correlation_id());
+        let group_result = self.group_result.take();
         match self.client.submit_handset_binding(prepared) {
             Ok(receipt)
                 if receipt.state() == RuntimeReceiptState::Completed
+                    && group_result
+                        .as_ref()
+                        .is_none_or(|expected| receipt.result() == Some(expected))
                     && (receipt.request_id(), receipt.correlation_id()) == ids =>
             {
                 let terminal = receipt
@@ -918,6 +996,7 @@ impl RuntimeLink for SystemRuntime {
             root: root.to_owned(),
             state: state_root.to_owned(),
             prepared: None,
+            group_result: None,
         }))
     }
 

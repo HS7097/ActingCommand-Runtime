@@ -358,6 +358,7 @@ mod tests {
             with_paused_tasks,
             with_device: false,
             expected_binding: None,
+            expected_group_binding: None,
         };
         let text = |request: &RuntimeOperation| serde_json::to_string(request).expect("a request");
         let before =

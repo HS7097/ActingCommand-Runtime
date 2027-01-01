@@ -2172,6 +2172,17 @@ pub trait InstanceRegistry: Send + Sync {
         let _ = staged;
         Err(entry_not_held())
     }
+
+    /// Check all replacements in alias order, or commit all of them under one table lock.
+    /// A registry that cannot do both refuses the preview as well as the apply.
+    fn replace_registered_group(
+        &self,
+        staged: &[StagedInstance],
+        dry_run: bool,
+    ) -> RuntimeHostResult<()> {
+        let _ = (staged, dry_run);
+        Err(entry_not_held())
+    }
 }
 
 /// The failure of a change of an entry the table does not hold as the caller names it.
@@ -2365,6 +2376,33 @@ impl InstanceRegistry for ExecutionBackendRegistry {
             return Err(entry_not_held());
         }
         entries.insert(alias, entry);
+        Ok(())
+    }
+
+    fn replace_registered_group(
+        &self,
+        staged: &[StagedInstance],
+        dry_run: bool,
+    ) -> RuntimeHostResult<()> {
+        if staged.is_empty() || staged.windows(2).any(|pair| pair[0].alias >= pair[1].alias) {
+            return Err(entry_not_held());
+        }
+        let mut entries = self.entries();
+        let mut replacements = Vec::with_capacity(staged.len());
+        for member in staged {
+            let entry = member.entry.as_ref().ok_or_else(entry_not_held)?;
+            if entry.instance_id() != member.instance_id
+                || !holds(&entries, member.alias(), member.instance_id)
+            {
+                return Err(entry_not_held());
+            }
+            replacements.push((member.alias.clone(), Arc::clone(entry)));
+        }
+        if !dry_run {
+            for (alias, entry) in replacements {
+                entries.insert(alias, entry);
+            }
+        }
         Ok(())
     }
 

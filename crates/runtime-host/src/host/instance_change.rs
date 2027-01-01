@@ -79,8 +79,8 @@
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
 use actingcommand_contract::{
-    DEVICE_BINDING_MEMBER, HandsetBindingExpectation, InstanceChange, InstanceChangeKind,
-    SchedulingPauseReason,
+    DEVICE_BINDING_MEMBER, HandsetBindingExpectation, HandsetGroupBindingExpectation,
+    InstanceChange, InstanceChangeKind, SchedulingPauseReason,
 };
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, EffectiveConfig, RECOGNITION_PACKAGE, RestoreNote,
@@ -150,6 +150,14 @@ pub struct AppliedConfiguration {
     /// Workflow #513 B1-4: the application the file's entry of a changed instance names, when its
     /// `application_id` is among the members that differ; `None` for every other change.
     pub application_id: Option<String>,
+}
+
+/// One unchanged configuration and all of the replacement registrations of its named
+/// handset group. The candidate names the device key, the members are in alias order.
+pub struct AppliedGroupBinding {
+    pub candidate: ReassembledCandidate,
+    pub host: RuntimeHostConfig,
+    pub members: Vec<crate::InstanceSpec>,
 }
 
 /// What a client asks an apply to answer beside its change (`runtime-client` 40 and 46).
@@ -424,6 +432,44 @@ pub trait InstanceReassembler: Send + Sync {
 
     /// Adopt only the pending binding matching this request, never a pending configuration.
     fn adopt_binding(&self, config_sha256: &str, expected: &HandsetBindingExpectation) -> bool {
+        let _ = (config_sha256, expected);
+        false
+    }
+
+    /// Assemble the full group from one file pair. An unsupported reader must not fall
+    /// back to applying one member at a time.
+    fn reassemble_group_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetGroupBindingExpectation,
+        dry_run: bool,
+        discovered: &[DiscoveredPlace],
+    ) -> Result<AppliedGroupBinding, InstanceChangeRefusal> {
+        let _ = (config_sha256, expected, dry_run, discovered);
+        Err(InstanceChangeRefusal::new(
+            InstanceChangeProblem::UnsupportedChange,
+        ))
+    }
+
+    /// Recheck both files immediately before sealing the old registrations.
+    fn verify_group_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetGroupBindingExpectation,
+        dry_run: bool,
+    ) -> Result<(), InstanceChangeRefusal> {
+        let _ = (config_sha256, expected, dry_run);
+        Err(InstanceChangeRefusal::new(
+            InstanceChangeProblem::UnsupportedChange,
+        ))
+    }
+
+    /// Adopt only the pending complete group of this request.
+    fn adopt_group_binding(
+        &self,
+        config_sha256: &str,
+        expected: &HandsetGroupBindingExpectation,
+    ) -> bool {
         let _ = (config_sha256, expected);
         false
     }

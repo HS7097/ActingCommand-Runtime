@@ -314,6 +314,14 @@ impl BindingImage {
     }
 }
 
+fn binding_path(state_root: &Path, stage_ms: Option<u64>) -> PathBuf {
+    let mut path = device_bindings_path(state_root);
+    if let Some(ms) = stage_ms {
+        path.set_file_name(format!("{DEVICE_BINDINGS_FILE}.new-{ms}.part"));
+    }
+    path
+}
+
 impl super::ActingdConfigFile {
     /// An older explicit entry may address the same phone without a handset binding. Compare
     /// both ends of a guarded change by the adb gate's identity rule. No selector leaves here.
@@ -364,10 +372,7 @@ impl super::ActingdConfigFile {
         stage_ms: Option<u64>,
     ) -> Result<Arc<BindingImage>, DeviceBindingProblem> {
         use DeviceBindingProblem::Unreadable;
-        let mut path = device_bindings_path(&self.state_root);
-        if let Some(ms) = stage_ms {
-            path.set_file_name(format!("{DEVICE_BINDINGS_FILE}.new-{ms}.part"));
-        }
+        let path = binding_path(&self.state_root, stage_ms);
         let private = fs::canonicalize(&self.state_root)
             .map_err(|_| Unreadable)?
             .join(PRIVATE_DIRECTORY);
@@ -546,7 +551,12 @@ fn bindings_file(state_root: &Path, file: Option<&Path>) -> PathBuf {
 /// daemon's reader of its own configuration (`gate_513_b1_1a`).
 #[cfg(test)]
 pub(crate) fn write_private_file_for_test(state_root: &Path, bytes: &[u8]) {
-    let path = device_bindings_path(state_root);
+    write_private_image_for_test(state_root, None, bytes);
+}
+
+#[cfg(test)]
+pub(crate) fn write_private_image_for_test(state_root: &Path, stage_ms: Option<u64>, bytes: &[u8]) {
+    let path = binding_path(state_root, stage_ms);
     std::fs::create_dir_all(path.parent().expect("the private directory"))
         .expect("create the private directory");
     std::fs::write(&path, bytes).expect("write the private binding file");

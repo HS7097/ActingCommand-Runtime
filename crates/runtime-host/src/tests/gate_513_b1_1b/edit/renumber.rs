@@ -264,6 +264,7 @@ pub(super) fn apply_asking_for_the_device(host: &RuntimeHost) -> (RuntimeReceipt
             with_paused_tasks: false,
             with_device: true,
             expected_binding: None,
+            expected_group_binding: None,
         },
     );
     (receipt, outcome)
@@ -809,6 +810,7 @@ fn renumber_h9_another_name_is_taken_and_said_to_who_asks_alone() {
                 with_paused_tasks: false,
                 with_device: asked,
                 expected_binding: None,
+                expected_group_binding: None,
             },
         );
         assert!(outcome.is_none(), "{outcome:?}");
