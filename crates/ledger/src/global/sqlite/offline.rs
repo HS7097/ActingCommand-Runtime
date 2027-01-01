@@ -41,12 +41,13 @@
 //! record committed after the point (the ledger tables are only ever appended to).
 
 use super::{
-    HistorySelection, ReadBudget, RowReader, SnapshotMemo, StatementGuard, TailOpen, ViewExtent,
-    ViewReader, append_detail, read_history_rows, sql_error, verify_published_extent, verify_tail,
-    views,
+    HistorySelection, RANGE_CHUNK_ROWS, ReadBudget, RowReader, SnapshotMemo, StatementGuard,
+    TailOpen, ViewExtent, ViewReader, append_detail, read_history_rows, read_rows_bound, sql_error,
+    verify_published_extent, verify_tail, views,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
+use crate::global::migration::PrefixDigest;
 use crate::global::read_only::check_read_budget;
 use crate::global::read_work::ReadWork;
 use crate::global::reader_pool::ReadPoint;
@@ -58,8 +59,8 @@ use crate::global::{
 };
 use actingcommand_contract::outcome::{CauseRelation, Location, Outcome};
 use actingcommand_contract::{
-    EventQuery, EventType, LedgerReadSource, ProjectionProfile, RuntimeEventQueryPage,
-    RuntimeEventQueryPageRequest,
+    EventPayload, EventQuery, EventType, LedgerMigrationRecord, LedgerPayload, LedgerReadSource,
+    ProjectionProfile, RuntimeEventQueryPage, RuntimeEventQueryPageRequest,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::limits::Limit;
@@ -482,6 +483,10 @@ pub(in crate::global) fn archive_segment(
                 budget,
                 &mut reader.bytes,
             )?;
+            let migration = match &extent {
+                Some((marker, head)) if after == 0 && through == *head => marker.migration.clone(),
+                _ => None,
+            };
             let head = super::ready_sequence(extent)?;
             if through > head {
                 return Err(GlobalLedgerError::request(
@@ -498,7 +503,11 @@ pub(in crate::global) fn archive_segment(
                     LedgerLocation::VerifySqliteHead.location(),
                 ));
             }
-            let records = archive_records(&mut reader, after, through, deadline)?;
+            if after == 0 && through == head {
+                check_archive_edges(&mut reader, head)?;
+            }
+            let lengths = archive_lengths(&mut reader, after, through, deadline)?;
+            let records = archive_records(&mut reader, after, &lengths, migration.as_deref())?;
             if through == head {
                 let meta = super::read_meta_with_budget(transaction, budget, &mut reader.bytes)?;
                 if !matches!(
@@ -520,110 +529,272 @@ pub(in crate::global) fn archive_segment(
     )
 }
 
+fn discontinuity() -> GlobalLedgerError {
+    super::failure(
+        LedgerCode::SequenceDiscontinuity.code(),
+        LedgerLocation::RecoverSequence.location(),
+    )
+}
+
+fn corrupt() -> GlobalLedgerError {
+    super::failure(
+        LedgerCode::CorruptLedgerRecord.code(),
+        LedgerLocation::ReadCanonicalRecord.location(),
+    )
+}
+
+/// A complete walk accounts for every sequence inside the bounds, including all its
+/// relations. Two key seeks per table rule out the rows no such point read would see.
+fn check_archive_edges(reader: &mut RowReader<'_>, head: u64) -> GlobalLedgerResult<()> {
+    let bounds = [
+        SqlValue::Integer(super::encode(1)),
+        SqlValue::Integer(super::encode(head)),
+    ];
+    for table in ["ledger_events", "ledger_links", "ledger_artifacts"] {
+        let sql = format!(
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM {table} WHERE sequence<?1)
+             OR EXISTS (SELECT 1 FROM {table} WHERE sequence>?2)"
+        );
+        if !read_rows_bound(
+            reader.connection,
+            &sql,
+            &bounds,
+            reader.budget,
+            &mut reader.bytes,
+            false,
+        )?
+        .is_empty()
+        {
+            return Err(if table == "ledger_events" {
+                discontinuity()
+            } else {
+                super::failure(
+                    LedgerCode::LedgerIndexMismatch.code(),
+                    LedgerLocation::VerifySqliteRelations.location(),
+                )
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Admit the entire requested range by lengths in the same snapshot before fetching a BLOB.
-/// No history-wide count, material read, or re-encoding of a stored record.
-fn archive_records(
+/// Only the lengths survive each small read. Both byte counters span the entire request.
+fn archive_lengths(
     reader: &mut RowReader<'_>,
     after: u64,
     through: u64,
     deadline: Instant,
-) -> GlobalLedgerResult<Vec<Vec<u8>>> {
-    let discontinuity = || {
-        super::failure(
-            LedgerCode::SequenceDiscontinuity.code(),
-            LedgerLocation::RecoverSequence.location(),
-        )
-    };
-    let corrupt = || {
-        super::failure(
-            LedgerCode::CorruptLedgerRecord.code(),
-            LedgerLocation::ReadCanonicalRecord.location(),
-        )
-    };
+) -> GlobalLedgerResult<Vec<usize>> {
     let count = (through - after) as usize; // Admitted by LedgerMaintenance before open.
-    let lengths = super::read_rows_bound(
-        reader.connection,
-        "SELECT sequence, CASE WHEN typeof(canonical_record)='blob' THEN length(canonical_record) END
-         FROM ledger_events NOT INDEXED WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3",
-        &[
-            SqlValue::Integer(super::encode(after)),
-            SqlValue::Integer(super::encode(through)),
-            SqlValue::Integer(count as i64 + 1),
-        ],
-        reader.budget,
-        &mut reader.bytes,
-        false,
-    )?;
-    if lengths.len() != count {
-        return Err(discontinuity());
-    }
+    let mut lengths = Vec::with_capacity(count);
     let mut raw = 0_u64;
-    for (sequence, row) in (after + 1..=through).zip(&lengths) {
-        let [SqlValue::Integer(stored), SqlValue::Integer(length)] = row.as_slice() else {
-            return Err(corrupt());
-        };
-        if super::decode(*stored) != sequence {
-            return Err(discontinuity());
-        }
-        if *length <= 0 {
-            return Err(corrupt());
-        }
-        raw = raw.checked_add(*length as u64).ok_or_else(|| {
-            super::failure(
-                LedgerCode::LedgerSnapshotOverflow.code(),
-                LedgerLocation::CountSqliteBytes.location(),
-            )
-        })?;
-        check_read_budget(Some((ARCHIVE_MAX_BYTES, count, deadline)), raw, count)?;
-    }
-    check_read_budget(reader.budget, reader.bytes.saturating_add(raw), count)?;
-
-    let sql = format!(
-        "SELECT {} FROM ledger_events NOT INDEXED WHERE rowid=?1 AND sequence=?1",
-        super::EVENT_COLUMNS
-    );
-    let mut records = Vec::with_capacity(count);
-    for (sequence, lengths_row) in (after + 1..=through).zip(lengths) {
-        let key = SqlValue::Integer(super::encode(sequence));
-        let rows = super::read_rows_bound(
+    let mut cursor = after;
+    while cursor < through {
+        let end = through.min(cursor.saturating_add(RANGE_CHUNK_ROWS as u64));
+        let rows = read_rows_bound(
             reader.connection,
-            &sql,
-            std::slice::from_ref(&key),
-            reader.budget,
-            &mut reader.bytes,
-            true,
-        )?;
-        let [mut row] = <[super::SqlRow; 1]>::try_from(rows).map_err(|_| discontinuity())?;
-        if !matches!(row.get(10), Some(SqlValue::Blob(raw)) if lengths_row[1] == SqlValue::Integer(raw.len() as i64))
-        {
-            return Err(corrupt());
-        }
-        let (event, links, artifacts) = reader.authenticate(&row, records.len() + 1)?;
-        if event.sequence() != sequence {
-            return Err(discontinuity());
-        }
-        // A damaged record may have arbitrarily many extra relations. Reject the first extra
-        // before letting the ordinary relation check collect the expected rows.
-        let extra = super::read_rows_bound(
-            reader.connection,
-            "SELECT 1 WHERE EXISTS (SELECT 1 FROM ledger_links WHERE sequence=?1 LIMIT 1 OFFSET 1)
-             OR EXISTS (SELECT 1 FROM ledger_artifacts WHERE sequence=?1 LIMIT 1 OFFSET ?2)",
-            &[key, SqlValue::Integer(artifacts.len() as i64)],
+            "SELECT sequence, CASE WHEN typeof(canonical_record)='blob' THEN length(canonical_record) END
+             FROM ledger_events NOT INDEXED WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3",
+            &[
+                SqlValue::Integer(super::encode(cursor)),
+                SqlValue::Integer(super::encode(end)),
+                SqlValue::Integer((end - cursor) as i64 + 1),
+            ],
             reader.budget,
             &mut reader.bytes,
             false,
         )?;
-        if !extra.is_empty() {
+        if rows.len() as u64 != end - cursor {
+            return Err(discontinuity());
+        }
+        for row in rows {
+            let [SqlValue::Integer(stored), SqlValue::Integer(length)] = row.as_slice() else {
+                return Err(corrupt());
+            };
+            cursor += 1;
+            if super::decode(*stored) != cursor {
+                return Err(discontinuity());
+            }
+            if *length <= 0 {
+                return Err(corrupt());
+            }
+            raw = raw.checked_add(*length as u64).ok_or_else(|| {
+                super::failure(
+                    LedgerCode::LedgerSnapshotOverflow.code(),
+                    LedgerLocation::CountSqliteBytes.location(),
+                )
+            })?;
+            check_read_budget(Some((ARCHIVE_MAX_BYTES, count, deadline)), raw, count)?;
+            lengths.push(*length as usize);
+        }
+    }
+    check_read_budget(reader.budget, reader.bytes.saturating_add(raw), count)?;
+    Ok(lengths)
+}
+
+/// The sole UNIQUE constraint of ledger_events is on event_id. Require that exact
+/// lookup key rather than letting a missing or differently shaped index turn each
+/// identity check into a walk of the history.
+fn require_event_id_index(reader: &mut RowReader<'_>) -> GlobalLedgerResult<()> {
+    let keys = read_rows_bound(
+        reader.connection,
+        "SELECT x.name,x.coll FROM pragma_index_list('ledger_events') i
+         CROSS JOIN pragma_index_xinfo(i.name) x
+         WHERE i.name='sqlite_autoindex_ledger_events_1' AND i.[unique]=1 AND i.partial=0
+         AND x.[key]=1 LIMIT 2",
+        &[],
+        reader.budget,
+        &mut reader.bytes,
+        false,
+    )?;
+    if keys
+        != [vec![
+            SqlValue::Text("event_id".into()),
+            SqlValue::Text("BINARY".into()),
+        ]]
+    {
+        return Err(super::failure(
+            LedgerCode::LedgerIndexMismatch.code(),
+            LedgerLocation::RecoverEventIds.location(),
+        ));
+    }
+    Ok(())
+}
+
+/// Look up the id alone: filtering by the expected sequence would hide a conflicting
+/// owner. Only the sequence is read, even if the id points outside the requested range.
+fn check_archive_id(
+    reader: &mut RowReader<'_>,
+    event: &LedgerEventMetadata,
+) -> GlobalLedgerResult<()> {
+    let owners = read_rows_bound(
+        reader.connection,
+        "SELECT sequence FROM ledger_events INDEXED BY sqlite_autoindex_ledger_events_1
+         WHERE event_id=?1 COLLATE BINARY LIMIT 2",
+        &[SqlValue::Text(views::key(event.event_id())?)],
+        reader.budget,
+        &mut reader.bytes,
+        false,
+    )?;
+    if owners != [vec![SqlValue::Integer(super::encode(event.sequence()))]] {
+        let problem = if owners.len() > 1 {
+            LedgerCode::DuplicateEventId
+        } else {
+            LedgerCode::LedgerIndexMismatch
+        };
+        return Err(super::failure(
+            problem.code(),
+            LedgerLocation::RecoverEventIds.location(),
+        ));
+    }
+    Ok(())
+}
+
+/// A single reader carries the charged SQL bytes and computed predecessor across chunks.
+/// Only the first row of a non-genesis range can need a stored predecessor lookup.
+fn archive_records(
+    reader: &mut RowReader<'_>,
+    after: u64,
+    lengths: &[usize],
+    migration: Option<&LedgerMigrationRecord>,
+) -> GlobalLedgerResult<Vec<Vec<u8>>> {
+    require_event_id_index(reader)?;
+    let sql = format!(
+        "SELECT {} FROM ledger_events NOT INDEXED
+         WHERE rowid>?1 AND rowid<=?2 AND sequence=rowid ORDER BY rowid LIMIT ?3",
+        super::EVENT_COLUMNS
+    );
+    let mut records = Vec::with_capacity(lengths.len());
+    let mut prefix = PrefixDigest::new();
+    let mut completion = None;
+    for chunk in lengths.chunks(RANGE_CHUNK_ROWS) {
+        let cursor = after + records.len() as u64;
+        if cursor != after && reader.last.as_ref().map(|(last, _)| *last) != Some(cursor) {
+            return Err(discontinuity());
+        }
+        let rows = read_rows_bound(
+            reader.connection,
+            &sql,
+            &[
+                SqlValue::Integer(super::encode(cursor)),
+                SqlValue::Integer(super::encode(cursor + chunk.len() as u64)),
+                SqlValue::Integer(chunk.len() as i64 + 1),
+            ],
+            reader.budget,
+            &mut reader.bytes,
+            true,
+        )?;
+        if rows.len() != chunk.len() {
+            return Err(discontinuity());
+        }
+        // The identity lookup checks across chunks and beyond this range.
+        reader.ids.clear();
+        for (mut row, &length) in rows.into_iter().zip(chunk) {
+            let sequence = after + records.len() as u64 + 1;
+            let key = SqlValue::Integer(super::encode(sequence));
+            if row.first() != Some(&key) {
+                return Err(discontinuity());
+            }
+            if !matches!(row.get(10), Some(SqlValue::Blob(raw)) if raw.len() == length) {
+                return Err(corrupt());
+            }
+            let (event, links, artifacts) = reader.authenticate(&row, records.len() + 1)?;
+            check_archive_id(reader, &event)?;
+            // Reject extras before the ordinary check collects the expected relations.
+            let extra = read_rows_bound(
+                reader.connection,
+                "SELECT 1 WHERE EXISTS (SELECT 1 FROM ledger_links WHERE sequence=?1 LIMIT 1 OFFSET 1)
+                 OR EXISTS (SELECT 1 FROM ledger_artifacts WHERE sequence=?1 LIMIT 1 OFFSET ?2)",
+                &[key, SqlValue::Integer(artifacts.len() as i64)],
+                reader.budget,
+                &mut reader.bytes,
+                false,
+            )?;
+            if !extra.is_empty() {
+                return Err(super::failure(
+                    LedgerCode::LedgerIndexMismatch.code(),
+                    LedgerLocation::VerifySqliteRelations.location(),
+                ));
+            }
+            super::check_row_relations(reader, sequence, links, artifacts)?;
+            let SqlValue::Blob(record) = row.swap_remove(10) else {
+                return Err(corrupt());
+            };
+            if let Some(marker) = migration {
+                if sequence <= marker.source_event_count {
+                    prefix.push(&record);
+                } else if sequence == marker.cutover_sequence {
+                    completion = Some(matches!(
+                        event.payload(),
+                        EventPayload::Ledger(LedgerPayload::Recovered(payload))
+                            if payload.migration() == Some(marker)
+                    ));
+                }
+            }
+            records.push(record);
+        }
+    }
+    if let Some(marker) = migration {
+        let prefix = prefix.finish();
+        let problem = if prefix.count != marker.source_event_count {
+            Some(LedgerCode::MigrationPrefixMissing)
+        } else if completion.is_none() {
+            Some(LedgerCode::MigrationCompletionMissing)
+        } else if completion != Some(true)
+            || prefix.content_sha256 != marker.imported_content_sha256
+            || prefix.head_sha256 != marker.source_head_sha256
+        {
+            Some(LedgerCode::MigrationPrefixMismatch)
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
             return Err(super::failure(
-                LedgerCode::LedgerIndexMismatch.code(),
-                LedgerLocation::VerifySqliteRelations.location(),
+                problem.code(),
+                LedgerLocation::VerifyCutoverPrefix.location(),
             ));
         }
-        super::check_row_relations(reader, sequence, links, artifacts)?;
-        let SqlValue::Blob(record) = row.swap_remove(10) else {
-            return Err(corrupt());
-        };
-        records.push(record);
     }
     Ok(records)
 }

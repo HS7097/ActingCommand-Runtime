@@ -147,11 +147,18 @@ the reader authenticates the formal head and checks the requested lengths before
 the record BLOBs. Their combined limit is 8 MiB. The dedicated connection also caps SQLite
 value and row length at 16 MiB and the reader charges at most 32 MiB across the SQL values
 it reads, including projections and relations. Lower existing limits still apply. These
-are admission bounds, not measurements of memory or disk traffic. The reader authenticates
-the stored records, their order, chain, link rows and artifact references. It reads no
-attachment content. From sequence 1 the chain starts
-at its origin; otherwise the stored hash at `after` is the anchor, not a verified prefix.
-If `through` is the head, the last hash must match that authenticated head.
+are admission bounds, not measurements of memory or disk traffic. Chunks share that
+snapshot, deadline and budget, carrying the preceding record's verified hash forward. Each record's
+id must resolve through the unique index to its own sequence. The reader authenticates the
+stored bytes, order, chain, link rows and ordered artifact references, not attachment content.
+From sequence 1 the chain starts at its origin; otherwise the stored hash at `after` is
+the anchor, not a verified prefix. If `through` is the head, the last hash must match it.
+
+Only for the complete nonempty interval `(0, head]`, the reader also rejects event, link
+or artifact rows outside that sequence range. On an imported ledger it checks the migration
+marker against the exact stored prefix bytes, their last record hash and the completion
+event. A partial request never extends its interval to do this. These checks do not replay
+retention or verify derived indexes or State.
 
 The private in-memory frame holds an eight-byte versioned signature, a 32-bit count and,
 for each record, its 64-bit sequence, 32-bit length and exact stored bytes. The integers are

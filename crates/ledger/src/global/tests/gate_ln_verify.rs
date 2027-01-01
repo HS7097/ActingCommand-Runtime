@@ -177,6 +177,21 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
         let sequences = counter.sequences_read();
         drop(counter);
         let (_, usage) = maintenance.usage(root.path()).expect("bounded usage");
+        if records == LARGE_RECORDS {
+            // A point lookup by event id must not turn a short read into a history scan.
+            let counter = LedgerReadCounter::start();
+            maintenance
+                .archive_segment(root.path(), 1, 10)
+                .expect("short range");
+            assert!(
+                counter.vm_steps() < records,
+                "a whole walk for nine records"
+            );
+            assert_eq!(
+                counter.sequences_read().events,
+                (2..=10).collect::<BTreeSet<_>>()
+            );
+        }
         maintenance.close().expect("close the maintenance owner");
         let LedgerStorageStatus::Ready { head_sequence, .. } = status else {
             panic!("a formal root is ready: {status:?}");
@@ -246,6 +261,7 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
         read[0], read[1],
         "the rows the default read on {SMALL_RECORDS} and on {LARGE_RECORDS} records"
     );
+    check_complete_archive();
 }
 
 // The stopped-root range, on the smaller fixture once its verify and usage reads are done.
@@ -273,7 +289,24 @@ fn check_archive_segment(root: &Path, head: u64, limits: MaintenanceLimits) {
             actingcommand_runtime_database::DatabaseLocation::OpenExistingDatabase.location(),
         )
         .expect("fixture connection");
+    let counter = LedgerReadCounter::start();
     let tail = read(head - 2, head).expect("range at the authenticated head");
+    let single = counter.counts().unidentified.events;
+    drop(counter);
+    let counter = LedgerReadCounter::start();
+    let longer = read(head - 9, head).expect("three chunks with one predecessor");
+    assert_eq!(
+        counter.counts().unidentified.events,
+        single,
+        "no new predecessor lookup"
+    );
+    assert_eq!(
+        counter.sequences_read().links,
+        (head - 8..=head).collect::<BTreeSet<_>>()
+    );
+    drop(counter);
+    assert_eq!(longer.records.len(), 9);
+    assert!(longer.records.ends_with(&tail.records));
     assert_eq!((tail.head_sequence, tail.records.len()), (head, 2));
     let mut originals = sql
         .prepare("SELECT canonical_record FROM ledger_events ORDER BY sequence DESC LIMIT 2")
@@ -317,7 +350,115 @@ fn check_archive_segment(root: &Path, head: u64, limits: MaintenanceLimits) {
     )
     .expect("damage one relation");
     assert_eq!(refused(0, 1), "ledger_index_mismatch");
+
+    // Only the final chunk puts this range one byte over the shared bound. The first
+    // BLOB is intentionally invalid: it must not be decoded before that refusal.
+    let rest: usize = longer.records[1..].iter().map(Vec::len).sum();
+    sql.execute(
+        "UPDATE ledger_events SET canonical_record=zeroblob(?1) WHERE sequence=?2",
+        rusqlite::params![
+            ARCHIVE_MAX_BYTES as usize - rest + 1,
+            i64::MIN + (head - 8) as i64
+        ],
+    )
+    .expect("oversize across chunks");
+    assert_eq!(refused(head - 9, head), "ledger_read_budget_exceeded");
     maintenance.close().expect("close after archive reads");
+}
+
+// The existing migrated fixture has two source records, its completion and a later event.
+fn check_complete_archive() {
+    use actingcommand_runtime_database::{DatabaseLocation, digest};
+
+    let (root, cutover) = super::sqlite_prefix::migrated_root();
+    let head = cutover + 1;
+    let limits = MaintenanceLimits::default();
+    let maintenance = LedgerMaintenance::acquire(
+        root.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("stopped migrated root");
+    let read = |after, through| maintenance.archive_segment(root.path(), after, through);
+    let refused = || {
+        let Err(error) = read(0, head) else {
+            panic!("damaged complete range accepted");
+        };
+        error.code()
+    };
+    let records = read(0, head).expect("whole migrated range").records;
+    let database = RuntimeDatabase::open_existing(root.path(), false).expect("migrated database");
+    let sql = database
+        .connection(DatabaseLocation::OpenExistingDatabase.location())
+        .expect("fixture connection");
+    // Keep each row and its successor individually authentic so only the migration
+    // evidence distinguishes the changed spelling or completion.
+    let rewrite = |at: usize, bytes: &[u8]| {
+        let prior = at
+            .checked_sub(1)
+            .map(|i| digest(&records[i]))
+            .unwrap_or_default();
+        let hash = digest(bytes);
+        let tag = database.integrity_tag(
+            "ledger-event-v1",
+            &[bytes, hash.as_bytes(), prior.as_bytes()],
+        );
+        let next = &records[at + 1];
+        let next_tag = database.integrity_tag(
+            "ledger-event-v1",
+            &[next, digest(next).as_bytes(), hash.as_bytes()],
+        );
+        let key = i64::MIN + 1 + at as i64;
+        sql.execute(
+            "UPDATE ledger_events SET canonical_record=?1,record_sha256=?2,integrity_tag=?3 WHERE sequence=?4",
+            rusqlite::params![bytes, hash, tag, key],
+        ).expect("alternate record");
+        sql.execute(
+            "UPDATE ledger_events SET previous_record_sha256=?1,integrity_tag=?2 WHERE sequence=?3",
+            rusqlite::params![hash, next_tag, key + 1],
+        )
+        .expect("successor of the alternate record");
+    };
+    let mut spelling = records[0].clone();
+    spelling.push(b' ');
+    rewrite(0, &spelling);
+    assert!(read(0, cutover).expect("not the whole range").records[0] == spelling);
+    assert_eq!(refused(), "migration_prefix_mismatch");
+    rewrite(0, &records[0]);
+    let at = cutover as usize - 1;
+    let completion = std::str::from_utf8(&records[at])
+        .expect("completion JSON")
+        .replace(digest(b"backup fixture").as_str(), &digest(b"other backup"));
+    rewrite(at, completion.as_bytes());
+    read(1, head).expect("a suffix does not assert migration coverage");
+    assert_eq!(refused(), "migration_prefix_mismatch");
+    rewrite(at, &records[at]);
+    read(0, head).expect("the original chain again");
+
+    sql.pragma_update(None, "foreign_keys", false)
+        .expect("allow an orphan in the fixture");
+    sql.execute(
+        "INSERT INTO ledger_links(sequence) VALUES (?1)",
+        [i64::MIN + head as i64 + 1],
+    )
+    .expect("one link past the head");
+    read(1, head).expect("no outside relations in a partial read");
+    assert_eq!(refused(), "ledger_index_mismatch");
+
+    // Keep the named unique index, but on another column. A lookup on the still
+    // correct event_id values would now scan it instead of seeking.
+    sql.execute_batch(
+        "ALTER TABLE ledger_events RENAME COLUMN event_id TO old_id;
+         ALTER TABLE ledger_events ADD COLUMN event_id TEXT;
+         UPDATE ledger_events SET event_id=old_id;",
+    )
+    .expect("misdirect the event id index");
+    assert_eq!(
+        read(1, head).err().expect("no id seek available").code(),
+        "ledger_index_mismatch"
+    );
+    maintenance.close().expect("close after migration checks");
 }
 
 // Test 4 (the pending eviction): an intent without its outcome does not fail the default, the
