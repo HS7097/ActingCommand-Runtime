@@ -205,7 +205,7 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
         assert_eq!((sample.limit, sample.sample_count), (64, 64));
         assert_eq!(sample.first_sequence, Some(head_sequence - 63));
         assert_eq!(sample.last_sequence, Some(head_sequence));
-        let expected: u64 = database
+        let expected: i64 = database
             .connection(actingcommand_runtime_database::DatabaseLocation::OpenExistingDatabase.location())
             .expect("fixture connection")
             .query_row(
@@ -214,6 +214,7 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
                 |row| row.get(0),
             )
             .expect("independent length of the last 64 fixture records");
+        let expected = u64::try_from(expected).expect("nonnegative sample length");
         assert_eq!(sample.sample_bytes, expected);
         let small = MaintenanceLimits {
             max_events: 63,
@@ -354,11 +355,13 @@ fn check_archive_segment(root: &Path, head: u64, limits: MaintenanceLimits) {
     // Only the final chunk puts this range one byte over the shared bound. The first
     // BLOB is intentionally invalid: it must not be decoded before that refusal.
     let rest: usize = longer.records[1..].iter().map(Vec::len).sum();
+    let rest = u64::try_from(rest).expect("remaining record bytes");
+    let oversized = i64::try_from(ARCHIVE_MAX_BYTES - rest + 1).expect("SQLite BLOB length");
     sql.execute(
         "UPDATE ledger_events SET canonical_record=zeroblob(?1) WHERE sequence=?2",
         rusqlite::params![
-            ARCHIVE_MAX_BYTES as usize - rest + 1,
-            i64::MIN + (head - 8) as i64
+            oversized,
+            i64::MIN + i64::try_from(head - 8).expect("fixture sequence")
         ],
     )
     .expect("oversize across chunks");

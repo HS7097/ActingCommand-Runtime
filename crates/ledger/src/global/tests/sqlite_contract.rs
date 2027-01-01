@@ -604,13 +604,18 @@ fn sqlite_owner_and_read_only_snapshot_preserve_live_writer_and_bounds() {
             let connection = state
                 .connection(DatabaseLocation::OpenExistingDatabase.location())
                 .expect("State connection");
-            let count: u64 = connection
+            let count: i64 = connection
                 .pragma_query_value(None, "page_count", |row| row.get(0))
                 .expect("State pages");
-            let size: u64 = connection
+            let size: i64 = connection
                 .pragma_query_value(None, "page_size", |row| row.get(0))
                 .expect("State page size");
-            count * size
+            let count = u64::try_from(count).expect("nonnegative SQLite page count");
+            let size = u64::try_from(size).expect("nonnegative SQLite page size");
+            count
+                .checked_mul(size)
+                .filter(|&bytes| bytes > 0)
+                .expect("positive State page charge")
         };
         let undersized = external.path().join("segment-over-limit");
         let refused = RuntimeHost::maintain_ledger(

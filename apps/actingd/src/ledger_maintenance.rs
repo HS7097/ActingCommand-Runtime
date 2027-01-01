@@ -179,7 +179,8 @@ fn usage(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
 /// #285 D2c: no implicit endpoints or destination. Each of the three options occurs once.
 fn archive_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
     let invalid = || ActingdError::config(ActingdCode::MaintenanceOptionInvalid);
-    if options.len() != 6 {
+    let (pairs, remaining) = options.as_chunks::<2>();
+    if pairs.len() != 3 || !remaining.is_empty() {
         return Err(invalid());
     }
     let number = |value: &std::ffi::OsStr| {
@@ -190,7 +191,7 @@ fn archive_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError
             .ok_or_else(invalid)
     };
     let (mut path, mut after, mut through) = (None, None, None);
-    for pair in options.chunks_exact(2) {
+    for pair in pairs {
         let value = &pair[1];
         match pair[0].to_str() {
             Some("--config")
