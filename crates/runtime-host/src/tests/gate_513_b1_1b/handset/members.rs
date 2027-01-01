@@ -767,8 +767,8 @@ fn hot5_h6_no_change_moves_the_key_of_the_other_application() {
     use actingcommand_contract::{
         CONFIG_OVERRIDES_FACT_KEY, CONFIG_SELECTION_FACT_KEY, DEVICE_BINDING_MEMBER,
         HandsetBindingFile, HandsetBindingTarget, HandsetGroupBindingExpectation,
-        HandsetGroupSource, Initiator, RuntimeChannel, SecretField, SecretFingerprinter,
-        handset_registry_sha256,
+        HandsetGroupSource, Initiator, RuntimeChannel, RuntimeFactScope, SecretField,
+        SecretFingerprinter, handset_registry_sha256,
     };
     use actingcommand_ledger::Sha256SecretFingerprinter;
 
