@@ -15,6 +15,9 @@ use actingcommand_contract::{
     EventSource, EvidenceCompleteness, IdentifierIssuer, OriginModule, PinnedFrameReason,
     RetentionClass,
 };
+use actingcommand_device::{
+    CaptureBackendName, CaptureGeometryObservation, CaptureGeometrySource, Frame,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -382,6 +385,123 @@ impl CapturePipeline {
         Ok(result)
     }
 
+    /// A contained task publishes synchronously before recognizing the original frame.
+    /// Pending frames cannot be deduplicated or spilled, and only a pin can cause early
+    /// publication at record time. Decide before admission; never retry a failed publication.
+    pub fn persist_task_frame(
+        &mut self,
+        input: FrameStoreFrameInput,
+        context: &ArtifactWriteContext,
+        sink: &mut dyn ArtifactEventSink,
+        publisher: &mut FrameArtifactPublisher<'_>,
+    ) -> ArtifactStoreResult<(
+        Frame,
+        ArtifactReference,
+        Vec<crate::FramePersistenceFailure>,
+    )> {
+        if !self.can_return_task_frame(&input) {
+            let FrameStoreFrameInput {
+                frame_index,
+                file_name,
+                label,
+                recognition_state,
+                pinned_reason,
+                frame: original,
+            } = input;
+            let (reference, failures) = self.with_frame_copy(&original, |pipeline, frame| {
+                pipeline.publish_task_frame(
+                    FrameStoreFrameInput {
+                        frame_index,
+                        file_name,
+                        label,
+                        recognition_state,
+                        pinned_reason,
+                        frame,
+                    },
+                    context,
+                    sink,
+                    publisher,
+                    drop,
+                )
+            })??;
+            return Ok((original, reference, failures));
+        }
+
+        // Match with_frame_copy and Frame::try_clone_with_budget, including every budget
+        // sample. With exact capacities the clone would never adjust its reservation.
+        let _original = self.frame_store.admit_frame_copy(&input.frame)?;
+        input
+            .frame
+            .validate_layout()
+            .map_err(ArtifactStoreError::incoming_frame)?;
+        let bytes = input
+            .frame
+            .payload_capacity()
+            .map_err(ArtifactStoreError::incoming_frame)?;
+        let copy = self
+            .memory_budget()
+            .reserve(bytes)
+            .map_err(ArtifactStoreError::incoming_frame)?;
+        let mut returned = None;
+        let (reference, failures) =
+            self.publish_task_frame(input, context, sink, publisher, |frame| {
+                // The store has replaced this resident with its verified artifact. Free only
+                // the copy's allowance, before the pressure poll; the frame stays charged.
+                drop(copy);
+                returned = Some(frame);
+            })?;
+        let frame = returned.ok_or_else(|| {
+            ArtifactStoreError::new(
+                StoreCode::FrameMaterialUnavailable.code(),
+                StoreLocation::ReleasePersistedFrameMemory.location(),
+                "synchronous publication did not return its resident frame",
+            )
+        })?;
+        Ok((frame, reference, failures))
+    }
+
+    fn can_return_task_frame(&self, input: &FrameStoreFrameInput) -> bool {
+        let frame = &input.frame;
+        frame.backend_name == CaptureBackendName::Acipb
+            && frame.stream.is_some()
+            && matches!(&frame.geometry, CaptureGeometryObservation::Observed(geometry)
+                if geometry.backend == CaptureBackendName::Acipb
+                    && geometry.source == CaptureGeometrySource::AcipbFrameHeader)
+            && input.recognition_state == crate::RecognitionState::Pending
+            && input.pinned_reason.is_none()
+            && !self.paused
+            && self.pressure_refusal.is_none()
+            && !self.contexts.contains_key(&input.frame_index)
+            && frame.pixels.capacity() == frame.pixels.len()
+            && frame
+                .original_png
+                .as_ref()
+                .is_some_and(|png| !png.is_empty() && png.capacity() == png.len())
+            && frame.memory_charge().is_some_and(|charge| {
+                charge.owner().same_owner(&self.memory_budget())
+                    && frame
+                        .payload_capacity()
+                        .is_ok_and(|bytes| bytes == charge.bytes())
+            })
+    }
+
+    fn publish_task_frame(
+        &mut self,
+        input: FrameStoreFrameInput,
+        context: &ArtifactWriteContext,
+        sink: &mut dyn ArtifactEventSink,
+        publisher: &mut FrameArtifactPublisher<'_>,
+        release: impl FnOnce(Frame),
+    ) -> ArtifactStoreResult<(ArtifactReference, Vec<crate::FramePersistenceFailure>)> {
+        let index = input.frame_index;
+        let recorded =
+            self.record_frame_with_publisher(input, context.clone(), sink, Some(&mut *publisher))?;
+        let reference =
+            self.persist_frame_releasing(index, sink, Some(&mut *publisher), release)?;
+        self.poll_pressure_with_publisher(context, sink, Some(publisher))?;
+        Ok((reference, recorded.frame.frame_failures))
+    }
+
     pub fn record_frame(
         &mut self,
         input: FrameStoreFrameInput,
@@ -536,7 +656,17 @@ impl CapturePipeline {
         &mut self,
         frame_index: usize,
         sink: &mut dyn ArtifactEventSink,
+        publisher: Option<&mut FrameArtifactPublisher<'_>>,
+    ) -> ArtifactStoreResult<ArtifactReference> {
+        self.persist_frame_releasing(frame_index, sink, publisher, drop)
+    }
+
+    fn persist_frame_releasing(
+        &mut self,
+        frame_index: usize,
+        sink: &mut dyn ArtifactEventSink,
         mut publisher: Option<&mut FrameArtifactPublisher<'_>>,
+        release: impl FnOnce(Frame),
     ) -> ArtifactStoreResult<ArtifactReference> {
         if let Some(reference) = self.persisted.get(&frame_index) {
             return Ok(reference.clone());
@@ -583,6 +713,7 @@ impl CapturePipeline {
             frame_index,
             Arc::clone(&self.artifact_store),
             reference.clone(),
+            release,
         )?;
         self.counts.persisted = self.counts.persisted.checked_add(1).ok_or_else(|| {
             ArtifactStoreError::new(
@@ -1064,7 +1195,10 @@ mod tests {
     use actingcommand_contract::{
         ArtifactLinksDraft, EventType, IssuedCorrelationId, IssuedFrameId, IssuedRunId,
     };
-    use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
+    use actingcommand_device::{
+        CaptureBackendChoice, CaptureExtent, CaptureSelectionContext, FrameStreamStamp,
+        PixelFormat, acipb_frame_geometry,
+    };
 
     #[test]
     fn default_policy_is_300_ms_and_ledger_visible() {
@@ -1283,6 +1417,25 @@ mod tests {
 
     #[test]
     fn tier3_pause_is_ledger_visible_and_pressure_skip_is_partial() {
+        // The unpinned task still needs the old copy's allowance. Leave room for
+        // metadata and the writer, but not a second 16x16 RGBA frame.
+        let mut task = Marking::new();
+        let memory = task.pipeline.memory_budget();
+        let mut input = acipb_task_input();
+        input.frame.admit_memory(&memory).expect("producer");
+        let held = memory
+            .reserve(10_000_000 - memory.live_bytes() - (64 * 1024 + 1536))
+            .expect("other workspace");
+        let error = task
+            .pipeline
+            .persist_task_frame(input, &context(2), &mut task.sink, &mut |_, _| {
+                panic!("no publication on refusal")
+            })
+            .expect_err("copy headroom still required");
+        assert_eq!(error.code(), SharedCode::FrameWorkspaceUnavailable.as_str());
+        assert_eq!(task.pipeline.counts().captured, 0);
+        assert_eq!(memory.live_bytes(), held.bytes());
+
         let temp = tempfile::tempdir().expect("tempdir");
         let mut sink = RecordingSink::default();
         let artifact_store =
@@ -1408,6 +1561,41 @@ mod tests {
                 .event_types
                 .contains(&EventType::ArtifactStoreFailed)
         );
+
+        // An unpinned task's failed publication keeps its one resident, not a
+        // returned frame or a second attempt through the copy path.
+        let mut task = Marking::new();
+        let memory = task.pipeline.memory_budget();
+        let mut input = acipb_task_input();
+        input.frame.admit_memory(&memory).expect("producer");
+        let original = input
+            .frame
+            .original_png
+            .as_ref()
+            .expect("PNG")
+            .as_ptr()
+            .addr();
+        let mut attempts = 0;
+        let error = task
+            .pipeline
+            .persist_task_frame(input, &context(4), &mut task.sink, &mut |store, request| {
+                attempts += 1;
+                store.put(request, &mut failing_sink)
+            })
+            .expect_err("failed publication must not return a frame");
+        assert_eq!(error.code(), "injected_event_failure");
+        assert_eq!(attempts, 1);
+        assert_eq!(task.pipeline.counts().persisted, 0);
+        let store = &mut task.pipeline.frame_store;
+        assert!(store.persisted_reference(0).is_none());
+        assert_eq!(
+            memory.live_bytes(),
+            store.diagnostics_json()["resident_bytes"]
+                .as_u64()
+                .expect("resident")
+        );
+        let held = store.persistence_candidate(0).expect("original retained");
+        assert_eq!(held.png.as_ptr().addr(), original);
     }
 
     /// Workflow #375 R5c: frames recorded, persisted and recognized as a contained task does,
@@ -1527,6 +1715,37 @@ mod tests {
 
     const MARKING_AT: u64 = 1_752_147_200_000;
 
+    fn acipb_task_input() -> FrameStoreFrameInput {
+        let mut input = frame_input(0, None);
+        let png = input.frame.encode_png_fast().expect("fixture PNG");
+        let mut frame =
+            Frame::from_png(png.into_boxed_slice().into_vec(), CaptureBackendName::Acipb)
+                .expect("decoded stream picture");
+        frame.pixels = frame.pixels.into_boxed_slice().into_vec();
+        frame.stream = Some(FrameStreamStamp {
+            sequence: 7,
+            device_pts_us: 123,
+            received_at: std::time::Instant::now(),
+        });
+        frame.geometry = CaptureGeometryObservation::Observed(acipb_frame_geometry(
+            CaptureExtent::new(frame.width, frame.height).expect("extent"),
+            1,
+            frame.captured_at,
+        ));
+        frame.selection = Some(Arc::new(CaptureSelectionContext {
+            requested: CaptureBackendChoice::Acipb,
+            configured_adb: String::new(),
+            configured_serial: None,
+            resolved_adb: String::new(),
+            selected_serial: String::new(),
+            mumu: None,
+            nemu_frame: None,
+        }));
+        input.frame = frame;
+        input.recognition_state = crate::RecognitionState::Pending;
+        input
+    }
+
     #[test]
     fn persisted_near_duplicates_are_marked_at_recognition_and_keep_their_material() {
         // Workflow #375 R5c: two "no page matched" frames above 0.95 are one verdict; each is
@@ -1552,6 +1771,94 @@ mod tests {
         );
         assert_eq!(marking.pipeline.counts().deduplicated, 0);
         assert_eq!(marking.pipeline.counts().persisted, 3);
+
+        // The selection belongs to the frame. A clone would hold a second strong
+        // reference while the publisher sees the PNG, even if the caller got its
+        // own frame back afterwards. The live budget then must be identical.
+        let mut at_publication = None;
+        for (stamp, pin, spare) in [
+            (true, false, false),
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let mut task = Marking::new();
+            let memory = task.pipeline.memory_budget();
+            let mut input = acipb_task_input();
+            if !stamp {
+                input.frame.stream = None;
+            }
+            if pin {
+                input.pinned_reason = Some(PinnedFrameReason::Terminal);
+            }
+            if spare {
+                input.frame.pixels.reserve_exact(1);
+            }
+            input.frame.admit_memory(&memory).expect("producer");
+            let selection = Arc::downgrade(input.frame.selection.as_ref().expect("selection"));
+            let pixels = input.frame.pixels.as_ptr().addr();
+            let png = input
+                .frame
+                .original_png
+                .as_ref()
+                .expect("PNG")
+                .as_ptr()
+                .addr();
+            let stamp_before = input.frame.stream;
+            let geometry = input.frame.geometry.clone();
+            let captured = input.frame.captured_at;
+            let payload = memory.live_bytes();
+            let mut published = RecordingSink::default();
+            let (frame, reference, failures) = task
+                .pipeline
+                .persist_task_frame(input, &context(2), &mut task.sink, &mut |store, request| {
+                    assert_eq!(
+                        selection.strong_count(),
+                        if stamp && !pin && !spare { 1 } else { 2 }
+                    );
+                    if !spare {
+                        assert_eq!(
+                            *at_publication.get_or_insert(memory.live_bytes()),
+                            memory.live_bytes()
+                        );
+                    }
+                    store.put(request, &mut published)
+                })
+                .expect("published once");
+            assert!(failures.is_empty());
+            assert_eq!(
+                published.event_types,
+                [EventType::ArtifactCreated, EventType::ArtifactVerified]
+            );
+            assert_eq!(
+                task.pipeline.frame_store.persisted_reference(0),
+                Some(&reference)
+            );
+            assert_eq!(frame.pixels.as_ptr().addr(), pixels);
+            let bytes = frame.original_png.as_ref().expect("returned PNG");
+            assert_eq!(bytes.as_ptr().addr(), png);
+            assert_eq!(
+                bytes,
+                &task
+                    .pipeline
+                    .artifact_store
+                    .read_verified(&reference)
+                    .expect("material")
+            );
+            assert_eq!(
+                (frame.stream, frame.geometry.clone(), frame.captured_at),
+                (stamp_before, geometry, captured)
+            );
+            let charge = frame.memory_charge().expect("producer charge");
+            assert!(charge.owner().same_owner(&memory));
+            assert_eq!(charge.bytes(), payload);
+            let resident = task.pipeline.frame_store.diagnostics_json()["resident_bytes"]
+                .as_u64()
+                .expect("metadata");
+            assert_eq!(memory.live_bytes(), resident + payload);
+            drop(frame);
+            assert_eq!(memory.live_bytes(), resident);
+        }
     }
 
     #[test]

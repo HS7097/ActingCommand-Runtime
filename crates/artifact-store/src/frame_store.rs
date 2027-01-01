@@ -1128,7 +1128,7 @@ impl FrameStore {
     pub fn cleanup_temp(&mut self) -> CliOutcome<()> {
         for index in 0..self.entries.len() {
             if self.entries[index].artifact_persisted {
-                self.release_persisted_memory(index)?;
+                self.release_persisted_memory(index, drop)?;
             }
         }
         Ok(())
@@ -1374,6 +1374,7 @@ impl FrameStore {
         frame_index: usize,
         store: Arc<ArtifactStore>,
         reference: ArtifactReference,
+        release: impl FnOnce(Frame),
     ) -> CliOutcome<()> {
         let index = self
             .entries
@@ -1399,8 +1400,7 @@ impl FrameStore {
         }
         entry.artifact_persisted = true;
         entry.artifact_material = Some(PersistedFrameMaterial { store, reference });
-        self.release_persisted_memory(index)?;
-        Ok(())
+        self.release_persisted_memory(index, release)
     }
 
     fn refresh_budget(&mut self) -> CliOutcome<()> {
@@ -1498,7 +1498,7 @@ impl FrameStore {
                 continue;
             }
             if self.entries[index].artifact_persisted {
-                self.release_persisted_memory(index)?;
+                self.release_persisted_memory(index, drop)?;
                 if !self.entries[index].key_frame
                     && !self.entries[index].similarity_recorded
                     && let Some(previous) = previous_retained
@@ -1528,7 +1528,11 @@ impl FrameStore {
         Ok(())
     }
 
-    fn release_persisted_memory(&mut self, index: usize) -> CliOutcome<()> {
+    fn release_persisted_memory(
+        &mut self,
+        index: usize,
+        release: impl FnOnce(Frame),
+    ) -> CliOutcome<()> {
         if !matches!(self.entries[index].storage, FrameStorage::Resident(_)) {
             return Ok(());
         }
@@ -1540,7 +1544,14 @@ impl FrameStore {
             ));
         };
         let estimate = self.entries[index].resident_estimate;
-        self.entries[index].storage = FrameStorage::Artifact(material);
+        // Only the exact slot whose publication passed the material checks can give its
+        // frame back. All other callers drop it here, as before.
+        if let FrameStorage::Resident(frame) = std::mem::replace(
+            &mut self.entries[index].storage,
+            FrameStorage::Artifact(material),
+        ) {
+            release(frame);
+        }
         self.entries[index].storage_state = FrameStorageState::Artifact;
         self.resident_frames = self.resident_frames.saturating_sub(1);
         self.replace_resident_estimate(
@@ -1631,7 +1642,7 @@ impl FrameStore {
         }
         for index in 0..self.entries.len() {
             if self.entries[index].artifact_persisted {
-                self.release_persisted_memory(index)?;
+                self.release_persisted_memory(index, drop)?;
                 continue;
             }
             let entry = &self.entries[index];
@@ -1651,7 +1662,7 @@ impl FrameStore {
             match result {
                 Ok((store, reference)) => {
                     let bytes = reference.byte_count();
-                    self.mark_artifact_persisted(frame_index, store, reference)?;
+                    self.mark_artifact_persisted(frame_index, store, reference, drop)?;
                     self.spilled_count = self.spilled_count.saturating_add(1);
                     self.spilled_bytes = self.spilled_bytes.saturating_add(bytes);
                 }
