@@ -796,6 +796,8 @@ fn hot6_b4_a_phone_somebody_has_is_neither_changed_nor_let_go() {
 // phone, and B is prepared and available.
 #[test]
 fn hot6_b5_a_close_not_confirmed_keeps_the_phone_and_a_failed_open_does_not() {
+    use super::super::super::gate_403::status_fence;
+
     let running = Running::start(To::One);
     // The fence's ladder waits, so that nothing lifts the fence and nothing else has the phone.
     running
@@ -824,15 +826,53 @@ fn hot6_b5_a_close_not_confirmed_keeps_the_phone_and_a_failed_open_does_not() {
     drop(running);
 
     let running = Running::start(To::One);
-    list(&running.host, &[(B, DeviceLinkState::Device)]);
-    running
-        .host
-        .fence_instance_awaiting_person_for_test(
-            B,
-            DeviceSelfCheckFailure::CaptureBackendOpenFailed.code(),
-        )
-        .expect("B's capture did not open");
+    let (host, b) = (&running.host, running.ids[1]);
+    list(host, &[(B, DeviceLinkState::Device)]);
+    // A ladder waiting for performance release can still queue ahead of the close.
+    // Let this fence go straight to a person, without disabling the link's own restore.
+    let (set, _, _) = ask(
+        host,
+        RuntimeOperation::ConfigureSettings {
+            changes: vec![ConfigSettingChange {
+                key: instance_key(&id_text(b), STUCK_RECOVERY),
+                value: Some(json!(false)),
+            }],
+            expected_version: None,
+        },
+    );
+    assert_eq!(set.state(), RuntimeReceiptState::Completed, "{set:?}");
+    assert!(
+        !host
+            .stuck_recovery_for_test(b)
+            .expect("B's settings")
+            .enabled
+    );
+    host.fence_instance_awaiting_person_for_test(
+        B,
+        DeviceSelfCheckFailure::CaptureBackendOpenFailed.code(),
+    )
+    .expect("B's capture did not open");
+    let fence = status_fence(host, B).expect("B still has the failed-open fence");
+    assert_eq!(
+        fence.cause,
+        DeviceSelfCheckFailure::CaptureBackendOpenFailed.code()
+    );
+    assert!(
+        fence.awaiting_person && fence.person_wait.is_some(),
+        "{fence:?}"
+    );
+    assert!(
+        host.holds_device_session_for_test(B)
+            .expect("B's old session"),
+        "the change has a session to close"
+    );
+    assert_eq!(
+        host.instance_claims_for_test(B).expect("B's claims"),
+        (None, Vec::new()),
+        "no holder or queued claim before the change"
+    );
     running.binds(To::Other);
+    assert!(status_fence(host, B).is_none());
     running.comes_back();
     running.host.close().expect("close the host");
 }

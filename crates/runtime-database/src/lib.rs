@@ -244,7 +244,9 @@ impl RuntimeDatabase {
     /// of `GlobalLedger::open_metadata` (#422 LN-OFF-1), which authenticate every row
     /// they read, and the start's ledger format probe, which reads only the format
     /// (`user_version` and the ledger table count, Workflow #378 A3), and `ledger-maintenance
-    /// verify` without flags of a formal root (#422 LN-VERIFY), and `verify --structure`, which then
+    /// verify` without flags of a formal root (#422 LN-VERIFY), the stopped-root `usage` report
+    /// (#285 D2a, authenticated head and sampled lengths only), `archive-plan` (#285 D2c,
+    /// an authenticated bounded range), and `verify --structure`, which then
     /// runs that check itself (`check_structure`); `ledger-maintenance verify --full`
     /// opens through `open_existing`, which still runs the check, and the start through
     /// `open_existing_for_start` (LN-8).
@@ -261,8 +263,8 @@ impl RuntimeDatabase {
         Self::open_existing_storage(root, false, false)
     }
 
-    /// The one body of `open_existing`, `open_existing_unchecked` and
-    /// `open_existing_for_start`; `whole_file_check` runs `quick_check(1)`.
+    /// The one body of `open_existing`, `open_existing_unchecked`, `open_existing_for_backup`
+    /// and `open_existing_for_start`. Backup runs the same whole-file check after page admission.
     fn open_existing_storage(
         root: &Path,
         read_only: bool,
@@ -349,20 +351,7 @@ impl RuntimeDatabase {
                 })?;
         }
         if whole_file_check {
-            let integrity: String = connection
-                .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-                .map_err(|error| {
-                    RuntimeDatabaseError::sql(
-                        DatabaseLocation::VerifyExistingDatabase.location(),
-                        &error,
-                    )
-                })?;
-            if integrity != "ok" {
-                return Err(failure(
-                    DatabaseCode::StateDatabaseCorrupt.code(),
-                    DatabaseLocation::OpenExistingDatabase.location(),
-                ));
-            }
+            Self::check_existing_file(&connection)?;
         }
         Ok(Self {
             root: root.canonicalize().map_err(|error| {
@@ -378,6 +367,24 @@ impl RuntimeDatabase {
             sync_relaxed: AtomicBool::new(false),
             connection_wait_peak_ns: AtomicU64::new(0),
         })
+    }
+
+    fn check_existing_file(connection: &Connection) -> RuntimeDatabaseResult<()> {
+        let integrity: String = connection
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+            .map_err(|error| {
+                RuntimeDatabaseError::sql(
+                    DatabaseLocation::VerifyExistingDatabase.location(),
+                    &error,
+                )
+            })?;
+        if integrity != "ok" {
+            return Err(failure(
+                DatabaseCode::StateDatabaseCorrupt.code(),
+                DatabaseLocation::OpenExistingDatabase.location(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn database_path(&self) -> &Path {

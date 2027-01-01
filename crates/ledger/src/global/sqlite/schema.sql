@@ -25,13 +25,13 @@ CREATE TABLE ledger_links (
 CREATE INDEX ledger_links_instance ON ledger_links(instance_id, sequence);
 CREATE INDEX ledger_links_request ON ledger_links(request_id, sequence);
 CREATE INDEX ledger_links_correlation ON ledger_links(correlation_id, sequence);
-CREATE INDEX ledger_links_causation ON ledger_links(causation_id, sequence);
+CREATE INDEX ledger_links_causation ON ledger_links(causation_id, sequence) WHERE causation_id IS NOT NULL;
 CREATE INDEX ledger_links_task ON ledger_links(task_id, sequence);
 CREATE INDEX ledger_links_run ON ledger_links(run_id, sequence);
 CREATE INDEX ledger_links_lease ON ledger_links(lease_id, sequence);
 CREATE INDEX ledger_links_frame ON ledger_links(frame_id, sequence);
 CREATE INDEX ledger_links_action ON ledger_links(action_id, sequence);
-CREATE INDEX ledger_links_recognition ON ledger_links(recognition_id, sequence);
+CREATE INDEX ledger_links_recognition ON ledger_links(recognition_id, sequence) WHERE recognition_id IS NOT NULL;
 CREATE INDEX ledger_events_sensitivity ON ledger_events(sensitivity, sequence);
 CREATE TABLE ledger_artifacts (
     sequence INTEGER NOT NULL REFERENCES ledger_events(sequence),
