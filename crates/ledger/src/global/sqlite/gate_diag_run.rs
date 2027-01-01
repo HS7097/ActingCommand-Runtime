@@ -26,6 +26,8 @@
 //   records the query selects, in ledger order, for a short run at the head, a run with more
 //   than 256 `artifact.verified` records interleaved with two other runs, and a run with a record
 //   whose time is earlier than the whole history's.
+// - #285 D2b-I: only the appended captures carry their run's causation and recognition IDs.
+//   Both lookups take the same plan and paging checks, interleaved with unrelated and NULL rows.
 //
 // P32 A-1 (#422 6468995196; design rd-1028/design-p32.md §1.3, slice A-1; 0.12 wave 2 P32-A): on
 // v0.12.24 a long open run's status read took most of a 24 s overview, because each of its
@@ -50,8 +52,9 @@ use actingcommand_contract::{
     ArtifactIssuePolicy, ArtifactKind, ArtifactLinksDraft, ArtifactProducer,
     ArtifactRedactionState, AuditInput, CapturePayloadDraft, CorrelationId, EffectDisposition,
     EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventSeverity, EventSource,
-    FrameId, IdentifierIssuer, InstanceId, IssuedCorrelationId, IssuedRunId, LeaseId,
-    LeasePayloadDraft, OriginModule, RequestId, RetentionClass, TaskId,
+    FrameId, IdentifierIssuer, InstanceId, IssuedCausationId, IssuedCorrelationId,
+    IssuedRecognitionId, IssuedRunId, LeaseId, LeasePayloadDraft, OriginModule, RequestId,
+    RetentionClass, TaskId,
 };
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits};
 use actingcommand_runtime_state::RuntimeStateStore;
@@ -124,6 +127,8 @@ struct Run {
     run: RunId,
     issued_run: IssuedRunId,
     issued_correlation: IssuedCorrelationId,
+    causation: IssuedCausationId,
+    recognition: IssuedRecognitionId,
     links: EventLinksDraft,
 }
 
@@ -142,6 +147,8 @@ impl Run {
             run: *run.transport(),
             issued_run: run,
             issued_correlation: correlation,
+            causation: issuer.mint_causation_id().expect("a causation id"),
+            recognition: issuer.mint_recognition_id().expect("a recognition id"),
             links: EventLinksDraft::default()
                 .with_instance_id(issuer.issue_registered_instance(instance))
                 .with_request_id(request)
@@ -211,6 +218,20 @@ fn per_run_forms(run: &Run, frame: FrameId) -> Vec<(&'static str, EventQuery)> {
                 event_type: Some(EventType::ArtifactVerified),
                 instance_id: Some(run.instance),
                 run_id: Some(run.run),
+                ..EventQuery::default()
+            },
+        ),
+        (
+            "captures by causation",
+            EventQuery {
+                causation_id: Some(*run.causation.transport()),
+                ..EventQuery::default()
+            },
+        ),
+        (
+            "captures by recognition",
+            EventQuery {
+                recognition_id: Some(*run.recognition.transport()),
                 ..EventQuery::default()
             },
         ),
@@ -384,7 +405,10 @@ impl<'a> Appender<'a> {
                 OriginModule::Capture,
                 EventActor::Runtime,
             ),
-            links.clone(),
+            links
+                .clone()
+                .with_causation_id(run.causation)
+                .with_recognition_id(run.recognition),
             CapturePayloadDraft::completed_with_capture_acquire(
                 EventAction::CaptureObserve,
                 EffectDisposition::NotPerformed,
@@ -616,6 +640,18 @@ fn diag_run_t1_a_per_run_read_is_driven_by_its_run_link_index() {
             .expect("the page's statement");
         let check = check_plan(&sql);
         let outer = outer_loop(&check.plan).unwrap_or_default();
+        if query.causation_id.is_some() {
+            assert!(
+                outer.contains("INDEX ledger_links_causation ("),
+                "{check:?}"
+            );
+        }
+        if query.recognition_id.is_some() {
+            assert!(
+                outer.contains("INDEX ledger_links_recognition ("),
+                "{check:?}"
+            );
+        }
         assert!(
             outer.starts_with("SEARCH l USING ")
                 && PER_RUN_INDEXES
@@ -830,6 +866,49 @@ fn diag_run_t3_paging_a_per_run_read_returns_the_selected_records_in_ledger_orde
         "a record of the inverted run is stamped before the whole history"
     );
     assert_eq!(selected(&diagnostic(short)).len(), HEAD_FRAMES);
+    // The public query takes one such ID. Also exercise SQLite's two-ID IN directly, with
+    // bound keys: the partial index must give exactly the unindexed table's sequences.
+    {
+        let connection = root
+            .database
+            .connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("fixture connection");
+        for (link, first, second) in [
+            (
+                "causation",
+                views::key(long.causation.transport()),
+                views::key(short.causation.transport()),
+            ),
+            (
+                "recognition",
+                views::key(long.recognition.transport()),
+                views::key(short.recognition.transport()),
+            ),
+        ] {
+            let keys = [
+                first.expect("long run's key"),
+                second.expect("short run's key"),
+            ];
+            let sequences = |hint: &str| {
+                let sql = format!(
+                    "SELECT sequence FROM ledger_links {hint} WHERE {link}_id IN (?1, ?2) ORDER BY sequence"
+                );
+                connection
+                    .prepare(&sql)
+                    .expect("prepare the IN lookup")
+                    .query_map(params_from_iter(keys.iter()), |row| row.get::<_, i64>(0))
+                    .expect("bound IN lookup")
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .expect("the two runs' sequences")
+            };
+            let expected = sequences("NOT INDEXED");
+            assert_eq!(expected.len(), LONG_FRAMES + HEAD_FRAMES);
+            assert_eq!(
+                sequences(&format!("INDEXED BY ledger_links_{link}")),
+                expected
+            );
+        }
+    }
     assert_eq!(
         every.last().map(PersistedEvent::sequence),
         Some(root.head),
