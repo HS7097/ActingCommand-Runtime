@@ -1699,7 +1699,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     `changed` names the members taken out (`removed`) and those written (`written`), by name only.
     The explicit emulator form writes only the index and the two backends (and the application
     id): what else the emulator's entry had (`start_emulator`, adb members, another discovery key,
-    its own `idle`) is not written back. **`instance device <alias> --restore`** (alone; beside a
+    its own `idle`) is not written back. **`instance device <alias> --restore`** (alone or with `--hot-only`; beside a
     device parameter or `--application-id` `conflicting`) puts the emulator's entry back as it
     was: the newest operation of the root's journals that made the instance a handset from an
     emulator (a `config_replace` with the input `instance_device` of `to` `handset`, its
@@ -1770,11 +1770,19 @@ restore` ([lab-operations.json](lab-operations.json)).
   - **Between an emulator and a handset without a restart** (Workflow #513, since 0.12.201; the
     coordinator's rulings of 12-28, not the owner's words). `instance device`, `--restore` included, asks a
     running Runtime whose manifest declares `runtime-client` 46 or later for a dry run once check-config
-    passed. Answered as the change of that one entry, it is applied without a restart; every other answer (a
+    passed. Answered as the change of that one entry, it is applied without a restart; by default every other answer (a
     refusal, `unsupported_change` and `subsystems_changed` among them, a Runtime that does not know the
     request, none at all) takes the restart path above, unchanged, the step `dry_run` saying why
     (`restart_keys`). A Runtime that declares less is not asked, nor is an application moved from one phone to
-    another. **The order.** The instance alone is held first, `instance.device_changed`, drained to `released`
+    another.
+    **Forbid a restart** (Workflow #518). `--hot-only` (MCP `hot_only: true`) applies to every
+    `instance device` form, including `--restore`. An unchanged pair still needs no operation.
+    Otherwise an absent or insufficient declaration refuses `interface_edge` with `edges`. Moving
+    between handsets with a binding change refuses `config_refused_by_target` with `config_key`
+    `device_binding`. Any dry run other than the requested alias and id's single change refuses
+    `config_refused_by_target`, keeping the cause and the `dry_run` result, including `restart_keys`
+    when supplied. Staged parts can remain; no hold, pause, live swap or restart follows these refusals.
+    **The order.** The instance alone is held first, `instance.device_changed`, drained to `released`
     (a pause that is there already, another party's or that of an earlier change, stays and none is set; one
     with a deadline refuses the command with `waiting_for`, as "Not free now" says it); in that step the
     run-time instructions are checked as on the restart path. Then one `config_replace` journal (input
@@ -1805,18 +1813,33 @@ restore` ([lab-operations.json](lab-operations.json)).
     **Refused, stopped, undone.** A refused apply puts both files back, the last one swapped first, then hands
     back the pause this command set and no other; `next` names the command again (`instance_device`, a handset
     without its key), a takeover's `handback` or a fence's `selfcheck`, and `way_out` the restart that ends a
-    fence no self-check can. `unsupported_change` goes on to the restart in the same call. Where another
+    fence no self-check can. By default `unsupported_change` goes on to the restart in the same call.
+    With `--hot-only` the operation ends with its actual refusal, operation id and recovery evidence
+    instead. An unanswered apply stays interrupted for `op resume` by id; neither outcome means that
+    nothing was written. The journal keeps `inputs.instance_device.hot_only: true` so even after
+    recovery any suggested device command retains `--hot-only`. No restart, start or whole-file
+    restore is offered as a way forward or back in this mode. Where another
     hand's configuration is in place that has the change, or may have it, the pause stays instead, `device.note`
     saying so: the next start reads that file. **Recovery.** Before continuing a move, `op resume` reads
     `config.selection`. With the new file in use it restores the selected pair from the operation's parts
-    if a put-back was interrupted, then checks it without resending. Only the exact old selection permits
-    resending an unanswered apply. Before continuing the file swaps, even between them, a completed
+    if a put-back was interrupted, then checks it without resending. Only in the default mode does
+    the exact old selection permit resending an unanswered apply.
+    **With `--hot-only`**, the first pause, a replacement pause and the apply are each sent at
+    most once. An unanswered pause or apply keeps the operation interrupted with its original
+    error and id. Neither an empty queue nor a pause of the same reason is a receipt. A pause
+    this operation takes is identified by the answering owner's epoch and the receipt's revision;
+    a replacement with the same reason is not its own. While the Runtime runs, an unconfirmed
+    pause blocks both continuation and undo, even before the apply step starts. A confirmed
+    refusal of a replacement pause allows the operation's own files to be returned on resume.
+    An apply that already started is never sent again: the old selection may precede a late
+    success. The first send still requires revision 46 or later; a missing declaration cannot
+    downgrade it. Before continuing the file swaps, even between them, a completed
     pause step is checked against live status. A takeover, an active lease, a withheld device or a
     pause not yet at `released` prevents the move. Status counts queued requests without their
     kinds. The Runtime judges them under the device's queue-order lock on apply: a startup package
     or ladder waiting behind the pause does not block it. Other requests for the instance refuse
     `instance_not_quiet`; the Lab returns the files and hands back only its own pause as above.
-    A lifted pause is set again and drained first;
+    Before the first apply (or a default-mode replay), a lifted pause is set again and drained first;
     only then are the selection, files and current instructions checked against the complete
     candidate. A device move can hand back only the pause it recorded taking, with its owner
     epoch and revision still current. A deadline or conflicting instruction prevents the send.
@@ -1825,8 +1848,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     operation interrupted. With **no Runtime**, once the owner lock and process check prove it stopped,
     an unconfirmed move is never advanced: put the files back in reverse order, including before the first
     send, and refuse `runtime_not_running`. Another writer's version is never overwritten. No pause is
-    lifted or asserted; `next` names `up` and `instance_device` for after a person checks the instance and
-    its pause. A second stop during this return resumes the return unless a Runtime proves the new selection.
+    lifted or asserted. Only the default mode offers `next.up`. After a person checks the instance
+    and its pause, `next.instance_device` names the command to use, retaining `--hot-only` when given.
+    A second stop during this return resumes the return unless a Runtime proves the new selection.
     `undo`
     puts both files back until the apply is sent, or once no Runtime runs; after that it is `change_applied`,
     `next` naming `op resume`, or of an ended operation the change back. `config replace` and `config restore` of

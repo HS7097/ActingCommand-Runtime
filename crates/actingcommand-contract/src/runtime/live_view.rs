@@ -350,6 +350,15 @@ impl LiveViewOpened {
     pub fn is_well_formed(&self) -> bool {
         self.surface.is_well_formed() && self.fps_cap <= MAX_LIVE_VIEW_FPS
     }
+
+    /// A video window promises a scrcpy stream even before its first picture. An ordinary
+    /// preview may instead follow work or use a different capture backend.
+    pub fn matches_request(&self, request: &LiveViewRequest) -> bool {
+        self.is_well_formed()
+            && (request.window_for.is_none()
+                || (self.source == LiveViewSource::Stream
+                    && self.capture_backend == RuntimeCaptureBackend::Scrcpy))
+    }
 }
 
 /// `RenewLiveView`'s answer (`RuntimeResult::LiveViewRenewed`): the view and when its lease ends

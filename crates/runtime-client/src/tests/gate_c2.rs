@@ -373,7 +373,7 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
     // the same handle must see the first error before it can reach the wire again.
     use actingcommand_contract::{
         LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewControlAction, LiveViewFpsCapReason,
-        LiveViewOpened, LiveViewRequest, LiveViewSource, LiveViewSurface, RuntimeCaptureBackend,
+        LiveViewOpened, LiveViewRequest, LiveViewSource, LiveViewSurface,
     };
     for lost in [
         RuntimeOperation::CloseLiveView { view_id: 7 },
@@ -405,7 +405,10 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
                                         layout: LIVE_VIEW_LAYOUT.to_owned(),
                                     },
                                     source: LiveViewSource::Stream,
-                                    capture_backend: RuntimeCaptureBackend::Scrcpy,
+                                    capture_backend: serde_json::from_value(serde_json::json!(
+                                        "scrcpy"
+                                    ))
+                                    .expect("a capture backend word"),
                                     fps_cap: 30,
                                     fps_cap_reason: LiveViewFpsCapReason::Requested,
                                     expires_at_unix_ms: 30_000,

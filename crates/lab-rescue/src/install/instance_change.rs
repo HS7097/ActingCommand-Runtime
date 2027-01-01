@@ -126,7 +126,7 @@
 //!   rulings of 12-28; `contracts/install-cli.md`, "Between an emulator and a handset without a
 //!   restart"): `instance device` asks a Runtime that answers devices ([`DEVICE_REVISION`]) for its dry
 //!   run ([`dry_run_device`]); one that takes the change applies it ([`moves_device`]), any other answer
-//!   takes the restart path as before. Its operation holds the instance with
+//!   takes the restart path unless `--hot-only` forbids it. Its operation holds the instance with
 //!   `instance.device_changed` before a file is moved and never releases it: a person's resume does,
 //!   which opens the new device for the first time. To a handset the binding file goes in before the
 //!   configuration, back to an emulator after it, and a refused apply puts them back the other way
@@ -289,7 +289,7 @@ const WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that p
                             put in place while no Runtime runs";
 /// Since 0.12.200: the `runtime-client` revision whose apply answers the device a changed instance had
 /// and the one it has now, when it is asked.
-const DEVICE_REVISION: u64 = 46;
+pub(crate) const DEVICE_REVISION: u64 = 46;
 /// Since 0.12.200: the member of an answer that says both emulators of a changed entry
 /// ([`DeviceSaid`]), its member that says whether they have one name, and what it says of itself when
 /// they do not or it is not known.
@@ -338,6 +338,10 @@ const HELD_ON_NOTE: &str = "the application stays paused though the Runtime refu
                             the application is resumed";
 /// Since 0.12.201: the `next` forms of `instance device`, and of the pause of an instance it moved.
 const INSTANCE_DEVICE: &str = "instance_device";
+/// The switch and the journal input that keep a device move on the single-instance path.
+pub(crate) const HOT_ONLY: &str = "hot_only";
+const UNCONFIRMED: &str = "unconfirmed";
+const REPAUSE_REFUSED: &str = "repause_refused";
 const PAUSE_CHANGED: &str = "pause_changed";
 const RESUME: &str = "resume";
 /// Since 0.12.201: [`BUSY_NOTE`] and [`WAY_OUT_NOTE`] of `instance device`.
@@ -864,6 +868,17 @@ pub(crate) fn resume_device(
     operation: &mut Operation<'_>,
     loaded: &Loaded,
 ) -> Result<Option<super::Answer>, Outcome> {
+    let prior = device_request_error(operation.journal());
+    resume_device_inner(operation, loaded).map_err(|cause| match prior {
+        Some(original) if original != cause => cause.joined(CauseRelation::Related, original),
+        _ => cause,
+    })
+}
+
+fn resume_device_inner(
+    operation: &mut Operation<'_>,
+    loaded: &Loaded,
+) -> Result<Option<super::Answer>, Outcome> {
     config_swap::fixed_bindings(operation.journal(), &loaded.state_root)?;
     let step = operation
         .journal()
@@ -890,18 +905,29 @@ pub(crate) fn resume_device(
     let n = step.n;
     let intent: ApplyIntent = operation.intent(n)?;
     let mut evidence = step.evidence.clone().unwrap_or_else(|| json!({}));
-    let returning = evidence
-        .get(RESUMED)
-        .and_then(Value::as_array)
-        .is_some_and(|runs| {
-            runs.iter()
-                .any(|run| run.get("runtime_running") == Some(&Value::Bool(false)))
-        });
+    let repause_refused = evidence
+        .get(REPAUSE_REFUSED)
+        .filter(|_| before_apply && hot_only_move(operation.journal()))
+        .map(|record| serde_json::from_value::<OutcomeEnvelope>(record.clone()))
+        .transpose()
+        .map_err(|error| files::json_failure(&error))?
+        .map(OutcomeEnvelope::into_outcome);
+    let returning = repause_refused.is_some()
+        || evidence
+            .get(RESUMED)
+            .and_then(Value::as_array)
+            .is_some_and(|runs| {
+                runs.iter()
+                    .any(|run| run.get("runtime_running") == Some(&Value::Bool(false)))
+            });
     let host = operation.host();
     let runtime = host.runtime();
     let state_root = &loaded.state_root;
     let running = runtime.status(state_root)?.is_some();
     if running {
+        if !returning && pending_device_pause(operation.journal()) {
+            return Err(unfinished_device_request(operation.journal()));
+        }
         let config = runtime.config(state_root, &operation.paths().root)?;
         if device_selected(operation, &config, &intent)? {
             recover_device_files(operation, &intent, true)?;
@@ -914,9 +940,16 @@ pub(crate) fn resume_device(
             if refusal_record(&evidence).is_some() {
                 return Ok(None);
             }
+            // The first apply can still finish after this read. Its old selection is not a refusal.
+            if hot_only_move(operation.journal()) && !before_apply {
+                return Err(unfinished_device_request(operation.journal()));
+            }
             if let Some(changed) = changed_since(operation, &intent)? {
                 return Err(changed);
             }
+            // A different installation may now be answering. Only forward progress needs
+            // device support; never block verification or the return of the original files.
+            require_hot_device(operation)?;
             // A completed pause is not a live lease on the instance. Before continuing even
             // the first staged file, recover a lifted hold or refuse another party's takeover.
             let paused = operation
@@ -958,7 +991,19 @@ pub(crate) fn resume_device(
         )?;
     }
     let command = operation.journal().kind.location();
-    let mut refusal = super::refusal(command, InstallRefusal::RuntimeNotRunning).path(state_root);
+    let (mut refusal, note) = match repause_refused {
+        Some(cause) => (
+            super::hold::stop_failed(command, cause),
+            "The replacement pause was refused. The original files are in place; no apply was sent.",
+        ),
+        None => (
+            super::refusal(command, InstallRefusal::RuntimeNotRunning).path(state_root),
+            MOVED_OFFLINE_NOTE,
+        ),
+    };
+    if let Some(cause) = device_request_error(operation.journal()) {
+        refusal = refusal.joined(CauseRelation::Related, cause);
+    }
     if let Some(record) = refusal_record(&evidence) {
         let refused = serde_json::from_value::<OutcomeEnvelope>(record.clone())
             .map_err(|error| files::json_failure(&error))?
@@ -975,9 +1020,9 @@ pub(crate) fn resume_device(
     let mut members = Map::new();
     members.insert(
         DEVICE.to_owned(),
-        json!({"alias": intent.alias, "note": MOVED_OFFLINE_NOTE}),
+        json!({"alias": intent.alias, "note": note}),
     );
-    if !running {
+    if !running && !device_record(operation.journal()).is_some_and(hot_only) {
         next_form(&mut members, "up", json!(["up"]));
     }
     let (name, words) = again_words(operation.journal(), &intent);
@@ -1110,6 +1155,9 @@ pub(crate) fn apply_step(
         let evidence = resumed(evidence, json!({"sent": false}));
         return verify(operation, n, state_root, &intent, evidence);
     }
+    if hot_only_move(operation.journal()) && (!first || pending_device_pause(operation.journal())) {
+        return Err(unfinished_device_request(operation.journal()));
+    }
     if intent.change && !moving {
         record_instructions(operation, &config)?;
     }
@@ -1156,6 +1204,7 @@ pub(crate) fn apply_step(
             )
             .path(file));
         }
+        require_hot_device(operation)?;
     }
     if first {
         operation.start(n)?;
@@ -1606,12 +1655,6 @@ fn record_instructions(operation: &mut Operation<'_>, config: &ConfigSeen) -> Re
 /// A move shares its pause reason with other moves. Only the pause this operation observed
 /// taking, in the same owner epoch and revision, can be handed back automatically.
 pub(crate) fn owns_device_pause(journal: &Journal, seen: &RuntimeSeen, alias: &str) -> bool {
-    let Some(held) = seen
-        .instance(alias)
-        .and_then(|instance| instance.pause.as_ref())
-    else {
-        return false;
-    };
     let evidence = journal
         .steps
         .iter()
@@ -1619,9 +1662,7 @@ pub(crate) fn owns_device_pause(journal: &Journal, seen: &RuntimeSeen, alias: &s
         .and_then(|step| step.evidence.as_ref());
     let latest = evidence.and_then(|e| e.get(REPAUSED)).or(evidence);
     super::hold::OwnPauses::of(latest).is_some_and(|own| {
-        own.reason == held.reason
-            && own.owner_epoch == seen.owner_epoch
-            && own.revisions.get(alias) == Some(&held.revision)
+        (!hot_only_move(journal) || own.from_receipt) && own.matches(seen, alias)
     })
 }
 
@@ -1657,6 +1698,24 @@ fn device_quiet(
     if !pause.released {
         return Err(busy());
     }
+    if !known_device_pause(journal, seen, alias) {
+        return Err(super::hold::not_owned(
+            command,
+            &pause.reason,
+            vec![alias.to_owned()],
+        ));
+    }
+    Ok(())
+}
+
+/// The exact S0 pause may be kept, but only a receipt of this operation can justify release.
+fn known_device_pause(journal: &Journal, seen: &RuntimeSeen, alias: &str) -> bool {
+    let Some(pause) = seen
+        .instance(alias)
+        .and_then(|instance| instance.pause.as_ref())
+    else {
+        return false;
+    };
     let known = journal
         .s0
         .as_ref()
@@ -1669,14 +1728,7 @@ fn device_quiet(
                     && row["revision"].as_u64() == Some(pause.revision)
             })
         });
-    if !known && !owns_device_pause(journal, seen, alias) {
-        return Err(super::hold::not_owned(
-            command,
-            &pause.reason,
-            vec![alias.to_owned()],
-        ));
-    }
-    Ok(())
+    known || owns_device_pause(journal, seen, alias)
 }
 
 /// Recheck immediately before each file exchange and the send. No pause is acquired here.
@@ -1747,29 +1799,66 @@ fn hold_target(
     if !unpaused {
         return Ok(evidence);
     }
+    let once = hot_only_move(operation.journal());
+    if once && repaused_target(operation.journal()).is_some() {
+        return Err(unfinished_device_request(operation.journal()));
+    }
     let reason = match super::deploy::hold_of(operation.journal()) {
         Some(reason) if intent.quiet => reason,
         _ => super::instance_remove::pause_reason()?,
     };
     let mut evidence = resumed(evidence, json!({REPAUSED: true}));
     operation.progress(n, evidence.clone())?;
-    let drained = runtime
-        .pause(
-            state_root,
-            &intent.alias,
-            &reason,
-            loaded.settings.stop_drain_timeout_ms,
-        )
-        .map_err(PauseFailed::into_outcome)?;
+    let receipt = match runtime.pause_receipt(
+        state_root,
+        &intent.alias,
+        &reason,
+        loaded.settings.stop_drain_timeout_ms,
+    ) {
+        Ok(receipt) => receipt,
+        Err(PauseFailed::Failed(cause)) if once => {
+            // No apply was sent. Only a confirmed failure permits the exact return on resume.
+            evidence["sent"] = Value::Bool(false);
+            evidence[REPAUSE_REFUSED] = envelope(&cause)?;
+            operation.progress(n, evidence)?;
+            return Err(cause);
+        }
+        Err(error) if once => return Err(record_device_error(operation, n, error.into_outcome())),
+        Err(error) => return Err(error.into_outcome()),
+    };
+    let drained = receipt.drained;
+    let mut checked = None;
     if moving {
+        if once
+            && let Some(run) = evidence[RESUMED]
+                .as_array_mut()
+                .and_then(|runs| runs.last_mut())
+        {
+            run["answered"] =
+                json!({"owner_epoch": receipt.owner_epoch, "revision": receipt.revision});
+            operation.progress(n, evidence.clone())?;
+        }
         // Keep the proof on the pause step: undo may reverse the apply step before it
         // reaches this pause. An unanswered pause request by itself proves no ownership.
         let journal = operation.journal();
-        let after = runtime.status(state_root)?.ok_or_else(|| {
-            super::refusal(journal.kind.location(), InstallRefusal::RuntimeNotRunning)
-                .path(state_root)
-        })?;
+        let after = runtime.status(state_root).and_then(|status| {
+            status.ok_or_else(|| {
+                super::refusal(journal.kind.location(), InstallRefusal::RuntimeNotRunning)
+                    .path(state_root)
+            })
+        });
+        let after = match after {
+            Ok(after) => after,
+            Err(cause) if once => return Err(record_device_error(operation, n, cause)),
+            Err(cause) => return Err(cause),
+        };
+        let own = if once {
+            super::hold::OwnPauses::answered(&intent.alias, &reason, &receipt)
+        } else {
+            super::hold::OwnPauses::seen(&after, &reason, std::slice::from_ref(&intent.alias))
+        };
         if seen.owner_epoch != after.owner_epoch
+            || (once && !own.matches(&after, &intent.alias))
             || !after
                 .instance(&intent.alias)
                 .and_then(|instance| instance.pause.as_ref())
@@ -1777,10 +1866,13 @@ fn hold_target(
                     pause.reason == reason && pause.expires_at_unix_ms.is_none() && pause.released
                 })
         {
-            return Err(
-                super::refusal(journal.kind.location(), InstallRefusal::RuntimeStopFailed)
-                    .alias(intent.alias.clone()),
-            );
+            let cause = super::refusal(journal.kind.location(), InstallRefusal::RuntimeStopFailed)
+                .alias(intent.alias.clone());
+            return Err(if once {
+                record_device_error(operation, n, cause)
+            } else {
+                cause
+            });
         }
         let step = journal
             .steps
@@ -1794,13 +1886,17 @@ fn hold_target(
                 )
             })?;
         let mut pause_record = step.evidence.clone().unwrap_or_else(|| json!({}));
-        let own =
-            super::hold::OwnPauses::seen(&after, &reason, std::slice::from_ref(&intent.alias));
         let pause_n = step.n;
         pause_record[REPAUSED] = json!({});
         pause_record[REPAUSED][super::hold::OWN_PAUSES] = own.value();
         operation.progress(pause_n, pause_record)?;
-        device_quiet(operation.journal(), &after, &intent.alias, false)?;
+        if once {
+            // Persist the matching receipt before checking transient occupancy. A busy
+            // device does not turn an answered pause into an unanswered request.
+            checked = Some(after);
+        } else {
+            device_quiet(operation.journal(), &after, &intent.alias, false)?;
+        }
     }
     if let Some(run) = evidence
         .get_mut(RESUMED)
@@ -1810,6 +1906,9 @@ fn hold_target(
         run["drained"] = json!(drained);
     }
     operation.progress(n, evidence.clone())?;
+    if let Some(after) = checked {
+        device_quiet(operation.journal(), &after, &intent.alias, false)?;
+    }
     Ok(evidence)
 }
 
@@ -1836,8 +1935,11 @@ fn send(
     };
     let runtime = operation.host().runtime();
     let journal = operation.journal();
-    let asks_for_the_device = (emulator_record(journal).is_some() || moves_device(journal))
-        && declares(operation.paths(), DEVICE_REVISION);
+    // The hot-only request was checked before marking it sent. Never downgrade it to a
+    // different request if the manifest changes between that check and this send.
+    let asks_for_the_device = device_record(journal).is_some_and(hot_only)
+        || ((emulator_record(journal).is_some() || moves_device(journal))
+            && declares(operation.paths(), DEVICE_REVISION));
     let answered = if asks_for_the_device {
         runtime.apply_instance_change_with_device(state_root, &intent.config_sha256)
     } else {
@@ -1858,7 +1960,12 @@ fn send(
             )
         }
         // Ruling 28; ruling 38: an apply's dropped connection settles nothing either.
-        Err(ChangeFailed::Unsupported(cause) | ChangeFailed::Unknown(cause)) => Err(cause),
+        Err(ChangeFailed::Unsupported(cause) | ChangeFailed::Unknown(cause)) => {
+            if hot_only_move(operation.journal()) {
+                return Err(record_device_error(operation, n, cause));
+            }
+            Err(cause)
+        }
     }
 }
 
@@ -1966,6 +2073,12 @@ fn verify(
     });
     if moving && let Some(due) = held.and_then(|pause| pause.expires_at_unix_ms) {
         evidence[VERIFIED]["due_at_unix_ms"] = json!(due);
+    }
+    if hot_only_move(operation.journal())
+        && held.is_some()
+        && !known_device_pause(operation.journal(), &seen, &intent.alias)
+    {
+        evidence[VERIFIED]["other_pause"] = Value::Bool(true);
     }
     if intent.remove {
         evidence[VERIFIED][PAUSE_ROW] = json!(pause_row);
@@ -2194,6 +2307,101 @@ fn device_record(journal: &Journal) -> Option<&Value> {
         .filter(|_| is_hot(journal))
 }
 
+fn hot_only(record: &Value) -> bool {
+    record.get(HOT_ONLY) == Some(&Value::Bool(true))
+}
+
+pub(crate) fn hot_only_move(journal: &Journal) -> bool {
+    device_record(journal).is_some_and(hot_only)
+}
+
+/// A process can stop after the send and before its receipt was written. The first pause
+/// uses its own started step; a replacement pause is recorded before sending even while
+/// apply_change is still planned. Neither a later status nor an empty queue settles it.
+fn pending_device_pause(journal: &Journal) -> bool {
+    hot_only_move(journal)
+        && !journal.finished()
+        && journal.steps.iter().any(|step| match step.kind {
+            StepKind::Pause => {
+                step.state == StepState::Started
+                    && step
+                        .intent
+                        .get("instances")
+                        .and_then(Value::as_array)
+                        .is_none_or(|aliases| !aliases.is_empty())
+                    && super::hold::OwnPauses::of(step.evidence.as_ref())
+                        .is_none_or(|own| !own.from_receipt)
+            }
+            StepKind::ApplyChange => step
+                .evidence
+                .as_ref()
+                .filter(|evidence| evidence.get(REPAUSE_REFUSED).is_none())
+                .and_then(|evidence| evidence.get(RESUMED))
+                .and_then(Value::as_array)
+                .is_some_and(|runs| {
+                    runs.iter().any(|run| {
+                        run.get(REPAUSED) == Some(&Value::Bool(true))
+                            && run.get("drained").is_none()
+                    })
+                }),
+            _ => false,
+        })
+}
+
+/// Preserve the first failure on its own step, including across an explicit resume.
+pub(crate) fn record_device_error(
+    operation: &mut Operation<'_>,
+    n: usize,
+    cause: Outcome,
+) -> Outcome {
+    let mut evidence = operation.journal().steps[n - 1]
+        .evidence
+        .clone()
+        .unwrap_or_else(|| json!({}));
+    let written = envelope(&cause).and_then(|record| {
+        evidence[UNCONFIRMED] = record;
+        operation.progress(n, evidence)
+    });
+    match written {
+        Ok(()) => cause,
+        Err(error) => error.joined(CauseRelation::Related, cause),
+    }
+}
+
+fn device_request_error(journal: &Journal) -> Option<Outcome> {
+    if !hot_only_move(journal) {
+        return None;
+    }
+    let record = journal
+        .steps
+        .iter()
+        .find_map(|step| step.evidence.as_ref()?.get(UNCONFIRMED))?;
+    Some(
+        match serde_json::from_value::<OutcomeEnvelope>(record.clone()) {
+            Ok(answer) => answer.into_outcome(),
+            Err(error) => files::json_failure(&error),
+        },
+    )
+}
+
+pub(crate) fn unfinished_device_request(journal: &Journal) -> Outcome {
+    device_request_error(journal).unwrap_or_else(|| {
+        super::refusal(journal.kind.location(), InstallRefusal::OperationUnfinished)
+            .install_operation_id(journal.operation_id.clone())
+    })
+}
+
+fn require_hot_device(operation: &Operation<'_>) -> Result<(), Outcome> {
+    let journal = operation.journal();
+    if device_record(journal).is_some_and(hot_only) && !declares(operation.paths(), DEVICE_REVISION)
+    {
+        return Err(
+            super::refusal(journal.kind.location(), InstallRefusal::InterfaceEdge).count(1_u32),
+        );
+    }
+    Ok(())
+}
+
 /// Since 0.12.201: whether a journal is an `instance device`'s applied without a restart.
 pub(crate) fn moves_device(journal: &Journal) -> bool {
     device_record(journal).is_some()
@@ -2221,7 +2429,9 @@ fn moved_pause<'a>(journal: &'a Journal, record: &Value) -> Option<&'a str> {
 fn keep_hold(journal: &Journal, members: &mut Map<String, Value>) -> bool {
     if apply_evidence(journal)
         .and_then(|evidence| evidence.get(VERIFIED))
-        .is_some_and(|verified| verified.get("due_at_unix_ms").is_some())
+        .is_some_and(|verified| {
+            verified.get("due_at_unix_ms").is_some() || verified.get("other_pause").is_some()
+        })
     {
         return false;
     }
@@ -2316,6 +2526,10 @@ pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
     }
     if let Some(words) = device_back(journal, record) {
         said["change_back"] = words;
+    } else if hot_only(record) && note.is_some() && verified.get("due_at_unix_ms").is_none() {
+        said["note"] = json!(
+            "Check the device and the application's pause before resuming. Restoring the entire configuration could restart the Runtime."
+        );
     }
     members.insert(DEVICE.to_owned(), said);
     if let Some(kept) = record.get(KEPT_MEMBERS) {
@@ -2326,21 +2540,35 @@ pub(crate) fn say_moved(journal: &Journal, members: &mut Map<String, Value>) {
 /// Since 0.12.201: the way back from the change of the `instance device` `journal` records in `record`:
 /// to the emulator the instance was on its restore form; to a handset the command and the alias alone,
 /// since no journal keeps a device key; between two of one kind `config restore` of the file replaced,
-/// whose binding file did not change.
+/// whose binding file did not change. Never suggest that restart-capable command for a hot-only move.
 fn device_back(journal: &Journal, record: &Value) -> Option<Value> {
     let kind = |member: &str| record.get(member).and_then(Value::as_str);
     let alias = record.get("alias")?;
-    match (kind("from")?, kind("to")?) {
-        (EMULATOR_KIND, HANDSET_KIND) => Some(json!(["instance", "device", alias, "--restore"])),
-        (HANDSET_KIND, EMULATOR_KIND) => Some(json!(["instance", "device", alias])),
-        _ => restore_words(journal),
+    let words = match (kind("from")?, kind("to")?) {
+        (EMULATOR_KIND, HANDSET_KIND) => vec![
+            json!("instance"),
+            json!("device"),
+            alias.clone(),
+            json!("--restore"),
+        ],
+        (HANDSET_KIND, EMULATOR_KIND) => vec![json!("instance"), json!("device"), alias.clone()],
+        _ if hot_only(record) => return None,
+        _ => return restore_words(journal),
+    };
+    Some(device_command(record, words))
+}
+
+fn device_command(record: &Value, mut words: Vec<Value>) -> Value {
+    if hot_only(record) {
+        words.push(json!("--hot-only"));
     }
+    Value::Array(words)
 }
 
 /// Since 0.12.201: `instance device` that made the change `record` records again, as the rescue row's
 /// words: the restore form, or an emulator by its index and backends; of a handset the command and the
 /// alias alone, as [`device_back`] names one.
-pub(crate) fn device_again(record: &Value) -> Value {
+fn device_again(record: &Value) -> Value {
     let mut words = vec![
         json!("instance"),
         json!("device"),
@@ -2360,19 +2588,20 @@ pub(crate) fn device_again(record: &Value) -> Value {
             ],
         );
     }
-    Value::Array(words)
+    device_command(record, words)
 }
 
-/// Since 0.12.201: the ways on of an `instance device` refused with `refusal` that `again`, its words,
+/// Since 0.12.201: the ways on of an `instance device` refused with `refusal` that its command
 /// answers later, in the answer's `members`: who has the instance and until when ([`waits_for`]), and
 /// for a fence the way out of one no self-check ends ([`WAY_OUT`]); a refusal that names nobody, and one
 /// only a restart answers (found by `op resume`), the command again alone. Whether there is such a way.
 pub(crate) fn device_way_on(
     members: &mut Map<String, Value>,
     refusal: &Outcome,
-    again: Value,
+    record: &Value,
 ) -> bool {
-    if fenced(refusal) {
+    let again = device_again(record);
+    if !hot_only(record) && fenced(refusal) {
         members.insert(
             WAY_OUT.to_owned(),
             json!({"steps": [["restart"], again], "note": DEVICE_WAY_OUT_NOTE}),
@@ -2641,7 +2870,7 @@ fn refused_apply(
     // in the same call ([`restarts`]).
     if let Some(record) = device_record(operation.journal()) {
         if again || problem(&refused) != Some(APPLY_RESTART_PROBLEM) {
-            device_way_on(&mut members, &refused, device_again(record));
+            device_way_on(&mut members, &refused, record);
         }
         return Ok(StepEnd::Ends(refusal, members));
     }
@@ -3056,6 +3285,18 @@ pub(crate) fn undo_allowed(operation: &Operation<'_>, state_root: &Path) -> Resu
     };
     if operation.journal().undo.is_some() {
         return Ok(());
+    }
+    if pending_device_pause(operation.journal()) {
+        let host = operation.host();
+        if host.runtime().status(state_root)?.is_some() {
+            return Err(operation.interrupted(unfinished_device_request(operation.journal())));
+        }
+        return super::launch::refuse_running(
+            host,
+            operation.paths(),
+            state_root,
+            InstallLocation::Undo,
+        );
     }
     let alias = step
         .intent
