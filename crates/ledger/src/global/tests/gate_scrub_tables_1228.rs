@@ -718,7 +718,10 @@ fn scrub_t3_a_restart_goes_on_with_the_tables_left_and_reads_no_table_twice() {
             assert!(last.developer.contains(SECOND));
             continue;
         }
-        assert_eq!(run.recorded(code), [failure.outcome.clone()]);
+        assert_eq!(
+            run.recorded(code).as_slice(),
+            std::slice::from_ref(&failure.outcome)
+        );
         run.waiting_for(&[SECOND]);
         run.ledger.close().expect("close after a deferred check");
 
