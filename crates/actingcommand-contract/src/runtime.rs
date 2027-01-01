@@ -191,8 +191,8 @@ pub use task_pause_lift::*;
 // byte that of 26, its answer too); `min` stays 18, declared [18, 27]. Revision 28 (PAUSE-EXPIRY):
 // the request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with
 // a deadline sends (a request without it is byte for byte that of 27), and the status member
-// `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui` (nor one that
-// came `via` the UI), so the console gets every answer as before; `min` stays 18, declared
+// `InstancePauseState.expires_at_unix_ms`, withheld on a connection bound to `ui` (but not on the
+// Lab's connection `via` the UI), so the console gets every answer as before; `min` stays 18, declared
 // [18, 28]. Revision 29 (Workflow #515 INSTANCE-FACTS): each instance's parameter rows are the
 // runtime fact `config.parameters.instance.<instance id>` of their own (`runtime_fact.rs`), in
 // place of the one `config.parameters.instance`, which a reader of 28 or lower reads and finds
@@ -269,6 +269,8 @@ pub use task_pause_lift::*;
 // Revision 48: LiveViewControl, an explicit instruction for a device window, and its result
 // LiveViewControlled (InputCommitted for a gesture). All earlier exchanges stay as in revision
 // 47, so `min` stays 18, declared [18, 48].
+// Revision 49: a console can ask for instance pause deadlines with `Status.with_pause_expiry`.
+// Without it the request and answer stay as in revision 48; `min` stays 18, declared [18, 49].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -2694,8 +2696,8 @@ pub struct InstancePauseState {
     pub in_the_way: Vec<PauseObstacle>,
     /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): when the
     /// Runtime lifts the pause by itself, the deadline its request set; absent for a pause without
-    /// one. Answered on no connection bound to `ui` (nor one that came `via` the UI), whose reader
-    /// of revision 27 or lower refuses a status that carries it.
+    /// one. A connection bound to `ui` gets it only on a Status that asks for it (revision 49).
+    /// The Lab's connection, including one `via` the UI, gets it without asking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_unix_ms: Option<u64>,
 }
@@ -4441,12 +4443,14 @@ pub enum RuntimeOperation {
     },
     /// The control plane's status. FGBG-1 (`runtime-client` 25): `with_pending_move` asks
     /// `emulator_host.pending_move` too ([`EmulatorHostStatus::pending_move`]), on any channel.
-    /// Absent (false), the request serializes, and the status answers, byte for byte as under
-    /// revision 24. A client sends it only to a Runtime whose manifest declares `runtime-client`
-    /// 25 or later.
+    /// Revision 49: `with_pause_expiry` asks for [`InstancePauseState::expires_at_unix_ms`] on
+    /// a console connection. The flags are independent and omitted when false. Send each only
+    /// to a Runtime whose manifest includes its revision.
     Status {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_pending_move: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_pause_expiry: bool,
     },
     ProjectInterface {
         request: ProjectInterfaceRequest,
@@ -5107,10 +5111,11 @@ pub enum RuntimeOperation {
 }
 
 impl RuntimeOperation {
-    /// The status read, as every revision sends it (`Status` without `with_pending_move`).
+    /// The status read, as every revision sends it (neither optional member).
     pub const fn status() -> Self {
         Self::Status {
             with_pending_move: false,
+            with_pause_expiry: false,
         }
     }
 
@@ -5118,6 +5123,15 @@ impl RuntimeOperation {
     pub const fn status_with_pending_move() -> Self {
         Self::Status {
             with_pending_move: true,
+            with_pause_expiry: false,
+        }
+    }
+
+    /// Revision 49: the console asks for instance pause deadlines, optionally alongside a move.
+    pub const fn status_with_pause_expiry(with_pending_move: bool) -> Self {
+        Self::Status {
+            with_pending_move,
+            with_pause_expiry: true,
         }
     }
 

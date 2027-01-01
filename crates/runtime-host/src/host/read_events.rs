@@ -532,15 +532,14 @@ impl HostShared {
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
         with_pending_move: bool,
+        with_pause_expiry: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
-        // PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): a pause's
-        // deadline is answered on no connection bound to `ui`, whose reader of revision 27 or lower
-        // refuses a status that carries it, as Workflow #511 HOSTDESK-1 kept `emulator_host` from
-        // them; fix round 2 (the review's G3): a Lab connection that came `via` the UI gets it.
-        let console = bound_to_console(channel.as_ref());
+        // Older consoles refuse the deadline. Only this Status can opt in; other connections
+        // (including the Lab's via the UI) already receive it under revision 28.
+        let show_expiry = with_pause_expiry || !bound_to_console(channel.as_ref());
         let (state, source) = self.observe_runtime_state(|| {
             Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
-                status: self.control_plane_status_projection(!console)?,
+                status: self.control_plane_status_projection(show_expiry)?,
             })
         })?;
         let actingcommand_contract::RuntimeObservedState::ControlPlane { status } = state else {
@@ -685,7 +684,7 @@ impl HostShared {
     }
 
     /// The control plane's status. PAUSE-EXPIRY: `with_pause_expiry`, whether an instance's pause
-    /// carries its deadline (a connection not bound to the console's).
+    /// carries its deadline. The project interface always leaves it out.
     pub(super) fn control_plane_status_projection(
         &self,
         with_pause_expiry: bool,
@@ -927,8 +926,8 @@ fn lagged_subscription_failure(
 }
 
 /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): whether a request
-/// came on a connection bound to `ui` (the console's), which is answered no pause's deadline: not
-/// in a status, nor (fix round 1) in the values of the refusal `scheduling_pause_held_until_deadline`.
+/// came on a connection bound to `ui` (the console's). It gets a deadline only in a Status that
+/// asks for it (revision 49), never in the values of the refusal `scheduling_pause_held_until_deadline`.
 /// Fix round 2 (the review's G3): a connection of the Lab channel that came `via` the UI is the
 /// Lab's (`via` is taken on that channel alone), whose reader of the same build reads the member,
 /// so it is answered as every other Lab connection, and a recording the console starts through the

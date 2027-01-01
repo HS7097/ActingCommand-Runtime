@@ -180,6 +180,7 @@
 // Read-only device windows raise `max` to 47. The floor stays 18, the previous build declares
 // [18, 46] and the refused edge now gives I as [18, 47].
 // Explicit window control: the same floor, updating from [18, 47] to [18, 48].
+// Pause deadlines on request: the same floor, updating from [18, 48] to [18, 49].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -250,22 +251,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 48]));
+fn pg2e_the_build_declares_runtime_client_18_to_49_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 49]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(48).contains("declares [18, 48]"),
-        "the row of revision 48 states the range"
+        client_row(49).contains("declares [18, 49]"),
+        "the row of revision 49 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build with read-only device windows, before explicit control.
-    let previous = with_client([18, 47]);
+    // The build with window control, before the console could ask for pause deadlines.
+    let previous = with_client([18, 48]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -306,7 +307,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 48]},
+                {"party": "I", "source": "declaration", "range": [18, 49]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

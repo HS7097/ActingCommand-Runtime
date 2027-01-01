@@ -1401,7 +1401,7 @@ impl SchedulingPauseTable {
     /// before stage `released`, what the pause's own latest check noted in its way
     /// ([`Self::noted_in_the_way`]), absent when it noted nothing or no check ran yet. `None` for
     /// an instance its own pause does not hold. PAUSE-EXPIRY (`runtime-client` 28): with
-    /// `with_expiry` (a connection not bound to the console), its deadline when it has one.
+    /// `with_expiry`, its deadline when it has one.
     pub(super) fn answered_instance_state(
         &self,
         instance_alias: &str,
@@ -1560,7 +1560,7 @@ fn check_pause_expiry(expires_at_unix_ms: u64, now_unix_ms: u64) -> Result<(), R
 /// takes it for a pause it may borrow (that pause ends by itself, in the middle of the borrower's
 /// work), denied before anything is recorded, nothing changed. Its values, `pause_reason` and
 /// `due_at_unix_ms` the holding pause's, only on a connection not bound to the console
-/// (`console`), which is answered no deadline anywhere.
+/// (`console`), regardless of the options of any Status on that connection.
 fn held_until_deadline(held: &InstancePauseState, deadline: u64, console: bool) -> RequestFailure {
     let error = RuntimeHostError::request(
         actingcommand_contract::codes::SharedCode::SchedulingPauseHeldUntilDeadline,

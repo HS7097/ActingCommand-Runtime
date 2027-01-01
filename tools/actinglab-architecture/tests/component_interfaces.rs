@@ -587,7 +587,8 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `max` to 47: `OpenLiveView.request.window_for` asks for video on demand. The ordinary preview
 ///   omits it and all four answers keep their shapes, so `min` stays: [18, 47]. Explicit control of
 ///   a device window adds `LiveViewControl` and `LiveViewControlled` only for clients asking for
-///   control, so `max` rises to 48 and `min` stays: [18, 48].
+///   control, so `max` rises to 48 and `min` stays: [18, 48]. A console can ask for pause
+///   deadlines with `Status.with_pause_expiry`; earlier reads stay the same: [18, 49].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -600,7 +601,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 48]),
+    ("runtime-client", [18, 49]),
     ("runtime-outcomes", [1, 1]),
 ];
 

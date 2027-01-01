@@ -147,6 +147,37 @@ fn u2_a_reconnect_after_a_dropped_request_binds_the_same_channel() {
         *bindings.lock().expect("bindings"),
         vec![FORWARDED_LAB, FORWARDED_LAB]
     );
+
+    // A Runtime that does not decode the console's new Status member ends the connection.
+    // The client reports it after rebinding, without silently replaying a less precise read.
+    let root = TempDir::new().expect("tempdir");
+    let server = scripted_runtime(&root, |listener, owner_epoch| {
+        let ui = ChannelBinding::new(RuntimeChannel::Ui);
+        let mut first = accept_within_gate_wait(&listener, "the console");
+        assert_eq!(answer_handshake(&mut first, owner_epoch), ui);
+        let status = read_scripted_request(&mut first);
+        assert_eq!(
+            status.operation(),
+            &RuntimeOperation::status_with_pause_expiry(true)
+        );
+        drop(first);
+        let mut second = accept_within_gate_wait(&listener, "the console reconnect");
+        assert_eq!(answer_handshake(&mut second, owner_epoch), ui);
+        assert!(read_or_end(&mut second).is_none());
+    });
+    let client = RuntimeClient::connect(RuntimeClientConfig::new(
+        root.path(),
+        RuntimeChannel::Ui,
+        EventActor::Ui,
+        EventSource::Ui,
+    ))
+    .expect("the console connects");
+    let error = client
+        .status_with_pause_expiry(true)
+        .expect_err("the request was dropped");
+    assert_eq!(error.code().as_str(), "runtime_operation_unsupported");
+    drop(client);
+    join_script(server);
 }
 
 // TU-2: the contained-task timeout recovery opens a new connection that binds the same channel
