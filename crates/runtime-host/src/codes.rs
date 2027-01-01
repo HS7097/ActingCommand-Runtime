@@ -1097,6 +1097,7 @@ actingcommand_contract::outcome_codes! {
         LeaseTransferRequestInvalid => "lease_transfer_request_invalid": error / none,
         LeaseTransferTokenMismatchAfterDurableFact => "lease_transfer_token_mismatch_after_durable_fact": error / none,
         LiftCheckHashUnmeasured => "lift_check_hash_unmeasured": warning / none,
+        MaintenanceArchiveFailed => "maintenance_archive_failed": error / none,
         MaintenanceArgumentsInvalid => "maintenance_arguments_invalid": error / none,
         MaintenanceCheckInterrupted => "maintenance_check_interrupted": error / none,
         MaintenanceEvidenceCapacityExceeded => "maintenance_evidence_capacity_exceeded": error / none,
@@ -3242,6 +3243,7 @@ actingcommand_contract::outcome_locations! {
         VerifyBackupBinding => "verify_backup_binding",
         VerifyCompleteArtifactMaterial => "verify_complete_artifact_material",
         // Retired in 0.12.200: `verify_install_previous`, `verify_install_previous_shutdown`.
+        VerifyLedgerArchive => "verify_ledger_archive",
         VerifyProposalReports => "verify_proposal_reports",
         VerifyRecoveredContainedTaskLease => "verify_recovered_contained_task_lease",
         VerifyRestoredRoot => "verify_restored_root",

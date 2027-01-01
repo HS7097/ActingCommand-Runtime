@@ -19,6 +19,22 @@ fn gate_maintenance_limits_accept_defaults_and_caps_and_refuse_zero_and_over_cap
     assert_eq!(defaults.timeout_seconds, 120);
     assert_eq!(defaults.pages_per_step, 128);
     assert!(defaults.deadline().is_ok(), "the defaults are valid");
+    for max_bytes in [defaults.max_bytes, 4 * 1024 * 1024 * 1024] {
+        let limits = MaintenanceLimits {
+            max_bytes,
+            ..defaults
+        };
+        let deadline = limits.deadline().expect("a legal backup limit");
+        assert!(limits.check(max_bytes, 0, deadline).is_ok());
+        assert_eq!(
+            limits
+                .check(max_bytes + 1, 0, deadline)
+                .expect_err("over the limit")
+                .code()
+                .as_str(),
+            "maintenance_budget_exceeded"
+        );
+    }
 
     type Set = fn(&mut MaintenanceLimits, u64);
     let fields: [(&str, u64, Set); 5] = [
