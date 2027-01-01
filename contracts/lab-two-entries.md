@@ -269,16 +269,19 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `PoolView` | read | on the list since POOL-VIEW (`runtime-client` 23; the coordinator's rulings P1 to P8), its first reader the console's resource bar: one application's pools as the Runtime reads them at the request, each reading or why there is none, its capacity, its regeneration rule and the names its game root gives it, recording nothing and storing nothing; asked with `with_book` (Workflow #522 BOOK-B5-1, `runtime-client` 39), also what the application's resource book says beside each reading; the Lab's row `pools` sends it too ([runtime-interface.md](runtime-interface.md), "The pools of an application") |
 | `QueryRuns` | read | on the list since Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): one page of a window's runs read by the run index, recording nothing ([global-ledger-query.md](global-ledger-query.md), "QueryRuns by the run index"). The operations `runs`, `diagnose` and `report export` send it, and each stays whole on this entry, as `MonitorStatus` keeps `status` whole; Workflow #468 S4b, which added the kind, left it off the list only because no operation sent it then |
 | `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device ([live-view.md](live-view.md)); served since S2 (0.12.182), and since S5 (0.12.194) a view's open and its end are recorded, nothing else; since 0.12.183 the Lab's debugging row `live-view probe` sends them on the `lab` entry (section 9.3, "A live view probe") |
+| `LiveViewControl` | write | `runtime-client` 48: an explicit takeover on the connection that opened the [video window](live-view.md), a poll, refresh, one gesture or release. No Lab operation sends this instruction. The host keeps the lease. |
 | `LiftTaskPause` | write | on the list since a pause lifted by hand (0.12.183; `runtime-client` 36; the coordinator's rulings of 12-20 on lifting a pause by hand, item 11), before the console sends it: a person's lift of the pause that holds a task on an application, with a closed word of why ([policy-suspension.md](policy-suspension.md), "A lift by hand"); the Lab's row `task lift` sends it too (section 9.3) |
 | `RunInstanceTask`, `EditResourceTarget`, `AcquirePlayerHold`, `ReleasePlayerHold` | write | on the list before they are built (#429 R-5, R-13c, R-7b); until then the Runtime answers them `not_implemented` |
 | `RecordClientAction` | write | transitional: the console's button trace, until UI-L1 ships; LAB-7 takes it off the list, since the G14 record's initiator replaces it |
 
-- **Everything else is refused** on `ui`: a run by path, input and leases, stopping a run with the
-  client's reset, reset, Lab operations, the Lab observation page, artifact recognition,
+- **Everything else is refused** on `ui`: a run by path, direct `Input`, lease requests,
+  `RealtimeControl`, stopping a run with the client's reset, reset, Lab operations, the Lab
+  observation page, artifact recognition,
   signatures, debug packages, evidence export, pin release, drills, pack load and unload, fact
   publishing (`PublishFact`, `PublishFacts`), monitor settings, the agent wake test, event
   subscriptions, the project projection, the planning session and the authoring and debug events.
-- **A clean mapping.** Every kind on the list is a request of an operation whose `entries` hold
+- **A clean mapping.** `LiveViewControl` is on `ui_kinds` but in `not_exposed` as `unsent`:
+  it adds no CLI or MCP command. For shared operations, the operation's `entries` hold
   `ui` (section 9). The console builds those requests and reads their answers with `lab-ops`' own
   types, a Runtime crate it pins as it pins `runtime-client`, so the name, the parameters and the
   output are the CLI's and MCP's.
@@ -1814,7 +1817,8 @@ live view ([live-view.md](live-view.md)) has frames, and how many a second, wher
   picture's longest edge, 320 to 1280, each the request's own default when absent (60, scaled
   1280). A value out of its range, or of another form, is `actingctl_usage_invalid` before the
   Runtime is reached.
-- **Sent.** One `Status` read resolves the instance; one `OpenLiveView` with the default lease;
+- **Sent.** One `Status` read resolves the instance; one `OpenLiveView` with the default lease
+  and no `window_for` (an ordinary preview, without requesting video on demand);
   `RenewLiveView` each third of that lease; at the end one `LiveViewStatus` of the view and one
   `CloseLiveView`. Since 0.12.194 the Runtime records that the view opened and that it ended
   ([live-view.md](live-view.md), "The two records of a view"), as of any view, and nothing of the

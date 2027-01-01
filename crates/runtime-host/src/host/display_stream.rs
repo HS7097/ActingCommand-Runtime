@@ -8,11 +8,12 @@
 //! session's.
 //!
 //! - **One device, one stream** (item 1). Every view of a device whose configuration names an
-//!   application of it (`live_view.display_stream.instances`) shares one, opened for the first of
-//!   the device's applications the list names. A view wants it while no session of the device
-//!   hands a stream and the level allows frames; it is opened only while no application of the
-//!   device is fenced or lent and that application's emulator is on, never for a handset (item
-//!   3). It is on as the latest reading of any of the device's applications says (since 0.12.190).
+//!   application of it (`live_view.display_stream.instances`) and each explicit device window
+//!   shares one. A preview uses the first application the list names, a window its own fixed
+//!   binding. A view wants it while no session of the device hands a stream and the level allows
+//!   frames; it is opened only while no application of the device is fenced or lent, on a running
+//!   emulator or, for a window alone, a bound Android handset. The emulator is on as the latest
+//!   reading of any of the device's applications says (since 0.12.190).
 //!   An emulator whose endpoint the configuration gives has no state the Runtime reads: it
 //!   counts as on, and an open that finds it off fails as any other does.
 //! - **A list that names nothing** (since 0.12.190). An entry of the list no application has, or
@@ -20,26 +21,29 @@
 //!   the start and when an instruction sets the list ([`HostShared::warn_unusable_displays`]), as
 //!   `check-config` notes it.
 //! - **The keeper.** One thread for each open: it opens the stream, keeps it, and closes it once
-//!   no view has wanted it for `linger_ms`, once it stopped by itself, once its application is no
-//!   longer registered, before the Runtime stops its emulator, or at the shutdown; then it ends. So
+//!   no view wants it and the last preview's `linger_ms` has passed, once it stopped by itself,
+//!   once its application is no longer registered, before the Runtime stops its emulator, or at
+//!   the shutdown; then it ends. So
 //!   no request, no view's writer and no holder of a lock ever waits for an open or a close (item
 //!   5), but the Runtime's own stop of the emulator (below). An open can take as long as the
 //!   device's own capture does to open; the shutdown has it give up at once.
 //! - **A failure** (item 5). A stream that did not open or stopped by itself is tried again
 //!   `retry_ms` later and never before, whichever views come and go meanwhile; until then each
-//!   view of the device that could have one shows `paused` `capture_failed` with that time, and
-//!   goes on through the frame tap. No view ends for it. The daemon's log says it once (since
-//!   0.12.190): the failures that follow for the same cause at the same step are not said again
+//!   view of the device that could have one shows `paused` `capture_failed` with that time. A
+//!   preview goes on through the frame tap; a window waits for video. No view ends for it.
+//!   The daemon's log says it once (since 0.12.190): the failures that follow for the same
+//!   cause at the same step are not said again
 //!   until a stream opened; one of another cause is.
 //! - **The Runtime's own control of the emulator** (since 0.12.190). Before the Runtime stops a
 //!   device's emulator it takes the device's stream down ([`HostShared::withhold_display`]): it
 //!   closes as one no view wants, an open under way gives up, and neither is a failure, whatever
 //!   the stop does to it meanwhile. The stop waits for the close, [`CLOSE_WAIT`] at most. No stream
 //!   of the device is opened until the control, a start too, is over.
-//! - **None for now.** A provider that opens none just then (the emulator stopped or the
+//! - **None for now.** For a preview a provider that opens none just then (the emulator stopped or the
 //!   application was removed a moment before the registry says so) failed at nothing: no line, and
 //!   the views show the words of an emulator that is off. It is asked again `retry_ms` later, or as
-//!   soon as the device may have a stream again after it could not.
+//!   soon as the device may have a stream again after it could not. A window requested video
+//!   explicitly, so a refusal there is a stream failure.
 //! - **A close that is not clean** (item 6) is a line in the daemon's log and nothing else: no
 //!   application is fenced. The kernel tries what was left again before the next open. No open
 //!   follows for an application that was removed, so what its last stream left is tried once more
@@ -51,13 +55,14 @@
 //!   one when a close left something; codes, the application's alias and numbers. Nothing is
 //!   recorded (item 2).
 //!
-//! **Locks.** A device's state here is taken alone, or by an open under way that asks whether it
-//! was given up; under it only the stream's own lock, to ask whether it lives. The list of keepers
-//! is taken alone. The kernel is called, and the registry read, with none of them held.
+//! **Locks.** A window's video check may take the registry and a device's state, in that order.
+//! The device state takes only the stream's own lock, to ask whether it lives. The list of keepers
+//! is taken alone. Nothing calls the kernel or waits for a Manager read under these locks.
 
+use super::live_control::Control;
 use super::*;
 use crate::codes::LiveViewCode;
-use actingcommand_contract::{EmulatorInstanceAction, EmulatorRunningState};
+use actingcommand_contract::{EmulatorInstanceAction, EmulatorRunningState, LiveViewEnd};
 use actingcommand_device::{DisplayStreamSettings, LiveStream, StreamCaptureCode};
 use actingcommand_execution_kernel::DisplayStreamFailure;
 use actingcommand_runtime_config::LiveViewDisplayStream;
@@ -106,23 +111,41 @@ struct DeviceStream {
 #[derive(Default)]
 struct DeviceState {
     phase: StreamPhase,
-    /// The open views that want the stream.
-    users: BTreeSet<u64>,
-    /// When, on the Runtime's monotonic clock, the last of them let it go, and how long the stream
-    /// stays open from then (that view's `linger_ms`).
-    unused_since_ms: u64,
-    linger_ms: u64,
+    /// One entry per view, even when both its writer and a status request serve it.
+    users: BTreeMap<u64, Demand>,
+    /// Only the last preview to leave sets this deadline. A window neither shortens nor extends it.
+    preview_until_ms: u64,
+    /// Mark the old pin withdrawn before replacing it. A writer may be sampling outside its
+    /// view lock and must not take this state lock to check its pin at publication.
+    registration: Arc<AtomicBool>,
+    /// Revocation only: the control owner and its lease live in the host's control path.
+    window_control: Weak<Control>,
+    /// A poll can see a new port while a pause prevents recognition. Block the whole device
+    /// until each conflicting application has had its binding checked, even with no view open.
+    awaiting_binding: BTreeSet<InstanceId>,
+    /// Unlike a changed port, a stopped emulator needs no new binding. A new window can
+    /// verify its return directly; a preview must not reopen on the old cached On reading.
+    awaiting_restart: bool,
+    /// One bounded Manager read per device at a time, even across a change of binding.
+    checking: Weak<WindowRead>,
+    /// A phone's video is for explicit windows only, even if a preview lists the alias.
+    handset: bool,
     /// After a failure, or an open the provider gave none for, when the next one is tried; it
     /// stays until one succeeds.
     next_try: Option<NextTry>,
     /// How many controls of the device's emulator the Runtime drives now ([`DisplayHold`]): no
     /// stream is opened meanwhile.
     controls: u32,
-    /// The Runtime takes the stream down to stop its emulator: whatever becomes of it, or of its
-    /// open, is no failure. Until the next one is opened.
+    /// Cancellation of this open or stream (device control or the last window leaving). Stays
+    /// set until the next open so a new arrival cannot revive a cancelled open.
     taken_down: bool,
     /// The failure the daemon's log was told last, until a stream opened.
     told: Option<DisplayStreamFailure>,
+}
+
+enum Demand {
+    Preview { linger_ms: u64 },
+    Window(Arc<VideoPhase>),
 }
 
 #[derive(Default)]
@@ -169,6 +192,158 @@ pub(super) struct ViewDisplay {
     instance_id: InstanceId,
     alias: String,
     settings: LiveViewDisplayStream,
+    window: Option<WindowTarget>,
+}
+
+#[derive(Clone)]
+struct WindowTarget {
+    key: InstanceId,
+    endpoint: ResolvedAdbEndpoint,
+    instance: Arc<()>,
+    registration: Arc<AtomicBool>,
+    /// The keeper and every outstanding serve retain the phase they started in.
+    video: Arc<VideoPhase>,
+}
+
+#[derive(Default)]
+struct VideoPhase {
+    retired: AtomicBool,
+    evidence: Mutex<WindowVideo>,
+}
+
+#[derive(Default)]
+enum WindowVideo {
+    #[default]
+    Unchecked,
+    /// After a grant, even an in-flight check of the same borrowed stream is too old.
+    Resumed,
+    Checking(Arc<WindowRead>),
+    Confirmed(LiveStream),
+    Refused,
+    Closed,
+}
+
+/// A read may serve simultaneous first readers of the very same stream and registration.
+/// A control or a new managed open must make its own read (`stream` absent).
+struct WindowRead {
+    registration: Arc<AtomicBool>,
+    instance: Arc<()>,
+    endpoint: ResolvedAdbEndpoint,
+    stream: Option<LiveStream>,
+    result: OnceLock<TargetReading>,
+}
+
+#[derive(Clone, Copy)]
+enum TargetReading {
+    Same,
+    Stopped,
+    Conflict,
+    Unknown,
+    Failed,
+}
+
+impl WindowTarget {
+    fn video(&self) -> MutexGuard<'_, WindowVideo> {
+        self.video
+            .evidence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remember(&self, video: WindowVideo) {
+        let mut current = self.video();
+        if !self.video.retired.load(Ordering::Acquire) && !matches!(*current, WindowVideo::Closed) {
+            *current = video;
+        }
+    }
+}
+
+impl ViewDisplay {
+    fn demand(&self) -> Demand {
+        if let Some(target) = &self.window {
+            Demand::Window(Arc::clone(&target.video))
+        } else {
+            Demand::Preview {
+                linger_ms: self.settings.linger_ms,
+            }
+        }
+    }
+
+    fn matches(&self, state: &DeviceState) -> bool {
+        state.awaiting_binding.is_empty()
+            && match &self.window {
+                Some(target) => Arc::ptr_eq(&state.registration, &target.registration),
+                None => !state.handset && !state.awaiting_restart,
+            }
+    }
+
+    pub(super) fn window_revoked(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|target| target.registration.load(Ordering::Acquire))
+    }
+
+    /// Register for synchronous revocation on a binding change. No view lock is held here.
+    pub(super) fn watch_control(&self, control: &Arc<Control>) -> bool {
+        let mut state = self.device.state();
+        if self.window.is_none()
+            || !self.matches(&state)
+            || state.controls != 0
+            || state
+                .window_control
+                .upgrade()
+                .is_some_and(|previous| !previous.revoked())
+        {
+            return false;
+        }
+        state.window_control = Arc::downgrade(control);
+        true
+    }
+
+    /// Retire under the view's state lock. No other window or device generation is changed.
+    pub(super) fn retire_video(&self) {
+        if let Some(target) = &self.window {
+            target.video.retired.store(true, Ordering::Release);
+        }
+    }
+
+    pub(super) fn video_retired(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|target| target.video.retired.load(Ordering::Acquire))
+    }
+
+    /// Keep the binding pin but never reuse a previous viewer's check or an opener's reply.
+    pub(super) fn resumed(&self) -> Self {
+        let mut resumed = self.clone();
+        if let Some(target) = &mut resumed.window {
+            target.video = Arc::new(VideoPhase {
+                retired: AtomicBool::new(false),
+                evidence: Mutex::new(WindowVideo::Resumed),
+            });
+        }
+        resumed
+    }
+
+    pub(super) fn checks_video(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|target| target.endpoint.discovered_binding().is_some())
+    }
+
+    pub(super) fn video_refused(&self) -> bool {
+        self.checks_video()
+            && self
+                .window
+                .as_ref()
+                .is_some_and(|target| matches!(*target.video(), WindowVideo::Refused))
+    }
+
+    pub(super) fn forget_video(&self) {
+        if let Some(target) = &self.window {
+            *target.video() = WindowVideo::Closed;
+        }
+    }
 }
 
 /// A control of a device's emulator the Runtime drives ([`HostShared::withhold_display`]): until
@@ -183,11 +358,9 @@ impl DisplayHold {
         matches!(self.device.state().phase, StreamPhase::Closed)
     }
 
-    /// The registration has changed under this hold. The next open gets a fresh attempt.
-    pub(super) fn forget_failure(&self) {
-        let mut state = self.device.state();
-        state.next_try = None;
-        state.told = None;
+    /// No window or retry delay transfers to the new registration.
+    pub(super) fn registration_changed(&self) {
+        self.device.invalidate_binding(BindingChange::Replaced);
     }
 }
 
@@ -223,9 +396,57 @@ impl DisplayStreams {
     }
 }
 
+enum BindingChange {
+    /// The registration was replaced under a display hold.
+    Replaced,
+    /// The registered endpoint changed or was retired.
+    Changed(InstanceId),
+    /// A different endpoint was reported, but has not been bound.
+    Conflict(InstanceId),
+    /// The process ended; the next process needs a fresh identity check even at the same port.
+    Stopped,
+}
+
 impl DeviceStream {
     fn state(&self) -> MutexGuard<'_, DeviceState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Fence the previous stream *before* the new endpoint becomes visible. The keeper, never
+    /// the registry writer, finishes any close. A preview may ask again on the new device.
+    fn invalidate_binding(&self, change: BindingChange) {
+        let mut state = self.state();
+        self.invalidate_held_binding(&mut state, change);
+    }
+
+    fn invalidate_held_binding(&self, state: &mut DeviceState, change: BindingChange) {
+        // A confirmed stop or conflict can retire the pin under this same lock.
+        // Revoke its control before a new registration can become visible.
+        if let Some(control) = state.window_control.upgrade() {
+            control.revoke();
+        }
+        state.awaiting_restart = matches!(change, BindingChange::Stopped);
+        match change {
+            BindingChange::Replaced => state.awaiting_binding.clear(),
+            BindingChange::Stopped => {}
+            BindingChange::Changed(id) => {
+                state.awaiting_binding.remove(&id);
+            }
+            BindingChange::Conflict(id) => {
+                if !state.awaiting_binding.insert(id) {
+                    return;
+                }
+            }
+        }
+        state.taken_down = true;
+        state.registration.store(true, Ordering::Release);
+        state.registration = Arc::default();
+        state.users.clear();
+        state.preview_until_ms = 0;
+        state.handset = false;
+        state.next_try = None;
+        state.told = None;
+        self.changed.notify_all();
     }
 
     /// Puts the stream in `phase`, with `next_try`, and wakes whoever waits for it.
@@ -240,15 +461,43 @@ impl DeviceStream {
 
     /// Waits for a change, at most [`WAKE_INTERVAL`].
     fn wait(&self) {
-        drop(self.changed.wait_timeout(self.state(), WAKE_INTERVAL));
+        let state = self.state();
+        if !state.taken_down {
+            drop(self.changed.wait_timeout(state, WAKE_INTERVAL));
+        }
     }
 }
 
 impl DeviceState {
+    fn checking(&self) -> Option<Arc<WindowRead>> {
+        self.checking
+            .upgrade()
+            .filter(|read| read.result.get().is_none())
+    }
+
+    fn begin_check(
+        &mut self,
+        instance: &Arc<()>,
+        endpoint: &ResolvedAdbEndpoint,
+        stream: Option<LiveStream>,
+    ) -> Arc<WindowRead> {
+        let read = Arc::new(WindowRead {
+            registration: Arc::clone(&self.registration),
+            instance: Arc::clone(instance),
+            endpoint: endpoint.clone(),
+            stream,
+            result: OnceLock::new(),
+        });
+        self.checking = Arc::downgrade(&read);
+        read
+    }
+
     /// The stream while it is open and has not ended.
     fn live(&self) -> Option<LiveStream> {
         match &self.phase {
-            StreamPhase::Open(stream) if stream.video_size().is_ok() => Some(stream.clone()),
+            StreamPhase::Open(stream) if !self.taken_down && stream.video_size().is_ok() => {
+                Some(stream.clone())
+            }
             _ => None,
         }
     }
@@ -270,11 +519,30 @@ impl DeviceState {
     }
 
     /// The view `view_id` wants the stream no more; whether it was the last that did.
-    fn leave(&mut self, view_id: u64, now_ms: u64, linger_ms: u64) -> bool {
-        let last = self.users.remove(&view_id) && self.users.is_empty();
-        if last {
-            self.unused_since_ms = now_ms;
-            self.linger_ms = linger_ms;
+    fn leave(&mut self, view_id: u64, display: &ViewDisplay, now_ms: u64) -> bool {
+        // A delayed serve of this view must not remove the next phase's demand.
+        if let Some(Demand::Window(phase)) = self.users.get(&view_id)
+            && !display
+                .window
+                .as_ref()
+                .is_some_and(|target| Arc::ptr_eq(phase, &target.video))
+        {
+            return false;
+        }
+        let Some(demand) = self.users.remove(&view_id) else {
+            return false;
+        };
+        if let Demand::Preview { linger_ms } = demand
+            && !self
+                .users
+                .values()
+                .any(|user| matches!(user, Demand::Preview { .. }))
+        {
+            self.preview_until_ms = now_ms.saturating_add(linger_ms);
+        }
+        let last = self.users.is_empty();
+        if last && matches!(demand, Demand::Window(_)) && now_ms >= self.preview_until_ms {
+            self.taken_down = true;
         }
         last
     }
@@ -287,6 +555,9 @@ fn on_running_emulator<'a>(
     named: &RegisteredInstance,
     applications: impl Iterator<Item = &'a RegisteredInstance>,
 ) -> bool {
+    if named.unresolved_emulator().is_some() {
+        return false;
+    }
     let Some(endpoint) = named
         .bound_adb_endpoint()
         .filter(|endpoint| endpoint.handset().is_none())
@@ -339,6 +610,338 @@ fn keep_stream(host: &Weak<HostShared>, display: &ViewDisplay) {
 }
 
 impl HostShared {
+    fn known_display(&self, instance_id: InstanceId) -> Option<Arc<DeviceStream>> {
+        let key = self.device_key(instance_id);
+        self.live_views
+            .streams
+            .devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+    }
+
+    /// A discovery or a removal can change a binding without a display hold.
+    pub(super) fn invalidate_display_binding(&self, instance_id: InstanceId) {
+        if let Some(device) = self.known_display(instance_id) {
+            device.invalidate_binding(BindingChange::Changed(instance_id));
+        }
+    }
+
+    /// Called under the registry lock. An observation can withdraw a target, not bind the new
+    /// one or undo an earlier withdrawal. In particular this takes no admission guard and makes
+    /// no change to the scheduling pause that may be holding recognition back.
+    pub(super) fn observe_display_binding(
+        &self,
+        instance: &RegisteredInstance,
+        port: Option<u16>,
+        name: Option<&str>,
+    ) {
+        let Some(endpoint) = instance.bound_adb_endpoint() else {
+            return;
+        };
+        let Some(binding) = endpoint.discovered_binding() else {
+            return;
+        };
+        if port.is_some_and(|port| port != endpoint.port())
+            || name.is_some_and(|name| name != binding.instance_name())
+        {
+            let id = instance.instance_id();
+            self.live_views
+                .streams
+                .device(self.device_key(id))
+                .invalidate_binding(BindingChange::Conflict(id));
+        } else if port == Some(endpoint.port())
+            && name == Some(binding.instance_name())
+            && let Some(device) = self.known_display(instance.instance_id())
+        {
+            device.state().awaiting_restart = false;
+        }
+    }
+
+    /// A formal bind or a self-check confirmed the already registered endpoint. Old windows
+    /// keep their withdrawn pins; only a new one can use this confirmation.
+    pub(super) fn confirm_display_binding(&self, instance_id: InstanceId) {
+        if let Some(device) = self.known_display(instance_id) {
+            let mut state = device.state();
+            state.awaiting_binding.remove(&instance_id);
+            state.awaiting_restart = false;
+        }
+    }
+
+    /// Recheck immediately before an actual open or first access on a control grant. Never
+    /// borrow a check that was started before the grant. No lock crosses a provider call.
+    pub(super) fn confirm_window_target(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<bool> {
+        self.check_window_target(instance_id, alias, None)
+    }
+
+    fn check_window_target(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        viewing: Option<&ViewDisplay>,
+    ) -> RuntimeHostResult<bool> {
+        let Some(device) = self.known_display(instance_id) else {
+            return Ok(false);
+        };
+        let read = {
+            let registry = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?;
+            let Some(current) = registry.get(&instance_id) else {
+                return Ok(false);
+            };
+            let Some(endpoint) = current.bound_adb_endpoint() else {
+                return Ok(false);
+            };
+            if current.instance_alias != alias || current.unresolved_emulator().is_some() {
+                return Ok(false);
+            }
+            if endpoint.discovered_binding().is_none() {
+                return Ok(endpoint
+                    .handset()
+                    .is_none_or(|phone| phone.binding().is_some()));
+            }
+            let mut state = device.state();
+            if state.controls != 0
+                || !state.awaiting_binding.is_empty()
+                || state.checking().is_some()
+            {
+                return Ok(false);
+            }
+            state.begin_check(&current.window_registration, endpoint, None)
+        };
+        let result = self.read_window_emulator(alias, &read)?;
+        self.accept_window_read(instance_id, alias, &device, &read, result, viewing)
+    }
+
+    /// The status and name rule of `emulator_name.rs`, read-only: confirm a different name
+    /// once, taking the second answer *whole*. An uncertain answer cannot authorize a window.
+    /// The window holds no admission or lease and never places or lifts a scheduling hold.
+    fn read_window_emulator(
+        &self,
+        alias: &str,
+        read: &WindowRead,
+    ) -> RuntimeHostResult<TargetReading> {
+        let Some(binding) = read.endpoint.discovered_binding() else {
+            return Ok(TargetReading::Unknown);
+        };
+        let kernel = self.execution()?;
+        let sample = || {
+            if self.live_views.streams.stopping() || read.registration.load(Ordering::Acquire) {
+                return None;
+            }
+            match kernel.read_emulator_instance_state(alias) {
+                Ok(status) => Some(status),
+                Err(error) => {
+                    self.fatal.report_warning(&self.emulator_watch_read_failure(
+                        alias,
+                        ContractLocation::LiveViewOpen,
+                        error.to_string(),
+                    ));
+                    None
+                }
+            }
+        };
+        let Some(first) = sample() else {
+            return Ok(TargetReading::Unknown);
+        };
+        let state = if let Some(name) = first.instance_name.as_deref()
+            && name != binding.instance_name()
+        {
+            let Some(second) = sample() else {
+                return Ok(TargetReading::Unknown);
+            };
+            if second.instance_name.as_deref() == Some(name) {
+                return Ok(TargetReading::Conflict);
+            }
+            second
+        } else {
+            first
+        };
+        // An absent or unsettled name cannot prove identity. It does not erase a definite
+        // stop or a conflicting port in the effective (possibly second) status.
+        Ok(match state.adb_port {
+            Some(port) if port != 0 && port != read.endpoint.port() => TargetReading::Conflict,
+            _ if !state.process_started => TargetReading::Stopped,
+            Some(port)
+                if port != 0
+                    && state.running()
+                    && state.instance_name.as_deref() == Some(binding.instance_name()) =>
+            {
+                TargetReading::Same
+            }
+            _ => TargetReading::Unknown,
+        })
+    }
+
+    /// A late answer never authorizes or withdraws a replacement. A confirmed conflict goes
+    /// through the same revocation as a poll, without changing a session or the scheduler.
+    fn accept_window_read(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        device: &DeviceStream,
+        read: &WindowRead,
+        result: TargetReading,
+        viewing: Option<&ViewDisplay>,
+    ) -> RuntimeHostResult<bool> {
+        let registry = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?;
+        let Some(current) = registry.get(&instance_id) else {
+            return Ok(false);
+        };
+        if current.instance_alias != alias
+            || !Arc::ptr_eq(&current.window_registration, &read.instance)
+            || current.bound_adb_endpoint() != Some(&read.endpoint)
+            || current.unresolved_emulator().is_some()
+            || read.registration.load(Ordering::Acquire)
+            || self.live_views.streams.stopping()
+        {
+            return Ok(false);
+        }
+        // Check and retire the very same generation under one lock, never a successor
+        // opened between testing the pin and applying a late result.
+        let mut state = device.state();
+        if viewing.is_some_and(ViewDisplay::video_retired)
+            || !Arc::ptr_eq(&state.registration, &read.registration)
+            || state.controls != 0
+            || (read.stream.is_none()
+                && matches!(state.phase, StreamPhase::Opening)
+                && state.taken_down)
+        {
+            return Ok(false);
+        }
+        match result {
+            TargetReading::Same => state.awaiting_restart = false,
+            TargetReading::Stopped => {
+                device.invalidate_held_binding(&mut state, BindingChange::Stopped);
+            }
+            TargetReading::Conflict => {
+                device.invalidate_held_binding(&mut state, BindingChange::Conflict(instance_id));
+            }
+            TargetReading::Unknown | TargetReading::Failed => {}
+        }
+        Ok(matches!(result, TargetReading::Same))
+    }
+
+    /// Authorize one borrowed source, not a frame at a time. The same device has at most one
+    /// check under way. Another window can join a check only for the exact same registration
+    /// and stream. The keeper list owns and joins the short reader even if all views leave.
+    pub(super) fn window_video_ready(
+        &self,
+        display: &ViewDisplay,
+        stream: &LiveStream,
+    ) -> Result<bool, LiveViewEnd> {
+        let Some(target) = display.window.as_ref().filter(|_| display.checks_video()) else {
+            return Ok(true);
+        };
+        let same = |read: &WindowRead| {
+            Arc::ptr_eq(&target.registration, &read.registration)
+                && Arc::ptr_eq(&target.instance, &read.instance)
+                && read
+                    .stream
+                    .as_ref()
+                    .is_some_and(|other| other.same_stream(stream))
+        };
+        let (read, start) = {
+            let mut video = target.video();
+            if display.video_retired() {
+                return Ok(false);
+            }
+            match &*video {
+                WindowVideo::Confirmed(previous) if previous.same_stream(stream) => {
+                    return Ok(true);
+                }
+                WindowVideo::Refused => return Err(LiveViewEnd::StreamFailed),
+                WindowVideo::Closed => return Ok(false),
+                WindowVideo::Checking(read) if same(read) => (Arc::clone(read), false),
+                _ => {
+                    let mut state = display.device.state();
+                    if !display.matches(&state) || state.controls != 0 {
+                        return Ok(false);
+                    }
+                    let (read, start) = match state.checking() {
+                        Some(read) if !matches!(*video, WindowVideo::Resumed) && same(&read) => {
+                            (read, false)
+                        }
+                        Some(_) => return Ok(false),
+                        None => (
+                            state.begin_check(
+                                &target.instance,
+                                &target.endpoint,
+                                Some(stream.clone()),
+                            ),
+                            true,
+                        ),
+                    };
+                    *video = WindowVideo::Checking(Arc::clone(&read));
+                    (read, start)
+                }
+            }
+        };
+        if start {
+            let alias = display.alias.clone();
+            let pending = Arc::clone(&read);
+            let started = self.start_display_thread(move |host| {
+                let Some(shared) = host.upgrade() else {
+                    return;
+                };
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    shared.read_window_emulator(&alias, &pending)
+                }));
+                let answer = match result {
+                    Ok(Ok(answer)) => answer,
+                    Ok(Err(error)) => {
+                        shared.fatal.report_warning(&error.outcome());
+                        TargetReading::Failed
+                    }
+                    Err(_) => TargetReading::Failed,
+                };
+                let _ = pending.result.set(answer);
+            });
+            if !matches!(started, ThreadStart::Running) {
+                let _ = read.result.set(TargetReading::Failed);
+            }
+        }
+        let Some(result) = read.result.get().copied() else {
+            return Ok(false);
+        };
+        // The window may have closed or switched sources during the read. Do not apply an
+        // old verdict to either the new source or a new registration with the same alias.
+        let mut video = target.video();
+        if display.video_retired() {
+            return Ok(false);
+        }
+        match &*video {
+            WindowVideo::Checking(current) if Arc::ptr_eq(current, &read) => {}
+            WindowVideo::Confirmed(current) => return Ok(current.same_stream(stream)),
+            _ => return Ok(false),
+        }
+        if matches!(result, TargetReading::Failed) {
+            return Err(LiveViewEnd::InternalFailure);
+        }
+        if self
+            .accept_window_read(
+                display.instance_id,
+                &display.alias,
+                &display.device,
+                &read,
+                result,
+                Some(display),
+            )
+            .map_err(|_| LiveViewEnd::InternalFailure)?
+        {
+            *video = WindowVideo::Confirmed(stream.clone());
+            Ok(true)
+        } else if display.window_revoked() {
+            Err(LiveViewEnd::InstanceRemoved)
+        } else {
+            Err(LiveViewEnd::StreamFailed)
+        }
+    }
+
     /// What a view of the device of `instance_id` that opens with `settings` keeps of the device's
     /// managed stream; `None` when they name no application of the device.
     pub(super) fn view_display(
@@ -358,7 +961,95 @@ impl HostShared {
             instance_id,
             alias,
             settings: settings.clone(),
+            window: None,
         }))
+    }
+
+    /// An explicit window does not need a configured preview. Pin the device and the actual
+    /// binding, not just the alias (a handset's public endpoint label survives a rebind).
+    pub(super) fn window_display(
+        &self,
+        registered: &RegisteredInstance,
+        settings: &LiveViewDisplayStream,
+    ) -> RuntimeHostResult<Option<ViewDisplay>> {
+        let Some(endpoint) = registered.bound_adb_endpoint() else {
+            return Ok(None);
+        };
+        let instance_id = registered.instance_id();
+        let key = self.device_key(instance_id);
+        let device = self.live_views.streams.device(key);
+        let registration = {
+            let state = device.state();
+            if state.controls != 0 || !state.awaiting_binding.is_empty() {
+                return Ok(None);
+            }
+            Arc::clone(&state.registration)
+        };
+        let display = ViewDisplay {
+            device,
+            instance_id,
+            alias: registered.instance_alias.clone(),
+            settings: settings.clone(),
+            window: Some(WindowTarget {
+                key,
+                endpoint: endpoint.clone(),
+                instance: Arc::clone(&registered.window_registration),
+                registration,
+                video: Arc::default(),
+            }),
+        };
+        Ok(self.window_current(&display, None)?.then_some(display))
+    }
+
+    /// Check after taking a session's stream handle, before reading it: a tap of an application
+    /// removed from this device must not follow its alias onto another one. A preview has no pin.
+    pub(super) fn window_current(
+        &self,
+        display: &ViewDisplay,
+        session: Option<(InstanceId, &str)>,
+    ) -> RuntimeHostResult<bool> {
+        let Some(target) = &display.window else {
+            return Ok(true);
+        };
+        let current = {
+            // Admission and removal update the instance table under the registry lock. Look
+            // up the group in that same order so a reused alias cannot pass an old member list.
+            let registry = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?;
+            if self.device_key(display.instance_id) != target.key {
+                return Ok(false);
+            }
+            let members = self.device_members(display.instance_id);
+            let Some(named) = registry.get(&display.instance_id) else {
+                return Ok(false);
+            };
+            let applications = || members.iter().filter_map(|member| registry.get(member));
+            named.instance_alias == display.alias
+                && Arc::ptr_eq(&named.window_registration, &target.instance)
+                && named.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                && named.unresolved_emulator().is_none()
+                && named.bound_adb_endpoint() == Some(&target.endpoint)
+                && session.is_none_or(|(id, alias)| {
+                    applications().any(|application| {
+                        application.instance_id() == id
+                            && application.instance_alias == alias
+                            && application.provenance()
+                                == ExecutionBackendProvenance::PhysicalDevice
+                            && application.unresolved_emulator().is_none()
+                            && application.bound_adb_endpoint().is_some_and(|endpoint| {
+                                match (target.endpoint.handset(), endpoint.handset()) {
+                                    (Some(_), Some(phone)) => phone.binding().is_some(),
+                                    (None, None) => endpoint == &target.endpoint,
+                                    _ => false,
+                                }
+                            })
+                    })
+                })
+                && match target.endpoint.handset() {
+                    Some(handset) => handset.binding().is_some(),
+                    None => on_running_emulator(named, applications()),
+                }
+        };
+        Ok(current && display.matches(&display.device.state()))
     }
 
     /// Says in the daemon's log which entries of `live_view.display_stream.instances` in effect do
@@ -421,8 +1112,11 @@ impl HostShared {
         free: bool,
         now: RuntimeClockSample,
     ) -> DisplayRead {
-        let may_open = free && self.display_emulator_on(display);
+        let may_open = free && (display.window.is_some() || self.display_emulator_on(display));
         let state = display.device.state();
+        if !display.matches(&state) {
+            return DisplayRead::default();
+        }
         state.read(may_open && state.controls == 0, now.monotonic_ms)
     }
 
@@ -437,13 +1131,19 @@ impl HostShared {
         now: RuntimeClockSample,
         gone: &dyn Fn() -> bool,
     ) -> DisplayRead {
-        let emulator_on = free && self.display_emulator_on(display);
+        if display.video_refused() {
+            return DisplayRead::default();
+        }
+        let available = free && (display.window.is_some() || self.display_emulator_on(display));
         let now_ms = now.monotonic_ms;
         let settings = &display.settings;
         let (read, start, stopped_itself) = {
             let mut state = display.device.state();
+            if display.video_retired() || !display.matches(&state) {
+                return DisplayRead::default();
+            }
             // While the Runtime drives a control of the emulator, it is as one that is off.
-            let may_open = emulator_on && state.controls == 0;
+            let may_open = available && state.controls == 0;
             let live = state.live().is_some();
             // Its keeper closes it and says so; the next try counts from here.
             let stopped_itself =
@@ -466,25 +1166,43 @@ impl HostShared {
                     // No view waited for that failure's next try: this one starts afresh.
                     state.next_try = None;
                 }
-                state.users.insert(view_id);
-            } else {
-                state.leave(view_id, now_ms, settings.linger_ms);
+                state.users.insert(view_id, display.demand());
+            } else if state.leave(view_id, display, now_ms) {
+                display.device.changed.notify_all();
             }
-            let start = may_open && closed && state.next_try.is_none_or(|next| next.due(now_ms));
+            let start = may_open
+                && closed
+                && state.next_try.is_none_or(|next| next.due(now_ms))
+                && (!display.checks_video() || state.checking().is_none());
             if start {
                 state.phase = StreamPhase::Opening;
                 state.taken_down = false;
+                // A preview's grace period only keeps *that* stream open. A failure followed
+                // by a new window's retry must not give the new stream any extra lifetime.
+                state.preview_until_ms = 0;
+                state.handset = display
+                    .window
+                    .as_ref()
+                    .is_some_and(|target| target.endpoint.handset().is_some());
+                if state.handset {
+                    // A preview may have checked its former emulator just before a swap.
+                    state
+                        .users
+                        .retain(|_, user| matches!(user, Demand::Window(_)));
+                }
             }
             (state.read(may_open, now_ms), start, stopped_itself)
         };
         if stopped_itself {
             display.device.changed.notify_all();
         }
-        if gone() {
+        if gone() || display.video_retired() || display.video_refused() {
             let mut state = display.device.state();
-            state.leave(view_id, now_ms, settings.linger_ms);
+            let last = state.leave(view_id, display, now_ms);
             if start {
                 state.phase = StreamPhase::Closed;
+            }
+            if last || start {
                 display.device.changed.notify_all();
             }
             return DisplayRead::default();
@@ -498,10 +1216,7 @@ impl HostShared {
     /// The view `view_id` wants `display`'s stream no more: it ended, a session's stream is there
     /// or the level allows no frame.
     pub(super) fn leave_display(&self, view_id: u64, display: &ViewDisplay, now_ms: u64) {
-        let last = display
-            .device
-            .state()
-            .leave(view_id, now_ms, display.settings.linger_ms);
+        let last = display.device.state().leave(view_id, display, now_ms);
         if last {
             display.device.changed.notify_all();
         }
@@ -690,11 +1405,33 @@ impl HostShared {
             return None;
         };
         let began = self.display_now();
+        if let Some(target) = display.window.as_ref().filter(|_| display.checks_video()) {
+            let confirmed = self.window_current(display, None).and_then(|current| {
+                if !current || display.video_retired() || display.device.state().taken_down {
+                    return Ok(false);
+                }
+                self.check_window_target(display.instance_id, &display.alias, Some(display))
+            });
+            if !matches!(confirmed, Ok(true))
+                || display.window_revoked()
+                || matches!(*target.video(), WindowVideo::Closed)
+            {
+                if let Err(error) = confirmed {
+                    self.fatal.report_warning(&error.outcome());
+                }
+                if !display.device.state().taken_down {
+                    target.remember(WindowVideo::Refused);
+                }
+                display.device.settle(StreamPhase::Closed, None);
+                return None;
+            }
+        }
         let settings = DisplayStreamSettings {
             video_bit_rate: display.settings.video_bit_rate,
             max_fps: display.settings.max_fps,
         };
-        let opened = kernel.open_display_stream(&display.alias, &settings, &|| {
+        let expected = display.window.as_ref().map(|target| &target.endpoint);
+        let opened = kernel.open_display_stream(&display.alias, expected, &settings, &|| {
             self.live_views.streams.stopping() || display.device.state().taken_down
         });
         let now = self.display_now();
@@ -707,11 +1444,34 @@ impl HostShared {
                     Ok(Some(video)) => line.frame_width(video.width()).frame_height(video.height()),
                     _ => line,
                 };
+                // A cancellation may race the provider's last check. Do not publish a late
+                // success, even if another window has arrived in the meantime.
+                if display.device.state().taken_down || self.live_views.streams.stopping() {
+                    let left = kernel.close_display_stream(&display.alias);
+                    let left = self.retry_now(&display.alias, left);
+                    self.report_unconfirmed_display(&display.alias, left);
+                    display.device.settle(StreamPhase::Closed, None);
+                    return None;
+                }
                 self.fatal.report_live_view_stream(&line);
+                if let Some(target) = display.window.as_ref().filter(|_| display.checks_video()) {
+                    target.remember(WindowVideo::Confirmed(stream.clone()));
+                }
+                // A concurrent cancellation also masks the handle in DeviceState::live and
+                // bypasses the keeper's wait, including during this notification.
                 display.device.state().told = None;
                 display.device.settle(StreamPhase::Open(stream), None);
                 return Some(now.monotonic_ms);
             }
+            Ok(None) if display.device.state().taken_down => {
+                display.device.settle(StreamPhase::Closed, None);
+                return None;
+            }
+            Ok(None) if expected.is_some() => DisplayStreamFailure {
+                cause: LiveViewCode::Unsupported.code(),
+                step: None,
+                unconfirmed: 0,
+            },
             Ok(None) => {
                 // None for now, and no failure (the module's description).
                 let next_look = NextTry::after(now, display.settings.retry_ms, false);
@@ -721,8 +1481,8 @@ impl HostShared {
             Err(failure) => failure,
         };
         if display.device.state().taken_down {
-            // Given up for the Runtime's own stop of the emulator, and no failure: what it left is
-            // tried again now, while the emulator still answers.
+            // Given up for a device control or the last window closing, and no failure. Try
+            // what it left again now, while the target still answers.
             let unconfirmed = self.retry_now(&display.alias, failure.unconfirmed);
             self.report_unconfirmed_display(&display.alias, unconfirmed);
             display.device.settle(StreamPhase::Closed, None);
@@ -745,13 +1505,12 @@ impl HostShared {
         let fault = {
             let mut state = display.device.state();
             let stopped_itself = fault.is_some() || state.live().is_none();
-            let lingered = state.users.is_empty()
-                && now.monotonic_ms >= state.unused_since_ms.saturating_add(state.linger_ms);
+            let lingered = state.users.is_empty() && now.monotonic_ms >= state.preview_until_ms;
             if wanted && !stopped_itself && !lingered && !state.taken_down {
                 return Some(opened_at_ms);
             }
             state.phase = StreamPhase::Closing;
-            // One the Runtime takes down did not fail, whatever its emulator's stop did to it.
+            // One the Runtime takes down did not fail.
             let failed = stopped_itself && !state.taken_down;
             if wanted && failed {
                 // The views are told the next try from here on, not only once it is closed.
@@ -899,7 +1658,10 @@ impl RuntimeHost {
         .values_mut()
         .filter(|instance| instance.instance_alias == instance_alias)
         {
-            instance.adb_endpoint = endpoint.clone();
+            if instance.adb_endpoint != endpoint {
+                shared.invalidate_display_binding(instance.instance_id());
+                instance.adb_endpoint = endpoint.clone();
+            }
             instance.emulator_state = state;
         }
         Ok(())

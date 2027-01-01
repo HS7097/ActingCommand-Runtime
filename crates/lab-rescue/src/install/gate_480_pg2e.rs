@@ -177,6 +177,9 @@
 // it and the rows that state it (revision 25 its floor, revision 46 the range); the second asks the
 // update from the build before this one, now [18, 45], and the way back to it; the third asks the same
 // refused edge on [18, 46] (I [18, 46] in the refused row).
+// Read-only device windows raise `max` to 47. The floor stays 18, the previous build declares
+// [18, 46] and the refused edge now gives I as [18, 47].
+// Explicit window control: the same floor, updating from [18, 47] to [18, 48].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -247,23 +250,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_46_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 46]));
+fn pg2e_the_build_declares_runtime_client_18_to_48_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 48]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(46).contains("declares [18, 46]"),
-        "the row of revision 46 states the range"
+        client_row(48).contains("declares [18, 48]"),
+        "the row of revision 48 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build before an emulator renumbered (the four reads of a client's [18, 45]), for the
-    // interfaces these edges read.
-    let previous = with_client([18, 45]);
+    // The build with read-only device windows, before explicit control.
+    let previous = with_client([18, 47]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -304,7 +306,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 46]},
+                {"party": "I", "source": "declaration", "range": [18, 48]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

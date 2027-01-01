@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::lease::HostClaim;
+use super::live_input::LiveInput;
 use super::resource_fence::UnconfirmedResources;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
@@ -193,11 +194,15 @@ impl HostShared {
             before_frame_id,
             input_frame,
             input_control,
+            live,
         } = context;
         let (resolved, transferred) = {
             let instance_guard = self.instance_guard(token.instance_id())?;
             let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
             let resolved = self.validated_instance(request, token, connection_id)?;
+            if let Some(window) = &live {
+                window.validate(self, token, &resolved)?;
+            }
             let transferred =
                 self.transfer_preempted_while_guarded(token, connection_id, &admission)?;
             (resolved, transferred)
@@ -466,6 +471,21 @@ impl HostShared {
             self.events.fingerprinter(),
             plan,
             || {
+                // The ledger may have taken time to commit the intent. A revoked
+                // window cannot start a write even if its lease still exists.
+                if let Some(window) = &live
+                    && let Err(refusal) = window.validate(self, token, &resolved)
+                {
+                    capability_refused = refusal.state == RuntimeReceiptState::Denied;
+                    return CriticalActionReport::Failed {
+                        error: if refusal.poison_runtime {
+                            ActionFailure::poison(*refusal.error)
+                        } else {
+                            ActionFailure::scheduler(*refusal.error)
+                        },
+                        effect: EffectDisposition::NotPerformed,
+                    };
+                }
                 let destructive = lock(&self.scheduler, HostLocation::BeginDestructiveInput)
                     .and_then(|mut scheduler| {
                         scheduler
@@ -497,21 +517,33 @@ impl HostShared {
                         };
                     }
                 };
-                let backend_result = execution.input_prepared_in_frame(
-                    &instance_alias,
-                    action_for_worker,
-                    input_frame,
-                    input_check.map(|check| check.fenced(Arc::clone(&witness))),
-                    witness,
-                    registration,
-                );
+                let check = input_check.map(|check| check.fenced(Arc::clone(&witness)));
+                let backend_result = match &live {
+                    Some(window) => execution.input_on_control_frame(
+                        &window.frame.producer,
+                        action_for_worker,
+                        window.frame.reference,
+                        window.fenced(Arc::clone(&witness), check),
+                        witness,
+                        registration,
+                    ),
+                    None => execution.input_prepared_in_frame(
+                        &instance_alias,
+                        action_for_worker,
+                        input_frame,
+                        check,
+                        witness,
+                        registration,
+                    ),
+                };
                 match backend_result {
                     Ok(outcome) => {
-                        if let Err(error) = self.append_backend_open_observations(
-                            &outcome.backend_open_observations,
+                        if let Err(error) = self.append_session_opens(
+                            Ok(&outcome.backend_open_observations),
                             lifecycle_links.clone(),
                             source,
                             module,
+                            live.is_some(),
                         ) {
                             return CriticalActionReport::Failed {
                                 error: ActionFailure::poison(error),
@@ -545,11 +577,23 @@ impl HostShared {
                         }
                     }
                     Err(error) => {
-                        if let Err(writer) = self.append_backend_open_failure_observations(
-                            &error,
+                        // A confirmed open refusal has no gesture. Preserve the
+                        // opener's own report, cause and cleanup, just as for a
+                        // refusal of Down. No such inference on a move or lift.
+                        let no_press = live
+                            .as_ref()
+                            .and_then(|window| window.no_press(action, &error));
+                        let backend_failure_effect = if no_press.is_some() {
+                            EffectDisposition::NotPerformed
+                        } else {
+                            backend_failure_effect
+                        };
+                        if let Err(writer) = self.append_session_opens(
+                            Err(&error),
                             lifecycle_links.clone(),
                             source,
                             module,
+                            live.is_some(),
                         ) {
                             return CriticalActionReport::Failed {
                                 error: ActionFailure::poison(writer),
@@ -603,6 +647,12 @@ impl HostShared {
                                         && error.lifecycle_causes().is_empty()
                                         && error.cleanup_cause().is_none();
                                     let refusal = match error.failure_context().acipb_failure() {
+                                        Some(failure) if refused_unsent
+                                            && no_press == Some(actingcommand_device::AcipbNoPress::Gesture)
+                                            && failure.problem.landing() == actingcommand_device::AcipbLanding::FrameStale =>
+                                        {
+                                            Some(super::live_input::press_refusal(&error))
+                                        }
                                         Some(failure)
                                             if refused_unsent
                                                 && acipb_refuses_unsent(failure.problem) =>
@@ -615,7 +665,11 @@ impl HostShared {
                                         _ if refused_unsent
                                             && error.failure_context().input_unsupported() =>
                                         {
-                                            Some(input_capability_refusal())
+                                            Some(if live.is_some() {
+                                                super::live_input::press_refusal(&error)
+                                            } else {
+                                                input_capability_refusal()
+                                            })
                                         }
                                         _ => None,
                                     };
@@ -677,6 +731,9 @@ impl HostShared {
                                             )
                                         }));
                                     failure.destructive_started = false;
+                                    if no_press.is_some() {
+                                        failure.effect = EffectDisposition::NotPerformed;
+                                    }
                                     failure
                                 }
                                 Err(error) => ActionFailure::poison(error),
@@ -1828,6 +1885,7 @@ pub(super) struct RuntimeInputContext {
     pub(super) before_frame_id: Option<actingcommand_contract::FrameId>,
     pub(super) input_frame: Option<actingcommand_contract::InputFrameReference>,
     pub(super) input_control: Option<Arc<ContainedRunControl>>,
+    pub(super) live: Option<LiveInput>,
 }
 
 fn input_execution_plan_record(

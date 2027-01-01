@@ -281,6 +281,9 @@ mod lifecycle;
 mod display_stream;
 #[cfg(test)]
 pub(crate) use display_stream::DisplayStreamForTest;
+// A window's control is bound to its own connection and one scheduler claim.
+mod live_control;
+mod live_input;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -2914,6 +2917,7 @@ impl RuntimeHost {
             pause_carry_ons: Mutex::new(Vec::new()),
             own_handle: OnceLock::new(),
             live_views: live_view::LiveViews::default(),
+            live_controls: Mutex::default(),
         });
         // #480 PG-2c: the handle a standing pause's request gives the thread that carries its
         // stages on; weak, so that the host's close still owns the last reference.
@@ -8088,6 +8092,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
+    /// Identity of this registration for a pinned window. An alias and even an instance id
+    /// can come back after retirement; clones of a current record keep the same pin.
+    window_registration: Arc<()>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,
     /// Mirrors the registry: emulator control (re)binds a discovery-bound instance and
@@ -8418,6 +8425,7 @@ fn registered_instance_of(
     RegisteredInstance {
         instance_alias,
         instance_id: resolved.instance_id(),
+        window_registration: Arc::new(()),
         audit_endpoint: resolved.audit_endpoint().to_string(),
         provenance: resolved.provenance(),
         adb_endpoint: resolved.adb_endpoint().cloned(),
@@ -9222,6 +9230,8 @@ struct HostShared {
     /// threads and (S6, `display_stream.rs`) the streams managed for them (memory only; the
     /// modules say which lock is taken under which).
     live_views: live_view::LiveViews,
+    /// One window intent per device, including those waiting in the scheduler. A leaf lock.
+    live_controls: Mutex<BTreeMap<InstanceId, Arc<live_control::Control>>>,
 }
 
 #[derive(Debug, Clone, Copy)]

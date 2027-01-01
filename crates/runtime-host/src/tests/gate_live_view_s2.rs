@@ -649,13 +649,18 @@ pub(super) type OnceOpen<'a> =
 /// without. With the view, its open is named by the view's two records and by no other, and no
 /// record names another of its requests; without one, no record is a view's.
 pub(super) fn traced_run_on(state: Arc<FakeState>, with_view: bool) -> RunTrace {
-    traced_run_in(state, with_view, &lone_host, &|_, _, _, _, _| {})
+    traced_run_in(
+        state,
+        with_view.then_some(|_| longest_lease()),
+        &lone_host,
+        &|_, _, _, _, _| {},
+    )
 }
 
 /// [`traced_run_on`] on the host `starts` gives, `once_open` done between the open and the run.
 pub(super) fn traced_run_in(
     state: Arc<FakeState>,
-    with_view: bool,
+    view_request: Option<fn(&RuntimeHost) -> LiveViewRequest>,
     starts: StartsHost<'_>,
     once_open: OnceOpen<'_>,
 ) -> RunTrace {
@@ -666,12 +671,12 @@ pub(super) fn traced_run_in(
     let console = connection(4_202);
     observe(&host, &ids, console, ALIAS);
     let mut view_requests = Vec::new();
-    let opened = with_view.then(|| {
+    let opened = view_request.map(|request_for| {
         let request = request_of(
             &ids,
             RuntimeOperation::OpenLiveView {
                 instance_alias: ALIAS.to_owned(),
-                request: longest_lease(),
+                request: request_for(&host),
             },
         );
         let receipt = host
@@ -742,7 +747,11 @@ pub(super) fn traced_run_in(
         .iter()
         .filter(|event| of_a_view(event))
         .count();
-    assert_eq!(of_views, if with_view { 2 } else { 0 }, "a view's records");
+    assert_eq!(
+        of_views,
+        if opened.is_some() { 2 } else { 0 },
+        "a view's records"
+    );
     let records = normalised_ledger(&host, &root);
     host.close().expect("close host");
     RunTrace {

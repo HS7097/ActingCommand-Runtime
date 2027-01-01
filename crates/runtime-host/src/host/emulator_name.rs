@@ -660,6 +660,7 @@ impl HostShared {
                 return Ok(EmulatorNameVerdict::Its);
             };
             let refusal = name_mismatch(alias, index, &expected, read_name);
+            self.invalidate_display_binding(instance_id);
             instance.hold_for(OtherEmulator {
                 refusal: refusal.clone(),
                 read_name: read_name.to_owned(),
@@ -836,6 +837,7 @@ impl HostShared {
                 instance_bound_payload(&registered),
             )?;
             if let Some(instance) = lock(&self.registered_instances, AT)?.get_mut(&instance_id) {
+                self.invalidate_display_binding(instance_id);
                 instance.adb_endpoint = registered.adb_endpoint;
             }
         }

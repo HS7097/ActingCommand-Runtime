@@ -334,6 +334,11 @@ impl InputBridgePlan {
         })
     }
 
+    /// The actual plan's time from the press to its mandatory final lift.
+    pub(super) fn duration(&self) -> Duration {
+        self.rest.last().expect("a gesture ends in a lift").after
+    }
+
     /// Workflow #515 ACIPB-WIRE: the longest time between two frames of the plan the session sends
     /// one after the other (the press and the first after it among them): the longest the session
     /// stays idle in the gesture.

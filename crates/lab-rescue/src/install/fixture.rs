@@ -7,7 +7,7 @@ use super::host::{Host, Installer, Listener, NotFinished, NotRan, Ran, RunningIm
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
     ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen, PauseFailed,
-    PauseSeen, PlanSeen, ResumeFailed, Resumed, RunsOf, RuntimeLink, RuntimeSeen,
+    PauseReceipt, PauseSeen, PlanSeen, ResumeFailed, Resumed, RunsOf, RuntimeLink, RuntimeSeen,
 };
 use super::{Answer, Face, execute_as};
 use crate::codes::ActingctlCode;
@@ -1311,6 +1311,9 @@ pub(super) struct FakeRuntime {
     pub(super) queued_until: RefCell<BTreeMap<String, u64>>,
     pub(super) batches: RefCell<Vec<Vec<String>>>,
     pub(super) refuse_pause: RefCell<Vec<String>>,
+    /// Lose the next successful pause's reply, or replace the pause before the next status.
+    pub(super) lose_pause_answer: Cell<bool>,
+    pub(super) replace_pause: Cell<bool>,
     /// #480 PG-2c fix round 2 (item 2): the aliases whose next pause the Runtime answers Completed
     /// before the instance is quiet (`scheduling_pause_standing`, `paused`, `lease`), as it answers
     /// a person's pause: the instance is paused with the reason and stays paused, and the module's
@@ -1654,6 +1657,8 @@ impl FakeRuntime {
             queued_until: RefCell::new(BTreeMap::new()),
             batches: RefCell::new(Vec::new()),
             refuse_pause: RefCell::new(Vec::new()),
+            lose_pause_answer: Cell::new(false),
+            replace_pause: Cell::new(false),
             unquiet_pause: RefCell::new(Vec::new()),
             incomplete_pause: RefCell::new(BTreeMap::new()),
             pause_drains: RefCell::new(Vec::new()),
@@ -2275,13 +2280,13 @@ impl RuntimeLink for FakeRuntime {
         Ok(self.plan.borrow().clone())
     }
 
-    fn pause(
+    fn pause_receipt(
         &self,
         _state_root: &Path,
         alias: &str,
         reason: &SchedulingPauseReason,
         drain_timeout_ms: u64,
-    ) -> Result<Drained, PauseFailed> {
+    ) -> Result<PauseReceipt, PauseFailed> {
         self.pause_drains
             .borrow_mut()
             .push((alias.to_owned(), self.clock.get(), drain_timeout_ms));
@@ -2335,7 +2340,18 @@ impl RuntimeLink for FakeRuntime {
             .borrow_mut()
             .push(format!("pause {alias} {reason}"));
         self.pause_as(alias, reason.as_str());
-        Ok(self.drains.borrow().get(alias).copied().unwrap_or_default())
+        let receipt = PauseReceipt {
+            owner_epoch: self.owner.borrow().epoch.clone(),
+            revision: self.revisions.get(),
+            drained: self.drains.borrow().get(alias).copied().unwrap_or_default(),
+        };
+        if self.replace_pause.replace(false) {
+            self.pause_as(alias, reason.as_str());
+        }
+        if self.lose_pause_answer.replace(false) {
+            return Err(PauseFailed::Unanswered(refused()));
+        }
+        Ok(receipt)
     }
 
     fn pause_many(
