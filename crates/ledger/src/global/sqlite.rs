@@ -67,7 +67,7 @@ pub(super) mod lab_relations;
 mod offline;
 mod tagged;
 mod views;
-pub(super) use offline::{OfflineReads, SqliteViewSnapshot, usage};
+pub(super) use offline::{OfflineReads, SqliteViewSnapshot, archive_segment, usage};
 pub use release_source::*;
 
 // Interface anchor `ledger` (contracts/component-interfaces.md): raise its revision in
@@ -4354,9 +4354,10 @@ impl<'a> RowReader<'a> {
     /// count with this row.
     fn authenticate(
         &mut self,
-        row: SqlRow,
+        row: impl AsRef<[SqlValue]>,
         count: usize,
     ) -> GlobalLedgerResult<(LedgerEventMetadata, SqlRow, Vec<SqlRow>)> {
+        let row = row.as_ref();
         check_read_budget(self.budget, self.bytes, count)?;
         let Some(SqlValue::Blob(record)) = row.get(10) else {
             return Err(failure(
@@ -4434,7 +4435,7 @@ impl<'a> RowReader<'a> {
         };
         let projected =
             project_stored_bytes(self.database, &stored, record.clone(), previous.as_deref())?;
-        if row != projected.event {
+        if row != projected.event.as_slice() {
             return Err(failure(
                 LedgerCode::LedgerRecordMismatch.code(),
                 LedgerLocation::VerifySqliteRecord.location(),

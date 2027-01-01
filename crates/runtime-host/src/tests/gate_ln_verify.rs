@@ -353,6 +353,20 @@ fn ln_verify_t3_the_default_passes_old_damage_that_full_and_frame_query_refuse()
         verify(&root, false, false).expect("the default reads no record older than its tail");
     assert_eq!(passed.status, "verified-sqlite-bounded");
     assert!(passed.frame_query.is_none());
+    // #285 D2c: the old damage is outside the last record's segment. Its predecessor
+    // supplies the anchor; requesting the entire history reaches the damaged record.
+    let head = RuntimeHost::ledger_usage(config(&root))
+        .expect("the head")
+        .ledger
+        .head_sequence;
+    let tail = RuntimeHost::ledger_archive_plan(config(&root), head - 1, head)
+        .expect("an independently checked tail");
+    assert_eq!(tail.chain_anchor, "stored-predecessor");
+    assert_eq!(tail.record_count, 1);
+    assert!(!tail.whole_ledger_verified);
+    let refused = RuntimeHost::ledger_archive_plan(config(&root), 0, head)
+        .expect_err("the archive plan authenticates the requested rows");
+    assert_eq!(refused.outcome().code().as_str(), "ledger_record_mismatch");
     let complete = (
         "ledger_record_mismatch".to_owned(),
         Some("verify_sqlite_record".to_owned()),
@@ -413,6 +427,7 @@ fn ln_verify_t3_the_default_passes_old_damage_that_full_and_frame_query_refuse()
 
 #[test]
 fn ln_verify_t4_the_default_changes_nothing_and_reports_the_ledger_of_the_complete_read() {
+    crate::ledger_maintenance::assert_round_trip_contract();
     let root = closed_root();
     let mut before = files(root.path());
     let usage = RuntimeHost::ledger_usage(config(&root)).expect("usage of a stopped root");
@@ -449,6 +464,28 @@ fn ln_verify_t4_the_default_changes_nothing_and_reports_the_ledger_of_the_comple
         sample.first_sequence,
         Some(usage.ledger.head_sequence - sample.sample_count + 1)
     );
+    let head = usage.ledger.head_sequence;
+    let after = head - sample.sample_count;
+    let refused = RuntimeHost::ledger_archive_plan(config(&root), head, head + 1)
+        .expect_err("a request beyond the head is never shortened");
+    assert_eq!(
+        refused.outcome().code().as_str(),
+        "ledger_prefix_beyond_head"
+    );
+    let plan = RuntimeHost::ledger_archive_plan(config(&root), after, head)
+        .expect("the locks are released and the measured segment can be verified");
+    assert_eq!(
+        (plan.after, plan.through, plan.head_sequence),
+        (after, head, head)
+    );
+    assert_eq!(plan.record_count, sample.sample_count);
+    assert_eq!(plan.raw_bytes, sample.sample_bytes);
+    assert_eq!(
+        plan.framed_bytes,
+        plan.raw_bytes + 12 + 12 * plan.record_count
+    );
+    assert!(plan.archive_bytes > 0 && plan.round_trip_verified);
+    assert!(!plan.whole_ledger_verified && !plan.backup_created && !plan.activated);
     let bounded = verify(&root, false, false).expect("the default passes a sound root");
     assert_eq!(bounded.status, "verified-sqlite-bounded");
     assert!(!bounded.activated);
@@ -500,6 +537,14 @@ fn ln_verify_t5_full_with_another_operation_is_refused_before_the_root_is_touche
     let destinations = TempDir::new().expect("maintenance destinations");
     let backup = destinations.path().join("backup");
     let before = files(root.path());
+    for (after, through) in [(0, 0), (5, 4), (0, 4097), (u64::MAX, 0)] {
+        let invalid = RuntimeHost::ledger_archive_plan(config(&root), after, through)
+            .expect_err("the segment must be nonempty and at most 4096 records");
+        assert_eq!(
+            invalid.outcome().code().as_str(),
+            "maintenance_arguments_invalid"
+        );
+    }
     let refused = RuntimeHost::maintain_ledger(
         tail_config(&root),
         LedgerMaintenanceRequest {

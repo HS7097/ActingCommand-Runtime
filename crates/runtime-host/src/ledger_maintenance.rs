@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod archive;
+#[cfg(test)]
+pub(crate) use archive::assert_round_trip_contract;
 pub(crate) mod structure;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +92,24 @@ pub struct LedgerUsageReceipt {
     pub ledger: actingcommand_ledger::LedgerUsage,
 }
 
+/// #285 D2c: no storage identity, record material or archive leaves the held pass.
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerArchivePlanReceipt {
+    pub status: &'static str,
+    pub after: u64,
+    pub through: u64,
+    pub head_sequence: u64,
+    pub chain_anchor: &'static str,
+    pub record_count: u64,
+    pub raw_bytes: u64,
+    pub framed_bytes: u64,
+    pub archive_bytes: u64,
+    pub round_trip_verified: bool,
+    pub whole_ledger_verified: bool,
+    pub backup_created: bool,
+    pub activated: bool,
+}
+
 /// Workflow #375 R5a: the distinct referenced artifacts of a `restore`: copied as verified
 /// copies, skipped because their eviction is recorded, or skipped because their file is
 /// absent from the artifact root.
@@ -138,6 +159,14 @@ impl LedgerMaintenanceFailure {
     fn linked(mut self, relation: CauseRelation, link: Outcome) -> Self {
         self.outcome = self.outcome.joined(relation, link);
         self
+    }
+
+    // An installation refusal can name a path or an identity. Keep codes and cleanup links
+    // on both the receipt and the developer line, never those values.
+    fn codes_only(self) -> Self {
+        let outcome = self.outcome.codes_only();
+        let cause = outcome.to_string();
+        Self::new(outcome, cause)
     }
 }
 
@@ -273,13 +302,67 @@ pub(crate) fn usage(
             })
         },
     )
-    .map_err(|error| {
-        // An installation refusal can name a path or an identity. Keep codes and cleanup links
-        // on both the receipt and the developer line, never those values.
-        let outcome = error.outcome.codes_only();
-        let cause = outcome.to_string();
-        LedgerMaintenanceFailure::new(outcome, cause)
-    })
+    .map_err(LedgerMaintenanceFailure::codes_only)
+}
+
+pub(crate) fn archive_plan(
+    root: &Path,
+    installation_root: Option<&Path>,
+    salt: &[u8],
+    clock: Arc<dyn RuntimeClock>,
+    after: u64,
+    through: u64,
+) -> Result<LedgerArchivePlanReceipt> {
+    let Some(record_count) = through
+        .checked_sub(after)
+        .filter(|count| (1..=actingcommand_ledger::ARCHIVE_MAX_RECORDS).contains(count))
+    else {
+        return Err(failure(
+            HostCode::MaintenanceArgumentsInvalid,
+            HostLocation::ValidateLedgerMaintenance,
+        ));
+    };
+    let limits = MaintenanceLimits::default();
+    hold(
+        root,
+        installation_root,
+        salt,
+        clock,
+        limits,
+        |_, maintenance, deadline| {
+            let segment = maintenance.archive_segment(root, after, through)?;
+            if segment.head_sequence < through || segment.records.len() as u64 != record_count {
+                return Err(failure(
+                    HostCode::MaintenanceArchiveFailed,
+                    HostLocation::VerifyLedgerArchive,
+                ));
+            }
+            // The range is nonempty, so after + 1 exists. Keep the original deadline and both
+            // guards until every record and the end of the in-memory member have been checked.
+            let sizes = archive::round_trip(after + 1, &segment.records, deadline)?;
+            limits.check(sizes.raw_bytes, 0, deadline)?;
+            Ok(LedgerArchivePlanReceipt {
+                status: "archive-plan-sqlite",
+                after,
+                through,
+                head_sequence: segment.head_sequence,
+                chain_anchor: if after == 0 {
+                    "genesis"
+                } else {
+                    "stored-predecessor"
+                },
+                record_count,
+                raw_bytes: sizes.raw_bytes,
+                framed_bytes: sizes.framed_bytes,
+                archive_bytes: sizes.archive_bytes,
+                round_trip_verified: true,
+                whole_ledger_verified: false,
+                backup_created: false,
+                activated: false,
+            })
+        },
+    )
+    .map_err(LedgerMaintenanceFailure::codes_only)
 }
 
 /// The state root of a stopped Runtime, held for the whole of `work`: the owner, which a running

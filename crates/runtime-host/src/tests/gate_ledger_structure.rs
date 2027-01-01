@@ -142,6 +142,9 @@ fn structure_s3_a_running_runtime_refuses_the_check() {
     let usage =
         RuntimeHost::ledger_usage(config(&root)).expect_err("usage requires a stopped root");
     assert_eq!(shape(&usage), shape(&refused));
+    let plan = RuntimeHost::ledger_archive_plan(config(&root), 0, 1)
+        .expect_err("archive-plan requires a stopped root");
+    assert_eq!(shape(&plan), shape(&refused));
     host.close().expect("the Runtime closes as usual");
 
     let receipt = check(&root, &looks, |_| false).expect("the stopped root is checked");

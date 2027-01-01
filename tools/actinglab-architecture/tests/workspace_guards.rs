@@ -3140,6 +3140,7 @@ fn rd1b_t10_export_archive_and_diagnostics_never_read_the_private_bindings() {
         "crates/runtime-host/src/host/evidence_export.rs",
         "crates/artifact-store/src/",
         "crates/runtime-host/src/ledger_maintenance.rs",
+        "crates/runtime-host/src/ledger_maintenance/archive.rs",
         "apps/actingd/src/ledger_maintenance.rs",
         "crates/ledger-forensics/src/",
         "apps/ledger-forensics/src/",

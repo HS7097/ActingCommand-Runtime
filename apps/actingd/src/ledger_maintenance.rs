@@ -21,6 +21,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     }
     let operation = match arguments.get(1).and_then(|value| value.to_str()) {
         Some("usage") => return usage(&arguments[2..]),
+        Some("archive-plan") => return archive_plan(&arguments[2..]),
         Some("dry-run") => LedgerMaintenanceOperation::DryRun,
         Some("import") => LedgerMaintenanceOperation::Import,
         Some("verify") => LedgerMaintenanceOperation::Verify,
@@ -148,14 +149,8 @@ fn load_config(path: &Path, bounded_verify: bool) -> Result<RuntimeHostConfig, A
     Ok(config)
 }
 
-fn usage(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
-    let [flag, path] = options else {
-        return Err(ActingdError::config(ActingdCode::MaintenanceOptionInvalid));
-    };
-    if flag != "--config" || path.is_empty() || path.to_string_lossy().starts_with("--") {
-        return Err(ActingdError::config(ActingdCode::MaintenanceOptionInvalid));
-    }
-    let config = load_config(Path::new(path), false).map_err(|error| {
+fn measurement_config(path: &Path) -> Result<RuntimeHostConfig, ActingdError> {
+    load_config(path, false).map_err(|error| {
         if error.runtime.is_some() {
             // The installation marker could not be inspected; do not disclose its path.
             ActingdError::refused(
@@ -166,8 +161,54 @@ fn usage(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
         } else {
             error
         }
-    })?;
-    let receipt = RuntimeHost::ledger_usage(config)
+    })
+}
+
+fn usage(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let [flag, path] = options else {
+        return Err(ActingdError::config(ActingdCode::MaintenanceOptionInvalid));
+    };
+    if flag != "--config" || path.is_empty() || path.to_string_lossy().starts_with("--") {
+        return Err(ActingdError::config(ActingdCode::MaintenanceOptionInvalid));
+    }
+    let receipt = RuntimeHost::ledger_usage(measurement_config(Path::new(path))?)
+        .map_err(|error| ActingdError::maintenance(error).with_report("activated", false.into()))?;
+    completed(&receipt)
+}
+
+/// #285 D2c: no implicit endpoints or destination. Each of the three options occurs once.
+fn archive_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let invalid = || ActingdError::config(ActingdCode::MaintenanceOptionInvalid);
+    if options.len() != 6 {
+        return Err(invalid());
+    }
+    let number = |value: &std::ffi::OsStr| {
+        value
+            .to_str()
+            .filter(|text| text.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|text| text.parse::<u64>().ok())
+            .ok_or_else(invalid)
+    };
+    let (mut path, mut after, mut through) = (None, None, None);
+    for pair in options.chunks_exact(2) {
+        let value = &pair[1];
+        match pair[0].to_str() {
+            Some("--config")
+                if path.is_none()
+                    && !value.is_empty()
+                    && !value.to_string_lossy().starts_with("--") =>
+            {
+                path = Some(Path::new(value));
+            }
+            Some("--after") if after.is_none() => after = Some(number(value)?),
+            Some("--through") if through.is_none() => through = Some(number(value)?),
+            _ => return Err(invalid()),
+        }
+    }
+    let (Some(path), Some(after), Some(through)) = (path, after, through) else {
+        return Err(invalid());
+    };
+    let receipt = RuntimeHost::ledger_archive_plan(measurement_config(path)?, after, through)
         .map_err(|error| ActingdError::maintenance(error).with_report("activated", false.into()))?;
     completed(&receipt)
 }

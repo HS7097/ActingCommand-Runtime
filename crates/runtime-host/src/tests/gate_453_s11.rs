@@ -805,6 +805,14 @@ fn s11_a_bare_verify_on_another_installations_state_root_is_refused_with_the_jou
             .expect_err("usage also refuses another installation's state root");
     assert_eq!(usage.outcome().code().as_str(), MISMATCH);
     assert!(usage.outcome().value("path").is_none());
+    let plan = RuntimeHost::ledger_archive_plan(
+        config(&state).with_installation_root(installation.path()),
+        0,
+        1,
+    )
+    .expect_err("archive-plan refuses another installation before opening the owner");
+    assert_eq!(plan.outcome(), usage.outcome());
+    assert_eq!(plan.to_string(), usage.to_string());
     let shown = format!("{} {}", usage, usage.outcome());
     assert!(!shown.contains(THIS_ID) && !shown.contains(OTHER_ID));
     assert!(!shown.contains(&state.path().display().to_string()));

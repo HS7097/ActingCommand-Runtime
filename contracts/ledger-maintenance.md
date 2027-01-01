@@ -32,7 +32,7 @@ have a provably closed owner.
 
 Workflow #453 S11 (since 0.12.60, [state-root-installation.md](state-root-installation.md)): when
 the directory of `--config` holds the installer's own `install\state.json`, every pass (`dry-run`,
-`import`, `backup`, `restore`, `usage` and `verify`, with or without `--full` and `--frame-query`) first
+`import`, `backup`, `restore`, `usage`, `archive-plan` and `verify`, with or without `--full` and `--frame-query`) first
 reads the state root's installation record as a start does, before it takes the owner: every pass
 takes the owner and so writes to the state root (the owner journal's open and close records),
 `verify` without flags included. Another installation's record, or a record while the
@@ -48,10 +48,12 @@ actingd ledger-maintenance import --config runtime.json --backup frozen-backup
 actingd ledger-maintenance verify --config runtime.json [--full] [--frame-query]
 actingd ledger-maintenance verify --config runtime.json --structure
 actingd ledger-maintenance usage --config runtime.json
+actingd ledger-maintenance archive-plan --config runtime.json --after <u64> --through <u64>
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
 
-`usage` accepts only the exact options shown above. Extra flags are `maintenance_option_invalid`;
+`usage` and `archive-plan` accept only their options shown above, each exactly once.
+Extra flags are `maintenance_option_invalid`;
 the following flag rules apply to the other operations.
 
 `--full` (#422 LN-VERIFY, since 0.12.36, a flag without a value) makes `verify` of a formal
@@ -87,7 +89,7 @@ its precise operation result (`verified-sqlite-bounded`, `verified-sqlite`,
 `verified-segment`, `verified-structure`, `backed-up`, `dry-run`, `imported`, `already-imported` or
 `restored`), `ledger`,
 `backup_id`, `warnings` and `activated: false`; `verify --structure` has `status` and `activated`
-alone. `usage` has the separate measurements below. A failed pass is
+alone. `usage` and `archive-plan` have the separate measurements below. A failed pass is
 `{schema_version, outcome, activated: false}`: the outcome keeps the failure's
 original code with its `operation` when that is a registered location, an OS error of a
 maintenance step as a
@@ -129,6 +131,45 @@ report has `status: "usage-sqlite"`, `activated: false` and two objects:
 This does not verify history or measure all record bytes. It inventories no materials,
 checks no restore target and makes no backup. A page limit not exceeded says nothing about
 the other limits, available space, integrity, migration or recoverability.
+
+## Measuring one ledger segment in memory
+
+`archive-plan` (#285 D2c) measures only the requested `(after, through]` interval of an
+existing, stopped formal ledger. Both endpoints are unsigned decimal sequence numbers.
+For example, `--after 100 --through 120` selects records 101 through 120. An empty or reversed
+range or one longer than 4,096 records is `maintenance_arguments_invalid`. A range past
+the authenticated head is `ledger_prefix_beyond_head`. There is no truncation, sampling,
+automatic retry or output path.
+
+The installation check and both maintenance locks are the same as for `usage`. The default
+120-second deadline covers reading, compression and comparison. In one read-only snapshot
+the reader authenticates the formal head and checks the requested lengths before fetching
+the record BLOBs. Their combined limit is 8 MiB. The dedicated connection also caps SQLite
+value and row length at 16 MiB and the reader charges at most 32 MiB across the SQL values
+it reads, including projections and relations. Lower existing limits still apply. These
+are admission bounds, not measurements of memory or disk traffic. The reader authenticates
+the stored records, their order, chain, link rows and artifact references. It reads no
+attachment content. From sequence 1 the chain starts
+at its origin; otherwise the stored hash at `after` is the anchor, not a verified prefix.
+If `through` is the head, the last hash must match that authenticated head.
+
+The private in-memory frame holds an eight-byte versioned signature, a 32-bit count and,
+for each record, its 64-bit sequence, 32-bit length and exact stored bytes. The integers are
+little endian. A single ZIP member uses Deflate. The container buffer is capped at the
+framed length plus 64 KiB. The pass must finish the container, read it back, compare
+every sequence, length and byte and check the exact end. A codec or comparison
+failure is `maintenance_archive_failed`; a failed pass reports no partial measurements.
+Only registered error names and cause links are shown, including on the developer line.
+
+On success `status` is `archive-plan-sqlite`. The v2 report gives `after`, `through`,
+`head_sequence`, `chain_anchor` (`genesis` or `stored-predecessor`), `record_count`,
+`raw_bytes` (stored BLOBs), `framed_bytes` (including their framing) and `archive_bytes`
+(including the ZIP container). Only `round_trip_verified` is true; `whole_ledger_verified`,
+`backup_created` and `activated` are false even for a range spanning the entire sequence.
+These sizes exclude the database's other columns, indexes, State and external materials.
+The pass writes no archive or progress record. The normal owner journal and SQLite's own
+WAL and shared-memory sidecar behavior still apply. This is neither a persistent format nor
+evidence that the source can be replaced, recovered or removed.
 
 ## `verify` of a formal root (#422 LN-VERIFY, since 0.12.36)
 

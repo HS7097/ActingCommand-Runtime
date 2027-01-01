@@ -46,21 +46,23 @@ use super::{
     views,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
-use crate::fact::LedgerEventMetadata;
+use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::read_only::check_read_budget;
 use crate::global::read_work::ReadWork;
 use crate::global::reader_pool::ReadPoint;
 use crate::global::retention::{PageProofs, RetentionIndex};
 use crate::global::{
-    GlobalLedgerError, GlobalLedgerResult, LedgerArtifactSelection, LedgerLengthSample,
-    LedgerMonotonicClock, LedgerUsage, ResolvedLedgerArtifact,
+    ARCHIVE_MAX_BYTES, GlobalLedgerError, GlobalLedgerResult, LedgerArchiveSegment,
+    LedgerArtifactSelection, LedgerLengthSample, LedgerMonotonicClock, LedgerUsage,
+    ResolvedLedgerArtifact,
 };
-use actingcommand_contract::outcome::Location;
+use actingcommand_contract::outcome::{CauseRelation, Location, Outcome};
 use actingcommand_contract::{
     EventQuery, EventType, LedgerReadSource, ProjectionProfile, RuntimeEventQueryPage,
     RuntimeEventQueryPageRequest,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
+use rusqlite::limits::Limit;
 use rusqlite::{Connection, TransactionBehavior, types::Value as SqlValue};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -436,21 +438,244 @@ pub(in crate::global) fn usage(
     )
 }
 
+/// The stopped root's connection is private to this call. Bound SQLite itself before any
+/// ledger query: the Rust reader charges columns before copying them, but SQLite has already
+/// produced them by then. Leave room for a full-size BLOB alongside its projection, and for
+/// metadata and relations in the aggregate SQL budget. Neither can raise a caller's limit.
+pub(in crate::global) fn archive_segment(
+    database: &RuntimeDatabase,
+    after: u64,
+    through: u64,
+    (bytes, events, deadline): (u64, usize, Instant),
+) -> GlobalLedgerResult<LedgerArchiveSegment> {
+    let operation = LedgerLocation::InspectRuntimeLedger.location();
+    let budget = Some((bytes.min(4 * ARCHIVE_MAX_BYTES), events, deadline));
+    check_read_budget(budget, 0, 0)?;
+    let mut connection = database.connection(operation)?;
+    let limit = Limit::SQLITE_LIMIT_LENGTH;
+    let read_limit = || {
+        connection
+            .limit(limit)
+            .map_err(|error| sql_error(error, operation))
+    };
+    let bound = read_limit()?.min(bytes.min(2 * ARCHIVE_MAX_BYTES) as i32);
+    connection
+        .set_limit(limit, bound)
+        .map_err(|error| sql_error(error, operation))?;
+    if read_limit()? > bound {
+        return Err(ReadWork::exceeded(operation));
+    }
+    let work = deadline_work(
+        deadline,
+        crate::global::read_work::DEFAULT_READ_CHECK_VM_STEPS,
+    );
+    read_transaction(
+        &mut connection,
+        &work,
+        (operation, "archive"),
+        true,
+        |transaction| {
+            let mut reader = RowReader::new(database, transaction, budget);
+            let extent = super::authenticated_extent_with_budget(
+                database,
+                transaction,
+                budget,
+                &mut reader.bytes,
+            )?;
+            let head = super::ready_sequence(extent)?;
+            if through > head {
+                return Err(GlobalLedgerError::request(
+                    LedgerCode::LedgerPrefixBeyondHead.code(),
+                    LedgerLocation::ReadSqlitePrefix.location(),
+                ));
+            }
+            // rows_end_at reads one integer (the maximum primary key), never a full count.
+            reader.bytes = reader.bytes.saturating_add(8);
+            check_read_budget(budget, reader.bytes, 0)?;
+            if !super::rows_end_at(transaction, head, budget)? {
+                return Err(super::failure(
+                    LedgerCode::LedgerMetaMismatch.code(),
+                    LedgerLocation::VerifySqliteHead.location(),
+                ));
+            }
+            let records = archive_records(&mut reader, after, through, deadline)?;
+            if through == head {
+                let meta = super::read_meta_with_budget(transaction, budget, &mut reader.bytes)?;
+                if !matches!(
+                    (reader.last, meta.get(4)),
+                    (Some((last, hash)), Some(SqlValue::Text(stored))) if last == head && &hash == stored
+                ) {
+                    return Err(super::failure(
+                        LedgerCode::LedgerMetaMismatch.code(),
+                        LedgerLocation::VerifySqliteHead.location(),
+                    ));
+                }
+            }
+            check_read_budget(budget, reader.bytes, records.len())?;
+            Ok(LedgerArchiveSegment {
+                head_sequence: head,
+                records,
+            })
+        },
+    )
+}
+
+/// Admit the entire requested range by lengths in the same snapshot before fetching a BLOB.
+/// No history-wide count, material read, or re-encoding of a stored record.
+fn archive_records(
+    reader: &mut RowReader<'_>,
+    after: u64,
+    through: u64,
+    deadline: Instant,
+) -> GlobalLedgerResult<Vec<Vec<u8>>> {
+    let discontinuity = || {
+        super::failure(
+            LedgerCode::SequenceDiscontinuity.code(),
+            LedgerLocation::RecoverSequence.location(),
+        )
+    };
+    let corrupt = || {
+        super::failure(
+            LedgerCode::CorruptLedgerRecord.code(),
+            LedgerLocation::ReadCanonicalRecord.location(),
+        )
+    };
+    let count = (through - after) as usize; // Admitted by LedgerMaintenance before open.
+    let lengths = super::read_rows_bound(
+        reader.connection,
+        "SELECT sequence, CASE WHEN typeof(canonical_record)='blob' THEN length(canonical_record) END
+         FROM ledger_events NOT INDEXED WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3",
+        &[
+            SqlValue::Integer(super::encode(after)),
+            SqlValue::Integer(super::encode(through)),
+            SqlValue::Integer(count as i64 + 1),
+        ],
+        reader.budget,
+        &mut reader.bytes,
+        false,
+    )?;
+    if lengths.len() != count {
+        return Err(discontinuity());
+    }
+    let mut raw = 0_u64;
+    for (sequence, row) in (after + 1..=through).zip(&lengths) {
+        let [SqlValue::Integer(stored), SqlValue::Integer(length)] = row.as_slice() else {
+            return Err(corrupt());
+        };
+        if super::decode(*stored) != sequence {
+            return Err(discontinuity());
+        }
+        if *length <= 0 {
+            return Err(corrupt());
+        }
+        raw = raw.checked_add(*length as u64).ok_or_else(|| {
+            super::failure(
+                LedgerCode::LedgerSnapshotOverflow.code(),
+                LedgerLocation::CountSqliteBytes.location(),
+            )
+        })?;
+        check_read_budget(Some((ARCHIVE_MAX_BYTES, count, deadline)), raw, count)?;
+    }
+    check_read_budget(reader.budget, reader.bytes.saturating_add(raw), count)?;
+
+    let sql = format!(
+        "SELECT {} FROM ledger_events NOT INDEXED WHERE rowid=?1 AND sequence=?1",
+        super::EVENT_COLUMNS
+    );
+    let mut records = Vec::with_capacity(count);
+    for (sequence, lengths_row) in (after + 1..=through).zip(lengths) {
+        let key = SqlValue::Integer(super::encode(sequence));
+        let rows = super::read_rows_bound(
+            reader.connection,
+            &sql,
+            std::slice::from_ref(&key),
+            reader.budget,
+            &mut reader.bytes,
+            true,
+        )?;
+        let [mut row] = <[super::SqlRow; 1]>::try_from(rows).map_err(|_| discontinuity())?;
+        if !matches!(row.get(10), Some(SqlValue::Blob(raw)) if lengths_row[1] == SqlValue::Integer(raw.len() as i64))
+        {
+            return Err(corrupt());
+        }
+        let (event, links, artifacts) = reader.authenticate(&row, records.len() + 1)?;
+        if event.sequence() != sequence {
+            return Err(discontinuity());
+        }
+        // A damaged record may have arbitrarily many extra relations. Reject the first extra
+        // before letting the ordinary relation check collect the expected rows.
+        let extra = super::read_rows_bound(
+            reader.connection,
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM ledger_links WHERE sequence=?1 LIMIT 1 OFFSET 1)
+             OR EXISTS (SELECT 1 FROM ledger_artifacts WHERE sequence=?1 LIMIT 1 OFFSET ?2)",
+            &[key, SqlValue::Integer(artifacts.len() as i64)],
+            reader.budget,
+            &mut reader.bytes,
+            false,
+        )?;
+        if !extra.is_empty() {
+            return Err(super::failure(
+                LedgerCode::LedgerIndexMismatch.code(),
+                LedgerLocation::VerifySqliteRelations.location(),
+            ));
+        }
+        super::check_row_relations(reader, sequence, links, artifacts)?;
+        let SqlValue::Blob(record) = row.swap_remove(10) else {
+            return Err(corrupt());
+        };
+        records.push(record);
+    }
+    Ok(records)
+}
+
 /// One short read transaction on the snapshot's connection, its statements under `work`'s
 /// statement bound: a statement the bound interrupts is `ledger_read_budget_exceeded` of
 /// `read.0`, and every `ledger_read_budget_exceeded` names its phase `read.1`.
 fn in_read<T>(
     connection: &mut Connection,
     work: &ReadWork,
+    scope: (Location, &str),
+    read: impl FnOnce(&Connection) -> GlobalLedgerResult<T>,
+) -> GlobalLedgerResult<T> {
+    read_transaction(connection, work, scope, false, read)
+}
+
+// The archive receipt keeps only codes. A cleanup recorded solely in developer text
+// would otherwise disappear from an already failed read.
+fn archive_cleanup(error: GlobalLedgerError, cleanup: GlobalLedgerError) -> GlobalLedgerError {
+    let outcome = |error: &GlobalLedgerError| {
+        error.outcome_values().cloned().unwrap_or_else(|| {
+            let value = Outcome::relayed(error.code());
+            match Location::relayed(error.operation()) {
+                Some(location) => value.operation(location),
+                None => value,
+            }
+        })
+    };
+    let linked = outcome(&error).joined(CauseRelation::Cleanup, outcome(&cleanup));
+    error.with_close_result(Err(cleanup)).with_outcome(linked)
+}
+
+fn read_transaction<T>(
+    connection: &mut Connection,
+    work: &ReadWork,
     (operation, phase): (Location, &str),
+    keep_cleanup: bool,
     read: impl FnOnce(&Connection) -> GlobalLedgerResult<T>,
 ) -> GlobalLedgerResult<T> {
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
+    let mut removal = None;
     let result = StatementGuard::install(&transaction, work, operation).and_then(|guard| {
         let result = read(&transaction);
-        guard.remove(operation).and(result)
+        let removed = guard.remove(operation);
+        if keep_cleanup && result.is_err() {
+            removal = removed.err();
+            result
+        } else {
+            removed.and(result)
+        }
     });
     let result = result.map_err(|error| {
         if work.interrupted(&error) {
@@ -465,11 +690,18 @@ fn in_read<T>(
             .commit()
             .map(|()| value)
             .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location())),
-        Err(error) => Err(error.with_close_result(
-            transaction
+        Err(mut error) => {
+            if let Some(cleanup) = removal {
+                error = archive_cleanup(error, cleanup);
+            }
+            let rolled_back = transaction
                 .rollback()
-                .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location())),
-        )),
+                .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()));
+            Err(match rolled_back {
+                Err(cleanup) if keep_cleanup => archive_cleanup(error, cleanup),
+                result => error.with_close_result(result),
+            })
+        }
     };
     closed.map_err(|error| in_phase(error, phase))
 }

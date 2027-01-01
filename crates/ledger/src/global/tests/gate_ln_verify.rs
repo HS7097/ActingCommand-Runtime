@@ -14,7 +14,10 @@
 // records only.
 
 use super::missing_material::{admit, capture, formal_root, material_store};
-use crate::global::{LedgerMaintenance, LedgerOpenTiming, LedgerStorageStatus};
+use crate::global::{
+    ARCHIVE_MAX_BYTES, ARCHIVE_MAX_RECORDS, LedgerMaintenance, LedgerOpenTiming,
+    LedgerStorageStatus,
+};
 use crate::{LedgerReadCounter, SyntheticInstance, SyntheticLedgerSpec, write_synthetic_ledger};
 use actingcommand_runtime_database::{MaintenanceLimits, RuntimeDatabase};
 use actingcommand_runtime_host::{
@@ -235,11 +238,86 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
             counts.unidentified,
             counts.other_rows,
         ));
+        if records == SMALL_RECORDS {
+            check_archive_segment(root.path(), head_sequence, limits);
+        }
     }
     assert_eq!(
         read[0], read[1],
         "the rows the default read on {SMALL_RECORDS} and on {LARGE_RECORDS} records"
     );
+}
+
+// The stopped-root range, on the smaller fixture once its verify and usage reads are done.
+fn check_archive_segment(root: &Path, head: u64, limits: MaintenanceLimits) {
+    let maintenance =
+        LedgerMaintenance::acquire(root, false, limits, limits.deadline().expect("deadline"))
+            .expect("stopped owner");
+    let read = |after, through| maintenance.archive_segment(root, after, through);
+    let refused = |after, through| {
+        let Err(error) = read(after, through) else {
+            panic!("unexpected archive of ({after},{through}]");
+        };
+        error.code()
+    };
+    assert_eq!(refused(1, 1), "invalid_sequence");
+    assert_eq!(refused(2, 1), "invalid_sequence");
+    assert_eq!(
+        refused(0, ARCHIVE_MAX_RECORDS + 1),
+        "ledger_read_budget_exceeded"
+    );
+    assert_eq!(refused(head, head + 1), "ledger_prefix_beyond_head");
+    let database = RuntimeDatabase::open_existing(root, false).expect("fixture database");
+    let sql = database
+        .connection(
+            actingcommand_runtime_database::DatabaseLocation::OpenExistingDatabase.location(),
+        )
+        .expect("fixture connection");
+    let tail = read(head - 2, head).expect("range at the authenticated head");
+    assert_eq!((tail.head_sequence, tail.records.len()), (head, 2));
+    let mut originals = sql
+        .prepare("SELECT canonical_record FROM ledger_events ORDER BY sequence DESC LIMIT 2")
+        .expect("fixture rows");
+    let stored = originals
+        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .expect("fixture bytes")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("both records");
+    assert!(tail.records.iter().eq(stored.iter().rev()));
+    drop(originals);
+
+    // A different, valid JSON spelling at the exact limit. The tag and hash bind the stored
+    // bytes, not a serialization. Reading one more record must fail before decoding either.
+    let first = i64::MIN + 1;
+    let mut original: Vec<u8> = sql
+        .query_row(
+            "SELECT canonical_record FROM ledger_events WHERE sequence=?1",
+            [first],
+            |row| row.get(0),
+        )
+        .expect("first record");
+    original.resize(ARCHIVE_MAX_BYTES as usize, b' ');
+    let hash = actingcommand_runtime_database::digest(&original);
+    let tag = database.integrity_tag("ledger-event-v1", &[&original, hash.as_bytes(), b""]);
+    sql.execute(
+        "UPDATE ledger_events SET canonical_record=?1,record_sha256=?2,integrity_tag=?3 WHERE sequence=?4",
+        rusqlite::params![original, hash, tag, first],
+    )
+    .expect("alternate spelling of the first record");
+    assert!(read(0, 1).expect("exactly eight MiB").records == [original]);
+    assert_eq!(refused(0, 2), "ledger_read_budget_exceeded");
+    assert_eq!(
+        refused(1, 2),
+        "ledger_record_mismatch",
+        "changed predecessor"
+    );
+    sql.execute(
+        "UPDATE ledger_links SET recognition_id='wrong' WHERE sequence=?1",
+        [first],
+    )
+    .expect("damage one relation");
+    assert_eq!(refused(0, 1), "ledger_index_mismatch");
+    maintenance.close().expect("close after archive reads");
 }
 
 // Test 4 (the pending eviction): an intent without its outcome does not fail the default, the

@@ -1878,6 +1878,23 @@ impl RuntimeHost {
         )
     }
 
+    /// Offline `actingd ledger-maintenance archive-plan`: measure one explicitly named segment
+    /// of a stopped formal ledger. Only its verified in-memory round trip is reported.
+    pub fn ledger_archive_plan(
+        config: RuntimeHostConfig,
+        after: u64,
+        through: u64,
+    ) -> Result<crate::LedgerArchivePlanReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::archive_plan(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            after,
+            through,
+        )
+    }
+
     /// Offline `actingd ledger-maintenance verify --structure`: `request` is `verify` without another
     /// flag. `look` is asked before the check begins and while it runs, and stops it with `true`;
     /// see `contracts/ledger-maintenance.md`, "The structure of the whole file".

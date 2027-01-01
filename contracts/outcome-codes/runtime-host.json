@@ -9967,6 +9967,22 @@
       "common_causes": "At least one record under inventory.list. was submitted with a purpose other than list reading.",
       "handling": "Inspect fact_key. Use the supported list reader for list data or choose a permitted key for unrelated facts before publishing."
     },
+    "maintenance_archive_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The in-memory ledger archive plan could not encode, finish or verify the exact sequence and bytes of the requested segment. It produced no archive or measurements.",
+      "common_causes": "The private member could not be written, closed or decoded, or the returned count, sequence, length, bytes or end did not match.",
+      "handling": "Keep the source intact. Inspect the failure and its linked causes. Do not infer a successful backup or a safe cutover from this pass."
+    },
     "maintenance_arguments_invalid": {
       "category": "error",
       "ladder_class": "none",
@@ -9984,8 +10000,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "Ledger maintenance rejected an invalid operation and argument combination or a frame query against a nonformal root.",
-      "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, or the root did not support frame queries.",
-      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root; verify the intended root before resubmission."
+      "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, the root did not support frame queries, or the archive-plan range was empty, reversed or longer than 4096 records.",
+      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records."
     },
     "maintenance_check_interrupted": {
       "category": "error",
@@ -34018,6 +34034,14 @@
       "since": "0.12.0",
       "retired_in": "0.12.200",
       "description": "Retired in 0.12.200: the start held for an installer was removed in 0.12.63, and no start verifies a predecessor's transition. Was: paging through the lifecycle records written after the previous owner's drained install transition for that owner's accepted shutdown, before an installer-held start took over its pauses."
+    },
+    "verify_ledger_archive": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "Encoding and verifying the in-memory round trip of one authenticated ledger segment for archive-plan."
     },
     "verify_proposal_reports": {
       "owner": "runtime-host",

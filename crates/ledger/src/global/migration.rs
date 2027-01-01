@@ -121,6 +121,16 @@ pub struct LedgerLengthSample {
     pub sample_bytes: u64,
 }
 
+/// Limits on one contiguous archive planning read, independent of the SQL read budget.
+pub const ARCHIVE_MAX_RECORDS: u64 = 4_096;
+pub const ARCHIVE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// In-memory only: the exact stored BLOBs in sequence order, never a maintenance receipt.
+pub struct LedgerArchiveSegment {
+    pub head_sequence: u64,
+    pub records: Vec<Vec<u8>>,
+}
+
 /// No journal writes occur until this same held file is moved into the final writer.
 pub struct LedgerMaintenance {
     root: PathBuf,
@@ -270,6 +280,41 @@ impl LedgerMaintenance {
         )?;
         self.limits.check(0, 0, self.deadline)?;
         Ok((pages, ledger))
+    }
+
+    /// Reads exactly `(after, through]` under this stopped root's locks. For a nonzero
+    /// `after` the stored hash at that position anchors the first row; no prefix is verified.
+    pub fn archive_segment(
+        &self,
+        root: &Path,
+        after: u64,
+        through: u64,
+    ) -> GlobalLedgerResult<LedgerArchiveSegment> {
+        self.validate_root(root)?;
+        self.lock.require_closed()?;
+        if after >= through {
+            return Err(GlobalLedgerError::request(
+                LedgerCode::InvalidSequence.code(),
+                LedgerLocation::MaintainLedger.location(),
+            ));
+        }
+        let count = through - after;
+        if count > ARCHIVE_MAX_RECORDS || count > self.limits.max_events as u64 {
+            return Err(GlobalLedgerError::request(
+                LedgerCode::LedgerReadBudgetExceeded.code(),
+                LedgerLocation::MaintainLedger.location(),
+            ));
+        }
+        let (database, _) = RuntimeDatabase::open_existing_for_usage(root)?;
+        self.validate_database(&database)?;
+        let segment = sqlite::archive_segment(
+            &database,
+            after,
+            through,
+            (self.limits.max_bytes, self.limits.max_events, self.deadline),
+        )?;
+        self.limits.check(0, 0, self.deadline)?;
+        Ok(segment)
     }
 
     /// A formal read under the maintenance limits (backup binding). Workflow #375 R5a: it

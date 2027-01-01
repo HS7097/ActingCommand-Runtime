@@ -48,16 +48,35 @@ fn structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes
     let state_root = temp.path().join("state");
     std::fs::create_dir(&state_root).expect("the state root");
     let path = config_file(temp.path(), &state_root, json!({}));
-    let usage = |flags: &[&str]| {
+    let measure = |operation: &str, flags: &[&str]| {
         let mut arguments = vec![
             OsString::from("ledger-maintenance"),
-            OsString::from("usage"),
+            OsString::from(operation),
             OsString::from("--config"),
             path.as_os_str().to_owned(),
         ];
         arguments.extend(flags.iter().map(OsString::from));
         super::ledger_maintenance::run(arguments)
     };
+    let usage = |flags: &[&str]| measure("usage", flags);
+    let plan = |flags: &[&str]| measure("archive-plan", flags);
+    for flags in [
+        &["--after", "0"][..],
+        &["--through", "1"],
+        &["--after", "0", "--after", "1"],
+        &["--after", "0", "--through", ""],
+        &["--after", "+0", "--through", "1"],
+        &["--after", "-1", "--through", "1"],
+        &["--after", "0", "--through", "18446744073709551616"],
+        &["--after", "0", "--through", "1", "--target", "output"],
+        &["--after", "0", "--through", "1", "--full"],
+    ] {
+        let refused = plan(flags).expect_err("only a complete explicit range is valid");
+        assert_eq!(
+            refused.outcome().code().as_str(),
+            "maintenance_option_invalid"
+        );
+    }
     for flags in [
         &["--full"][..],
         &["--structure"],
@@ -107,6 +126,39 @@ fn structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes
     assert_eq!(report["activated"], json!(false));
     assert!(report["database"]["logical_bytes"].is_u64());
     assert!(report["ledger"]["canonical_record_sample"]["sample_bytes"].is_u64());
+    let head = report["ledger"]["head_sequence"]
+        .as_u64()
+        .expect("the head");
+    let (outcome, developer, planned) = report_line(
+        SCHEMA_VERSION,
+        ActingdCode::MaintenanceReceiptEncodeFailed,
+        plan(&["--after", "0", "--through", "1"]),
+        Detail::Full,
+    );
+    assert_eq!(outcome.code().as_str(), "ledger_maintenance_completed");
+    assert!(developer.is_none());
+    let planned: Value = serde_json::from_str(&planned).expect("one archive-plan report");
+    let raw = planned["raw_bytes"].as_u64().expect("raw BLOB length");
+    let archive = planned["archive_bytes"].as_u64().expect("ZIP length");
+    assert!(raw > 0 && archive > 0);
+    assert_eq!(
+        planned,
+        json!({
+            "schema_version": SCHEMA_VERSION,
+            "outcome": report["outcome"],
+            "status": "archive-plan-sqlite",
+            "after": 0, "through": 1, "head_sequence": head,
+            "chain_anchor": "genesis", "record_count": 1,
+            "raw_bytes": raw, "framed_bytes": raw + 24, "archive_bytes": archive,
+            "round_trip_verified": true, "whole_ledger_verified": false,
+            "backup_created": false, "activated": false,
+        })
+    );
+    let rejected =
+        refused_report(plan(&["--after", "1", "--through", "1"]).expect_err("empty range"));
+    assert_eq!(rejected["outcome"]["code"], "maintenance_arguments_invalid");
+    assert_eq!(rejected["activated"], false);
+    assert!(rejected.get("archive_bytes").is_none());
     for private in [
         "head_sha256",
         "migration",
