@@ -60,7 +60,8 @@ mod maintenance;
 mod monitor;
 pub use ledger_maintenance::{
     LedgerMaintenanceFailure, LedgerMaintenanceOperation, LedgerMaintenanceReceipt,
-    LedgerMaintenanceRequest, LedgerMaintenanceRestoredMaterial, structure::LedgerStructureReceipt,
+    LedgerMaintenanceRequest, LedgerMaintenanceRestoredMaterial, LedgerUsageReceipt,
+    structure::LedgerStructureReceipt,
 };
 // `ledger-maintenance verify --structure`: how far the check is, and what it found.
 pub use actingcommand_runtime_database::{

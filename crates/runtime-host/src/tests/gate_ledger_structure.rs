@@ -139,6 +139,9 @@ fn structure_s3_a_running_runtime_refuses_the_check() {
         ("owner_conflict", Some("acquire_owner_file"))
     );
     assert!(looks.seen().is_empty(), "nothing was checked");
+    let usage =
+        RuntimeHost::ledger_usage(config(&root)).expect_err("usage requires a stopped root");
+    assert_eq!(shape(&usage), shape(&refused));
     host.close().expect("the Runtime closes as usual");
 
     let receipt = check(&root, &looks, |_| false).expect("the stopped root is checked");

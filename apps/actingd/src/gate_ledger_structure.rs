@@ -10,6 +10,7 @@ use super::{ActingdError, codes::ActingdCode, report_line};
 use actingcommand_contract::outcome::Detail;
 use actingcommand_runtime_host::LedgerStructureProgress;
 use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 use tempfile::TempDir;
@@ -47,6 +48,31 @@ fn structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes
     let state_root = temp.path().join("state");
     std::fs::create_dir(&state_root).expect("the state root");
     let path = config_file(temp.path(), &state_root, json!({}));
+    let usage = |flags: &[&str]| {
+        let mut arguments = vec![
+            OsString::from("ledger-maintenance"),
+            OsString::from("usage"),
+            OsString::from("--config"),
+            path.as_os_str().to_owned(),
+        ];
+        arguments.extend(flags.iter().map(OsString::from));
+        super::ledger_maintenance::run(arguments)
+    };
+    for flags in [
+        &["--full"][..],
+        &["--structure"],
+        &["--frame-query"],
+        &["--backup", "backup"],
+        &["--target", "root"],
+        &["--artifact-root", "root"],
+        &["--config", "again"],
+    ] {
+        let refused = usage(flags).expect_err("only --config is valid for usage");
+        assert_eq!(
+            refused.outcome().code().as_str(),
+            "maintenance_option_invalid"
+        );
+    }
 
     // Another flag of `verify` beside it is refused before the root is touched.
     for flag in ["--full", "--frame-query"] {
@@ -64,6 +90,33 @@ fn structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes
     );
 
     closed_root(&state_root);
+    let (outcome, developer, line) = report_line(
+        SCHEMA_VERSION,
+        ActingdCode::MaintenanceReceiptEncodeFailed,
+        usage(&[]),
+        Detail::Full,
+    );
+    assert_eq!(outcome.code().as_str(), "ledger_maintenance_completed");
+    assert!(developer.is_none());
+    let report: Value = serde_json::from_str(&line).expect("one usage report");
+    assert_eq!(
+        report["schema_version"],
+        json!("actingcommand.ledger-maintenance.v2")
+    );
+    assert_eq!(report["status"], json!("usage-sqlite"));
+    assert_eq!(report["activated"], json!(false));
+    assert!(report["database"]["logical_bytes"].is_u64());
+    assert!(report["ledger"]["canonical_record_sample"]["sample_bytes"].is_u64());
+    for private in [
+        "head_sha256",
+        "migration",
+        "identity",
+        "state_root",
+        "0123456789abcdef",
+        "runtime-state.sqlite",
+    ] {
+        assert!(!line.contains(private), "private data in usage: {private}");
+    }
     let (outcome, report) = match verify(&path, &["--structure"]) {
         Ok(reported) => reported,
         Err(error) => panic!("a sound file is sound: {error}"),
@@ -75,6 +128,9 @@ fn structure_a1_the_report_answers_sound_or_what_is_wrong_and_no_other_flag_goes
     );
 
     overwrite_the_header(&state_root);
+    let failed = refused_report(usage(&[]).expect_err("no estimate from an invalid database"));
+    assert_eq!(failed["activated"], json!(false));
+    assert!(failed.get("database").is_none() && failed.get("ledger").is_none());
     let refused = verify(&path, &["--structure"]).expect_err("the file is no database");
     assert_eq!(refused.outcome().category().exit_code(), 1);
     let report = refused_report(refused);

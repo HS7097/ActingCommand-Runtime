@@ -53,9 +53,32 @@ fn synthetic_root(records: u64) -> tempfile::TempDir {
         limits.deadline().expect("deadline"),
     )
     .expect("maintenance owner");
+    assert_eq!(
+        maintenance
+            .usage(dir.path())
+            .expect_err("State alone is not a formal ledger")
+            .code(),
+        "ledger_meta_missing"
+    );
     maintenance
         .initialize_empty(&database)
         .expect("formal ledger");
+    let (pages, empty) = maintenance
+        .usage(dir.path())
+        .expect("a formal empty ledger");
+    assert_eq!(empty.head_sequence, 0);
+    assert_eq!(empty.canonical_record_sample.sample_count, 0);
+    assert_eq!(empty.canonical_record_sample.sample_bytes, 0);
+    assert_eq!(empty.canonical_record_sample.first_sequence, None);
+    assert_eq!(empty.canonical_record_sample.last_sequence, None);
+    assert_eq!(
+        pages.wal_file_bytes,
+        Some(
+            std::fs::metadata(dir.path().join("runtime-state.sqlite-wal"))
+                .expect("open fixture WAL")
+                .len()
+        )
+    );
     maintenance
         .open_writer(Arc::clone(&database), OWNER.into())
         .expect("formal writer")
@@ -150,6 +173,7 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
         let counts = counter.counts();
         let sequences = counter.sequences_read();
         drop(counter);
+        let (_, usage) = maintenance.usage(root.path()).expect("bounded usage");
         maintenance.close().expect("close the maintenance owner");
         let LedgerStorageStatus::Ready { head_sequence, .. } = status else {
             panic!("a formal root is ready: {status:?}");
@@ -158,6 +182,40 @@ fn ln_verify_t1_the_default_reads_the_same_rows_at_both_scales_and_no_record_old
             head_sequence >= records,
             "the history and the writer's own records"
         );
+        assert_eq!(usage.head_sequence, head_sequence);
+        let sample = usage.canonical_record_sample;
+        assert_eq!((sample.limit, sample.sample_count), (64, 64));
+        assert_eq!(sample.first_sequence, Some(head_sequence - 63));
+        assert_eq!(sample.last_sequence, Some(head_sequence));
+        let expected: u64 = database
+            .connection(actingcommand_runtime_database::DatabaseLocation::OpenExistingDatabase.location())
+            .expect("fixture connection")
+            .query_row(
+                "SELECT sum(n) FROM (SELECT length(canonical_record) AS n FROM ledger_events ORDER BY sequence DESC LIMIT 64)",
+                [],
+                |row| row.get(0),
+            )
+            .expect("independent length of the last 64 fixture records");
+        assert_eq!(sample.sample_bytes, expected);
+        let small = MaintenanceLimits {
+            max_events: 63,
+            ..limits
+        };
+        let capped = LedgerMaintenance::acquire(
+            root.path(),
+            false,
+            small,
+            small.deadline().expect("deadline"),
+        )
+        .expect("acquire with a smaller event budget");
+        assert_eq!(
+            capped
+                .usage(root.path())
+                .expect_err("never report an incomplete sample")
+                .code(),
+            "ledger_read_budget_exceeded"
+        );
+        capped.close().expect("close after a refused read");
         let tail = (head_sequence - TAIL as u64 + 1..=head_sequence).collect::<BTreeSet<_>>();
         assert_eq!(
             sequences.events, tail,

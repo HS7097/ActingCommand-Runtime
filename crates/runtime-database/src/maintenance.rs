@@ -32,9 +32,11 @@ impl Default for MaintenanceLimits {
 }
 
 impl MaintenanceLimits {
+    const MAX_ALLOWED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
     pub fn deadline(self) -> RuntimeDatabaseResult<Instant> {
         if self.max_bytes == 0
-            || self.max_bytes > 4 * 1024 * 1024 * 1024
+            || self.max_bytes > Self::MAX_ALLOWED_BYTES
             || self.max_files == 0
             || self.max_files > 65_536
             || self.max_events == 0
@@ -66,6 +68,46 @@ impl MaintenanceLimits {
         }
         Ok(())
     }
+}
+
+/// The database alone, not the size of a backup. SQLite counts free pages in the backup bound.
+#[derive(Debug, Clone, Serialize)]
+pub struct DatabaseUsage {
+    pub main_file_bytes: u64,
+    pub wal_file_bytes: Option<u64>,
+    pub page_size_bytes: u64,
+    pub page_count: u64,
+    pub freelist_count: u64,
+    pub logical_bytes: u64,
+    pub non_freelist_bytes: u64,
+    pub reusable_page_bytes: u64,
+    pub backup_default_max_bytes: u64,
+    pub backup_max_allowed_bytes: u64,
+    pub exceeds_default_backup_page_limit: bool,
+    pub exceeds_max_backup_page_limit: bool,
+}
+
+/// The same logical page charge for both `backup` and the stopped-root `usage` report.
+fn backup_pages(connection: &Connection) -> RuntimeDatabaseResult<(u64, u64, u64)> {
+    let size_op = DatabaseLocation::ReadBackupPageSize.location();
+    let count_op = DatabaseLocation::ReadBackupPageCount.location();
+    let page_size: i64 = connection
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .map_err(|error| RuntimeDatabaseError::sql(size_op, &error))?;
+    let page_count: i64 = connection
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .map_err(|error| RuntimeDatabaseError::sql(count_op, &error))?;
+    let page_size = u64::try_from(page_size)
+        .map_err(|_| failure(DatabaseCode::BackupPageSizeInvalid.code(), size_op))?;
+    let page_count = u64::try_from(page_count)
+        .map_err(|_| failure(DatabaseCode::BackupPageCountInvalid.code(), count_op))?;
+    let logical_bytes = page_count.checked_mul(page_size).ok_or_else(|| {
+        failure(
+            DatabaseCode::MaintenanceSizeOverflow.code(),
+            DatabaseLocation::BoundBackupPages.location(),
+        )
+    })?;
+    Ok((page_size, page_count, logical_bytes))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +155,58 @@ impl DatabaseBackup {
 }
 
 impl RuntimeDatabase {
+    /// #285 D2a: only under the stopped Runtime owner and ledger locks. Measure the files before
+    /// even a read-only SQLite open can create an empty WAL. Only an absent WAL is `None`.
+    pub fn open_existing_for_usage(root: &Path) -> RuntimeDatabaseResult<(Self, DatabaseUsage)> {
+        require_regular_directory(root)?;
+        let main = root.join(DATABASE_FILE);
+        require_regular_file(&main)?;
+        let inspect = DatabaseLocation::InspectMaintenanceMaterial.location();
+        let main_file_bytes = fs::metadata(&main)
+            .map_err(|error| io(inspect, &error))?
+            .len();
+        let wal_file_bytes = match fs::symlink_metadata(root.join(format!("{DATABASE_FILE}-wal"))) {
+            Ok(info) if info.is_file() && !is_link_or_reparse(&info) => Some(info.len()),
+            Ok(_) => return Err(failure(DatabaseCode::MaintenancePathUnsafe.code(), inspect)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io(inspect, &error)),
+        };
+        let database = Self::open_existing_unchecked(root)?;
+        let count_op = DatabaseLocation::ReadBackupPageCount.location();
+        let connection = database.connection(count_op)?;
+        let (page_size_bytes, page_count, logical_bytes) = backup_pages(&connection)?;
+        let free: i64 = connection
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))
+            .map_err(|error| RuntimeDatabaseError::sql(count_op, &error))?;
+        drop(connection);
+        let freelist_count = u64::try_from(free)
+            .ok()
+            // At least the header page must not be on the freelist.
+            .filter(|&count| count < page_count)
+            .ok_or_else(|| failure(DatabaseCode::BackupPageCountInvalid.code(), count_op))?;
+        // The checked product of all pages bounds this multiplication and subtraction.
+        let reusable_page_bytes = freelist_count * page_size_bytes;
+        let backup_default_max_bytes = MaintenanceLimits::default().max_bytes;
+        let backup_max_allowed_bytes = MaintenanceLimits::MAX_ALLOWED_BYTES;
+        Ok((
+            database,
+            DatabaseUsage {
+                main_file_bytes,
+                wal_file_bytes,
+                page_size_bytes,
+                page_count,
+                freelist_count,
+                logical_bytes,
+                non_freelist_bytes: logical_bytes - reusable_page_bytes,
+                reusable_page_bytes,
+                backup_default_max_bytes,
+                backup_max_allowed_bytes,
+                exceeds_default_backup_page_limit: logical_bytes > backup_default_max_bytes,
+                exceeds_max_backup_page_limit: logical_bytes > backup_max_allowed_bytes,
+            },
+        ))
+    }
+
     /// The caller retains the Runtime owner and Ledger lock for this complete operation.
     pub fn backup(
         &self,
@@ -153,50 +247,14 @@ impl RuntimeDatabase {
                     )
                 })?;
             let connection = self.connection(DatabaseLocation::BackupDatabase.location())?;
-            let page_size: i64 = connection
-                .pragma_query_value(None, "page_size", |row| row.get(0))
-                .map_err(|error| {
-                    RuntimeDatabaseError::sql(
-                        DatabaseLocation::ReadBackupPageSize.location(),
-                        &error,
-                    )
-                })?;
-            let page_count: i64 = connection
-                .pragma_query_value(None, "page_count", |row| row.get(0))
-                .map_err(|error| {
-                    RuntimeDatabaseError::sql(
-                        DatabaseLocation::ReadBackupPageCount.location(),
-                        &error,
-                    )
-                })?;
-            let page_size = u64::try_from(page_size).map_err(|_| {
-                failure(
-                    DatabaseCode::BackupPageSizeInvalid.code(),
-                    DatabaseLocation::ReadBackupPageSize.location(),
-                )
-            })?;
-            let page_count = u64::try_from(page_count).map_err(|_| {
-                failure(
-                    DatabaseCode::BackupPageCountInvalid.code(),
-                    DatabaseLocation::ReadBackupPageCount.location(),
-                )
-            })?;
-            limits.check(
-                page_count.checked_mul(page_size).ok_or_else(|| {
-                    failure(
-                        DatabaseCode::MaintenanceSizeOverflow.code(),
-                        DatabaseLocation::BoundBackupPages.location(),
-                    )
-                })?,
-                material.len(),
-                deadline,
-            )?;
+            let (_, _, logical_bytes) = backup_pages(&connection)?;
+            limits.check(logical_bytes, material.len(), deadline)?;
             let backup = Backup::new(&connection, &mut target).map_err(|error| {
                 RuntimeDatabaseError::sql(DatabaseLocation::BeginDatabaseBackup.location(), &error)
             })?;
             let mut busy = 0;
             loop {
-                limits.check(page_count * page_size, material.len(), deadline)?;
+                limits.check(logical_bytes, material.len(), deadline)?;
                 match backup.step(limits.pages_per_step).map_err(|error| {
                     RuntimeDatabaseError::sql(
                         DatabaseLocation::StepDatabaseBackup.location(),

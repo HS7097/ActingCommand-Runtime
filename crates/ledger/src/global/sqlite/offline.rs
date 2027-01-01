@@ -52,8 +52,8 @@ use crate::global::read_work::ReadWork;
 use crate::global::reader_pool::ReadPoint;
 use crate::global::retention::{PageProofs, RetentionIndex};
 use crate::global::{
-    GlobalLedgerError, GlobalLedgerResult, LedgerArtifactSelection, LedgerMonotonicClock,
-    ResolvedLedgerArtifact,
+    GlobalLedgerError, GlobalLedgerResult, LedgerArtifactSelection, LedgerLengthSample,
+    LedgerMonotonicClock, LedgerUsage, ResolvedLedgerArtifact,
 };
 use actingcommand_contract::outcome::Location;
 use actingcommand_contract::{
@@ -356,6 +356,84 @@ fn read_proofs(
         },
     )?;
     Ok(RetentionIndex::offline_proofs(&records, head))
+}
+
+/// #285 D2a: only the keyed ready marker and at most 64 primary-key length reads. A BLOB's
+/// SQLite length is in its header. Do not fetch its bytes, count rows or walk an index.
+pub(in crate::global) fn usage(
+    database: &RuntimeDatabase,
+    budget: (u64, usize, Instant),
+) -> GlobalLedgerResult<LedgerUsage> {
+    const LIMIT: u64 = 64;
+    const LENGTH: &str =
+        "SELECT CASE WHEN typeof(canonical_record)='blob' THEN length(canonical_record) END
+        FROM ledger_events NOT INDEXED WHERE rowid=?1 AND sequence=?1";
+    let operation = LedgerLocation::InspectRuntimeLedger.location();
+    let mut connection = database.connection(operation)?;
+    let work = deadline_work(
+        budget.2,
+        crate::global::read_work::DEFAULT_READ_CHECK_VM_STEPS,
+    );
+    in_read(
+        &mut connection,
+        &work,
+        (operation, "usage"),
+        |transaction| {
+            let mut bytes = 0;
+            let extent = super::authenticated_extent_with_budget(
+                database,
+                transaction,
+                Some(budget),
+                &mut bytes,
+            )?;
+            let head = super::ready_sequence(extent)?;
+            let sample_count = head.min(LIMIT);
+            let overflow = || {
+                super::failure(
+                    LedgerCode::LedgerSnapshotOverflow.code(),
+                    LedgerLocation::CountSqliteBytes.location(),
+                )
+            };
+            // Charge the returned integers, not the size of the BLOBs they describe.
+            let read_bytes = bytes.checked_add(sample_count * 8).ok_or_else(overflow)?;
+            check_read_budget(Some(budget), read_bytes, sample_count as usize)?;
+            let mut lengths = transaction
+                .prepare(LENGTH)
+                .map_err(|error| sql_error(error, LedgerLocation::PrepareSqliteRead.location()))?;
+            let mut sample_bytes = 0_u64;
+            for offset in 0..sample_count {
+                let length: Option<i64> = lengths
+                    .query_row([super::encode(head - offset)], |row| row.get(0))
+                    .map_err(|error| match error {
+                        rusqlite::Error::QueryReturnedNoRows => super::failure(
+                            LedgerCode::LedgerRecordMissing.code(),
+                            LedgerLocation::ReadSqliteRow.location(),
+                        ),
+                        other => sql_error(other, LedgerLocation::ReadSqliteRow.location()),
+                    })?;
+                let Some(length) = length.filter(|&length| length > 0) else {
+                    return Err(super::failure(
+                        LedgerCode::CorruptLedgerRecord.code(),
+                        LedgerLocation::ReadCanonicalRecord.location(),
+                    ));
+                };
+                sample_bytes = sample_bytes
+                    .checked_add(length as u64)
+                    .ok_or_else(overflow)?;
+                check_read_budget(Some(budget), read_bytes, sample_count as usize)?;
+            }
+            Ok(LedgerUsage {
+                head_sequence: head,
+                canonical_record_sample: LedgerLengthSample {
+                    limit: LIMIT,
+                    first_sequence: (head > 0).then(|| head - sample_count + 1),
+                    last_sequence: (head > 0).then_some(head),
+                    sample_count,
+                    sample_bytes,
+                },
+            })
+        },
+    )
 }
 
 /// One short read transaction on the snapshot's connection, its statements under `work`'s

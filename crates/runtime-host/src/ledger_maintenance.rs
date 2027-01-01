@@ -80,6 +80,15 @@ pub struct LedgerMaintenanceReceipt {
     pub frame_query: Option<actingcommand_ledger::FrameQueryCheck>,
 }
 
+/// #285 D2a: capacity measurements only, without the storage identity in a verify receipt.
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerUsageReceipt {
+    pub status: &'static str,
+    pub activated: bool,
+    pub database: actingcommand_runtime_database::DatabaseUsage,
+    pub ledger: actingcommand_ledger::LedgerUsage,
+}
+
 /// Workflow #375 R5a: the distinct referenced artifacts of a `restore`: copied as verified
 /// copies, skipped because their eviction is recorded, or skipped because their file is
 /// absent from the artifact root.
@@ -240,6 +249,37 @@ pub(crate) fn run(
             Err(error) => Err(error),
         },
     )
+}
+
+pub(crate) fn usage(
+    root: &Path,
+    installation_root: Option<&Path>,
+    salt: &[u8],
+    clock: Arc<dyn RuntimeClock>,
+) -> Result<LedgerUsageReceipt> {
+    hold(
+        root,
+        installation_root,
+        salt,
+        clock,
+        MaintenanceLimits::default(),
+        |_, maintenance, _| {
+            let (database, ledger) = maintenance.usage(root)?;
+            Ok(LedgerUsageReceipt {
+                status: "usage-sqlite",
+                activated: false,
+                database,
+                ledger,
+            })
+        },
+    )
+    .map_err(|error| {
+        // An installation refusal can name a path or an identity. Keep codes and cleanup links
+        // on both the receipt and the developer line, never those values.
+        let outcome = error.outcome.codes_only();
+        let cause = outcome.to_string();
+        LedgerMaintenanceFailure::new(outcome, cause)
+    })
 }
 
 /// The state root of a stopped Runtime, held for the whole of `work`: the owner, which a running

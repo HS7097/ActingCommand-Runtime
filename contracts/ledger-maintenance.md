@@ -32,7 +32,7 @@ have a provably closed owner.
 
 Workflow #453 S11 (since 0.12.60, [state-root-installation.md](state-root-installation.md)): when
 the directory of `--config` holds the installer's own `install\state.json`, every pass (`dry-run`,
-`import`, `backup`, `restore` and `verify`, with or without `--full` and `--frame-query`) first
+`import`, `backup`, `restore`, `usage` and `verify`, with or without `--full` and `--frame-query`) first
 reads the state root's installation record as a start does, before it takes the owner: every pass
 takes the owner and so writes to the state root (the owner journal's open and close records),
 `verify` without flags included. Another installation's record, or a record while the
@@ -47,8 +47,12 @@ actingd ledger-maintenance dry-run --config runtime.json --backup frozen-backup
 actingd ledger-maintenance import --config runtime.json --backup frozen-backup
 actingd ledger-maintenance verify --config runtime.json [--full] [--frame-query]
 actingd ledger-maintenance verify --config runtime.json --structure
+actingd ledger-maintenance usage --config runtime.json
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
+
+`usage` accepts only the exact options shown above. Extra flags are `maintenance_option_invalid`;
+the following flag rules apply to the other operations.
 
 `--full` (#422 LN-VERIFY, since 0.12.36, a flag without a value) makes `verify` of a formal
 root the complete read of every record ("`verify` of a formal root" below). It is never
@@ -83,7 +87,7 @@ its precise operation result (`verified-sqlite-bounded`, `verified-sqlite`,
 `verified-segment`, `verified-structure`, `backed-up`, `dry-run`, `imported`, `already-imported` or
 `restored`), `ledger`,
 `backup_id`, `warnings` and `activated: false`; `verify --structure` has `status` and `activated`
-alone. A failed pass is
+alone. `usage` has the separate measurements below. A failed pass is
 `{schema_version, outcome, activated: false}`: the outcome keeps the failure's
 original code with its `operation` when that is a registered location, an OS error of a
 maintenance step as a
@@ -96,6 +100,35 @@ alone. A failure also writes its developer line `<LEVEL> actingd: <code> <text>`
 on stderr, whose text keeps the English cause (SQL detail included), and the
 process exits by the outcome's category: `0` on success, `1` for an error, `2`
 for a fatal failure.
+
+## Capacity of a stopped formal root
+
+`usage --config <config>` (#285 D2a) runs under the normal installation check, owner and
+ledger locks, and the default maintenance deadline. The ledger writer must be closed. This
+pass opens existing storage read-only, never creates a key, and refuses a missing, candidate
+or unauthenticated ledger. The owner journal still records the open and close. Its v2 success
+report has `status: "usage-sqlite"`, `activated: false` and two objects:
+
+- `database`: `main_file_bytes` and `wal_file_bytes` are separate file lengths **before** the
+  SQLite open. A missing WAL is `null`; an empty one is `0`. An unsafe or unreadable entry
+  fails the pass. The logical database is `page_count × page_size_bytes` (`logical_bytes`),
+  including `freelist_count` whole reusable pages (`reusable_page_bytes`). The remainder,
+  `non_freelist_bytes`, includes indexes, headers and unused space inside pages. Do not add
+  the WAL to the logical size: the page view already includes committed changes.
+  `exceeds_default_backup_page_limit` and `exceeds_max_backup_page_limit` compare **all**
+  logical pages, including free pages, with `backup_default_max_bytes` (512 MiB) and
+  `backup_max_allowed_bytes` (4 GiB) respectively. Equality does not exceed a limit.
+- `ledger.head_sequence` is the sequence in the authenticated metadata, not a row count.
+  `ledger.canonical_record_sample` reports the newest at most 64 records (`limit`) by primary
+  key, the inclusive `first_sequence` and `last_sequence`, `sample_count` and the sum of
+  their BLOB lengths (`sample_bytes`). An empty ledger has null endpoints and zero count
+  and bytes. A missing sampled row, invalid length or read failure refuses the pass, with
+  no partial figures. No record contents, identities, keys or paths are reported; failures
+  keep registered names and links only, including on the developer line.
+
+This does not verify history or measure all record bytes. It inventories no materials,
+checks no restore target and makes no backup. A page limit not exceeded says nothing about
+the other limits, available space, integrity, migration or recoverability.
 
 ## `verify` of a formal root (#422 LN-VERIFY, since 0.12.36)
 

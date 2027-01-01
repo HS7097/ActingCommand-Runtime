@@ -28,6 +28,9 @@ LN-OFF-1, since 0.12.32), and `ledger-maintenance verify` without flags (#422
 LN-VERIFY, since 0.12.36): every row they read is authenticated on its own.
 `verify --structure` (since 0.12.195) opens through it too, reads no row's content and then
 runs the whole-file check itself (`check_structure`, below).
+`ledger-maintenance usage` (#285 D2a) uses it under both offline locks after measuring the
+main file and WAL. It authenticates only the ledger head, then samples lengths, not contents
+([ledger-maintenance.md](ledger-maintenance.md#capacity-of-a-stopped-formal-root)).
 Every other `ledger-maintenance` pass, `verify --full` and a root that is not formal
 among them, and the other forensic readers open through
 `open_existing` and keep the whole-file check.

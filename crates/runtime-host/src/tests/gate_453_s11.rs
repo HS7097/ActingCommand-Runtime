@@ -800,6 +800,14 @@ fn s11_a_bare_verify_on_another_installations_state_root_is_refused_with_the_jou
     )
     .expect_err("a bare verify refuses another installation's state root");
     assert_eq!(refused.outcome().code().as_str(), MISMATCH, "{refused}");
+    let usage =
+        RuntimeHost::ledger_usage(config(&state).with_installation_root(installation.path()))
+            .expect_err("usage also refuses another installation's state root");
+    assert_eq!(usage.outcome().code().as_str(), MISMATCH);
+    assert!(usage.outcome().value("path").is_none());
+    let shown = format!("{} {}", usage, usage.outcome());
+    assert!(!shown.contains(THIS_ID) && !shown.contains(OTHER_ID));
+    assert!(!shown.contains(&state.path().display().to_string()));
     assert_eq!(
         fs::read(state.path().join("owner.lock")).ok(),
         Some(journal_before),
