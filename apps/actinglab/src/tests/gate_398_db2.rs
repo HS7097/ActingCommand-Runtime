@@ -14,6 +14,7 @@
 //   them, `devices bind`'s `root` too, and each parameter's written form (`params[].written`) is
 //   pinned. A binding ticket is opt-in. The conditional write has its own Windows rescue row:
 //   only an exact alias and the ticket are common to binding and unbinding.
+//   A named group needs its own ticket and the complete, ordered list of member ids.
 // The operation table this build embeds and the table file; no Runtime, no device, no clock.
 
 use super::gate_434_lab5b4::{Isolated, printed};
@@ -25,13 +26,18 @@ const TABLE: &str = include_str!("../../../../contracts/lab-operations.json");
 
 /// Fix round 1: each row's parameters as the command line writes them (row, parameter, written
 /// form), in the table's order.
-const WRITTEN: [(&str, &str, &str); 18] = [
+const WRITTEN: [(&str, &str, &str); 23] = [
     ("devices", "config", "--config <file>"),
     ("devices", "root", "--root <dir>"),
     ("devices", "key_salt", "--key-salt <string>"),
     ("devices", "key_salt_env", "--key-salt-env <string>"),
     ("devices", "with_runtime", "--with-runtime"),
     ("devices", "binding_ticket", "--binding-ticket"),
+    (
+        "devices",
+        "group_binding_ticket",
+        "--group-binding-ticket <string>",
+    ),
     ("devices bind", "instance", "<instance>"),
     ("devices bind", "handle", "<handle>"),
     ("devices bind", "config", "--config <file>"),
@@ -44,6 +50,14 @@ const WRITTEN: [(&str, &str, &str); 18] = [
     ("instance binding", "expect", "--expect <string>"),
     ("instance binding", "device_key", "--device-key <string>"),
     ("instance binding", "unbind", "--unbind"),
+    ("instance group-binding", "device_group", "<device_group>"),
+    ("instance group-binding", "member", "--member <string>..."),
+    ("instance group-binding", "expect", "--expect <string>"),
+    (
+        "instance group-binding",
+        "device_key",
+        "--device-key <string>",
+    ),
 ];
 
 /// A parameter's name, form, type and required, as data.
@@ -92,6 +106,8 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
         ("devices bind", &["devices", "bind"][..]),
         #[cfg(windows)]
         ("instance binding", &["instance", "binding"][..]),
+        #[cfg(windows)]
+        ("instance group-binding", &["instance", "group-binding"][..]),
     ] {
         let exit = printed(&[&["--json", "help"][..], spoken].concat());
         assert_eq!(exit.code, 0, "{name}: {:?}", exit.line);
@@ -121,6 +137,12 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
             assert_eq!(params[0]["required"], true);
             assert_eq!(params[1]["required"], true);
         }
+        if name == "instance group-binding" {
+            assert_eq!(command["runtime"], "required");
+            assert_eq!(command["writes"], true);
+            assert!(params.iter().all(|param| param["required"] == true));
+            assert_eq!(given[1]["repeat"], true);
+        }
         answered.push(params);
     }
 
@@ -133,6 +155,7 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
         "key_salt_env",
         "with_runtime",
         "binding_ticket",
+        "group_binding_ticket",
     ] {
         assert!(devices.iter().any(|given| given == name), "devices: {name}");
     }
@@ -170,6 +193,42 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
         let served = words::from_json(table, &request.to_string()).expect("serve unbind");
         assert_eq!(cli, served);
         request["params"]["handle"] = json!("usb:7");
+        assert!(words::from_json(table, &request.to_string()).is_err());
+
+        // The order comes from the aliases in the listing, not from sorting the ids.
+        let first = "instance_22222222222222222222222222222222";
+        let last = "instance_11111111111111111111111111111111";
+        let ticket = format!("g1:{}:{}", "a".repeat(64), "b".repeat(64));
+        let key = format!("sha256:{}", "c".repeat(64));
+        let line = [
+            "instance",
+            "group-binding",
+            "device.one",
+            "--member",
+            first,
+            "--member",
+            last,
+            "--expect",
+            &ticket,
+            "--device-key",
+            &key,
+        ];
+        let cli = words::parse(table, &line.map(str::to_owned)).expect("all group members");
+        let mut request = json!({
+            "op": "instance group-binding",
+            "params": {"device_group": "device.one", "member": [first, last],
+                       "expect": ticket, "device_key": key},
+        });
+        let served = words::from_json(table, &request.to_string()).expect("serve group move");
+        assert_eq!(cli, served);
+        assert_eq!(cli.params["member"], json!([first, last]));
+        for invalid in [json!([]), json!(first)] {
+            request["params"]["member"] = invalid;
+            assert!(words::from_json(table, &request.to_string()).is_err());
+        }
+        request["params"]["member"] = json!([first]);
+        assert!(words::from_json(table, &request.to_string()).is_ok());
+        request["params"]["unbind"] = json!(true);
         assert!(words::from_json(table, &request.to_string()).is_err());
     }
 }

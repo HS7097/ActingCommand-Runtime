@@ -129,7 +129,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod guarded;
 pub use guarded::{
-    BindingSnapshot, PreparedBinding, binding_snapshot, binding_ticket_valid, prepare_binding,
+    BindingSnapshot, GroupBinding, PreparedBinding, PreparedGroupBinding, binding_snapshot,
+    binding_ticket_valid, group_binding_snapshot, group_binding_ticket_valid, prepare_binding,
+    prepare_group_binding,
 };
 
 pub const COMMAND: &str = "devices";
@@ -152,6 +154,8 @@ pub const KEY_SALT_ENV_FLAG: &str = "--key-salt-env";
 pub const WITH_RUNTIME_FLAG: &str = "--with-runtime";
 /// Only a complete, matching comparison can supply a confirmation for a later binding change.
 pub const BINDING_TICKET_FLAG: &str = "--binding-ticket";
+/// The name of the complete, already bound group to review, never one of its aliases.
+pub const GROUP_BINDING_TICKET_FLAG: &str = "--group-binding-ticket";
 /// #398 DB-2: `bind`'s device key, in place of its handle.
 pub const DEVICE_KEY_FLAG: &str = "--device-key";
 /// #398 DB-2: the shortest salt, in bytes: the bound actingd holds the installation's own secret
@@ -1491,6 +1495,7 @@ enum BindingProblem {
     AmbiguousUsbDevice,
     UsbBindingMismatch,
     BindingGroupMismatch,
+    GroupSourceInvalid,
     EvidenceUnavailable,
 }
 
@@ -1522,13 +1527,19 @@ impl BindingProblem {
             Self::AmbiguousUsbDevice => "ambiguous_usb_device",
             Self::UsbBindingMismatch => "usb_binding_mismatch",
             Self::BindingGroupMismatch => "binding_group_mismatch",
+            Self::GroupSourceInvalid => InstallRefusal::BindingSourceInvalid.as_str(),
             Self::EvidenceUnavailable => "binding_evidence_unavailable",
         }
     }
 }
 
-fn binding_read_manifest(root: &Path, ticket: bool) -> Result<Value, BindingProblem> {
-    match runtime_facts::runtime_manifest_for(root, if ticket { 51 } else { 50 }) {
+fn binding_read_manifest(root: &Path, purpose: ReadFor<'_>) -> Result<Value, BindingProblem> {
+    let revision = match purpose {
+        ReadFor::Comparison => 50,
+        ReadFor::Ticket | ReadFor::Change => 51,
+        ReadFor::GroupTicket(_) | ReadFor::GroupChange => 52,
+    };
+    match runtime_facts::runtime_manifest_for(root, revision) {
         Ok(Some(manifest)) => Ok(manifest),
         Ok(None) => Err(BindingProblem::Registered(
             ClientCode::RuntimeOperationUnsupported.code(),
@@ -1738,10 +1749,12 @@ struct Enumeration<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReadFor {
+enum ReadFor<'a> {
     Comparison,
     Ticket,
     Change,
+    GroupTicket(&'a str),
+    GroupChange,
 }
 
 /// The same owner, files, selection and registry checks for listing, preparation and settlement.
@@ -1752,7 +1765,7 @@ fn read_bindings(
     state_root: &Path,
     connection: Connection<'_>,
     enumeration: Option<Enumeration<'_>>,
-    purpose: ReadFor,
+    purpose: ReadFor<'_>,
 ) -> Result<BindingRead, Outcome> {
     const CONFIG_LIMIT: u64 = 1024 * 1024; // locate::configured_state_root
     let ticket = purpose != ReadFor::Comparison;
@@ -1777,7 +1790,7 @@ fn read_bindings(
     let bindings = rows_from_image(state_root, file.as_deref())?;
     let tools = tools.on(server_port_of(&document)?);
     let hash = actingcommand_runtime_config::sha256_text(&bytes);
-    let before = binding_read_manifest(installed, ticket).and_then(|manifest| {
+    let before = binding_read_manifest(installed, purpose).and_then(|manifest| {
         let client = connection
             .reach(state_root, |config| config)
             .map_err(|error| BindingProblem::Registered(error.code()))?;
@@ -1786,10 +1799,12 @@ fn read_bindings(
         let selection = binding_selection(&client, &hash, ticket)?;
         Ok((client, owner, selection, manifest))
     });
-    if purpose == ReadFor::Change
-        && let Err(why) = &before
-    {
-        return Err(guarded::unconfirmed(*why));
+    if let Err(why) = &before {
+        match purpose {
+            ReadFor::Change => return Err(guarded::unconfirmed(*why)),
+            ReadFor::GroupChange => return Err(guarded::group_unconfirmed(*why)),
+            _ => {}
+        }
     }
     // adb may mention a phone that is no longer in the file. Its raw error text cannot be
     // made safe by substituting only the serials still bound.
@@ -1827,7 +1842,7 @@ fn read_bindings(
         if binding_owner(&client, installed, state_root)? != owner {
             return Err(BindingProblem::RuntimeProcessMismatch);
         }
-        if binding_read_manifest(installed, ticket)? != manifest {
+        if binding_read_manifest(installed, purpose)? != manifest {
             return Err(BindingProblem::RuntimeFilesChanged);
         }
         let status = client
@@ -1849,7 +1864,7 @@ fn read_bindings(
         {
             return Err(BindingProblem::BindingInputsChanged);
         }
-        if binding_read_manifest(installed, ticket)? != manifest {
+        if binding_read_manifest(installed, purpose)? != manifest {
             return Err(BindingProblem::RuntimeFilesChanged);
         }
         let view = compare_bindings(
@@ -1860,6 +1875,9 @@ fn read_bindings(
             &keyer,
             &discovery.devices,
         )?;
+        if matches!(purpose, ReadFor::GroupTicket(_) | ReadFor::GroupChange) {
+            guarded::check_group_declarations(&document, &status)?;
+        }
         Ok(BindingProof {
             view,
             status,
@@ -1886,13 +1904,8 @@ fn list_with_runtime(
     connection: Connection<'_>,
     run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
-    ticket: bool,
+    purpose: ReadFor<'_>,
 ) -> Result<Map<String, Value>, Outcome> {
-    let purpose = if ticket {
-        ReadFor::Ticket
-    } else {
-        ReadFor::Comparison
-    };
     let read = read_bindings(
         installed,
         root,
@@ -1905,9 +1918,20 @@ fn list_with_runtime(
         devices, unlisted, ..
     } = read.discovery;
     let comparison = read.proof.and_then(|mut proof| {
-        if ticket && proof.view["state"] == "matched" {
-            let value = guarded::ticket(installed, state_root, &proof, &devices)?;
-            proof.view["binding_ticket"] = json!(value);
+        if proof.view["state"] == "matched" {
+            match purpose {
+                ReadFor::Ticket => {
+                    let value = guarded::ticket(installed, state_root, &proof, &devices)?;
+                    proof.view["binding_ticket"] = json!(value);
+                }
+                ReadFor::GroupTicket(group) => {
+                    let (value, members) =
+                        guarded::group_ticket(installed, state_root, &proof, &devices, group)?;
+                    proof.view["group_binding_ticket"] = json!(value);
+                    proof.view["group"] = members;
+                }
+                _ => {}
+            }
         }
         Ok(proof.view)
     });
@@ -3113,6 +3137,19 @@ impl BindingWriter {
     /// Keep the installer's exact previous version in a new sibling, never at a supplied
     /// arbitrary path. A different live image or a pre-existing destination refuses.
     pub fn backup(&self, old: &Path, expected: &str) -> Result<(), Outcome> {
+        self.backup_for(old, expected, InstallLocation::InstanceBinding)
+    }
+
+    pub fn backup_group(&self, old: &Path, expected: &str) -> Result<(), Outcome> {
+        self.backup_for(old, expected, InstallLocation::InstanceGroupBinding)
+    }
+
+    fn backup_for(
+        &self,
+        old: &Path,
+        expected: &str,
+        operation: InstallLocation,
+    ) -> Result<(), Outcome> {
         self.check()?;
         let failure = || Outcome::new(ActingctlCode::DeviceBindingsWriteFailed).path(self.live());
         let ms = old
@@ -3135,7 +3172,7 @@ impl BindingWriter {
         }
         let changed = || {
             Outcome::new(ActingctlCode::InstallCommandRefused)
-                .operation(InstallLocation::InstanceBinding)
+                .operation(operation)
                 .install_refusal(InstallRefusal::BindingsChanged)
         };
         let bytes = binding_image(&self.state_root)?.ok_or_else(changed)?;
@@ -3716,6 +3753,7 @@ struct Parsed {
     action: &'static str,
     with_runtime: bool,
     binding_ticket: bool,
+    group_binding_ticket: Option<String>,
     alias: Option<String>,
     handle: Option<String>,
     /// #398 DB-2: `bind --device-key <key>`, in place of the handle.
@@ -3819,6 +3857,7 @@ fn parse(
     let mut device_key = None;
     let mut with_runtime = false;
     let mut binding_ticket = false;
+    let mut group_binding_ticket = None;
     // #398 DB-2: the salt and the flag that gave it.
     let mut key_salt: Option<(KeySalt, &str)> = None;
     while index < arguments.len() {
@@ -3845,6 +3884,18 @@ fn parse(
             .get(index + 1)
             .ok_or_else(|| usage(flag, ArgumentProblem::ValueMissing))?;
         index += 2;
+        if flag == GROUP_BINDING_TICKET_FLAG {
+            let group = value
+                .to_str()
+                .ok_or_else(|| usage(flag, ArgumentProblem::NotUtf8))?;
+            if group.len() > 64 || actingcommand_contract::validate_instance_alias(group).is_err() {
+                return Err(usage(flag, ArgumentProblem::Unusable));
+            }
+            if group_binding_ticket.replace(group.to_owned()).is_some() {
+                return Err(usage(flag, ArgumentProblem::Repeated));
+            }
+            continue;
+        }
         // #398 DB-1: the channel, whose one word is `ui`.
         if flag == BOUND_VIA_FLAG {
             if value.to_str() != Some(UI) {
@@ -3925,10 +3976,17 @@ fn parse(
     if binding_ticket && !with_runtime {
         return Err(usage(BINDING_TICKET_FLAG, ArgumentProblem::Conflicting));
     }
+    if group_binding_ticket.is_some() && (!with_runtime || binding_ticket) {
+        return Err(usage(
+            GROUP_BINDING_TICKET_FLAG,
+            ArgumentProblem::Conflicting,
+        ));
+    }
     Ok(Parsed {
         action,
         with_runtime,
         binding_ticket,
+        group_binding_ticket,
         alias,
         handle,
         device_key,
@@ -4212,7 +4270,11 @@ fn dispatch_answer(
                 connection,
                 run,
                 acib,
-                parsed.binding_ticket,
+                match parsed.group_binding_ticket.as_deref() {
+                    Some(group) => ReadFor::GroupTicket(group),
+                    None if parsed.binding_ticket => ReadFor::Ticket,
+                    None => ReadFor::Comparison,
+                },
             ) {
                 Ok(answer) => {
                     cli_line::success(answer, &Outcome::new(ActingctlCode::DeviceListReported))
@@ -4602,11 +4664,154 @@ mod tests {
                 .iter()
                 .eq(saved.iter().take(2))
         );
+
+        // A named group confirms every id in alias order even though its private rows
+        // happen to be in the opposite order. One part must retain both original slots.
+        let group = "neutral.group";
+        let issue = |proof: &BindingProof, listing: &[Value], name: &str| {
+            guarded::group_ticket(install.path(), state.path(), proof, listing, name)
+        };
+        let (whole, shown) = issue(&proof(), &both, group).expect("complete phone group");
+        assert!(group_binding_ticket_valid(&whole) && !binding_ticket_valid(&whole));
+        assert!(!group_binding_ticket_valid(&ticket));
+        assert_eq!(shown["device_group"], group);
+        assert_eq!(shown["device_key"], key);
+        assert_eq!(
+            shown["members"],
+            json!([
+                {"instance_alias": PHONE, "instance_id": phones[0].instance_id},
+                {"instance_alias": SECOND_PHONE, "instance_id": phones[1].instance_id}
+            ])
+        );
+        assert!(
+            issue(&proof(), &both, PHONE).is_err(),
+            "an alias is not a group"
+        );
+        assert_ne!(issue(&later, &both, group).expect("later").0, whole);
+        let mut mixed = document.clone();
+        mixed["instances"][3]["device_group"] = json!(group);
+        mixed["instances"][3]["device"]["kind"] = json!("emulator");
+        assert_eq!(
+            guarded::check_group_declarations(&mixed, &matched),
+            Err(BindingProblem::GroupSourceInvalid)
+        );
+        let [a, b] = [phones[0].instance_id, phones[1].instance_id];
+        let to = chosen.device_key().expect("target");
+        let move_group = |members: &[InstanceId], shown: &str, device_key: &str| {
+            guarded::prepare_group(
+                &writer,
+                install.path(),
+                input(true),
+                &GroupBinding {
+                    device_group: group,
+                    members,
+                    ticket: shown,
+                    device_key,
+                },
+                30,
+            )
+        };
+        for wrong in [
+            vec![a],
+            vec![a, a],
+            vec![b, a],
+            vec![a, b, phones[2].instance_id],
+        ] {
+            assert!(move_group(&wrong, &whole, to).is_err());
+        }
+        assert!(move_group(&[a, b], &ticket, to).is_err(), "single ticket");
+        assert!(move_group(&[a, b], &whole, &key).is_err(), "same phone");
+        assert!(move_group(&[a, b], &whole, &ios).is_err(), "other system");
+        let old_usb = issue(&proof(), &devices, group).expect("earlier listing").0;
+        assert!(
+            move_group(&[a, b], &old_usb, to).is_err(),
+            "target was not usable"
+        );
+        let moved = move_group(&[a, b], &whole, to).expect("all applications together");
+        assert!(moved.expected.matches_registry(&phones));
+        let part = fs::read(moved.staged.part.expect("one part")).expect("group part");
+        assert_eq!(binding_digest(&part), moved.expected.candidate_sha256);
+        assert!(
+            parse_device_bindings(&part)
+                .expect("group rows")
+                .iter()
+                .eq([
+                    DeviceBinding::new(SECOND_PHONE, "TESTSERIAL0002", 30, DeviceBoundVia::Cli),
+                    DeviceBinding::new(PHONE, "TESTSERIAL0002", 30, DeviceBoundVia::Cli),
+                    saved.get("node.tablet").expect("unrelated").clone(),
+                ]
+                .iter())
+        );
+
+        // One explicitly named iOS member is a whole group too. Its original phone need
+        // not be listed; only the selected replacement needs to be present on USB.
+        let solo = "neutral.solo";
+        let mut single = input(true);
+        let next = keyer.device_key("neutral-next-ios").expect("another phone");
+        single.discovery.devices.extend(ios_device_rows(
+            &[IosListed {
+                connection: USB.to_owned(),
+                device_key: Some(next.clone()),
+                binding_key: Some(next.clone()),
+            }],
+            Some(&saved),
+        ));
+        let mut roster = phones.clone();
+        roster[2].device_group = Some(solo.to_owned());
+        let mut declared = document.clone();
+        declared["instances"][2]["device_group"] = json!(solo);
+        let observed = single.proof.as_mut().expect("observation");
+        observed.status = matched
+            .clone()
+            .with_handset_bindings(roster)
+            .expect("named singleton");
+        observed.hash = actingcommand_runtime_config::sha256_text(declared.to_string().as_bytes());
+        observed.selection.record = actingcommand_contract::ConfigSelection {
+            config_sha256: observed.hash.clone(),
+            defaults_sha256: actingcommand_runtime_config::shipped_defaults_sha256(),
+            config_generation: None,
+        }
+        .to_fact_record(43, actingcommand_contract::OriginModule::Runtime);
+        observed.view = compare_bindings(
+            &observed.status,
+            &declared,
+            &saved,
+            true,
+            &keyer,
+            &single.discovery.devices,
+        )
+        .expect("the iOS binding matches");
+        let (confirmed, summary) =
+            issue(observed, &single.discovery.devices, solo).expect("singleton");
+        assert_eq!(summary["members"].as_array().expect("members").len(), 1);
+        let switched = guarded::prepare_group(
+            &writer,
+            install.path(),
+            single,
+            &GroupBinding {
+                device_group: solo,
+                members: &[phones[2].instance_id],
+                ticket: &confirmed,
+                device_key: &next,
+            },
+            31,
+        )
+        .expect("one named member");
+        let part = fs::read(switched.staged.part.expect("singleton part")).expect("part");
+        let switched = parse_device_bindings(&part).expect("iOS rows");
+        assert!(switched.iter().take(2).eq(saved.iter().take(2)));
+        assert_eq!(
+            switched
+                .get("node.tablet")
+                .and_then(DeviceBinding::device_key),
+            Some(next.as_str())
+        );
         assert!(fs::read(writer.live()).expect("unchanged live") == bytes);
         let mut elsewhere = bytes.clone();
         elsewhere.push(b'\n');
         fs::write(writer.live(), &elsewhere).expect("another hand's edit");
         assert!(attempt("node.unbound", &ticket, &chosen).is_err());
+        assert!(move_group(&[a, b], &whole, to).is_err());
         assert!(fs::read(writer.live()).expect("foreign edit") == elsewhere);
         drop(writer);
 
@@ -4817,6 +5022,13 @@ mod tests {
             let version = binding_digest(&original);
             let kept = writer.live().with_extension("json.prev-1");
             assert!(writer.backup(&kept, &binding_digest(b"another")).is_err());
+            let conflict = writer
+                .backup_group(&kept, &binding_digest(b"another"))
+                .expect_err("group backup must retain its own refusal");
+            assert_eq!(
+                conflict.value("operation"),
+                Some(&json!("install_instance_group_binding"))
+            );
             assert!(!kept.exists());
             writer.backup(&kept, &version).expect("same version");
             assert!(writer.backup(&kept, &version).is_err());
@@ -4860,7 +5072,7 @@ mod tests {
                     AdbRun::Printed(output.to_owned())
                 },
                 &|_, _| panic!("no iOS handset"),
-                false,
+                ReadFor::Comparison,
             )
         };
         assert!(read(state.path(), state.path(), LISTING).is_err());
@@ -4915,13 +5127,33 @@ mod tests {
             Connection::per_call(),
             &listed,
             &|_, _| panic!("no iOS handset"),
-            true,
+            ReadFor::Ticket,
         )
         .expect("listing with unsupported ticket");
         assert_eq!(
             refused["runtime_bindings"],
             json!({"state": "unavailable", "why": "runtime_operation_unsupported"})
         );
+        fs::write(
+            &manifest,
+            json!({"interfaces": {
+                "schema_version": "actingcommand.component-interfaces.v1",
+                "speaks": {"runtime-client": [18, 51]}
+            }})
+            .to_string(),
+        )
+        .expect("only the ungrouped operation");
+        let group = list_with_runtime(
+            installed,
+            installed,
+            state.path(),
+            Connection::per_call(),
+            &listed,
+            &|_, _| panic!("no iOS handset"),
+            ReadFor::GroupTicket("neutral.group"),
+        )
+        .expect("listing without a group ticket");
+        assert_eq!(group["runtime_bindings"], refused["runtime_bindings"]);
         let lossy = String::from_utf8_lossy(b"List of devices attached\nTESTSERIAL\xff device\n");
         for text in [
             "",

@@ -633,6 +633,8 @@ actingcommand_contract::outcome_locations! {
         InstanceDevice => "install_instance_device",
         // The private binding of one ungrouped handset. The configured instance stays as it is.
         InstanceBinding => "install_instance_binding",
+        // Rebind a named handset group in one operation, including a named group of one.
+        InstanceGroupBinding => "install_instance_group_binding",
         // External runners E2 (since 0.12.190): the rescue module's `external-runner`, the external
         // runners a configuration registers, and `external-runner check`, every file of theirs with
         // its state now; both read only.

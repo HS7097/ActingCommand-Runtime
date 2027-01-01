@@ -11,13 +11,30 @@ use actingcommand_contract::{
     InstancePauseStage, RuntimeChannel, handset_registry_sha256,
 };
 
-fn changed() -> InstanceChangeRefusal {
+pub(super) fn changed() -> InstanceChangeRefusal {
     InstanceChangeRefusal::new(InstanceChangeProblem::ChecksDisagree)
 }
 
+/// A Lab command with a CLI envelope is recorded on the CLI or MCP channel. Only the
+/// connection's own binding establishes that it came through the Lab.
+pub(super) fn binding_caller(original: &RuntimeRequest, channel: Option<ChannelBinding>) -> bool {
+    matches!(
+        channel,
+        Some(ChannelBinding {
+            channel: RuntimeChannel::Lab,
+            via: None,
+            initiator: Some(
+                Initiator::LabCli
+                    | Initiator::LabMcp
+                    | Initiator::LabAuthoring
+                    | Initiator::LabRescue
+            ),
+        })
+    ) && original.actor() == EventActor::Cli
+        && original.source() == EventSource::Cli
+}
+
 impl HostShared {
-    /// Inspect the connection's own binding: a Lab command with a CLI envelope is recorded
-    /// on the CLI or MCP channel. That recorded value alone cannot authorize a binding.
     pub(in crate::host) fn guarded_binding(
         &self,
         original: &RuntimeRequest,
@@ -28,21 +45,7 @@ impl HostShared {
         dry_run: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         let source = &expected.source;
-        if !matches!(
-            channel,
-            Some(ChannelBinding {
-                channel: RuntimeChannel::Lab,
-                via: None,
-                initiator: Some(
-                    Initiator::LabCli
-                        | Initiator::LabMcp
-                        | Initiator::LabAuthoring
-                        | Initiator::LabRescue
-                ),
-            })
-        ) || original.actor() != EventActor::Cli
-            || original.source() != EventSource::Cli
-        {
+        if !binding_caller(original, channel) {
             return Err(unsupported(&source.instance_alias).denied());
         }
         let _gate = lock(
@@ -117,37 +120,53 @@ impl HostShared {
 
     /// Both gates are held: no other change can replace a registration or change a setting.
     /// Compare the observed stamps as well as the values: a change back is a new observation.
+    pub(super) fn binding_settings_match(
+        &self,
+        host: &RuntimeHostConfig,
+        config_sha256: &str,
+        checked: &CheckedCandidate,
+        selection_observed: u64,
+        config_version: u64,
+        overrides_observed: Option<u64>,
+    ) -> RuntimeHostResult<bool> {
+        let Some(selection) = &host.config_selection else {
+            return Ok(false);
+        };
+        if selection.config_sha256 != config_sha256
+            || checked.current.version() != config_version
+            || checked.over.version() != config_version
+            || !checked.notes.is_empty()
+        {
+            return Ok(false);
+        }
+        let facts = lock(&self.runtime_facts, HostLocation::ApplyInstanceChange)?;
+        let installed = selection.to_fact_record(selection_observed, OriginModule::Runtime);
+        Ok(
+            facts.get(&RuntimeFactScope::Runtime, CONFIG_SELECTION_FACT_KEY) == Some(&installed)
+                && facts
+                    .get(&RuntimeFactScope::Runtime, CONFIG_OVERRIDES_FACT_KEY)
+                    .map(|record| record.observed_at_unix_ms)
+                    == overrides_observed,
+        )
+    }
+
     pub(super) fn check_binding_snapshot(
         &self,
         plan: &RebindPlan,
         expected: &HandsetBindingExpectation,
         checked: &CheckedCandidate,
     ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
-        let Some(selection) = &plan.host.config_selection else {
-            return Ok(Some(changed()));
-        };
-        if selection.config_sha256 != plan.candidate.config_sha256
-            || checked.current.version() != expected.config_version
-            || checked.over.version() != expected.config_version
-            || !checked.notes.is_empty()
-            || plan.system != expected.source.system
-        {
-            return Ok(Some(changed()));
-        }
-        {
-            let facts = lock(&self.runtime_facts, HostLocation::ApplyInstanceChange)?;
-            let installed = selection.to_fact_record(
+        if plan.system != expected.source.system
+            || !self.binding_settings_match(
+                &plan.host,
+                &plan.candidate.config_sha256,
+                checked,
                 expected.selection_observed_at_unix_ms,
-                OriginModule::Runtime,
-            );
-            if facts.get(&RuntimeFactScope::Runtime, CONFIG_SELECTION_FACT_KEY) != Some(&installed)
-                || facts
-                    .get(&RuntimeFactScope::Runtime, CONFIG_OVERRIDES_FACT_KEY)
-                    .map(|record| record.observed_at_unix_ms)
-                    != expected.overrides_observed_at_unix_ms
-            {
-                return Ok(Some(changed()));
-            }
+                expected.config_version,
+                expected.overrides_observed_at_unix_ms,
+            )?
+        {
+            return Ok(Some(changed()));
         }
         // The normal Status projection takes the registry and backend identities together.
         // Use its exact key derivation also for the prospective replacement, never an alias,
@@ -191,14 +210,13 @@ impl HostShared {
 
     /// In addition to the ordinary rebind's checks, even an open-failure fence, an unfinished
     /// hand-back and a paused routine claim keep this change out. No pause is lifted or taken.
-    pub(super) fn binding_busy(&self, plan: &RebindPlan) -> Result<bool, RequestFailure> {
-        let id = plan.instance_id;
+    pub(super) fn binding_busy(&self, id: InstanceId, alias: &str) -> Result<bool, RequestFailure> {
         let at = HostLocation::ApplyInstanceChange;
         let held = {
             let pauses = lock(&self.scheduling_pause, at)?;
-            pauses.player_holds(&plan.alias)
+            pauses.player_holds(alias)
                 || pauses
-                    .instance_state(&plan.alias)
+                    .instance_state(alias)
                     .is_some_and(|pause| pause.stage != InstancePauseStage::Released)
         };
         let close_owed = lock(&self.expired_lease_closes, at)?
@@ -208,12 +226,12 @@ impl HostShared {
         if held
             || close_owed
             || self.fatal.is_shutdown_requested()
-            || self.pending_phone_control(id)?
+            || self.pending_phone_control(self.device_key(id))?
             || self.instance_lent(id)?
             || self.resource_fenced(id)?
             || self.resume_reconnect_deferred(id)?
             || !self.phone_free_to_leave(id, false)?
-            || kernel.display_stream_left(&plan.alias) != 0
+            || kernel.display_stream_left(alias) != 0
             || kernel
                 .unconfirmed_instance_close_error(id)
                 .map_err(|error| RuntimeHostError::execution(at, &error))?
@@ -249,7 +267,7 @@ impl HostShared {
         if let Some(refused) = self.phone_in_the_way(plan, admission)? {
             return Ok(Some(refused));
         }
-        if self.binding_busy(plan)?
+        if self.binding_busy(id, &plan.alias)?
             || (!dry_run
                 && self
                     .execution()?
@@ -258,35 +276,60 @@ impl HostShared {
         {
             return Ok(busy());
         }
-        let pin = lock(&self.registered_instances, at)?
-            .get(&id)
-            .map(|entry| Arc::clone(&entry.window_registration));
-        let Some(pin) = pin else {
+        self.seal_phone_bindings(id, &plan.alias, &[id], dry_run)
+    }
+
+    /// All the applications share this one queue. Leave both machines and seal the old pins
+    /// together only after every refusal, never while waiting for a close.
+    pub(super) fn seal_phone_bindings(
+        &self,
+        device: InstanceId,
+        alias: &str,
+        members: &[InstanceId],
+        dry_run: bool,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let at = HostLocation::ApplyInstanceChange;
+        let pins = {
+            let registered = lock(&self.registered_instances, at)?;
+            members
+                .iter()
+                .map(|id| {
+                    registered
+                        .get(id)
+                        .map(|entry| Arc::clone(&entry.window_registration))
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let Some(pins) = pins else {
             return Ok(Some(changed()));
         };
-        let order_lock = self.queue_order_lock(id)?;
+        let order_lock = self.queue_order_lock(device)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
         {
             let scheduler = lock(&self.scheduler, at)?;
-            if scheduler.active_lease(id).is_some() || scheduler.queued_count(id) != 0 {
-                return Ok(busy());
+            if scheduler.active_lease(device).is_some() || scheduler.queued_count(device) != 0 {
+                return Ok(Some(not_quiet(alias)));
             }
         }
-        if pin.get().is_some()
-            || self.pending_phone_control(id)?
-            || !self.phone_free_to_leave(id, !dry_run)?
+        if pins.iter().any(|pin| pin.get().is_some())
+            || self.pending_phone_control(device)?
+            || !self.phone_members_free_to_leave(members, !dry_run)?
         {
-            return Ok(busy());
+            return Ok(Some(not_quiet(alias)));
         }
         if !dry_run {
-            // Both link and sample memberships have now left. Only fatal failures from here.
-            pin.set(()).map_err(|_| {
-                RuntimeHostError::fatal(
-                    HostCode::RuntimeInstanceIdentityMismatch,
-                    at,
-                    RuntimeErrorCode::RuntimeHalted,
-                )
-            })?;
+            // Window checks take the registry lock; requests take admission or queue order.
+            // Membership cannot change while this request holds the instance change gate.
+            let _registered = lock(&self.registered_instances, at)?;
+            for pin in pins {
+                pin.set(()).map_err(|_| {
+                    RuntimeHostError::fatal(
+                        HostCode::RuntimeInstanceIdentityMismatch,
+                        at,
+                        RuntimeErrorCode::RuntimeHalted,
+                    )
+                })?;
+            }
         }
         Ok(None)
     }

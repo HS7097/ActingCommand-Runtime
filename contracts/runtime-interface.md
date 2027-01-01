@@ -1169,17 +1169,50 @@ linked to that instance. The terminal sequence and event id must match any origi
 Absent or conflicting evidence stays unresolved. A terminal alone does not establish which
 files and registration are current; the caller checks both again.
 
+### Conditional handset group binding
+
+Only an installed Lab that verified the running owner supports `runtime-client` 52 may send
+`ApplyInstanceChange.expected_group_binding`. It uses the same channel, unchanged configuration,
+preflight and single submission as a [conditional handset binding](#conditional-handset-binding).
+The object replaces `expected_binding`: neither may be null or sent with the other. No configuration
+part, device report or task list is requested. Omitting the new member preserves the old protocol.
+
+The condition has revision 51's fields with these differences:
+
+- `source` is a closed object with `device_group` and `members`. The group is named (1–64 bytes
+  under the alias rules). Its complete, nonempty array of [handset rows](#effective-handset-bindings)
+  is strictly increasing by alias, with distinct instance ids. Every row names that group, the same
+  system and the same non-null device key. A named group of one uses this form too.
+- `previous_file` must be present. The only target is `bind` to a different, unoccupied key for
+  a single verified USB phone of the same system. A group cannot unbind, gain or lose members,
+  or change their order in the configuration. Both preflight and apply verify the actual group
+  and its members individually. A matching digest of the entire registry cannot confirm a subset.
+
+`prepare_handset_group_binding` prepares one request for all the members. Only this form can
+answer `HandsetGroupBindingApplied {dry_run, config_sha256, device_group, members, candidate_sha256}`.
+Both hashes and the group name match the request. The answer's `members` are exactly the
+confirmed `{instance_alias, instance_id}` pairs in the same order. No device key is returned.
+The original completion code applies. A preflight has no terminal; one completed live apply
+has one terminal. An individual instance change never answers a group request.
+
+The smallest confirmed instance id, the group's [scheduling key](device-group.md), links the
+command and its terminal, even when it is not the first alias. Individual `runtime.instance_bound`
+records do not settle the command. On a missing receipt use the initial request and correlation
+ids, that link and the same owner as above. Require the complete registration, file and selection
+to agree with the terminal. Partial evidence remains unresolved; never submit again.
+
 ### Changing one instance while the Runtime runs
 
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
-`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?, expected_binding?}`, a general
-instruction not on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
+`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?, expected_binding?, expected_group_binding?}`
+is a general instruction outside the `ui` list. Except for the [group form](#conditional-handset-group-binding),
+it answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
 kind, instance_alias?, instance_id?, changed_members?, paused_tasks?, device?}` (`with_device` and
 `device`: "A change of an entry", "The emulator"), `kind` one of `unchanged`, `add`,
 `remove`, `change` and (Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one
 change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too).
 The [conditional binding](#conditional-handset-binding) above has its own preflight and apply.
-Without `expected_binding`, the Runtime
+Without either binding condition, the Runtime
 reads the file as its start reads its configuration (the same reader, assembly, adb requirement
 and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
 instance's alone, so a package of another instance broken on disk since the start is refused only

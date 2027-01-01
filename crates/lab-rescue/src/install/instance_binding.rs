@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A guarded change of one handset's private binding, with the configuration left in
-//! place. The two steps of this config_replace are the private swap and apply_binding.
+//! place. One private swap is followed by either apply_binding (an ungrouped
+//! instance) or apply_group_binding (every member of one named group).
 //! Neither may be treated as an ordinary instance edit: the configuration hash is the
 //! same on both sides. Only the original prepared request can be sent. Recovery looks
 //! up its terminal and checks what the Runtime is actually using.
@@ -18,8 +19,9 @@ use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    CorrelationId, HandsetBindingFile, HandsetBindingTarget, InstanceId, OwnerEpoch, RequestId,
-    TerminalEvent, device_key_valid, handset_registry_sha256, validate_instance_alias,
+    CorrelationId, HandsetBindingFile, HandsetBindingTarget, HandsetGroupMember,
+    HandsetGroupSource, InstanceId, MAX_HANDSET_ALIAS_BYTES, OwnerEpoch, RequestId, TerminalEvent,
+    device_key_valid, handset_registry_sha256, validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::devices::{self, BindingSnapshot, BindingWriter};
@@ -28,6 +30,7 @@ use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::HandsetBindingTerminal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -36,7 +39,42 @@ const COMMAND: InstallLocation = InstallLocation::InstanceBinding;
 const INPUT: &str = "instance_binding";
 const SWAP: usize = 1;
 const APPLY: usize = 2;
-const REVISION: u64 = 51;
+#[derive(Clone, Copy)]
+struct Kind {
+    command: InstallLocation,
+    input: &'static str,
+    step: StepKind,
+    revision: u64,
+}
+
+const SINGLE: Kind = Kind {
+    command: COMMAND,
+    input: INPUT,
+    step: StepKind::ApplyBinding,
+    revision: 51,
+};
+const GROUP: Kind = Kind {
+    command: InstallLocation::InstanceGroupBinding,
+    input: "instance_group_binding",
+    step: StepKind::ApplyGroupBinding,
+    revision: 52,
+};
+
+impl Kind {
+    fn refused(self, why: InstallRefusal) -> Outcome {
+        super::refusal(self.command, why)
+    }
+    fn changed(self) -> Outcome {
+        self.refused(InstallRefusal::BindingTicketChanged)
+    }
+    fn unconfirmed(self) -> Outcome {
+        self.refused(InstallRefusal::BindingOutcomeUnconfirmed)
+    }
+    fn marked(self, journal: &Journal) -> bool {
+        journal.inputs.get(self.input).is_some()
+            || journal.steps.iter().any(|step| step.kind == self.step)
+    }
+}
 
 fn refused(why: InstallRefusal) -> Outcome {
     super::refusal(COMMAND, why)
@@ -46,17 +84,9 @@ fn changed() -> Outcome {
     refused(InstallRefusal::BindingTicketChanged)
 }
 
-fn unconfirmed() -> Outcome {
-    refused(InstallRefusal::BindingOutcomeUnconfirmed)
-}
-
 /// A damaged record must not fall through to the generic resume or undo either.
 pub(crate) fn is_binding(journal: &Journal) -> bool {
-    journal.inputs.get(INPUT).is_some()
-        || journal
-            .steps
-            .iter()
-            .any(|step| step.kind == StepKind::ApplyBinding)
+    SINGLE.marked(journal) || GROUP.marked(journal)
 }
 
 struct Asked {
@@ -114,7 +144,13 @@ impl Asked {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Intent {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     alias: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    members: Vec<HandsetGroupMember>,
+    // On a group journal this is only the command's ledger anchor.
     instance_id: InstanceId,
     owner_epoch: OwnerEpoch,
     request_id: RequestId,
@@ -141,6 +177,63 @@ enum State {
 }
 
 impl Intent {
+    fn kind(&self) -> Kind {
+        if self.device_group.is_some() {
+            GROUP
+        } else {
+            SINGLE
+        }
+    }
+
+    fn snapshot(&self, session: &dyn BindingSession) -> Result<BindingSnapshot, Outcome> {
+        match self.device_group {
+            Some(_) => session.group_snapshot(),
+            None => session.snapshot(),
+        }
+    }
+
+    fn valid_identity(&self) -> bool {
+        let Some(group) = &self.device_group else {
+            return self.members.is_empty() && validate_instance_alias(&self.alias).is_ok();
+        };
+        let mut ids = BTreeSet::new();
+        self.alias.is_empty()
+            && valid_group(group)
+            && self.old_sha().is_some()
+            && self.members.iter().all(|member| {
+                member.instance_alias.len() <= MAX_HANDSET_ALIAS_BYTES
+                    && validate_instance_alias(&member.instance_alias).is_ok()
+                    && ids.insert(member.instance_id)
+            })
+            && self
+                .members
+                .windows(2)
+                .all(|pair| pair[0].instance_alias < pair[1].instance_alias)
+            && ids.first() == Some(&self.instance_id)
+    }
+
+    fn identifies(&self, snapshot: &BindingSnapshot) -> bool {
+        let Some(group) = &self.device_group else {
+            return snapshot.registry.iter().any(|row| {
+                row.instance_alias == self.alias
+                    && row.instance_id == self.instance_id
+                    && row.device_group.is_none()
+            });
+        };
+        let actual = HandsetGroupSource {
+            device_group: group.clone(),
+            members: snapshot
+                .registry
+                .iter()
+                .filter(|row| row.device_group.as_ref() == Some(group))
+                .cloned()
+                .collect(),
+        };
+        actual.is_well_formed()
+            && actual.anchor() == Some(self.instance_id)
+            && actual.identities() == self.members
+    }
+
     fn compare(&self, snapshot: &BindingSnapshot, state: State) -> Result<(), Outcome> {
         let registry = handset_registry_sha256(&snapshot.registry);
         let expected_file = if state == State::Original {
@@ -157,11 +250,7 @@ impl Intent {
             && snapshot.overrides_observed_at_unix_ms == self.overrides_observed_at_unix_ms
             && snapshot.file == expected_file
             && snapshot.matched == (state != State::Installed)
-            && snapshot.registry.iter().any(|row| {
-                row.instance_alias == self.alias
-                    && row.instance_id == self.instance_id
-                    && row.device_group.is_none()
-            });
+            && self.identifies(snapshot);
         let registration = if state == State::Applied {
             registry == self.next_registry_sha256
                 && snapshot.selection_observed_at_unix_ms > self.selection_observed_at_unix_ms
@@ -170,7 +259,7 @@ impl Intent {
                 && snapshot.selection_observed_at_unix_ms == self.selection_observed_at_unix_ms
         };
         if !same || !registration {
-            return Err(changed());
+            return Err(self.kind().changed());
         }
         Ok(())
     }
@@ -197,7 +286,16 @@ impl Intent {
 
     fn answer(&self, id: &str, outcome: Outcome) -> Answer {
         let mut answer = Answer::new(outcome);
-        answer.members.insert("alias".to_owned(), json!(self.alias));
+        if let Some(group) = &self.device_group {
+            answer
+                .members
+                .insert("device_group".to_owned(), json!(group));
+            answer
+                .members
+                .insert("members".to_owned(), json!(self.members));
+        } else {
+            answer.members.insert("alias".to_owned(), json!(self.alias));
+        }
         answer.members.insert("operation_id".to_owned(), json!(id));
         answer
             .members
@@ -220,59 +318,65 @@ impl Intent {
     }
 }
 
-fn directory_sha256(state_root: &Path) -> Result<String, Outcome> {
-    let directory = devices::private_folder(state_root);
-    let canonical = fs::canonicalize(&directory)
-        .map_err(|error| files::os_failure(&directory, &error, IoOp::Canonicalize))?;
-    Ok(files::sha256_bytes(
-        canonical.to_str().ok_or_else(changed)?.as_bytes(),
-    ))
-}
-
-/// A missing file, an empty file and an unreadable one are three different facts.
-fn matches_file(path: &Path, sha: Option<&str>) -> Result<bool, Outcome> {
-    let failed = |error: std::io::Error| files::os_failure(path, &error, IoOp::Read);
-    let metadata = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(sha.is_none()),
-        Err(error) => return Err(failed(error)),
-        Ok(metadata) => metadata,
-    };
-    if !metadata.is_file() {
-        return Err(refused(InstallRefusal::BindingsChanged));
+impl Kind {
+    fn directory_sha256(self, state_root: &Path) -> Result<String, Outcome> {
+        let directory = devices::private_folder(state_root);
+        let canonical = fs::canonicalize(&directory)
+            .map_err(|error| files::os_failure(&directory, &error, IoOp::Canonicalize))?;
+        Ok(files::sha256_bytes(
+            canonical.to_str().ok_or_else(|| self.changed())?.as_bytes(),
+        ))
     }
-    let Some(sha) = sha else { return Ok(false) };
-    Ok(files::sha256_file(path).map_err(failed)?.0 == sha)
-}
 
-fn require_file(path: &Path, sha: Option<&str>) -> Result<(), Outcome> {
-    if matches_file(path, sha)? {
+    /// A missing file, an empty file and an unreadable one are three different facts.
+    fn matches_file(self, path: &Path, sha: Option<&str>) -> Result<bool, Outcome> {
+        let failed = |error: std::io::Error| files::os_failure(path, &error, IoOp::Read);
+        let metadata = match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(sha.is_none()),
+            Err(error) => return Err(failed(error)),
+            Ok(metadata) => metadata,
+        };
+        if !metadata.is_file() {
+            return Err(self.refused(InstallRefusal::BindingsChanged));
+        }
+        let Some(sha) = sha else { return Ok(false) };
+        Ok(files::sha256_file(path).map_err(failed)?.0 == sha)
+    }
+
+    fn require_file(self, path: &Path, sha: Option<&str>) -> Result<(), Outcome> {
+        if self.matches_file(path, sha)? {
+            Ok(())
+        } else {
+            Err(self.refused(InstallRefusal::BindingsChanged).path(path))
+        }
+    }
+
+    fn check_root(self, paths: &Paths, loaded: &Loaded) -> Result<(), Outcome> {
+        if !instance_change::declares(paths, self.revision) {
+            return Err(self.refused(InstallRefusal::InterfaceEdge).count(1_u32));
+        }
+        let (digest, _) = files::sha256_file(&paths.config())
+            .map_err(|error| files::os_failure(&paths.config(), &error, IoOp::Read))?;
+        if loaded.config_sha256 != format!("sha256:{digest}") {
+            return Err(self.refused(InstallRefusal::ConfigBaseChanged));
+        }
         Ok(())
-    } else {
-        Err(refused(InstallRefusal::BindingsChanged).path(path))
     }
-}
 
-fn check_root(paths: &Paths, loaded: &Loaded) -> Result<(), Outcome> {
-    if !instance_change::declares(paths, REVISION) {
-        return Err(refused(InstallRefusal::InterfaceEdge).count(1_u32));
+    fn lock(
+        self,
+        paths: &Paths,
+        command: InstallLocation,
+    ) -> Result<(WriterLock, Loaded), Outcome> {
+        let first = plan::load(paths, command)?;
+        let lock = WriterLock::take(paths, first.settings.lock_wait_ms, command)?;
+        let loaded = plan::load(paths, command)?;
+        if first.config_sha256 != loaded.config_sha256 || first.state_root != loaded.state_root {
+            return Err(self.changed());
+        }
+        self.check_root(paths, &loaded)?;
+        Ok((lock, loaded))
     }
-    let (digest, _) = files::sha256_file(&paths.config())
-        .map_err(|error| files::os_failure(&paths.config(), &error, IoOp::Read))?;
-    if loaded.config_sha256 != format!("sha256:{digest}") {
-        return Err(refused(InstallRefusal::ConfigBaseChanged));
-    }
-    Ok(())
-}
-
-fn lock(paths: &Paths, command: InstallLocation) -> Result<(WriterLock, Loaded), Outcome> {
-    let first = plan::load(paths, command)?;
-    let lock = WriterLock::take(paths, first.settings.lock_wait_ms, command)?;
-    let loaded = plan::load(paths, command)?;
-    if first.config_sha256 != loaded.config_sha256 || first.state_root != loaded.state_root {
-        return Err(changed());
-    }
-    check_root(paths, &loaded)?;
-    Ok((lock, loaded))
 }
 
 /// All checks below run while the installer writer and then the binding writer are held.
@@ -286,7 +390,7 @@ pub(crate) fn change(
     params: Params<'_>,
 ) -> Result<Answer, Outcome> {
     let asked = Asked::of(params)?;
-    let (_install, loaded) = lock(paths, COMMAND)?;
+    let (_install, loaded) = SINGLE.lock(paths, COMMAND)?;
     journal::refuse_unfinished(COMMAND, paths)?;
     if !same_directory(state_root, &loaded.state_root) {
         return Err(changed());
@@ -359,7 +463,7 @@ pub(crate) fn change(
     {
         return Err(changed());
     }
-    require_file(&part, Some(&expected.candidate_sha256))?;
+    SINGLE.require_file(&part, Some(&expected.candidate_sha256))?;
     // A regular check-config rejects an intentional unbind. The guarded dry run uses
     // the daemon's startup assembly and judges precisely this staged file instead.
     session
@@ -374,6 +478,8 @@ pub(crate) fn change(
     next[index].device_key = asked.target.device_key().map(str::to_owned);
     let intent = Intent {
         alias: asked.alias,
+        device_group: None,
+        members: Vec::new(),
         instance_id: expected.source.instance_id,
         owner_epoch: expected.owner_epoch,
         request_id,
@@ -388,15 +494,204 @@ pub(crate) fn change(
         previous_file: expected.previous_file,
         candidate_sha256: expected.candidate_sha256,
         stage_ms,
-        directory_sha256: directory_sha256(&loaded.state_root)?,
+        directory_sha256: SINGLE.directory_sha256(&loaded.state_root)?,
     };
-    intent.compare(&session.snapshot()?, State::Original)?;
+    open(
+        host,
+        paths,
+        &loaded,
+        &writer,
+        session.as_mut(),
+        initiator,
+        &intent,
+    )
+}
+
+fn valid_group(group: &str) -> bool {
+    group.len() <= 64 && validate_instance_alias(group).is_ok()
+}
+
+fn group_members(params: Params<'_>) -> Result<Vec<InstanceId>, Outcome> {
+    let invalid = |problem| cli_line::usage_invalid(Some("--member"), problem);
+    let values = match params.get("member") {
+        None => return Err(invalid(ArgumentProblem::Required)),
+        Some(Value::Array(values)) if values.is_empty() => {
+            return Err(invalid(ArgumentProblem::Required));
+        }
+        Some(Value::Array(values)) => values,
+        Some(_) => return Err(invalid(ArgumentProblem::WrongType)),
+    };
+    let mut unique = BTreeSet::new();
+    values
+        .iter()
+        .map(|value| {
+            if !value.is_string() {
+                return Err(invalid(ArgumentProblem::WrongType));
+            }
+            let id: InstanceId = serde_json::from_value(value.clone())
+                .map_err(|_| invalid(ArgumentProblem::Unusable))?;
+            if !unique.insert(id) {
+                return Err(invalid(ArgumentProblem::Repeated));
+            }
+            Ok(id)
+        })
+        .collect()
+}
+
+/// The ordered ids are the caller's confirmation of the whole source. Do not
+/// sort them here, infer missing members, or issue one request per application.
+pub(crate) fn change_group(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    initiator: Initiator,
+    params: Params<'_>,
+) -> Result<Answer, Outcome> {
+    let group = instance_add::required_text(params, "device_group", "<device_group>")?;
+    if !valid_group(&group) {
+        return Err(super::unusable("<device_group>"));
+    }
+    let members = group_members(params)?;
+    let ticket = instance_add::required_text(params, "expect", "--expect")?;
+    if !devices::group_binding_ticket_valid(&ticket) {
+        return Err(super::unusable("--expect"));
+    }
+    let key = instance_add::required_text(params, "device_key", "--device-key")?;
+    if !device_key_valid(&key) {
+        return Err(super::unusable("--device-key"));
+    }
+    let (_install, loaded) = GROUP.lock(paths, GROUP.command)?;
+    journal::refuse_unfinished(GROUP.command, paths)?;
+    if !same_directory(state_root, &loaded.state_root) {
+        return Err(GROUP.changed());
+    }
+    let writer = devices::binding_writer(&loaded.state_root)?;
+    let mut session = host
+        .runtime()
+        .binding_session(&paths.root, &loaded.state_root)?;
+    let ask = devices::GroupBinding {
+        device_group: &group,
+        members: &members,
+        ticket: &ticket,
+        device_key: &key,
+    };
+    let prepared = session.group_stage(&writer, &ask, host.now_unix_ms())?;
+    let mut expected = prepared.expected;
+    let source_invalid = || GROUP.refused(InstallRefusal::BindingSourceInvalid);
+    if expected.source.device_group != group
+        || !expected
+            .source
+            .members
+            .iter()
+            .map(|row| row.instance_id)
+            .eq(members.iter().copied())
+        || !expected.source.is_well_formed()
+    {
+        return Err(source_invalid());
+    }
+    let instance_id = expected.source.anchor().ok_or_else(source_invalid)?;
+    let before = session.group_snapshot()?;
+    let HandsetBindingFile::Present { sha256: previous } = &before.file else {
+        return Err(source_invalid());
+    };
+    if expected.target.device_key() != Some(key.as_str())
+        || before
+            .registry
+            .iter()
+            .any(|row| row.device_key.as_deref() == Some(key.as_str()))
+    {
+        return Err(GROUP.refused(InstallRefusal::BindingTargetInvalid));
+    }
+    let stage_ms = expected.stage_ms.ok_or_else(|| GROUP.changed())?;
+    let live = writer.live();
+    let part = files::with_suffix(&live, &format!(".new-{stage_ms}.part"));
+    if !before.matched
+        || !expected.is_well_formed(true)
+        || !expected.matches_registry(&before.registry)
+        || expected.owner_epoch != before.owner_epoch
+        || expected.selection_observed_at_unix_ms != before.selection_observed_at_unix_ms
+        || expected.overrides_observed_at_unix_ms != before.overrides_observed_at_unix_ms
+        || expected.config_version != before.config_version
+        || expected.previous_file != before.file
+        || prepared.config_sha256 != loaded.config_sha256
+        || before.config_sha256 != loaded.config_sha256
+        || prepared.staged.live != live
+        || prepared.staged.part.as_deref() != Some(part.as_path())
+        || prepared.staged.read_sha256.as_ref() != Some(previous)
+        || writer.version()? != before.file
+    {
+        return Err(GROUP.changed());
+    }
+    GROUP.require_file(&part, Some(&expected.candidate_sha256))?;
+    session
+        .group_dry_run(&loaded.config_sha256, expected.clone())
+        .map_err(|cause| {
+            GROUP
+                .refused(InstallRefusal::ConfigRefusedByTarget)
+                .joined(CauseRelation::CausedBy, cause.codes_only())
+        })?;
+    expected.stage_ms = None;
+    let (request_id, correlation_id) =
+        session.group_prepare(&loaded.config_sha256, expected.clone())?;
+    let mut next = before.registry;
+    for member in next
+        .iter_mut()
+        .filter(|row| row.device_group.as_ref() == Some(&group))
+    {
+        member.device_key = Some(key.clone());
+    }
+    let intent = Intent {
+        alias: String::new(),
+        device_group: Some(group),
+        members: expected.source.identities(),
+        instance_id,
+        owner_epoch: expected.owner_epoch,
+        request_id,
+        correlation_id,
+        config_sha256: prepared.config_sha256,
+        config_version: expected.config_version,
+        selection_sha256: before.selection_sha256,
+        selection_observed_at_unix_ms: expected.selection_observed_at_unix_ms,
+        overrides_observed_at_unix_ms: expected.overrides_observed_at_unix_ms,
+        registry_sha256: expected.registry_sha256,
+        next_registry_sha256: handset_registry_sha256(&next),
+        previous_file: expected.previous_file,
+        candidate_sha256: expected.candidate_sha256,
+        stage_ms,
+        directory_sha256: GROUP.directory_sha256(&loaded.state_root)?,
+    };
+    open(
+        host,
+        paths,
+        &loaded,
+        &writer,
+        session.as_mut(),
+        initiator,
+        &intent,
+    )
+}
+
+fn open(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    writer: &BindingWriter,
+    session: &mut dyn BindingSession,
+    initiator: Initiator,
+    intent: &Intent,
+) -> Result<Answer, Outcome> {
+    let kind = intent.kind();
+    if !intent.valid_identity() {
+        return Err(kind.refused(InstallRefusal::BindingSourceInvalid));
+    }
+    let live = writer.live();
+    intent.compare(&intent.snapshot(session)?, State::Original)?;
     writer.check()?;
     let opening = Opening {
         kind: OperationKind::ConfigReplace,
         initiator: Some(initiator),
         one_way: false,
-        inputs: json!({ INPUT: intent }),
+        inputs: json!({ (kind.input): intent }),
         plan_id: None,
         plan: None,
         acknowledged: Vec::new(),
@@ -410,21 +705,10 @@ pub(crate) fn change(
         let swap = intent.swap(&live, ms);
         vec![
             (StepKind::SwapFile, swap.dst.clone(), json!(swap)),
-            (
-                StepKind::ApplyBinding,
-                "runtime".to_owned(),
-                json!({"swap": SWAP}),
-            ),
+            (kind.step, "runtime".to_owned(), json!({"swap": SWAP})),
         ]
     })?;
-    transact(
-        operation,
-        &intent,
-        &loaded,
-        &writer,
-        session.as_mut(),
-        Action::Submit,
-    )
+    transact(operation, intent, loaded, writer, session, Action::Submit)
 }
 
 #[derive(Clone, Copy)]
@@ -444,32 +728,42 @@ pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Ans
         InstallLocation::Resume
     };
     let invalid = || journal::state_invalid(command, paths.journal(original.id()), None);
+    let kind = if GROUP.marked(original.journal()) {
+        GROUP
+    } else {
+        SINGLE
+    };
     let intent: Intent = serde_json::from_value(
         original
             .journal()
             .inputs
-            .get(INPUT)
+            .get(kind.input)
             .ok_or_else(invalid)?
             .clone(),
     )
     .map_err(|_| invalid())?;
-    let (_install, loaded) = match lock(paths, command) {
+    if kind.step != intent.kind().step || !intent.valid_identity() {
+        return Err(invalid());
+    }
+    let (_install, loaded) = match kind.lock(paths, command) {
         Ok(locked) => locked,
-        Err(cause) => return Ok(Progress::load(&original)?.interrupted(&original, &intent, cause)),
+        Err(cause) => {
+            return Ok(Progress::load(&original, kind)?.interrupted(&original, &intent, cause));
+        }
     };
     let operation = Operation::load(original.host(), paths, original.id(), command)?;
     let log = operation.journal();
     if log.kind != OperationKind::ConfigReplace
         || log.root != paths.plain
         || log.initiator.is_none()
-        || log.inputs != json!({INPUT: intent})
+        || log.inputs != json!({ (kind.input): intent })
         || log.s0.is_some()
         || log.rollback.is_some()
         || log.steps.len() != APPLY
         || log.steps[0].n != SWAP
         || log.steps[0].kind != StepKind::SwapFile
         || log.steps[1].n != APPLY
-        || log.steps[1].kind != StepKind::ApplyBinding
+        || log.steps[1].kind != kind.step
         || log.steps[1].target != "runtime"
         || log.steps[1].intent != json!({"swap": SWAP})
         || intent.stage_ms == 0
@@ -482,12 +776,18 @@ pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Ans
         || !files::is_sha256_hex(&intent.selection_sha256)
         || !files::is_sha256_hex(&intent.directory_sha256)
         || intent.registry_sha256 == intent.next_registry_sha256
-        || validate_instance_alias(&intent.alias).is_err()
     {
         return Err(invalid());
     }
-    let progress = Progress::load(&operation)?;
+    let progress = Progress::load(&operation, kind)?;
     if operation.ended() && undo.is_some() {
+        if progress.verified && intent.device_group.is_some() {
+            return Ok(intent.answer(
+                operation.id(),
+                kind.refused(InstallRefusal::ChangeApplied)
+                    .install_operation_id(operation.id()),
+            ));
+        }
         return if progress.verified {
             Err(refused(InstallRefusal::ChangeApplied)
                 .install_operation_id(operation.id())
@@ -506,11 +806,11 @@ pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Ans
         _ => return Err(super::unusable("--operation")),
     }
     if intent.config_sha256 != loaded.config_sha256 {
-        return pending(changed());
+        return pending(kind.changed());
     }
-    match directory_sha256(&loaded.state_root) {
+    match kind.directory_sha256(&loaded.state_root) {
         Ok(hash) if hash == intent.directory_sha256 => {}
-        Ok(_) => return pending(changed()),
+        Ok(_) => return pending(kind.changed()),
         Err(cause) => return pending(cause),
     }
     let writer = match devices::binding_writer(&loaded.state_root) {
@@ -601,19 +901,19 @@ struct Progress {
 }
 
 impl Progress {
-    fn load(operation: &Operation<'_>) -> Result<Self, Outcome> {
+    fn load(operation: &Operation<'_>, kind: Kind) -> Result<Self, Outcome> {
         let step = operation
             .journal()
             .steps
             .get(APPLY - 1)
-            .filter(|step| step.kind == StepKind::ApplyBinding)
-            .ok_or_else(|| operation.interrupted(unconfirmed()))?;
+            .filter(|step| step.kind == kind.step)
+            .ok_or_else(|| operation.interrupted(kind.unconfirmed()))?;
         Ok(step
             .evidence
             .as_ref()
             .map(|value| serde_json::from_value(value.clone()))
             .transpose()
-            .map_err(|_| operation.interrupted(unconfirmed()))?
+            .map_err(|_| operation.interrupted(kind.unconfirmed()))?
             .unwrap_or_default())
     }
 
@@ -626,8 +926,8 @@ impl Progress {
 
     fn interrupted(&self, operation: &Operation<'_>, intent: &Intent, cause: Outcome) -> Answer {
         let cause = cause.codes_only();
-        let mut why = operation.interrupted(unconfirmed());
-        if cause != unconfirmed().codes_only() {
+        let mut why = operation.interrupted(intent.kind().unconfirmed());
+        if cause != intent.kind().unconfirmed().codes_only() {
             why = why.joined(CauseRelation::CausedBy, cause.clone());
         }
         if let Some(first) = &self.first_error
@@ -681,11 +981,13 @@ enum End {
 impl Transaction<'_> {
     fn check(&self, operation: &Operation<'_>, state: State) -> Result<(), Outcome> {
         self.writer.check()?;
-        check_root(operation.paths(), self.loaded)?;
-        if self.intent.directory_sha256 != directory_sha256(&self.loaded.state_root)? {
-            return Err(changed());
+        let kind = self.intent.kind();
+        kind.check_root(operation.paths(), self.loaded)?;
+        if self.intent.directory_sha256 != kind.directory_sha256(&self.loaded.state_root)? {
+            return Err(kind.changed());
         }
-        self.intent.compare(&self.session.snapshot()?, state)?;
+        self.intent
+            .compare(&self.intent.snapshot(self.session)?, state)?;
         self.writer.check()?;
         let expected = if state == State::Original {
             self.intent.previous_file.clone()
@@ -695,14 +997,16 @@ impl Transaction<'_> {
             }
         };
         if self.writer.version()? != expected {
-            return Err(refused(InstallRefusal::BindingsChanged));
+            return Err(kind.refused(InstallRefusal::BindingsChanged));
         }
         Ok(())
     }
 
     fn check_backup(&self) -> Result<(), Outcome> {
         if let Some(old) = &self.swap.old {
-            require_file(Path::new(old), self.intent.old_sha())?;
+            self.intent
+                .kind()
+                .require_file(Path::new(old), self.intent.old_sha())?;
         }
         Ok(())
     }
@@ -710,20 +1014,25 @@ impl Transaction<'_> {
     /// The private file is never renamed away while the Runtime is using it. Keep a
     /// checked, exclusive copy of the old bytes, then replace the live name in one move.
     fn submit(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
+        let kind = self.intent.kind();
         self.check(operation, State::Original)?;
         operation.start(SWAP)?;
         if let (Some(old), Some(sha)) = (&self.swap.old, self.intent.old_sha()) {
-            self.writer.backup(Path::new(old), sha)?;
+            if self.intent.device_group.is_some() {
+                self.writer.backup_group(Path::new(old), sha)?;
+            } else {
+                self.writer.backup(Path::new(old), sha)?;
+            }
         }
         operation.host().between_renames(operation.id(), SWAP)?;
         self.check_backup()?;
         self.check(operation, State::Original)?;
-        require_file(Path::new(&self.swap.part), Some(&self.swap.sha256))?;
+        kind.require_file(Path::new(&self.swap.part), Some(&self.swap.sha256))?;
         files::rename(Path::new(&self.swap.part), Path::new(&self.swap.dst))?;
-        require_file(Path::new(&self.swap.dst), Some(&self.swap.sha256))?;
+        kind.require_file(Path::new(&self.swap.dst), Some(&self.swap.sha256))?;
         operation.done(SWAP, None)?;
         self.check_backup()?;
-        require_file(Path::new(&self.swap.part), None)?;
+        kind.require_file(Path::new(&self.swap.part), None)?;
         self.check(operation, State::Installed)?;
         // The only send boundary. A crash before the receipt is written is deliberately
         // indistinguishable from a lost reply. Recovery cannot call this method.
@@ -743,7 +1052,7 @@ impl Transaction<'_> {
                 intent.correlation_id,
                 intent.instance_id,
             )?
-            .ok_or_else(unconfirmed)?;
+            .ok_or_else(|| intent.kind().unconfirmed())?;
         let proof = Proof::from_ledger(terminal);
         if proof.terminal.sequence == 0
             || self
@@ -753,7 +1062,7 @@ impl Transaction<'_> {
                 .chain(&self.progress.ledger)
                 .any(|prior| !prior.agrees(&proof))
         {
-            return Err(unconfirmed());
+            return Err(intent.kind().unconfirmed());
         }
         Ok(proof)
     }
@@ -770,37 +1079,38 @@ impl Transaction<'_> {
     /// Before a return, the old registration, the operation's actual file and its
     /// previous copy must still agree. An earlier return can itself have been interrupted.
     fn restore(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
+        let kind = self.intent.kind();
         let current = self.writer.version()?;
         let state = operation.journal().steps[SWAP - 1].state;
         let part = Path::new(&self.swap.part);
         if current == self.intent.previous_file {
             if state == StepState::Done && !self.progress.returning {
-                return Err(refused(InstallRefusal::BindingsChanged));
+                return Err(kind.refused(InstallRefusal::BindingsChanged));
             }
             self.check(operation, State::Original)?;
-            require_file(part, Some(&self.swap.sha256))?;
+            kind.require_file(part, Some(&self.swap.sha256))?;
             if let Some(old) = &self.swap.old
-                && !matches_file(Path::new(old), None)?
+                && !kind.matches_file(Path::new(old), None)?
             {
                 self.check_backup()?;
             }
         } else {
             if !matches!(state, StepState::Started | StepState::Done) {
-                return Err(refused(InstallRefusal::BindingsChanged));
+                return Err(kind.refused(InstallRefusal::BindingsChanged));
             }
             self.check(operation, State::Installed)?;
             self.check_backup()?;
             if !self.progress.returning {
-                require_file(part, None)?;
+                kind.require_file(part, None)?;
                 self.progress.returning = true;
                 self.progress.save(operation)?;
             }
             self.check(operation, State::Installed)?;
             self.check_backup()?;
-            if self.swap.old.is_none() || matches_file(part, None)? {
-                require_file(part, None)?;
+            if self.swap.old.is_none() || kind.matches_file(part, None)? {
+                kind.require_file(part, None)?;
             } else {
-                require_file(part, Some(&self.swap.sha256))?;
+                kind.require_file(part, Some(&self.swap.sha256))?;
             }
             config_swap::put_back(operation, SWAP)?;
             self.check(operation, State::Original)?;
@@ -813,6 +1123,8 @@ impl Transaction<'_> {
     }
 
     fn run(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
+        let kind = self.intent.kind();
+        let unconfirmed = || kind.unconfirmed();
         if matches!(action, Action::Submit) {
             self.submit(operation)?;
         }
@@ -854,13 +1166,15 @@ impl Transaction<'_> {
             return Err(unconfirmed());
         }
         self.check_backup()?;
-        require_file(Path::new(&self.swap.part), None)?;
+        kind.require_file(Path::new(&self.swap.part), None)?;
         self.check(operation, State::Applied)?;
         self.progress.verified = true;
         Ok(End::Applied)
     }
 
     fn settled(&self, operation: &Operation<'_>) -> Result<State, Outcome> {
+        let kind = self.intent.kind();
+        let unconfirmed = || kind.unconfirmed();
         let log = operation.journal();
         let swap = log.steps[SWAP - 1].state;
         let result: OutcomeEnvelope =
@@ -888,13 +1202,13 @@ impl Transaction<'_> {
                 return Err(unconfirmed());
             }
             self.check_backup()?;
-            require_file(Path::new(&self.swap.part), None)?;
+            kind.require_file(Path::new(&self.swap.part), None)?;
             State::Applied
         } else {
             if swap != StepState::Undone {
                 return Err(unconfirmed());
             }
-            require_file(Path::new(&self.swap.part), Some(&self.swap.sha256))?;
+            kind.require_file(Path::new(&self.swap.part), Some(&self.swap.sha256))?;
             State::Original
         };
         self.check(operation, state)?;
@@ -910,7 +1224,8 @@ fn transact(
     session: &mut dyn BindingSession,
     action: Action,
 ) -> Result<Answer, Outcome> {
-    let progress = Progress::load(&operation)?;
+    let kind = intent.kind();
+    let progress = Progress::load(&operation, kind)?;
     let mut work = Transaction {
         intent,
         loaded,
@@ -941,7 +1256,9 @@ fn transact(
         || (matches!(action, Action::Undo(_))
             && operation.journal().steps[APPLY - 1].state != StepState::Planned)
     {
-        return Ok(work.progress.interrupted(&operation, intent, unconfirmed()));
+        return Ok(work
+            .progress
+            .interrupted(&operation, intent, kind.unconfirmed()));
     }
     let end = match work.run(&mut operation, action) {
         Ok(end) => end,
@@ -950,15 +1267,16 @@ fn transact(
     let applied = matches!(end, End::Applied);
     let undo = matches!(end, End::Undone);
     let mut outcome = match end {
-        End::Applied => super::done(COMMAND)
+        End::Applied => super::done(kind.command)
             .installation_changed(true)
             .install_operation_id(id.clone()),
-        End::Rejected(cause) => refused(InstallRefusal::ConfigRefusedByTarget)
+        End::Rejected(cause) => kind
+            .refused(InstallRefusal::ConfigRefusedByTarget)
             .install_operation_id(id.clone())
             .joined(CauseRelation::CausedBy, cause),
-        End::NotSubmitted => {
-            refused(InstallRefusal::BindingNotSubmitted).install_operation_id(id.clone())
-        }
+        End::NotSubmitted => kind
+            .refused(InstallRefusal::BindingNotSubmitted)
+            .install_operation_id(id.clone()),
         End::Undone => super::done(InstallLocation::Undo)
             .installation_changed(true)
             .install_operation_id(id.clone()),

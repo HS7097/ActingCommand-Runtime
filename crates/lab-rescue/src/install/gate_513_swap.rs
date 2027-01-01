@@ -28,7 +28,8 @@
 // - `swap_t10_a_pause_lost_with_the_change_fails_the_checks`;
 // - `swap_t11_another_partys_pause_is_neither_taken_nor_ended`.
 // Workflow #518: the same stops, refusals and recovery paths for a private-only handset
-// binding. Its unchanged configuration is never proof of an apply.
+// binding, including a named group changed in one operation. Its unchanged configuration
+// is never proof of an apply.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every serial is made up.
 
 use super::fixture::{
@@ -36,17 +37,17 @@ use super::fixture::{
 };
 use super::gate_437_ag2::binding_file;
 use super::gate_513_b1_3b::{
-    ID_A, OTHER, PERSON, TARGET, config_of, file_hash, journal_of, journals, link_of, new_journals,
-    request_words, rescue_line, running, step_kinds, step_named, step_names, step_of, top_code,
-    top_value, unfinished,
+    ID_A, ID_B, OTHER, PERSON, TARGET, config_of, file_hash, journal_of, journals, link_of,
+    new_journals, request_words, rescue_line, running, step_kinds, step_named, step_names, step_of,
+    top_code, top_value, unfinished,
 };
 use super::runtime::{BindingDelivery, BindingSession};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CorrelationId, DeviceSystem, HandsetBindingExpectation, HandsetBindingFile,
-    HandsetBindingTarget, IdentifierIssuer, InstanceDeviceChange, InstanceDeviceKind,
-    InstanceDeviceView, InstanceId, OwnerEpoch, RequestId, RuntimeHandsetBinding, TerminalEvent,
-    handset_registry_sha256,
+    HandsetBindingTarget, HandsetGroupBindingExpectation, HandsetGroupSource, IdentifierIssuer,
+    InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView, InstanceId, OwnerEpoch,
+    RequestId, RuntimeHandsetBinding, TerminalEvent, handset_registry_sha256,
 };
 use actingcommand_lab_ops::devices::{
     self as phones, AcibCall, AcibRun, AdbRun, Against, AliasRow, AndroidBinding, BindingSnapshot,
@@ -64,6 +65,14 @@ const CONFIG: &str = "actingd.config.json";
 const GAME: &str = "neutral-game";
 const SERVER: &str = "neutral-server";
 const APPLICATION: &str = "neutral.application";
+const GROUP: &str = "device.phone";
+const GROUP_CALLS: [&str; 5] = [
+    "group stage",
+    "group dry run",
+    "group prepare",
+    "submit",
+    "terminal",
+];
 const LISTING: &str = "List of devices attached\n\
     NEUTRALSERIAL0201      device usb:1-1 model:Neutral_Phone transport_id:7\n\n";
 const OTHER_LISTING: &str = "List of devices attached\n\
@@ -266,6 +275,8 @@ struct Binding {
     state: PathBuf,
     current: RefCell<BindingSnapshot>,
     staged: RefCell<Option<HandsetBindingExpectation>>,
+    group: RefCell<Option<HandsetGroupBindingExpectation>>,
+    confirmed: RefCell<Vec<InstanceId>>,
     ids: Cell<Option<(OwnerEpoch, RequestId, CorrelationId)>>,
     answer: Cell<FakeChange>,
     event: Cell<Option<TerminalEvent>>,
@@ -275,8 +286,12 @@ struct Binding {
 }
 
 fn guarded(base: &Path, name: &str, bound: bool) -> (FakeHost, Rc<Binding>) {
+    guarded_on(base, name, bound, 51)
+}
+
+fn guarded_on(base: &Path, name: &str, bound: bool, revision: u64) -> (FakeHost, Rc<Binding>) {
     let host = FakeHost::new(&base.join(format!("work-{name}")));
-    let root = phone_root(base, name, &host, [18, 51]);
+    let root = phone_root(base, name, &host, [18, revision]);
     if bound {
         moved(&host, &root, Way::ToPhone);
     } else {
@@ -318,6 +333,8 @@ fn guarded(base: &Path, name: &str, bound: bool) -> (FakeHost, Rc<Binding>) {
         state,
         current: RefCell::new(current),
         staged: RefCell::new(None),
+        group: RefCell::new(None),
+        confirmed: RefCell::new(Vec::new()),
         ids: Cell::new(None),
         answer: Cell::new(FakeChange::Moved(TARGET)),
         event: Cell::new(None),
@@ -332,6 +349,59 @@ fn guarded(base: &Path, name: &str, bound: bool) -> (FakeHost, Rc<Binding>) {
         assert!(same_directory(state, &connection.state));
         Ok(Box::new(Rc::clone(&connection)))
     }));
+    (host, phone)
+}
+
+// Keep the synthetic private rows in the opposite order to the aliases. The existing
+// Android staging helper puts TARGET last; both rows have the same phone and timestamp.
+fn pair_rows(path: &Path) {
+    let mut document: Value =
+        serde_json::from_slice(&fs::read(path).expect("fake rows")).expect("JSON");
+    let first = document["bindings"]
+        .as_array()
+        .expect("bindings")
+        .last()
+        .expect("target")
+        .clone();
+    assert_eq!(first["alias"], TARGET);
+    let mut second = first.clone();
+    second["alias"] = json!(OTHER);
+    document["bindings"] = json!([second, first]);
+    write_json(path, &document);
+}
+
+/// In a pair the smallest id belongs to the second alias. The command's anchor is
+/// therefore neither the first confirmed member nor a substitute for the other one.
+fn grouped(base: &Path, name: &str, pair: bool, revision: u64) -> (FakeHost, Rc<Binding>) {
+    let (host, phone) = guarded_on(base, name, true, revision);
+    let root = &phone.root;
+    let mut config = config_of(root);
+    let first = &mut config["instances"][0];
+    first["device_group"] = json!(GROUP);
+    first["idle"] = json!({"action": "none"});
+    let mut current = phone.current.borrow_mut();
+    current.registry[0].device_group = Some(GROUP.to_owned());
+    if pair {
+        first["instance_id"] = json!(ID_B);
+        let mut second = first.clone();
+        second["instance_id"] = json!(ID_A);
+        second["alias"] = json!(OTHER);
+        second["application_id"] = json!("neutral.other");
+        config["instances"][1] = second;
+        let mut ids = host.runtime.instance_ids.borrow_mut();
+        ids.insert(TARGET.to_owned(), ID_B.to_owned());
+        ids.insert(OTHER.to_owned(), ID_A.to_owned());
+        let mut other = current.registry[0].clone();
+        other.instance_alias = OTHER.to_owned();
+        current.registry[0].instance_id = serde_json::from_value(json!(ID_B)).expect("first id");
+        current.registry.push(other);
+        pair_rows(&binding_file(root).expect("the phone's file"));
+    }
+    write_json(&root.join(CONFIG), &config);
+    current.file = binding_version(&phone.state);
+    current.config_sha256 = file_hash(root);
+    *host.runtime.selection.borrow_mut() = Some(current.config_sha256.clone());
+    drop(current);
     (host, phone)
 }
 
@@ -359,15 +429,154 @@ impl Binding {
         rescue_line(host, &self.root, "instance binding", params)
     }
 
+    fn group_ticket(&self) -> String {
+        let selection = self.current.borrow().selection_observed_at_unix_ms;
+        format!("g1:{selection:064x}:{}", "c".repeat(64))
+    }
+
+    fn group_params(&self) -> Value {
+        let current = self.current.borrow();
+        json!({
+            "device_group": GROUP,
+            "member": current.registry.iter().map(|row| row.instance_id).collect::<Vec<_>>(),
+            "expect": self.group_ticket(),
+            "device_key": phone_key(&self.root, OTHER_LISTING),
+        })
+    }
+
+    fn ask_group(&self, host: &FakeHost) -> (Value, u8) {
+        rescue_line(
+            host,
+            &self.root,
+            "instance group-binding",
+            self.group_params(),
+        )
+    }
+
+    fn prepare_ids(&self, owner: OwnerEpoch) -> (RequestId, CorrelationId) {
+        let issuer = IdentifierIssuer::new().expect("issuer");
+        let request = *issuer.mint_request_id().expect("request").transport();
+        let correlation = *issuer
+            .mint_correlation_id()
+            .expect("correlation")
+            .transport();
+        self.ids.set(Some((owner, request, correlation)));
+        (request, correlation)
+    }
+
+    fn stage_phone(
+        &self,
+        alias: &str,
+        device_key: &str,
+        ms: u64,
+    ) -> Result<phones::StagedBindings, Outcome> {
+        phones::stage_android_binding(
+            &AndroidBinding {
+                config: &self.root.join(CONFIG),
+                install_root: &self.root,
+                alias,
+                device_key,
+                salt: None,
+                acib: &|_, _| AcibRun::NotStarted(std::io::ErrorKind::NotFound.into()),
+                adb: &|_, _| AdbRun::Printed(OTHER_LISTING.to_owned()),
+            },
+            ms,
+        )
+    }
+
     fn check_calls(&self, host: &FakeHost, calls: &[&str]) {
         assert_eq!(self.calls.take(), calls);
         assert!(since(host, self.asked).is_empty(), "no legacy request");
         assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(PERSON));
         assert_eq!(restarts(host), 0);
     }
+
+    fn check_group(&self, host: &FakeHost, calls: &[&str]) {
+        self.check_calls(host, calls);
+        assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(HELD));
+        assert!(host.runtime.global_pause.borrow().is_none());
+    }
 }
 
 impl BindingSession for Rc<Binding> {
+    fn group_snapshot(&self) -> Result<BindingSnapshot, Outcome> {
+        self.snapshot()
+    }
+
+    fn group_stage(
+        &self,
+        writer: &BindingWriter,
+        ask: &phones::GroupBinding<'_>,
+        ms: u64,
+    ) -> Result<phones::PreparedGroupBinding, Outcome> {
+        self.calls.borrow_mut().push("group stage");
+        writer.check()?;
+        let before = self.group_snapshot()?;
+        assert_eq!(ask.device_group, GROUP);
+        assert_eq!(ask.ticket, self.group_ticket());
+        self.confirmed.borrow_mut().extend_from_slice(ask.members);
+        // Supply the authoritative group even for an incomplete confirmation: the
+        // installer must compare it with the user's ordered member list independently.
+        let staged = self.stage_phone(TARGET, ask.device_key, ms)?;
+        let part = staged.part.as_ref().expect("group replacement");
+        if before.registry.len() == 2 {
+            pair_rows(part);
+        }
+        let expected = HandsetGroupBindingExpectation {
+            owner_epoch: before.owner_epoch,
+            selection_observed_at_unix_ms: before.selection_observed_at_unix_ms,
+            config_version: before.config_version,
+            overrides_observed_at_unix_ms: before.overrides_observed_at_unix_ms,
+            registry_sha256: handset_registry_sha256(&before.registry),
+            source: HandsetGroupSource {
+                device_group: GROUP.to_owned(),
+                members: before.registry,
+            },
+            target: HandsetBindingTarget::Bind {
+                device_key: ask.device_key.to_owned(),
+            },
+            previous_file: before.file,
+            candidate_sha256: sha256_hex(&fs::read(part).expect("staged group")),
+            stage_ms: Some(ms),
+        };
+        *self.group.borrow_mut() = Some(expected.clone());
+        Ok(phones::PreparedGroupBinding {
+            staged,
+            expected,
+            config_sha256: before.config_sha256,
+        })
+    }
+
+    fn group_dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(), Outcome> {
+        self.calls.borrow_mut().push("group dry run");
+        assert_eq!(config_sha256, file_hash(&self.root));
+        assert_eq!(Some(&expected), self.group.borrow().as_ref());
+        assert!(expected.is_well_formed(true));
+        assert!(expected.matches_registry(&self.current.borrow().registry));
+        assert_eq!(expected.previous_file, binding_version(&self.state));
+        if self.answer.get() == FakeChange::Fenced(OTHER) {
+            return Err(change_refused("instance_not_quiet"));
+        }
+        Ok(())
+    }
+
+    fn group_prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome> {
+        self.calls.borrow_mut().push("group prepare");
+        assert_eq!(config_sha256, file_hash(&self.root));
+        let mut original = self.group.borrow().clone().expect("group preflight");
+        original.stage_ms = None;
+        assert_eq!(expected, original);
+        Ok(self.prepare_ids(expected.owner_epoch))
+    }
+
     fn snapshot(&self) -> Result<BindingSnapshot, Outcome> {
         let mut status = self.current.borrow().clone();
         let file = binding_version(&self.state);
@@ -391,18 +600,7 @@ impl BindingSession for Rc<Binding> {
         let before = self.snapshot()?;
         let config = self.root.join(CONFIG);
         let staged = match target {
-            HandsetBindingTarget::Bind { device_key } => phones::stage_android_binding(
-                &AndroidBinding {
-                    config: &config,
-                    install_root: &self.root,
-                    alias,
-                    device_key,
-                    salt: None,
-                    acib: &|_, _| AcibRun::NotStarted(std::io::ErrorKind::NotFound.into()),
-                    adb: &|_, _| AdbRun::Printed(OTHER_LISTING.to_owned()),
-                },
-                ms,
-            )?,
+            HandsetBindingTarget::Bind { device_key } => self.stage_phone(alias, device_key, ms)?,
             HandsetBindingTarget::Unbind => phones::stage_unbinding(&config, alias, ms)?,
         };
         let expected = staged.part.as_ref().map(|part| HandsetBindingExpectation {
@@ -455,41 +653,45 @@ impl BindingSession for Rc<Binding> {
         let mut original = self.staged.borrow().clone().expect("preflight");
         original.stage_ms = None;
         assert_eq!(expected, original);
-        let issuer = IdentifierIssuer::new().expect("issuer");
-        let ids = (
-            *issuer.mint_request_id().expect("request").transport(),
-            *issuer
-                .mint_correlation_id()
-                .expect("correlation")
-                .transport(),
-        );
-        self.ids.set(Some((expected.owner_epoch, ids.0, ids.1)));
-        Ok(ids)
+        Ok(self.prepare_ids(expected.owner_epoch))
     }
 
     fn submit(&mut self) -> Result<BindingDelivery, Outcome> {
         self.calls.borrow_mut().push("submit");
-        let expected = self.staged.take().expect("only one delivery");
+        let (input, step, sha256, target, members) = if let Some(group) = self.group.take() {
+            assert!(self.staged.borrow().is_none());
+            (
+                "instance_group_binding",
+                "apply_group_binding",
+                group.candidate_sha256,
+                group.target,
+                group.source.members,
+            )
+        } else {
+            let expected = self.staged.take().expect("only one delivery");
+            (
+                "instance_binding",
+                "apply_binding",
+                expected.candidate_sha256,
+                expected.target,
+                vec![expected.source],
+            )
+        };
         let (_, request, correlation) = self.ids.get().expect("prepared ids");
         let journal = journals(&self.root)
             .into_iter()
             .map(|(_, value)| value)
-            .find(|value| value["inputs"]["instance_binding"]["request_id"] == json!(request))
+            .find(|value| value["inputs"][input]["request_id"] == json!(request))
             .expect("both ids persisted before delivery");
         assert_eq!(
-            journal["inputs"]["instance_binding"]["correlation_id"],
+            journal["inputs"][input]["correlation_id"],
             json!(correlation)
         );
         assert_eq!(step_of(&journal, "swap_file")["state"], "done");
-        assert_eq!(step_of(&journal, "apply_binding")["state"], "started");
+        assert_eq!(step_of(&journal, step)["state"], "started");
         assert!(phones::binding_writer(&self.state.join(".")).is_err());
         let file = binding_version(&self.state);
-        assert_eq!(
-            file,
-            HandsetBindingFile::Present {
-                sha256: expected.candidate_sha256
-            }
-        );
+        assert_eq!(file, HandsetBindingFile::Present { sha256 });
         let terminal = TerminalEvent {
             sequence: 12,
             event_id: *IdentifierIssuer::new()
@@ -505,7 +707,14 @@ impl BindingSession for Rc<Binding> {
             FakeChange::Moved(_) | FakeChange::Lost { applied: true }
         ) {
             let mut current = self.current.borrow_mut();
-            current.registry[0].device_key = expected.target.device_key().map(str::to_owned);
+            for member in members {
+                let row = current
+                    .registry
+                    .iter_mut()
+                    .find(|row| row.instance_id == member.instance_id)
+                    .expect("registered member");
+                row.device_key = target.device_key().map(str::to_owned);
+            }
             current.selection_observed_at_unix_ms += 1;
             current.file = file;
         }
@@ -631,6 +840,72 @@ const HOT: [(&str, &str); 6] = [
 #[test]
 fn swap_t1_there_and_back_holds_the_application_and_gives_both_files_again() {
     let temp = TempDir::new().expect("tempdir");
+    // A named group of one still needs the group operation. For two, neither the
+    // registration order nor the terminal's one anchor can replace the ordered identities.
+    for pair in [false, true] {
+        let (host, phone) = grouped(temp.path(), &format!("group-swap-{pair}"), pair, 52);
+        let root = &phone.root;
+        let before = journals(root);
+        let old = files(root);
+        let previous = phone.current.borrow().clone();
+        let params = phone.group_params();
+        let members = if pair {
+            json!([{"instance_alias": TARGET, "instance_id": ID_B},
+                   {"instance_alias": OTHER, "instance_id": ID_A}])
+        } else {
+            json!([{"instance_alias": TARGET, "instance_id": ID_A}])
+        };
+        let (line, exit) = rescue_line(&host, root, "instance group-binding", params.clone());
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(json!(phone.confirmed.take()), params["member"]);
+        assert_eq!(line["device_group"], GROUP);
+        assert_eq!(line["members"], members);
+        assert_eq!(line["changed"], true);
+        assert_eq!(line["applied"], true);
+        assert_eq!(line["restart_required"], false);
+        let (id, journal) = the_operation(root, &before);
+        assert_eq!(
+            step_kinds(&journal),
+            [("swap_file", "done"), ("apply_group_binding", "done")]
+        );
+        let intent = &journal["inputs"]["instance_group_binding"];
+        assert_eq!(intent["device_group"], GROUP);
+        assert_eq!(intent["members"], members);
+        assert_eq!(intent["instance_id"], ID_A);
+        assert_eq!(line["operation_id"], id);
+        assert_eq!(line["request_id"], intent["request_id"]);
+        assert_eq!(line["correlation_id"], intent["correlation_id"]);
+        assert_eq!(files(root).0, old.0);
+        let swap = &step_of(&journal, "swap_file")["intent"];
+        let backup = swap["old"].as_str().expect("full group backup");
+        assert_eq!(
+            fs::read(backup).expect("backup"),
+            old.1.expect("previous bindings")
+        );
+        let installed = files(root).1.expect("new bindings");
+        assert_eq!(intent["candidate_sha256"], sha256_hex(&installed));
+        let document: Value = serde_json::from_slice(&installed).expect("group file");
+        let rows = document["bindings"].as_array().expect("bindings");
+        assert_eq!(rows.len(), previous.registry.len());
+        for (row, member) in rows.iter().zip(previous.registry.iter().rev()) {
+            assert_eq!(row["alias"], member.instance_alias);
+            assert_eq!(row["serial"], "NEUTRALSERIAL0202");
+        }
+        let public = format!("{line}{journal}");
+        for private in [
+            "NEUTRALSERIAL",
+            "expected_group_binding",
+            "device_key",
+            previous.registry[0].device_key.as_deref().expect("old key"),
+            params["device_key"].as_str().expect("new key"),
+            params["expect"].as_str().expect("group ticket"),
+        ] {
+            assert!(!public.contains(private), "private group data");
+        }
+        assert!(!unfinished(root));
+        phone.check_group(&host, &GROUP_CALLS);
+    }
+
     // The same installation, but only the private file moves. First bind and replacement
     // differ in the evidence required of the old file. Neither action takes a pause.
     for bound in [false, true] {
@@ -1069,6 +1344,30 @@ fn assert_moved(host: &FakeHost, root: &Path, way: Way, line: &Value, label: &st
 #[test]
 fn swap_t3_every_stop_goes_on_and_goes_back() {
     let temp = TempDir::new().expect("tempdir");
+    for command in ["op resume", "undo"] {
+        let (host, phone) = grouped(temp.path(), &format!("group-stop-{command}"), true, 52);
+        let root = &phone.root;
+        let before = journals(root);
+        let old = files(root);
+        host.crash_after.set(Some(1));
+        let (line, exit) = phone.ask_group(&host);
+        assert_ne!(exit, 0, "{line}");
+        let (id, journal) = the_operation(root, &before);
+        assert_eq!(step_of(&journal, "apply_group_binding")["state"], "planned");
+        assert_ne!(files(root).1, old.1);
+        assert!(unfinished(root));
+        let (line, exit) = rescue_line(&host, root, command, json!({"op": id}));
+        if command == "undo" {
+            assert_eq!(exit, 0, "{line}");
+        } else {
+            assert_eq!(exit, 1, "{line}");
+            assert_eq!(top_value(&line, "install_refusal"), "binding_not_submitted");
+        }
+        assert_eq!(files(root), old);
+        assert!(!unfinished(root));
+        phone.check_group(&host, &GROUP_CALLS[..3]);
+    }
+
     // Before the send boundary the original connection is gone. Even a completed swap
     // permits only a return. Stop once more on the way back, including after the result.
     for (after_swap, command) in [(false, "op resume"), (true, "op resume"), (true, "undo")] {
@@ -1427,6 +1726,24 @@ fn swap_t3_every_stop_goes_on_and_goes_back() {
 #[test]
 fn swap_t4_a_refused_apply_puts_both_files_back_and_ends_its_own_pause_alone() {
     let temp = TempDir::new().expect("tempdir");
+    let (host, phone) = grouped(temp.path(), "group-refused", true, 52);
+    let root = &phone.root;
+    let old = files(root);
+    let before = journals(root);
+    phone.answer.set(FakeChange::Refused("instance_not_quiet"));
+    let (line, exit) = phone.ask_group(&host);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top_value(&line, "install_refusal"),
+        "config_refused_by_target"
+    );
+    assert!(link_of(&line["outcome"], "instance_change_refused").is_some());
+    let (_, journal) = the_operation(root, &before);
+    assert_eq!(step_of(&journal, "swap_file")["state"], "undone");
+    assert_eq!(files(root), old);
+    assert!(!unfinished(root));
+    phone.check_group(&host, &GROUP_CALLS);
+
     for bound in [false, true] {
         let (host, phone) = guarded(temp.path(), &format!("binding-refused-{bound}"), bound);
         let root = &phone.root;
@@ -1728,6 +2045,80 @@ fn unanswered(host: &FakeHost, root: &Path, way: Way) -> String {
 #[test]
 fn swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo() {
     let temp = TempDir::new().expect("tempdir");
+    for applied in [true, false] {
+        let (host, phone) = grouped(temp.path(), &format!("group-lost-{applied}"), true, 52);
+        let root = &phone.root;
+        let old = files(root);
+        let original = phone.current.borrow().registry[0].device_key.clone();
+        let before = journals(root);
+        phone.answer.set(FakeChange::Lost { applied });
+        let (line, exit) = phone.ask_group(&host);
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(top_code(&line), "install_operation_interrupted");
+        let (id, journal) = the_operation(root, &before);
+        let first = &step_of(&journal, "apply_group_binding")["evidence"]["first_error"];
+        assert_eq!(first["code"], "shutdown_wait_timeout");
+        let installed = files(root);
+        assert_eq!(installed.0, old.0);
+        assert_ne!(installed.1, old.1);
+        phone.check_group(&host, &GROUP_CALLS[..4]);
+
+        let pending = |command| {
+            let (answer, exit) = rescue_line(&host, root, command, json!({"op": id}));
+            assert_ne!(exit, 0, "{answer}");
+            assert_eq!(top_code(&answer), "install_operation_interrupted");
+            assert!(link_of(&answer["outcome"], "shutdown_wait_timeout").is_some());
+            for field in [
+                "operation_id",
+                "request_id",
+                "correlation_id",
+                "device_group",
+                "members",
+            ] {
+                assert_eq!(answer[field], line[field]);
+            }
+            assert_eq!(answer["next"], json!({"resume": ["op", "resume", id]}));
+            assert!(unfinished(root));
+            assert_eq!(files(root), installed);
+        };
+        pending("undo");
+        pending("op resume");
+        phone.check_group(&host, &["terminal"]);
+        phone.visible.set(true);
+        // The anchor (OTHER) agrees with the terminal. Its sibling does not.
+        // Neither completion nor restoration is justified by the anchor alone.
+        let complete = phone.current.borrow().clone();
+        phone.current.borrow_mut().registry[0].device_key = if applied {
+            original
+        } else {
+            Some(phone_key(root, OTHER_LISTING))
+        };
+        pending("op resume");
+        phone.check_group(&host, &["terminal"]);
+        *phone.current.borrow_mut() = complete;
+        let (answer, exit) = rescue_line(&host, root, "op resume", json!({"op": id}));
+        if applied {
+            assert_eq!(exit, 0, "{answer}");
+            assert_eq!(files(root), installed);
+        } else {
+            assert_eq!(exit, 1, "{answer}");
+            assert_eq!(
+                top_value(&answer, "install_refusal"),
+                "config_refused_by_target"
+            );
+            assert!(link_of(&answer["outcome"], "instance_change_refused").is_some());
+            assert_eq!(files(root), old);
+        }
+        assert_eq!(answer["applied"], applied);
+        assert_eq!(answer["members"], line["members"]);
+        let log = journal_of(root, &id);
+        let proof = &step_of(&log, "apply_group_binding")["evidence"];
+        assert_eq!(&proof["first_error"], first);
+        assert_eq!(proof["ledger"]["terminal"], json!(phone.event.get()));
+        assert!(!unfinished(root));
+        phone.check_group(&host, &["terminal"]);
+    }
+
     // A changed registration alone is not a receipt. Conversely, a matching terminal
     // cannot attest to a new owner or to a selection still carrying the old observation.
     for applied in [false, true] {
@@ -2123,6 +2514,25 @@ fn swap_t6_an_apply_without_an_answer_is_settled_by_op_resume_or_undo() {
 #[test]
 fn swap_t7_another_hands_file_that_has_the_change_keeps_the_pause() {
     let temp = TempDir::new().expect("tempdir");
+    // A different private file invalidates even an otherwise proven group rejection.
+    let (host, phone) = grouped(temp.path(), "group-theirs", true, 52);
+    let root = &phone.root;
+    let before = journals(root);
+    phone.answer.set(FakeChange::Lost { applied: false });
+    let (line, exit) = phone.ask_group(&host);
+    assert_ne!(exit, 0, "{line}");
+    let (id, _) = the_operation(root, &before);
+    let mut bytes = files(root).1.expect("installed group");
+    bytes.push(b'\n');
+    fs::write(binding_file(root).expect("binding file"), &bytes).expect("external edit");
+    phone.visible.set(true);
+    let (line, exit) = rescue_line(&host, root, "op resume", json!({"op": id}));
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(top_code(&line), "install_operation_interrupted");
+    assert_eq!(files(root).1, Some(bytes));
+    assert!(unfinished(root));
+    phone.check_group(&host, &GROUP_CALLS);
+
     // A rejection is not permission to overwrite somebody else's file, even a second
     // rendering of the same rows. Nor can undo step around that check.
     let (host, phone) = guarded(temp.path(), "binding-theirs", true);
@@ -2228,6 +2638,59 @@ fn swap_t7_another_hands_file_that_has_the_change_keeps_the_pause() {
 #[test]
 fn swap_t8_what_is_refused_before_a_file_is_moved_leaves_everything_as_it_was() {
     let temp = TempDir::new().expect("tempdir");
+    for (case, members, reason, count) in [
+        ("old", json!([ID_B, ID_A]), "interface_edge", 0),
+        ("single", json!([ID_B, ID_A]), "unusable", 0),
+        ("duplicate", json!([ID_B, ID_B]), "repeated", 0),
+        ("missing", json!([ID_B]), "binding_source_invalid", 1),
+        ("order", json!([ID_A, ID_B]), "binding_source_invalid", 1),
+        (
+            "extra",
+            json!([ID_B, ID_A, "instance_0000000000000000000000000000000c"]),
+            "binding_source_invalid",
+            1,
+        ),
+        ("busy", json!([ID_B, ID_A]), "config_refused_by_target", 2),
+    ] {
+        let revision = if case == "old" { 51 } else { 52 };
+        let (host, phone) = grouped(temp.path(), &format!("group-{case}"), true, revision);
+        let root = &phone.root;
+        let before = journals(root);
+        let old = files(root);
+        let mut params = phone.group_params();
+        params["member"] = members.clone();
+        if case == "single" {
+            params["expect"] = json!(phone.ticket());
+        } else if case == "busy" {
+            phone.answer.set(FakeChange::Fenced(OTHER));
+        }
+        let (line, exit) = rescue_line(&host, root, "instance group-binding", params);
+        assert_ne!(exit, 0, "{case}: {line}");
+        if matches!(case, "duplicate" | "single") {
+            let flag = if case == "duplicate" {
+                "--member"
+            } else {
+                "--expect"
+            };
+            assert_eq!(top_code(&line), "actingctl_usage_invalid");
+            assert_eq!(top_value(&line, "argument"), flag);
+            assert_eq!(top_value(&line, "argument_problem"), reason);
+        } else {
+            assert_eq!(
+                top_value(&line, "install_refusal"),
+                reason,
+                "{case}: {line}"
+            );
+        }
+        assert_eq!(files(root), old);
+        assert_eq!(journals(root), before);
+        assert!(!unfinished(root));
+        if count > 0 {
+            assert_eq!(json!(phone.confirmed.take()), members);
+        }
+        phone.check_group(&host, &GROUP_CALLS[..count]);
+    }
+
     for (case, why, calls) in [
         ("old", "interface_edge", &[][..]),
         ("group", "binding_source_invalid", &["stage"][..]),

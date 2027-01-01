@@ -433,6 +433,7 @@ pub static HANDED: [Handed; 16] = [
                 "binding_ticket",
                 Written::Switch(devices::BINDING_TICKET_FLAG),
             ),
+            flag("group_binding_ticket", devices::GROUP_BINDING_TICKET_FLAG),
             Part::Further,
         ],
     ),

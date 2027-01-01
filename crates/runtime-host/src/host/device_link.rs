@@ -1027,6 +1027,14 @@ pub(super) fn record_ios_handsets(shared: &HostShared) -> RuntimeHostResult<()> 
                 .then_some((instance.instance_id(), handset.is_bound()))
         })
         .collect::<Vec<_>>();
+    record_ios_bindings(shared, handsets)
+}
+
+/// After a binding change only its applications need their facts refreshed.
+pub(super) fn record_ios_bindings(
+    shared: &HostShared,
+    handsets: impl IntoIterator<Item = (InstanceId, bool)>,
+) -> RuntimeHostResult<()> {
     for (instance_id, bound) in handsets {
         shared.record_device_link_fact(
             instance_id,
@@ -1056,13 +1064,43 @@ pub(super) fn add_handset(
     instance_id: InstanceId,
     alias: &str,
 ) -> RuntimeHostResult<()> {
+    add_handsets(
+        shared,
+        shared.device_key(instance_id),
+        [(instance_id, alias)],
+    )
+}
+
+/// The watch sees all applications of the new phone together. One open or relist suffices;
+/// if the watch is down each member still gets its own waiting fact.
+pub(super) fn add_handsets<'a>(
+    shared: &Arc<HostShared>,
+    device: InstanceId,
+    members: impl IntoIterator<Item = (InstanceId, &'a str)>,
+) -> RuntimeHostResult<()> {
     let gate = watch_gate(shared)?;
     let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
-    let device = shared.device_key(instance_id);
     let (joined, listed) = {
         let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
-        links.machine.on_device(instance_id, device);
-        let joined = links.machine.add(instance_id, alias.to_owned());
+        let mut joined = None;
+        for (instance_id, alias) in members {
+            links.machine.on_device(instance_id, device);
+            // The watch state cannot change during this loop.
+            let next = links.machine.add(instance_id, alias.to_owned());
+            match (&mut joined, next) {
+                (Some(Joined::Unwatched(all)), Joined::Unwatched(more)) => {
+                    all.links.extend(more.links);
+                }
+                (slot, action) => *slot = Some(action),
+            }
+        }
+        let joined = joined.ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceRegistryIncomplete,
+                HostLocation::DeviceLinkWatch,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
         (joined, links.machine.additions)
     };
     match joined {

@@ -250,8 +250,8 @@ pub(crate) use instance_table::InstanceStateSummary;
 // Workflow #513 B1-1a: `ApplyInstanceChange`, the dry run of a change of one instance's entry.
 mod instance_change;
 pub use instance_change::{
-    AddedInstance, AppliedConfiguration, DeferredInstanceRegistration, DiscoveredPlace,
-    InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
+    AddedInstance, AppliedConfiguration, AppliedGroupBinding, DeferredInstanceRegistration,
+    DiscoveredPlace, InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
 };
 mod instance_discovery;
 // Workflow #513 B1-4: the apply of an `ApplyInstanceChange` that changes one instance's entry.

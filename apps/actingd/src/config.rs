@@ -56,7 +56,7 @@ pub(super) mod recognition_package;
 pub(crate) use device_binding::{BindingImage, DeviceRefusal, SupposedBindings};
 // Test-only: Workflow #513 B1-H1, the private binding rows of the gate of the daemon's reader.
 #[cfg(test)]
-pub(crate) use device_binding::write_private_file_for_test;
+pub(crate) use device_binding::{write_private_file_for_test, write_private_image_for_test};
 mod manifest;
 mod provider_startup;
 pub(crate) use provider_startup::device_failure_outcome;
@@ -3647,6 +3647,32 @@ impl ConfiguredProvider {
         Some(Ok(AddedInstance::Deferred(Box::new(
             provider_startup::AddedDeferred::new(entry, device_groups, discovered.to_vec()),
         ))))
+    }
+
+    /// The complete named group from one assembly. Handsets never need discovery. The
+    /// caller checks every returned identity, in alias order, against the confirmed group.
+    pub(super) fn into_handset_group(
+        self,
+        group: &str,
+        discovered: &[provider_startup::DiscoveredEntry],
+    ) -> Result<Vec<InstanceSpec>, Outcome> {
+        let groups = self.device_groups.names();
+        let mut members = Vec::new();
+        for spec in self.instances {
+            if groups.get(spec.alias()).is_none_or(|name| name != group) {
+                continue;
+            }
+            if let Some((_, failure)) = provider_startup::undeclared_sharing_of_explicit(
+                spec.alias(),
+                discovered,
+                &self.device_groups,
+            ) {
+                return Err(failure.outcome);
+            }
+            members.push(spec);
+        }
+        members.sort_unstable_by(|left, right| left.alias().cmp(right.alias()));
+        Ok(members)
     }
 
     /// The registry as configured, before provider startup: no vision provider, and every

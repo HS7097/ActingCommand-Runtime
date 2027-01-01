@@ -67,6 +67,9 @@ pub(crate) enum StepKind {
     // A guarded binding has no configuration swap. Older readers reject this journal
     // at load, before they can execute any of its file steps.
     ApplyBinding,
+    // A named group, including one member, is never a single-application
+    // authorization. A reader that only knows apply_binding must also stop.
+    ApplyGroupBinding,
     // #503 INST-KEEP: the last step of an update that succeeded, journalled when it is reached:
     // the kept builds and the renamed program files beyond their limits removed, the listing of
     // kept builds aligned with their folders (`super::keep`).

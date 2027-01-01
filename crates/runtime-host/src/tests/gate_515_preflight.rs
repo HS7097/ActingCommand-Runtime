@@ -347,6 +347,7 @@ fn dry_run(host: &RuntimeHost, connection: u64) -> (RuntimeReceipt, Option<Outco
             with_paused_tasks: false,
             with_device: false,
             expected_binding: None,
+            expected_group_binding: None,
         },
         connection,
     );

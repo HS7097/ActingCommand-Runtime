@@ -423,6 +423,18 @@ fn db2_t1_a_root_with_only_its_tools_lists_its_rows_and_says_no_binding_was_read
         )),
         (json!("--binding-ticket"), json!("conflicting"))
     );
+    let group = "neutral.group";
+    let offered = plain(json!({"group_binding_ticket":group, "with_runtime":true}));
+    assert!(offered.ends_with(&words(&["--with-runtime", "--group-binding-ticket", group])));
+    for conflicting in [
+        json!({"group_binding_ticket": group}),
+        json!({"group_binding_ticket": group, "binding_ticket": true, "with_runtime": true}),
+    ] {
+        assert_eq!(
+            usage(&core_ops::answer(row, &params(conflicting), &caller)),
+            (json!("--group-binding-ticket"), json!("conflicting"))
+        );
+    }
 
     // With the candidate whose state root holds a binding, that row carries its alias.
     devices::bind_candidate_from(

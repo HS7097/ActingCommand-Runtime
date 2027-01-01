@@ -3885,6 +3885,14 @@
       "since": "0.12.204",
       "description": "Checking and applying a conditional bind, rebind or unbind of one ungrouped handset on the running installation without editing its configuration."
     },
+    "install_instance_group_binding": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.204",
+      "description": "Checking and moving every confirmed member of one named handset group to another USB phone of the same system, without changing group membership or configuration."
+    },
     "install_external_runner": {
       "owner": "actingctl",
       "layer": "process",

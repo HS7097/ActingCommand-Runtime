@@ -1000,10 +1000,11 @@
         {"name": "key_salt", "form": "option", "type": "string", "required": false, "note": "16 to 1024 bytes of text the device keys are made with, never printed or written; a command line is visible to the user's other processes, so give it by key_salt_env instead where it must not be. Not offered through MCP"},
         {"name": "key_salt_env", "form": "option", "type": "string", "required": false, "note": "the name of an environment variable of the Lab's own process that holds the salt (16 to 1024 bytes), the form for a salt no other process may see; not with key_salt. Not offered through MCP"},
         {"name": "with_runtime", "form": "switch", "type": "boolean", "required": false, "note": "compare effective and file handset bindings in runtime_bindings (matched, different or unavailable); installed root only, without config or a custom salt. A match does not authorize a change"},
-        {"name": "binding_ticket", "form": "switch", "type": "boolean", "required": false, "note": "requires with_runtime and runtime-client 51. Ask for runtime_bindings.binding_ticket on a complete match, to compare the same installation and bindings later with instance binding"}
+        {"name": "binding_ticket", "form": "switch", "type": "boolean", "required": false, "note": "requires with_runtime and runtime-client 51. Ask for runtime_bindings.binding_ticket on a complete match, to compare the same installation and bindings later with instance binding"},
+        {"name": "group_binding_ticket", "form": "option", "type": "string", "required": false, "note": "the exact name of a bound handset group; requires with_runtime and runtime-client 52, never with binding_ticket. Ask for runtime_bindings.group and group_binding_ticket to review every member before moving the group"}
       ],
       "help": "Lists the devices the installation's adb sees now, with their handles, device keys and bound aliases, also before anything is selected; no row names a serial.",
-      "output": "the device list; with_runtime adds a comparison of effective and file bindings and their USB rows; binding_ticket requests a ticket on a verified match",
+      "output": "the device list; with_runtime adds a comparison of effective and file bindings and their USB rows; an explicit ticket request on a verified match gives the single or group comparison requested",
       "writes": false,
       "irreversible": false,
       "runtime": "optional",
@@ -4283,6 +4284,27 @@
       "slice": "G1a",
       "status": "planned",
       "notes": "Requires runtime-client 51 and the same verified owner and file versions. Only the private binding changes. An unresolved apply stays in its journal for op resume; never resubmit it."
+    },
+    {
+      "name": "instance group-binding",
+      "module": "rescue",
+      "params": [
+        {"name": "device_group", "form": "positional", "type": "string", "required": true, "note": "the exact name of the existing handset group, including a named group of one"},
+        {"name": "member", "form": "option", "type": "string", "required": true, "repeat": true, "note": "each instance_id exactly once, in the alias order of runtime_bindings.group.members; repeat --member on the command line, use a nonempty array in JSON"},
+        {"name": "expect", "form": "option", "type": "string", "required": true, "note": "the complete group_binding_ticket from devices --with-runtime --group-binding-ticket for this group"},
+        {"name": "device_key", "form": "option", "type": "string", "required": true, "note": "the installation key of a different, unused USB phone of the same system from the reviewed listing"}
+      ],
+      "help": "Moves every confirmed member of a named handset group to another USB phone of the same system in one operation, without restarting the Runtime.",
+      "output": "device_group, members (instance_alias and instance_id in alias order), changed, applied and restart_required (false); a journalled move also identifies operation_id, request_id and correlation_id",
+      "writes": true,
+      "irreversible": false,
+      "disruptive": true,
+      "runtime": "required",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange", "QueryEvents"],
+      "slice": "G1b",
+      "status": "planned",
+      "notes": "Requires runtime-client 52. All members must already be bound to one phone. No unbind, partial move or change of membership. Use op resume for an unresolved request; never resubmit it."
     },
     {
       "name": "instance remove",

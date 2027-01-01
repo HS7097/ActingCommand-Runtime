@@ -257,6 +257,7 @@ fn dry_run(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>, RequestId) {
             with_paused_tasks: false,
             with_device: false,
             expected_binding: None,
+            expected_group_binding: None,
         },
     )
 }

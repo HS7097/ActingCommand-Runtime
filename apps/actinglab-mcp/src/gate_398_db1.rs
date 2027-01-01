@@ -61,6 +61,10 @@ fn db1_t5_the_mcp_tool_takes_config_and_leaves_bound_via_out() {
         listing["inputSchema"]["properties"]["binding_ticket"]["type"],
         "boolean"
     );
+    assert_eq!(
+        listing["inputSchema"]["properties"]["group_binding_ticket"]["type"],
+        "string"
+    );
     assert_eq!(listing["annotations"]["readOnlyHint"], true);
     #[cfg(windows)]
     {
@@ -80,6 +84,31 @@ fn db1_t5_the_mcp_tool_takes_config_and_leaves_bound_via_out() {
         assert_eq!(members["unbind"]["type"], "boolean");
         assert_eq!(binding["annotations"]["readOnlyHint"], false);
         assert_eq!(binding["annotations"]["destructiveHint"], true);
+
+        let group = rescue
+            .iter()
+            .find(|definition| definition["name"] == "ac_instance_group_binding")
+            .expect("a group is a separate rescue operation");
+        let schema = &group["inputSchema"];
+        assert_eq!(
+            schema["required"],
+            json!(["device_group", "member", "expect", "device_key"])
+        );
+        assert_eq!(schema["additionalProperties"], false);
+        let properties = schema["properties"].as_object().expect("group arguments");
+        assert_eq!(
+            properties
+                .keys()
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["device_group", "member", "expect", "device_key"])
+        );
+        let members = &properties["member"];
+        assert_eq!(members["type"], "array");
+        assert_eq!(members["items"]["type"], "string");
+        assert_eq!(members["minItems"], 1);
+        assert_eq!(group["annotations"]["readOnlyHint"], false);
+        assert_eq!(group["annotations"]["destructiveHint"], true);
     }
     let tool = listed
         .iter()

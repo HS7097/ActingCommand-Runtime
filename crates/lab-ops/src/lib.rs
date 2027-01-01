@@ -351,6 +351,7 @@ pub fn flags_of(command: &str, action: Option<&str>) -> Option<&'static [&'stati
             devices::KEY_SALT_ENV_FLAG,
             devices::WITH_RUNTIME_FLAG,
             devices::BINDING_TICKET_FLAG,
+            devices::GROUP_BINDING_TICKET_FLAG,
         ],
         // #398 DB-1: `bind` also takes a candidate configuration in place of `--state-root`, and
         // the channel `ui`; #398 DB-2: the device key in place of its handle, and the salt.

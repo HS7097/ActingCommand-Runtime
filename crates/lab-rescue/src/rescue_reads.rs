@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 33] = [
+pub static READ_HERE: [Reads; 34] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -85,6 +85,10 @@ pub static READ_HERE: [Reads; 33] = [
     reads(
         "instance binding",
         &["alias", "expect", "device_key", "unbind"],
+    ),
+    reads(
+        "instance group-binding",
+        &["device_group", "member", "expect", "device_key"],
     ),
     // Workflow #513 B1-3b: the instance taken out while the Runtime runs.
     reads("instance remove", &["alias"]),

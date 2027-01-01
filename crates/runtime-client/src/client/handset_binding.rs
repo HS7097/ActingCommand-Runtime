@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! One conditional change of a handset binding (runtime-client 51). Prepare fixes the exact
+//! One conditional change of a handset or group binding (runtime-client 51/52). Prepare fixes the exact
 //! frame before its ids are journalled. An unanswered write must not be replayed or classified
 //! as a dropped read of an unsupported extension.
 
 use super::*;
 use actingcommand_contract::{
-    CommandPayload, DiagnosticCode, EventAction, HandsetBindingExpectation, InstanceId,
+    CommandPayload, DiagnosticCode, EventAction, HandsetBindingExpectation,
+    HandsetGroupBindingExpectation, InstanceId,
 };
 
 const APPLY: Location = ClientLocation::RuntimeApplyInstanceChange.location();
@@ -59,7 +60,47 @@ impl RuntimeClient {
         config_sha256: &str,
         expected: HandsetBindingExpectation,
     ) -> RuntimeClientResult<PreparedHandsetBinding> {
-        self.check_binding_owner(expected.owner_epoch)?;
+        self.prepare_binding_request(
+            expected.owner_epoch,
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256: config_sha256.to_owned(),
+                part: None,
+                dry_run: expected.stage_ms.is_some(),
+                with_paused_tasks: false,
+                with_device: false,
+                expected_binding: Some(Box::new(expected)),
+                expected_group_binding: None,
+            },
+        )
+    }
+
+    /// Revision 52 only, on the verified installation. One request covers every member;
+    /// the caller records the two returned ids before submitting the live change.
+    pub fn prepare_handset_group_binding(
+        &self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> RuntimeClientResult<PreparedHandsetBinding> {
+        self.prepare_binding_request(
+            expected.owner_epoch,
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256: config_sha256.to_owned(),
+                part: None,
+                dry_run: expected.stage_ms.is_some(),
+                with_paused_tasks: false,
+                with_device: false,
+                expected_binding: None,
+                expected_group_binding: Some(Box::new(expected)),
+            },
+        )
+    }
+
+    fn prepare_binding_request(
+        &self,
+        owner_epoch: OwnerEpoch,
+        operation: RuntimeOperation,
+    ) -> RuntimeClientResult<PreparedHandsetBinding> {
+        self.check_binding_owner(owner_epoch)?;
         let mut connection = self.connection(APPLY)?;
         if !binding_channel(&connection) {
             return Err(RuntimeClientError::fatal(
@@ -67,14 +108,6 @@ impl RuntimeClient {
                 APPLY,
             ));
         }
-        let operation = RuntimeOperation::ApplyInstanceChange {
-            config_sha256: config_sha256.to_owned(),
-            part: None,
-            dry_run: expected.stage_ms.is_some(),
-            with_paused_tasks: false,
-            with_device: false,
-            expected_binding: Some(Box::new(expected)),
-        };
         let request = connection.request(APPLY, operation, self.correlation)?;
         let transport = connection
             .binding_transport
@@ -138,7 +171,8 @@ impl RuntimeClient {
     }
 
     /// On a fresh read connection to the same owner, look up the original request, never submit
-    /// another. A missing, incomplete, conflicting or differently linked history proves nothing.
+    /// another. For a group, instance_id is the smallest confirmed instance id. This link never
+    /// substitutes for checking the complete membership and registry at settlement.
     pub fn handset_binding_terminal(
         &self,
         owner_epoch: OwnerEpoch,

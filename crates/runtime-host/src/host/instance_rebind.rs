@@ -52,6 +52,7 @@
 //! - **Lock order**: the edit's (`instance_edit.rs`), with the policy's lock after the configuration's
 //!   gate, as an add takes it (`instance_add.rs`).
 
+mod group;
 mod guarded;
 
 use super::display_stream::DisplayHold;
@@ -408,7 +409,7 @@ impl HostShared {
         if let Some(refused) = self.phone_in_the_way(plan, admission)? {
             return Ok(Err(refused));
         }
-        if expected.is_some() && self.binding_busy(plan)? {
+        if expected.is_some() && self.binding_busy(plan.instance_id, &plan.alias)? {
             return Ok(Err(not_quiet(&plan.alias)));
         }
         let Some(links) = links else {

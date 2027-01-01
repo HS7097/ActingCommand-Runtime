@@ -9024,7 +9024,7 @@
           "description": "The change of the one instance would change another: another instance's device key (aliases names those instances), or an instruction value of another instance or of no instance would be dropped or superseded over the candidate (keys names those configuration keys)."
         },
         "checks_disagree": {
-          "description": "The comparison of the two files and the comparison of the configuration rows in effect over them do not agree: a row outside the one instance's rows and the counts of instances differs although the files differ in that instance alone, or in none, or (Workflow #501 E1) in the section external_runners alone, whose own row may differ then; keys names the rows. For a conditional handset binding, the private file or the resulting registration does not match the expected transition for the named alias."
+          "description": "The comparison of the two files and the comparison of the configuration rows in effect over them do not agree: a row outside the one instance's rows and the counts of instances differs although the files differ in that instance alone, or in none, or (Workflow #501 E1) in the section external_runners alone, whose own row may differ then; keys names the rows. For a conditional handset binding, the private file or the resulting registration does not match the expected transition for the named alias or the complete named group."
         },
         "discovery_failed": {
           "description": "Workflow #513 B1-1b: the apply's discovery of the instance it adds, an entry bound by discovery (instance_index or instance_name), failed (the discovery's refusal is the cause), or found it as a start refuses it (no emulator of that index or name, several, a declared host, port or adb the discovery contradicts; the start's refusal is the cause), or gave a name or version its runtime.instance_bound would not take (the record's refusal is the cause). An emulator another entry shares outside one device group is candidate_invalid, not this. Only this apply is refused; nothing that runs is touched. A dry run makes no discovery."
@@ -10813,19 +10813,19 @@
           "description": "The private device bindings no longer match the version expected while staging, applying or recovering a handset change. Check path and the journal to determine which swaps, if any, still need recovery. Preserve changes made by other writers."
         },
         "binding_ticket_changed": {
-          "description": "The current binding comparison does not match the ticket supplied with instance binding. Read devices --with-runtime --binding-ticket again and review the current owner, bindings and target before making a new choice."
+          "description": "The current comparison does not match the ticket. Review devices --with-runtime again with --binding-ticket for an ungrouped handset or --group-binding-ticket <group> for the entire named group. Check the owner, bindings, members and target before making a new choice."
         },
         "binding_source_invalid": {
-          "description": "The selected alias does not identify a single registered handset eligible for a conditional binding. Check that it is the intended instance, has no device group and has a verified effective binding matching the file, including an explicitly unbound state."
+          "description": "The source does not identify an eligible handset or group. For instance binding, check the exact ungrouped alias and its verified binding or unbound state. For instance group-binding, check the group name and all member ids in alias order. Every member must already use the same phone in the registry and file."
         },
         "binding_target_invalid": {
-          "description": "The selected installation key does not identify one usable USB phone of the right system for this handset. Check the complete listing and both sets of bindings for ambiguity, a phone already in use or an unavailable transport."
+          "description": "The selected installation key does not identify one usable USB phone of the right system for this handset or group. Check the complete listing and both sets of bindings for ambiguity, a phone already in use or an unavailable transport. A group must move to a different, unused phone."
         },
         "binding_not_submitted": {
           "description": "Recovery verified that the binding apply had not been submitted and the original file state was restored. The requested change did not take effect. Review a fresh comparison before asking for a new change."
         },
         "binding_outcome_unconfirmed": {
-          "description": "The original binding request cannot be reconciled with a definitive outcome and the effective registration. Inspect the unfinished operation by id and use op resume to check that same request. Do not send it again, overwrite the binding file or infer success from the configuration hash."
+          "description": "The original binding request cannot be reconciled with a definitive outcome and the effective registration. A group needs the complete set of members; individual binding records alone cannot confirm it. Inspect the unfinished operation by id and use op resume to check that same request. Do not send it again, overwrite the binding file or infer success from the configuration hash."
         },
         "device_change_unrecorded": {
           "description": "The Lab's rescue module's instance device --restore: no journal of the root records an operation that made the instance a handset from an emulator (a config_replace with the input instance_device of to handset for the alias, its configuration swapped, not undone, whose kept copy holds an emulator's entry of it); alias names the instance (contracts/install-cli.md, \"What device drives an instance\"). Result: refused before anything is written. Operation: name the emulator's members with the explicit form (--mumu-index, --touch-backend, --capture-backend), which writes only those. (Workflow #479 INST-H fix round 1, since 0.12.117)"
@@ -11220,6 +11220,9 @@
         },
         "apply_binding": {
           "description": "Ask the running Runtime to bind, rebind or unbind one ungrouped handset without changing the configuration. Neither the private file swap nor submission proves success. Require the original request's command.validated event, the intended live registration and the matching private file. Recovery never resends the request."
+        },
+        "apply_group_binding": {
+          "description": "Ask the running Runtime to move every member of one named group to a different unused USB phone of the same system in one request. Do not infer success from a file swap, submission or individual member records. Verify that the original owner recorded exactly one command.received and a matching command.validated with effect_disposition set to performed. Confirm the intended live registration of the entire group and the matching private file. Recovery never resends the request."
         },
         "prune": {
           "description": "Clean up surplus kept builds and old program files after a successful update, preserving protected builds and rollback targets."

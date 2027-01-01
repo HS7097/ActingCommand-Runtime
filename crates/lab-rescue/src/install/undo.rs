@@ -608,7 +608,7 @@ pub(crate) fn reverse_step(
         // External runners L3: a version of a runner's host the rescue module placed.
         StepKind::PlaceHost => super::runner_host::reverse(operation, step, ms2)?,
         // Only the original binding transaction may reverse its file, after reconciliation.
-        StepKind::ApplyBinding => {
+        StepKind::ApplyBinding | StepKind::ApplyGroupBinding => {
             return Err(
                 super::refusal(UNDO, InstallRefusal::BindingOutcomeUnconfirmed)
                     .install_operation_id(operation.id()),

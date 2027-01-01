@@ -384,7 +384,9 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   group of several above, until `op resume` or `undo`.
 - The Lab's `instance binding` changes just the private file for an existing, ungrouped
   handset. Its [conditional write](#conditional-handset-binding) requires an answering Runtime
-  and verifies that the active binding changed before reporting success.
+  and verifies that the active binding changed before reporting success. The separate
+  [group operation](#conditional-handset-group-binding) moves all members of a named group
+  in the same private file.
 - Lab writers coordinate on the private directory of the resolved state root, including a
   `devices bind --config` against a candidate pointing to that root. The installer takes its
   writer lock first. On Windows the Lab pins the directory without blocking child renames and
@@ -512,6 +514,7 @@ the Lab's MCP server:
 | `actinglab devices [--config <file>] [--root <install root>] [--key-salt <text> \| --key-salt-env <NAME>]` | `ac_devices` | `{devices: [{handle?, device_key?, transport, state, model?, bound_aliases?, endpoint?}], bindings_unread?: {why, cause?}, device_keys_unmade?: {why, cause}}` |
 | `actinglab devices --with-runtime [--root <same install root>]` | `ac_devices {with_runtime: true}` | the same listing and `runtime_bindings` (below) |
 | `actinglab devices --with-runtime --binding-ticket` | `ac_devices {with_runtime: true, binding_ticket: true}` | also `runtime_bindings.binding_ticket` on a complete, verified match (see [Conditional handset binding](#conditional-handset-binding)) |
+| `actinglab devices --with-runtime --group-binding-ticket <group>` | `ac_devices {with_runtime: true, group_binding_ticket: group}` | also `runtime_bindings.group` and `runtime_bindings.group_binding_ticket` on a complete, eligible match (see [Conditional handset group binding](#conditional-handset-group-binding)) |
 | `actinglab devices bind <alias> (<handle> \| --device-key <key> [--key-salt <text> \| --key-salt-env <NAME>]) [--config <file>] [--root <install root>]` | `ac_devices_bind {instance, handle \| device_key}` | `{alias, handle, model?, changed_aliases?, restart_required: true}`; by key `{alias, device_key, handle?, model?, changed_aliases?, restart_required: true}` |
 | `actinglab devices unbind <alias>` | `ac_devices_unbind {instance}` | `{alias, unbound, restart_required, warnings?}` |
 
@@ -816,6 +819,45 @@ The [installer's journal and recovery rules](install-cli.md#conditional-handset-
 distinguish an unchanged target, an applied change, a confirmed refusal and an unresolved
 request. A binding change never edits the configuration, restarts the Runtime or changes
 scheduling pauses.
+
+## Conditional handset group binding
+
+To move a **named group**, including one with a single member, check the installed Lab's
+`--json help devices` for `group_binding_ticket`, and `--json help instance group-binding`
+for the group write. The ticket read and write require the same running installation with
+`runtime-client` 52. Revision 51's conditional operation still handles only an ungrouped
+handset. Never construct a group move from individual writes.
+
+1. Ask for `devices --with-runtime --group-binding-ticket <group>`. The option takes the
+   exact group name and cannot be combined with `--binding-ticket`. The installed root and
+   salt rules of the comparison still apply. A complete match adds these two members to
+   `runtime_bindings`:
+
+   - `group`: `{device_group, system, device_key, members: [{instance_alias, instance_id}]}`.
+     The key identifies the **current** phone. All members must already be bound to it on
+     the same system, in both the private file and the running registry. The list is sorted
+     by alias, independently of configuration order or device handles.
+   - `group_binding_ticket`: `g1:<comparison>:<usb>`, two 64-digit lowercase hexadecimal
+     digests. It covers the same evidence as the [single ticket](#conditional-handset-binding)
+     plus the requested name and complete ordered membership. It cannot replace a `b1` ticket
+     or be used for a different group.
+
+2. Review all members and select a **different**, available USB phone of the same system
+   from this listing. The installation key must identify it uniquely. A phone already
+   assigned to any instance is not eligible, including one temporarily absent from USB.
+3. Repeat `--member` once per member in the order shown, even if the smallest id comes last.
+   Missing, extra, repeated or out-of-order ids are refused. Only the binding moves; there
+   is no unbind, merge, split or change of group.
+
+   | CLI | MCP |
+   |---|---|
+   | `actinglab instance group-binding <device_group> --member <instance_id> ... --expect <ticket> --device-key <key>` | `ac_instance_group_binding {device_group, member: [id, ...], expect, device_key}` |
+
+A `different` comparison gives no ticket. On an otherwise matching comparison, an unknown,
+unbound or ineligible group gives `unavailable` with `why: binding_source_invalid`.
+Earlier listing or registry failures keep their own refusal or `unavailable` reason. A
+Runtime without revision 52 gives `unavailable` with `why: runtime_operation_unsupported`.
+Never act on a partial answer. See [group apply and recovery](install-cli.md#conditional-handset-group-binding).
 
 ## An iOS handset (Workflow #479 F-2, since 0.12.74)
 
