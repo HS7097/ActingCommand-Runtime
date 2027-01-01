@@ -5,32 +5,36 @@
 //!
 //! - t1: a log past its ordinary limit while a table is read, within the check's own, is one info of
 //!   that table and no alarm, for longer than an alarm waits; the next table begins only once the log
-//!   is copied back, and the round ends.
+//!   is copied back, and the round ends. The read budget spans tables; a close wakes its wait.
 //! - t2: a log past the check's own limit puts that table off: the others are read all the same, the
 //!   pass's end records that it alone is left, and the next pass's end reads it alone and ends the
-//!   round.
+//!   round. Low physical memory instead ends the pass's check, with a reserve to recover.
 //! - t3: a restart goes on with the tables left; one found sound before it is not read again.
+//!   A failed budget sample leaves a waiting record, not a claim that the Runtime ended.
 //! - t4: a table the log stops at every pass's end, after which the log is not copied back in time,
 //!   does not keep the table behind it from its turn: that one did not begin, so it stays before the
-//!   stopped one and is read first at the next pass's end, over a restart too.
+//!   stopped one and is read first at the next pass's end, over a restart too. A log stop
+//!   remains a log stop under pressure; damage found on the retry is still fatal.
 //!
 //! Every root is a real formal root on disk, written through the Runtime's writer and its shared
 //! connection. The scrub and the background copy of the write-ahead log each run on a stepping clock
 //! the test drives, so nothing reads the time or waits for it. `GATE_WAIT` only bounds a broken run.
 
-use crate::LedgerCode;
 use crate::global::{
     GlobalLedger, LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerScrubClock,
     LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerWalPolicy, LedgerWritePolicy,
     Sha256SecretFingerprinter, SteppingScrubClock,
 };
+use crate::{LedgerCode, LedgerLocation};
 use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{
     AuditInput, EventActor, EventDraft, EventLinksDraft, EventOrigin, EventQuery, EventSeverity,
     EventSource, EventType, IdentifierIssuer, LedgerCheckInterruption, LedgerCheckPhase,
     MonitorPayloadDraft, OriginModule, OwnerEpoch, SanitizedEventDraft,
 };
-use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, RuntimeDatabase};
+use actingcommand_runtime_database::{
+    DatabaseCode, DatabaseLocation, MaintenanceLimits, RuntimeDatabase,
+};
 use actingcommand_runtime_state::RuntimeStateStore;
 use rusqlite::{Connection, OpenFlags};
 use std::sync::Arc;
@@ -58,6 +62,10 @@ const LIMIT_BYTES: u64 = 2_097_152;
 const OVER_LIMIT_MS: u64 = 3_000;
 const CHECK_LIMIT_BYTES: u64 = 8_388_608;
 const MIB: u64 = 1_048_576;
+// Workflow #285 D1: the stepping clock's physical-memory sample and the two watermarks.
+const PHYSICAL: u64 = 8_192 * MIB;
+const LOW: u64 = 1_024 * MIB;
+const RECOVERED: u64 = 1_280 * MIB;
 /// The two tables the tests hold the check at, created after every other, in this order.
 const FIRST: &str = "fixture_first";
 const SECOND: &str = "fixture_second";
@@ -125,6 +133,10 @@ impl Root {
     /// A start at `unix_ms`, returned once its own reads have ended and its scrub waits for its first
     /// pass.
     fn start(&self, unix_ms: u64) -> Run<'_> {
+        self.start_with_progress(unix_ms, true)
+    }
+
+    fn start_with_progress(&self, unix_ms: u64, progress: bool) -> Run<'_> {
         let scrub_clock = SteppingScrubClock::starting_at(unix_ms);
         let copy_clock = SteppingScrubClock::new();
         let wal = LedgerWalPolicy::new(ROUND_MS, LIMIT_BYTES, OVER_LIMIT_MS)
@@ -135,8 +147,14 @@ impl Root {
             .and_then(|scrub| scrub.with_whole_file_check_interval_ms(CHECK_INTERVAL_MS))
             .expect("scrub policy")
             .with_wal_checkpoint(wal)
-            .with_progress(LedgerScrubProgressPolicy::new(RECORD_MS, 7).expect("progress policy"))
             .with_clock(Arc::clone(&scrub_clock) as Arc<dyn LedgerScrubClock>);
+        let scrub = if progress {
+            scrub.with_progress(
+                LedgerScrubProgressPolicy::new(RECORD_MS, 7).expect("progress policy"),
+            )
+        } else {
+            scrub
+        };
         let plan = LedgerFailurePlan::new(
             LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1_073_741_824)
                 .expect("write policy"),
@@ -271,6 +289,19 @@ impl Run<'_> {
         self.append();
     }
 
+    /// A cumulative cache-miss sample on this clock only, in the file's actual pages.
+    fn misses(&self, mib: u64) {
+        let bytes: u64 = self
+            .root
+            .database
+            .read_snapshot_connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("the fixture's reader")
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .expect("page size");
+        self.scrub
+            .set_whole_file_misses(Some(Ok(mib * MIB / bytes)));
+    }
+
     /// Lets the scrub run until it waits for something due after `limit_ms`.
     fn run_until(&self, limit_ms: u64) {
         self.scrub.run_until(limit_ms);
@@ -331,6 +362,24 @@ impl Run<'_> {
             .into_iter()
             .filter(|outcome| outcome.value("actual_bytes").is_some())
             .collect()
+    }
+
+    /// Pressure does not make a log stop, a restart, or a completed round.
+    fn waiting_for(&self, left: &[&str]) {
+        let progress = self.recorded(LedgerCode::LedgerCheckProgress);
+        let last = progress.last().expect("a durable progress record");
+        assert_eq!(word(last, "check_phase"), Some("waiting"));
+        assert_eq!(tables_left(last), left);
+        assert!(last.value("interrupted_by").is_none());
+        let status = self.ledger.check_status().expect("the scrub's status");
+        assert_eq!(status.phase, LedgerCheckPhase::Waiting);
+        assert!(status.interrupted.is_none());
+        assert!(status.checked_at_unix_ms.is_none());
+        assert!(
+            self.recorded(LedgerCode::LedgerWholeFileCheckStopped)
+                .is_empty()
+        );
+        assert!(self.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty());
     }
 }
 
@@ -422,6 +471,38 @@ fn scrub_t1_a_log_long_while_a_table_is_read_is_one_info_and_the_next_table_wait
         assert!(run.recorded(never).is_empty(), "{never}");
     }
     run.ledger.close().expect("close the writer");
+
+    // D1: 8 MiB less the 4 MiB burst at 32 MiB/s takes 125 ms, in short waits.
+    // No other time passes between the tables. Another 2 MiB must wait too.
+    let root = Root::new();
+    let mut run = root.start(AT_MS);
+    run.furnish();
+    run.copy_back();
+    run.hold_at(FIRST);
+    let began = run.scrub.now();
+    let before = run.scrub.waits().len();
+    run.misses(8);
+    run.let_go();
+    run.hold_until(SECOND, began + RECORD_MS);
+    assert_eq!(run.scrub.now() - began, 125);
+    let mut at = began;
+    for &due in &run.scrub.waits()[before..] {
+        assert!((1..=50).contains(&(due - at)), "wait {at}..{due}");
+        at = due;
+    }
+    assert_eq!(at, began + 125);
+    run.misses(10);
+    run.let_go();
+    let due = *run.scrub.waits().last().expect("the second table waits");
+    assert!(
+        (1..=50).contains(&(due - at)),
+        "no fresh burst at a table boundary"
+    );
+    assert!(run.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty());
+    run.append();
+    run.ledger.close().expect("close wakes the budget wait");
+    assert!(run.scrub.has_ended());
+    assert_eq!(run.scrub.now(), at, "no clock advance was needed");
 }
 
 #[test]
@@ -476,6 +557,62 @@ fn scrub_t2_a_table_the_log_stops_is_put_off_and_alone_left_for_the_next_passs_e
     };
     assert_eq!(round.value("check_tables_left"), None, "none is left");
     run.ledger.close().expect("close the writer");
+
+    // A sample at the low watermark during a budget wait ends this check without
+    // holding its snapshot or treating the current table as complete.
+    let root = Root::new();
+    let mut run = root.start(AT_MS);
+    run.furnish();
+    run.copy_back();
+    run.hold_at(FIRST);
+    let checked = run.checked();
+    run.misses(8);
+    run.let_go();
+    run.scrub.set_whole_file_memory(Ok((PHYSICAL, LOW)));
+    run.run_until(PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked(), checked, "no second table or immediate retry");
+    run.waiting_for(&[FIRST, SECOND]);
+    let said = run.recorded(LedgerCode::LedgerCheckMemoryLow);
+    let [low] = said.as_slice() else {
+        panic!("one pressure warning: {said:?}");
+    };
+    assert_eq!(low.category(), Category::Warning);
+    assert_eq!(
+        word(low, "operation"),
+        Some(LedgerLocation::LedgerScrub.as_str())
+    );
+    assert_eq!(integer(low, "actual_bytes"), Some(LOW));
+    assert_eq!(integer(low, "limit_bytes"), Some(LOW));
+    assert!(integer(low, "elapsed_ms").is_some_and(|ms| (1..=50).contains(&ms)));
+    assert_eq!(tables_left(low), [FIRST, SECOND]);
+    assert!(
+        run.ledger
+            .take_storage_reports()
+            .iter()
+            .any(|report| { report.outcome == *low && report.developer.contains(FIRST) })
+    );
+
+    // The copy can finish now. Between the two watermarks even the next pass's
+    // check must wait, before starting a statement. At the upper one it goes on.
+    run.ballast(1);
+    run.copy_back();
+    run.scrub
+        .set_whole_file_memory(Ok((PHYSICAL, RECOVERED - 1)));
+    run.run_until(2 * PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked(), checked);
+    run.waiting_for(&[FIRST, SECOND]);
+    let warnings = run.recorded(LedgerCode::LedgerCheckMemoryLow);
+    let [_, still_low] = warnings.as_slice() else {
+        panic!("one warning for each deferred pass: {warnings:?}");
+    };
+    assert_eq!(integer(still_low, "actual_bytes"), Some(RECOVERED - 1));
+    assert_eq!(integer(still_low, "limit_bytes"), Some(RECOVERED));
+    run.scrub.set_whole_file_memory(Ok((PHYSICAL, RECOVERED)));
+    run.copy_back();
+    run.run_until(3 * PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked()[checked.len()..], [FIRST, SECOND]);
+    assert_eq!(run.recorded(LedgerCode::LedgerCheckRoundEnded).len(), 1);
+    run.ledger.close().expect("close the writer");
 }
 
 #[test]
@@ -511,6 +648,85 @@ fn scrub_t3_a_restart_goes_on_with_the_tables_left_and_reads_no_table_twice() {
     assert_eq!(run.checked(), [SECOND], "the only one that was left");
     assert_eq!(run.recorded(LedgerCode::LedgerCheckRoundEnded).len(), 1);
     run.ledger.close().expect("close the writer");
+
+    // A failed sample is reported even without progress capture. With capture the
+    // warning is separate from the old reader's waiting record, which survives a restart.
+    for progress in [false, true] {
+        let root = Root::new();
+        let mut run = root.start_with_progress(AT_MS, progress);
+        run.furnish();
+        if progress {
+            // Enough ordinary rows to spend the burst on a fresh read connection.
+            root.write(
+                "INSERT INTO fixture_second (v) WITH RECURSIVE n(i) AS
+                 (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4096)
+                 SELECT zeroblob(1536) FROM n;",
+            );
+        }
+        run.copy_back();
+        run.hold_at(SECOND);
+        if progress {
+            run.scrub.set_whole_file_misses(Some(Err(5)));
+        } else {
+            run.scrub.set_whole_file_memory(Err(5));
+        }
+        run.let_go();
+        run.run_until(PASS_INTERVAL_MS - 1);
+        let code = LedgerCode::LedgerCheckBudgetUnavailable;
+        let reports = run.ledger.take_storage_reports();
+        let mut failures = reports.iter().filter(|report| report.outcome.is(code));
+        let failure = failures.next().expect("budget unavailable");
+        assert!(failures.next().is_none(), "no immediate rescan");
+        assert_eq!(failure.outcome.category(), Category::Warning);
+        assert_eq!(
+            word(&failure.outcome, "operation"),
+            Some(LedgerLocation::LedgerScrub.as_str())
+        );
+        assert_eq!(tables_left(&failure.outcome), [SECOND]);
+        assert!(integer(&failure.outcome, "elapsed_ms").is_some());
+        assert!(failure.outcome.value("actual_bytes").is_none());
+        assert!(failure.outcome.value("limit_bytes").is_none());
+        assert!(failure.developer.contains(SECOND));
+        let source = if progress {
+            "sqlite3_db_status64(CACHE_MISS)"
+        } else {
+            "GlobalMemoryStatusEx"
+        };
+        assert!(failure.developer.contains(source), "{failure:?}");
+        assert!(failure.developer.contains("os_error=5"), "{failure:?}");
+        assert!(run.recorded(LedgerCode::LedgerCheckMemoryLow).is_empty());
+        if !progress {
+            assert!(run.recorded(code).is_empty());
+            assert!(run.ledger.check_status().is_none());
+            run.ledger.close().expect("close without progress capture");
+            continue;
+        }
+        assert_eq!(run.recorded(code), [failure.outcome.clone()]);
+        run.waiting_for(&[SECOND]);
+        run.ledger.close().expect("close after a deferred check");
+
+        let mut run = root.start(AT_MS + PASS_INTERVAL_MS);
+        assert!(
+            run.ledger
+                .check_status()
+                .expect("restored progress")
+                .interrupted
+                .is_none()
+        );
+        run.scrub.set_whole_file_misses(None);
+        run.copy_back();
+        run.run_until(PASS_INTERVAL_MS - 1);
+        assert_eq!(run.checked(), [SECOND]);
+        let rounds = run.recorded(LedgerCode::LedgerCheckRoundEnded);
+        let [completed] = rounds.as_slice() else {
+            panic!("one finished round: {rounds:?}");
+        };
+        assert!(
+            integer(completed, "elapsed_ms").is_some_and(|ms| ms > 0),
+            "real cache misses were paced"
+        );
+        run.ledger.close().expect("close the writer");
+    }
 }
 
 #[test]
@@ -585,4 +801,46 @@ fn scrub_t4_a_table_the_log_stops_at_every_pass_does_not_keep_the_next_one_from_
         );
         run.ledger.close().expect("close the writer");
     }
+
+    // As in wal_t7, a NULL in a NOT NULL column is visible to read-only quick_check.
+    // Put it at the end of the last table. A confirmed WAL stop takes precedence over
+    // a simultaneous low sample; neither may stand in for the next read's finding.
+    let root = Root::new();
+    let mut run = root.start(AT_MS);
+    run.furnish();
+    root.write(
+        "ALTER TABLE fixture_second ADD COLUMN required INTEGER;
+         UPDATE fixture_second SET required = CASE WHEN v < 5000 THEN 1 ELSE NULL END;
+         PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = 'CREATE TABLE fixture_second (v INTEGER NOT NULL, required INTEGER NOT NULL)'
+             WHERE type = 'table' AND name = 'fixture_second';
+         PRAGMA writable_schema = OFF;",
+    );
+    run.copy_back();
+    run.hold_at(SECOND);
+    let read = run.checked().len();
+    run.ballast(12);
+    run.rounds(1);
+    run.scrub.set_whole_file_memory(Ok((PHYSICAL, LOW)));
+    run.let_go();
+    let stops = run.recorded(LedgerCode::LedgerWholeFileCheckStopped);
+    let [stopped] = stops.as_slice() else {
+        panic!("one WAL stop: {stops:?}");
+    };
+    assert_eq!(word(stopped, "interrupted_by"), Some("log_over_limit"));
+    assert_eq!(tables_left(stopped), [SECOND]);
+    assert!(run.recorded(LedgerCode::LedgerCheckMemoryLow).is_empty());
+    run.scrub.set_whole_file_memory(Ok((PHYSICAL, RECOVERED)));
+    run.copy_back();
+    run.scrub.run_until(2 * PASS_INTERVAL_MS - 1);
+    assert!(run.scrub.wait_idle(GATE_WAIT));
+    assert!(run.scrub.has_ended());
+    assert_eq!(run.checked()[read..], [SECOND]);
+    let finding = run.ledger.scrub_finding().expect("the real table error");
+    assert!(finding.is_fatal());
+    assert_eq!(finding.code(), DatabaseCode::StateDatabaseCorrupt.as_str());
+    assert_eq!(finding.operation(), LedgerLocation::LedgerScrub.as_str());
+    assert_eq!(finding.detail(), Some("table=fixture_second; phase=scrub"));
+    assert!(run.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty());
+    run.ledger.close().expect("close after the finding");
 }

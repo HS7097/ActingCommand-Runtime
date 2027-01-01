@@ -28,6 +28,9 @@
 //!   either. The tables' own table is one of them and brings the list of the free pages with it.
 //!   Three things are not found: a page that two tables use, a page in the list of the free pages
 //!   that a table uses all the same, and a page that nothing uses.
+//! - **The read budget** estimates the bytes read by the check from page cache misses on this
+//!   connection, not from VM steps. It is shared across tables. Low memory or an unavailable
+//!   budget ends this attempt, leaving unfinished tables in place until a later pass.
 //! - **The log's limit** while a table is read is
 //!   `ledger_observer.scrub_whole_file_check_wal_limit_bytes`. A log past
 //!   `ledger_observer.wal_limit_bytes` within it is said once for the table, as
@@ -82,10 +85,12 @@
 //! Nothing the scrub keeps grows with the ledger: its position is the last row it read and that
 //! row's hash.
 
+mod budget;
 mod progress;
 
 pub use progress::LedgerScrubProgressPolicy;
 
+use budget::{Before, Budget, HookFailure, Pressure};
 use progress::Progress;
 
 use super::run_facts::{self, DerivedFact, RunFactsShared};
@@ -100,7 +105,7 @@ use crate::global::capture::{self, CaptureQueue};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{LedgerCheckPhase, LedgerCheckStatus};
-use actingcommand_runtime_database::{DatabaseCode, RuntimeDatabase};
+use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, InterruptHandle, TransactionBehavior, types::Value as SqlValue};
 use std::ffi::c_int;
 use std::fmt;
@@ -116,9 +121,12 @@ const MAX_CHUNK_ROWS: usize = 4_096;
 /// The whole-file check's interval of a policy that names none, the default of
 /// `ledger_observer.scrub_whole_file_check_interval_ms`: a day.
 const DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS: u64 = 86_400_000;
-/// The whole-file check looks at its stop and at the log's length every this many pages of a table
-/// and its indexes (while it walks the trees) or SQLite steps (while it reads the rows).
+/// Maximum progress-handler interval for stop, log and budget checks. SQLite VM steps
+/// are not a byte count; some page reads occur between calls to the handler.
 const WHOLE_FILE_CHECK_STEPS: c_int = 1_000;
+/// A long pass may have used its entire start interval. A resource refusal must not then
+/// send the next pass straight back into the same table.
+const RESOURCE_RETRY_MS: u64 = 60_000;
 
 /// LN-9: the scrub of the Runtime's writer (`ledger_observer.scrub_rows_per_second`,
 /// `scrub_chunk_rows`, `scrub_pass_interval_ms`) and the clock it is paced on. Since 0.12.193 also
@@ -261,6 +269,14 @@ pub trait LedgerScrubClock: Send + Sync {
     /// Called inside the whole-file check's statement of a table, before each of its looks at its
     /// stop and at the log's length.
     fn whole_file_check_step(&self) {}
+    /// Test clocks may supply total and available physical bytes instead of the system's.
+    fn whole_file_memory(&self) -> Option<std::io::Result<(u64, u64)>> {
+        None
+    }
+    /// Test clocks may supply the connection's cumulative page cache misses.
+    fn whole_file_misses(&self) -> Option<std::io::Result<u64>> {
+        None
+    }
     /// Called once, when the scrub's thread ends.
     fn ended(&self) {}
     /// Workflow #468 S2a: the run index's fill is about to take the writer's shared connection,
@@ -441,6 +457,7 @@ impl ScrubThread {
 
     /// Raises the stop, ends the wait, interrupts the statement in progress and joins the thread.
     pub(in crate::global) fn finish(self) -> GlobalLedgerResult<()> {
+        let had_finding = lock(&self.shared.finding).is_some();
         self.shared.stop.raise();
         self.shared.clock.wake();
         if let Some(interrupt) = lock(&self.shared.interrupt).as_ref() {
@@ -451,7 +468,12 @@ impl ScrubThread {
                 LedgerCode::WriterPanicked.code(),
                 LedgerLocation::LedgerScrub.location(),
             )
-        })
+        })?;
+        // A real failure racing the close can no longer reach the host's polling loop.
+        if !had_finding && let Some(failure) = lock(&self.shared.finding).take() {
+            return Err(failure);
+        }
+        Ok(())
     }
 }
 
@@ -467,8 +489,8 @@ pub(in crate::global) fn invalid_config() -> GlobalLedgerError {
     )
 }
 
-/// The thread: passes until the stop or a finding. A failure met after the stop was raised is
-/// the stop's (its statement was interrupted) and is not a finding.
+/// The thread: passes until the stop or a finding. The structural check classifies its own
+/// interrupts before handing any actual failure to the host.
 fn run(shared: &Arc<ScrubShared>, database: &RuntimeDatabase, chunk_rows: usize, interval_ms: u64) {
     let end = ScrubEnd(shared);
     if let Err(failure) = passes(shared, database, chunk_rows, interval_ms) {
@@ -484,7 +506,7 @@ impl ScrubEnd<'_> {
     /// `failure` is the finding unless the stop was raised before it.
     fn found(&self, failure: GlobalLedgerError) {
         if !self.0.stop.is_raised() {
-            *lock(&self.0.finding) = Some(failure);
+            lock(&self.0.finding).get_or_insert(failure);
         }
     }
 }
@@ -523,6 +545,7 @@ fn passes(
             .as_ref()
             .map_or_else(Vec::new, Progress::tables_left),
         long_log_said: Vec::new(),
+        budget: Budget::default(),
     };
     loop {
         wait_for_pass(shared, progress.as_mut(), due);
@@ -542,12 +565,21 @@ fn passes(
             progress.as_mut(),
         )
         .and_then(|()| {
+            let check_due = clock.now_ms() >= whole_file.due;
             if let Some(progress) = &mut progress
                 && !shared.stop.is_raised()
             {
-                progress.pass_ended(shared, opened, clock.now_ms() >= whole_file.due);
+                progress.pass_ended(shared, opened, check_due);
             }
-            whole_file_check(shared, &connection, &mut whole_file, progress.as_mut())
+            if !check_due {
+                return Ok(());
+            }
+            whole_file_check(shared, &connection, &mut whole_file, progress.as_mut()).inspect_err(
+                |failure| {
+                    // A stop can interrupt the statement, but cannot undo damage it returned.
+                    *lock(&shared.finding) = Some(failure.clone());
+                },
+            )
         });
         *lock(&shared.interrupt) = None;
         walked?;
@@ -820,6 +852,8 @@ struct WholeFileCheck {
     left: Vec<String>,
     /// Those of them of which a log past its ordinary limit was said in this round.
     long_log_said: Vec<String>,
+    /// Owned by this scrub alone. Neither a new table nor its fresh connection mints a burst.
+    budget: Budget,
 }
 
 /// The whole-file check on the pass's connection, when it is due: the tables its round has left (all
@@ -840,11 +874,14 @@ fn whole_file_check(
 ) -> GlobalLedgerResult<()> {
     let clock = &*shared.clock;
     let started = clock.now_ms();
-    if shared.stop.is_raised() || started < check.due {
+    if shared.stop.is_raised() {
         return Ok(());
     }
-    let tables = RuntimeDatabase::tables(connection, LedgerLocation::LedgerScrub.location())
-        .map_err(|error| in_scrub(error.into()))?;
+    let tables = match RuntimeDatabase::tables(connection, LedgerLocation::LedgerScrub.location()) {
+        Ok(tables) => tables,
+        Err(error) if error.is_sqlite_interrupt() && shared.stop.is_raised() => return Ok(()),
+        Err(error) => return Err(in_scrub(error.into())),
+    };
     if check.left.is_empty() {
         check.left = tables;
     } else {
@@ -873,29 +910,62 @@ fn whole_file_check(
             progress.table_begins(shared, &check.left);
         }
         let began = clock.now_ms();
-        if let Some(log) = check_table(shared, connection, check, progress.as_deref())? {
-            let table = check.left.remove(0);
-            check.left.push(table.clone());
-            put_off(
-                shared,
-                &check.left,
-                &table,
-                log,
-                began,
-                others > 0,
-                progress.as_deref_mut(),
-            );
-            continue;
+        let table = check.left[0].clone();
+        let (read, warnings) = check_table(shared, connection, check, progress.as_deref());
+        let yield_now = warnings.iter().any(Option::is_some);
+        let goes_on = others > 0 && !yield_now;
+        let elapsed_ms = clock.now_ms().saturating_sub(began);
+        match &read {
+            Ok(TableRead::Sound) => {
+                check.left.remove(0);
+                if let Some(progress) = progress.as_deref_mut() {
+                    progress.table_ended(shared, &table, &check.left, goes_on, elapsed_ms);
+                }
+            }
+            Ok(TableRead::Log { log, started }) => {
+                if *started {
+                    check.left.rotate_left(1);
+                }
+                put_off(
+                    shared,
+                    &check.left,
+                    &table,
+                    *log,
+                    began,
+                    *started && goes_on,
+                    progress.as_deref_mut(),
+                );
+            }
+            Ok(TableRead::Pressure | TableRead::Closing) | Err(_) => {}
         }
-        let table = check.left.remove(0);
-        if let Some(progress) = progress.as_deref_mut() {
-            let elapsed_ms = clock.now_ms().saturating_sub(began);
-            progress.table_ended(shared, &table, &check.left, others > 0, elapsed_ms);
+        // The snapshot has ended. A late accounting or priority failure is separate
+        // from the result: preserve a verified table as well as any actual SQL failure.
+        if yield_now {
+            check.due = clock.now_ms().saturating_add(RESOURCE_RETRY_MS);
+            if matches!(read, Ok(TableRead::Pressure | TableRead::Log { .. }))
+                && let Some(progress) = progress.as_deref_mut()
+            {
+                progress.tables_waiting(shared);
+            }
+            for warning in warnings.into_iter().flatten() {
+                report_pressure(shared, &check.left, &table, elapsed_ms, warning);
+            }
+        }
+        if matches!(
+            read?,
+            TableRead::Closing | TableRead::Log { started: false, .. }
+        ) {
+            return Ok(());
+        }
+        if yield_now {
+            break;
         }
     }
     if check.left.is_empty() {
         check.long_log_said.clear();
-        check.due = started.saturating_add(shared.whole_file_check_interval_ms);
+        check.due = check
+            .due
+            .max(started.saturating_add(shared.whole_file_check_interval_ms));
         if let Some(progress) = progress {
             progress.round_ended(shared, started);
         }
@@ -925,12 +995,18 @@ fn wait_for_log(shared: &ScrubShared) -> Option<WalOverLimit> {
     }
 }
 
-/// What the looks inside a table's statement saw of the log.
+enum TableRead {
+    Sound,
+    Log { log: WalOverLimit, started: bool },
+    Pressure,
+    Closing,
+}
+
+/// A look before the statement may stop it, but cannot say it held back the log.
 #[derive(Default)]
 struct LogSeen {
-    /// It passed the check's own limit, which ended the statement.
+    reading: bool,
     over: Option<WalOverLimit>,
-    /// It passed its ordinary limit, which was said.
     long: bool,
 }
 
@@ -945,71 +1021,165 @@ fn check_table(
     connection: &Connection,
     check: &mut WholeFileCheck,
     progress: Option<&Progress>,
-) -> GlobalLedgerResult<Option<WalOverLimit>> {
+) -> (GlobalLedgerResult<TableRead>, [Option<Pressure>; 2]) {
     let location = LedgerLocation::LedgerScrub.location();
-    let table = check.left[0].clone();
-    let mut long_log = (!check.long_log_said.contains(&table))
-        .then(|| LongLog::new(&table, &check.left, progress));
+    let table = &check.left[0];
+    let mut long_log =
+        (!check.long_log_said.contains(table)).then(|| LongLog::new(table, &check.left, progress));
     let seen: Arc<Mutex<LogSeen>> = Arc::default();
     let watch = {
         let shared = Arc::clone(shared);
         let seen = Arc::clone(&seen);
         move || {
-            shared.clock.whole_file_check_step();
             if shared.stop.is_raised() {
                 return true;
             }
             let Some(wal) = &shared.wal else {
                 return false;
             };
-            let mut seen = lock(&seen);
-            // What ended the statement stays, whatever a later look on its way out would find.
-            if seen.over.is_none() {
-                seen.over = wal.over_check_limit();
+            if let Some(log) = wal.over_check_limit() {
+                lock(&seen).over = Some(log);
+                return true;
             }
-            if seen.over.is_none()
+            let reading = lock(&seen).reading;
+            if reading
                 && let Some(log) = wal.over_limit()
                 && let Some(long_log) = long_log.take()
             {
                 long_log.say(&shared, log);
-                seen.long = true;
+                lock(&seen).long = true;
             }
-            seen.over.is_some()
+            false
         }
     };
-    shared.clock.whole_file_check_table(&table);
-    connection
-        .progress_handler(WHOLE_FILE_CHECK_STEPS, Some(watch))
-        .map_err(|error| in_scrub(sql_error(error, location)))?;
-    if let Some(wal) = &shared.wal {
-        wal.set_check_reads(true);
-    }
-    let checked = RuntimeDatabase::quick_check_table(connection, &table, location);
-    if let Some(wal) = &shared.wal {
-        wal.set_check_reads(false);
-    }
-    connection
-        .progress_handler(0, None::<fn() -> bool>)
-        .map_err(|error| in_scrub(sql_error(error, location)))?;
+    let run = || {
+        shared.clock.whole_file_check_table(table);
+        lock(&seen).reading = true;
+        if let Some(wal) = &shared.wal {
+            wal.set_check_reads(true);
+        }
+        let checked = RuntimeDatabase::quick_check_table(connection, table, location);
+        if let Some(wal) = &shared.wal {
+            wal.set_check_reads(false);
+        }
+        lock(&seen).reading = false;
+        checked
+    };
+    let observed = check.budget.check(connection, shared, watch, run);
     let (over, long) = {
         let seen = lock(&seen);
         (seen.over, seen.long)
     };
-    let detail = format!("table={table}");
     if long {
-        check.long_log_said.push(table);
+        check.long_log_said.push(table.clone());
     }
-    match (checked, over) {
-        (Ok(()), _) => Ok(None),
-        (Err(error), Some(over)) if error.code() != DatabaseCode::StateDatabaseCorrupt.code() => {
-            Ok(Some(over))
+    let failed = |mut error: GlobalLedgerError| {
+        // Preserve a concurrent log limit without declaring a successful deferral.
+        if let Some(log) = over {
+            append_detail(&mut error, &log_text(log));
         }
-        (Err(error), _) => {
-            let mut error = GlobalLedgerError::from(error);
-            append_detail(&mut error, &detail);
-            Err(in_scrub(error))
+        append_detail(&mut error, &format!("table={table}"));
+        Err(in_scrub(error))
+    };
+    match observed {
+        Err(Before::Stopped) => {
+            let read = match over {
+                Some(log) => TableRead::Log {
+                    log,
+                    started: false,
+                },
+                None => TableRead::Closing,
+            };
+            (Ok(read), [None, None])
+        }
+        Err(Before::Sql { error, after }) => {
+            let read = if shared.stop.is_raised()
+                && error
+                    .sqlite_error()
+                    .is_some_and(|error| error.extended_code == rusqlite::ffi::SQLITE_INTERRUPT)
+            {
+                Ok(TableRead::Closing)
+            } else {
+                failed(sql_error(error, location))
+            };
+            (read, [None, after])
+        }
+        Err(Before::Pressure(why)) => (Ok(TableRead::Pressure), [Some(why), None]),
+        Ok((checked, pressure, after, hook)) => {
+            let read = match (checked, hook) {
+                (Err(error), hook) if !error.is_sqlite_interrupt() => {
+                    let mut failure = GlobalLedgerError::from(error);
+                    if let Some(hook) = hook {
+                        append_detail(&mut failure, &format!("progress_handler={hook:?}"));
+                    }
+                    failed(failure)
+                }
+                (_, Some(hook)) => failed(hook_failure(hook)),
+                (Ok(()), None) => Ok(TableRead::Sound),
+                (Err(error), None) => match over {
+                    Some(log) => Ok(TableRead::Log { log, started: true }),
+                    None if pressure.is_some() => Ok(TableRead::Pressure),
+                    None if shared.stop.is_raised() => Ok(TableRead::Closing),
+                    None => failed(error.into()),
+                },
+            };
+            (read, [pressure, after])
         }
     }
+}
+
+/// Neither a callback panic caught by SQLite's wrapper nor a failed removal permits
+/// another statement on this connection. Keep both if removal also failed.
+fn hook_failure(hook: HookFailure) -> GlobalLedgerError {
+    let location = LedgerLocation::LedgerScrub.location();
+    match hook {
+        HookFailure::Sql(error) => sql_error(error, location),
+        HookFailure::Panicked { uninstall } => {
+            let mut failure = GlobalLedgerError::fatal(LedgerCode::WriterPanicked.code(), location);
+            append_detail(&mut failure, "progress_handler panicked");
+            if let Some(error) = uninstall {
+                append_detail(&mut failure, &format!("uninstall={error}"));
+            }
+            failure
+        }
+    }
+}
+
+/// Resource warnings describe this attempt alone. Only progress records carry resume state.
+fn report_pressure(
+    shared: &ScrubShared,
+    left: &[String],
+    table: &str,
+    elapsed_ms: u64,
+    pressure: Pressure,
+) {
+    let (outcome, detail) = match pressure {
+        Pressure::MemoryLow {
+            actual_bytes,
+            limit_bytes,
+        } => (
+            Outcome::new(LedgerCode::LedgerCheckMemoryLow)
+                .actual_bytes(actual_bytes)
+                .limit_bytes(limit_bytes),
+            format!("actual_bytes={actual_bytes} limit_bytes={limit_bytes}"),
+        ),
+        Pressure::Unavailable { developer } => (
+            Outcome::new(LedgerCode::LedgerCheckBudgetUnavailable),
+            developer,
+        ),
+    };
+    let outcome = outcome
+        .operation(LedgerLocation::LedgerScrub)
+        .elapsed_ms(elapsed_ms)
+        .check_tables_left(left.iter().map(String::as_str));
+    if shared.progress.is_some() {
+        shared.queue.capture_finding(outcome.clone());
+    }
+    let developer = format!(
+        "{detail} elapsed_ms={elapsed_ms} table={table} tables_left={}",
+        left.join(",")
+    );
+    lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
 }
 
 /// What is said once in a round of a table during whose check the log passes its ordinary limit and
@@ -1113,10 +1283,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// after it parks the scrub until the limit rises. The test can also hold the scrub inside a
 /// chunk's read transaction ([`Self::hold_chunks`]). One scrub per clock.
 #[cfg(any(test, feature = "test-hooks"))]
-#[derive(Default)]
 pub struct SteppingScrubClock {
     state: Mutex<Stepping>,
     changed: Condvar,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Default for SteppingScrubClock {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(Stepping {
+                whole_file_misses: Some(Ok(0)),
+                ..Stepping::default()
+            }),
+            changed: Condvar::new(),
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -1141,6 +1323,8 @@ struct Stepping {
     checked_tables: Vec<String>,
     /// The looks the whole-file checks have taken.
     whole_file_check_steps: u64,
+    whole_file_memory: Option<Result<(u64, u64), i32>>,
+    whole_file_misses: Option<Result<u64, i32>>,
     woken: bool,
     ended: bool,
     /// Every due time the scrub waited for, in order.
@@ -1243,6 +1427,16 @@ impl SteppingScrubClock {
         lock(&self.state).whole_file_check_steps
     }
 
+    /// Total and available physical bytes, or a system error. Only this clock is affected.
+    pub fn set_whole_file_memory(&self, sample: Result<(u64, u64), i32>) {
+        lock(&self.state).whole_file_memory = Some(sample);
+    }
+
+    /// A synthetic cumulative miss count (zero by default); none uses SQLite's own counter.
+    pub fn set_whole_file_misses(&self, sample: Option<Result<u64, i32>>) {
+        lock(&self.state).whole_file_misses = sample;
+    }
+
     /// The clock's time.
     pub fn now(&self) -> u64 {
         lock(&self.state).now_ms
@@ -1332,6 +1526,19 @@ impl LedgerScrubClock for SteppingScrubClock {
 
     fn whole_file_check_table(&self, table: &str) {
         lock(&self.state).checked_tables.push(table.to_owned());
+    }
+
+    fn whole_file_memory(&self) -> Option<std::io::Result<(u64, u64)>> {
+        let sample = lock(&self.state)
+            .whole_file_memory
+            .unwrap_or(Ok((16_u64 << 30, 8_u64 << 30)));
+        Some(sample.map_err(std::io::Error::from_raw_os_error))
+    }
+
+    fn whole_file_misses(&self) -> Option<std::io::Result<u64>> {
+        lock(&self.state)
+            .whole_file_misses
+            .map(|sample| sample.map_err(std::io::Error::from_raw_os_error))
     }
 
     fn whole_file_check_step(&self) {
