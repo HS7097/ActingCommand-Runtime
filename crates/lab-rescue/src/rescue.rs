@@ -4473,6 +4473,66 @@ fn state_root_claim(context: &Context<'_>, params: Params<'_>) -> Exit {
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
 }
 
+/// Only the direct diagnostic projects this pair. Older builds and checks made without
+/// the requested install root provide no evidence, even if the configuration passed.
+fn adb_usage(checked: &programs::Checked) -> Option<Value> {
+    if !checked.install_root || !checked.passed() {
+        return None;
+    }
+    let report = &checked.report;
+    let usage = report.get("adb_usage")?.as_object()?;
+    let count = usize::try_from(usage.get("instance_count")?.as_u64()?).ok()?;
+    let aliases = usage.get("other_aliases")?.as_array()?;
+    let instances = report["instances"].as_array()?;
+    if usage.len() != 2
+        || aliases.len() > count
+        || report["instance_count"].as_u64()? != instances.len() as u64
+        || report["adb_default"]["path"].as_str()?.is_empty()
+    {
+        return None;
+    }
+    match report["adb_default"]["state"].as_str()? {
+        "ok" => {}
+        "missing" | "sha256_mismatch" if count == aliases.len() => {}
+        _ => return None,
+    }
+    let mut registered = BTreeMap::new();
+    for instance in instances {
+        let alias = instance["alias"].as_str()?;
+        actingcommand_contract::validate_instance_alias(alias).ok()?;
+        let device = match instance["mode"].as_str()? {
+            "device_registry" => true,
+            "fixture_simulation" => false,
+            _ => return None,
+        };
+        if registered.insert(alias, device).is_some() {
+            return None;
+        }
+    }
+    // iOS handsets have registry entries but no adb. Their system is always explicit.
+    let ios = report["config_manifest"]["parameters"]
+        .as_array()?
+        .iter()
+        .filter(|row| {
+            row["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("instance.") && key.ends_with(".device_system"))
+                && row["value"]["value"] == "ios"
+        })
+        .count();
+    let devices = registered.values().filter(|&&device| device).count();
+    if devices.checked_sub(ios)? != count {
+        return None;
+    }
+    for other in aliases {
+        let alias = other.as_str()?;
+        if alias.contains(['/', '\\']) || registered.remove(alias) != Some(true) {
+            return None;
+        }
+    }
+    Some(json!({"instance_count": count, "other_aliases": aliases}))
+}
+
 /// `check-config [<file>]`: the live build's check-config of `file`, or of the root's
 /// configuration, judged as the root's (`--install-root`).
 fn check_config(context: &Context<'_>, params: Params<'_>) -> Exit {
@@ -4501,6 +4561,10 @@ fn check_config(context: &Context<'_>, params: Params<'_>) -> Exit {
             serde_json::to_value(&checked.summary).unwrap_or(Value::Null),
         );
         members.insert("install_root".to_owned(), Value::Bool(checked.install_root));
+        members.insert(
+            "adb_usage".to_owned(),
+            adb_usage(&checked).unwrap_or(Value::Null),
+        );
         Ok(if checked.passed() {
             cli_line::success(
                 members,
