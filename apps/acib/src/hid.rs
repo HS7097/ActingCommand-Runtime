@@ -8,7 +8,8 @@
 //! `hid-probe` only reads: the display service's media support information and its media stream
 //! server's status, and the HID service's list of surfaces, each within `--wait-ms`. `stream`
 //! starts the screen's media stream (the audio stream, then the video stream, on one session),
-//! holds it, reads the server's status, stops it and reads the status again. `tap`, `long-tap`,
+//! holds it, reads the server's status and, when permitted, stops and checks it. USB-only
+//! diagnostics require an external media window and [`finish_usb`]. `tap`, `long-tap`,
 //! `swipe` and `drag` start the stream (the phone drops every synthetic HID event while no media
 //! stream of the display service is on: `hid.rs` 1-11), hold it [`STREAM_SETTLE`], connect the HID
 //! service and read its list of surfaces, then hand the HID service to `gesture.rs`'s runner as
@@ -40,7 +41,8 @@
 
 use crate::answer::{
     CommandName, ErrorKind, Failure, HidProbe, Line, Occupancy, Part, PartOutcome, Problem,
-    ReleaseLine, Stage, StreamFacts, StreamLine, Surface, Surfaces, Touch, whole_milliseconds,
+    ReleaseLine, Stage, StreamFacts, StreamLine, Surface, Surfaces, Touch, UsbSettlement,
+    whole_milliseconds,
 };
 use crate::args::Target;
 use crate::bridge::{self, Context};
@@ -276,16 +278,25 @@ async fn usb_status(display: &mut Display, by: Instant) -> Part {
         .and_then(|d| d.get("sessions"))
         .and_then(|v| v.as_array())
         .map(Vec::len);
-    let clear = fields.and_then(|d| d.get(STREAM_CONFIG)).is_none_or(|v| {
-        v.as_dictionary().is_some_and(|d| d.is_empty()) || v.as_array().is_some_and(Vec::is_empty)
+    // Admit only the observed status envelope. Do not guess what an extra configuration
+    // belongs to, or treat the list entries as authenticated session identifiers.
+    let known = fields.is_some_and(|fields| {
+        fields.iter().all(|(key, value)| match key.as_str() {
+            "running" | "sessions" | "runDurationSeconds" => true,
+            STREAM_CONFIG => {
+                value.as_dictionary().is_some_and(|d| d.is_empty())
+                    || value.as_array().is_some_and(Vec::is_empty)
+            }
+            _ => false,
+        })
     });
-    occupancy(running, sessions, clear)
+    occupancy(running, sessions, known)
 }
 
-fn occupancy(running: Option<bool>, sessions: Option<usize>, config_clear: bool) -> Part {
-    let state = match (running, sessions) {
-        (Some(false), Some(0)) if config_clear => Occupancy::Idle,
-        (Some(true), Some(1..)) => Occupancy::Occupied,
+fn occupancy(running: Option<bool>, sessions: Option<usize>, known: bool) -> Part {
+    let state = match (running, sessions, known) {
+        (Some(false), Some(0), true) => Occupancy::Idle,
+        (Some(true), Some(1..), true) => Occupancy::Occupied,
         _ => Occupancy::Unknown,
     };
     Part {
@@ -297,11 +308,20 @@ fn occupancy(running: Option<bool>, sessions: Option<usize>, config_clear: bool)
     }
 }
 
+fn idle(status: &Part) -> bool {
+    status.outcome == PartOutcome::Answered
+        && status.error_kind.is_none()
+        && status.occupancy == Some(Occupancy::Idle)
+        && status.sessions == Some(0)
+}
+
 fn preflight_problem(status: &Part) -> Option<Problem> {
-    match status.occupancy {
-        Some(Occupancy::Idle) if status.outcome == PartOutcome::Answered => None,
-        Some(Occupancy::Occupied) => Some(Problem::StreamOccupied),
-        _ => Some(Problem::StreamStatusUnknown),
+    if idle(status) {
+        None
+    } else if status.occupancy == Some(Occupancy::Occupied) {
+        Some(Problem::StreamOccupied)
+    } else {
+        Some(Problem::StreamStatusUnknown)
     }
 }
 
@@ -436,6 +456,8 @@ trait Screen {
     /// request is built, `start_sent` in `facts`, and once it is answered the leg's own
     /// (`audio_started`, `video_started`).
     async fn start(&mut self, leg: Leg, facts: &mut StreamFacts) -> Result<(), Trouble>;
+    /// Private local session used on this same control connection, never a device status field.
+    fn usb_session(&self) -> Option<&str>;
     /// The display service's stop of every stream, its answer dropped unread.
     async fn stop(&mut self) -> Result<(), ErrorKind>;
     /// The display service's status of its media stream server, by `by` ([`read_value`]).
@@ -507,8 +529,10 @@ impl Screen for Phone<'_> {
     }
 
     async fn drain(&mut self, facts: &mut StreamFacts) {
-        facts.audio_datagrams += taken(self.audio.as_ref(), None).await;
-        facts.video_datagrams += taken(self.video.as_ref(), self.video_sample.as_mut()).await;
+        facts.audio_datagrams +=
+            taken(self.audio.as_ref(), self.video_sample.as_mut(), Leg::Audio).await;
+        facts.video_datagrams +=
+            taken(self.video.as_ref(), self.video_sample.as_mut(), Leg::Video).await;
     }
 
     async fn bind(&mut self, leg: Leg) -> Result<(), Trouble> {
@@ -606,6 +630,12 @@ impl Screen for Phone<'_> {
         Ok(())
     }
 
+    fn usb_session(&self) -> Option<&str> {
+        // One Phone owns one display client and one tunnel. There is no reconnect or lookup
+        // between the starts and the status read that immediately precedes a USB stop.
+        self.session.as_deref()
+    }
+
     /// The library's `stop_media_stream`, which asks the display service to stop every stream
     /// (`stopAll`: idevice 0.1.68, `services/core_device/display_stream/client.rs` 59-68), one an
     /// earlier run left among them.
@@ -687,12 +717,13 @@ fn cut(facts: &StreamFacts) -> Trouble {
 
 /// The start (`stream_start`): a socket inside the tunnel for each leg `streams` names, then each
 /// leg started, in their order (the audio stream, then the video stream, on one session; ACIB-WAYS:
-/// of `video`, the video stream alone). From the first start sent on, the stream is stopped
-/// whatever follows ([`stop_stream`]).
+/// of `video`, the video stream alone). The USB command binds every answer to the same
+/// client session. Neither an attempted start nor one answered leg permits a global stop.
 async fn start_stream<S: Screen>(
     screen: &mut S,
     facts: &mut StreamFacts,
     streams: Streams,
+    mut usb_session: Option<&mut String>,
 ) -> Result<(), Trouble> {
     screen.enter(Stage::StreamStart);
     for &leg in streams.legs() {
@@ -700,6 +731,17 @@ async fn start_stream<S: Screen>(
     }
     for &leg in streams.legs() {
         screen.start(leg, facts).await?;
+        if let Some(owner) = usb_session.as_deref_mut() {
+            let current = screen
+                .usb_session()
+                .filter(|id| !id.is_empty())
+                .ok_or((Problem::StreamOwnershipUnconfirmed, None))?;
+            if owner.is_empty() {
+                owner.push_str(current);
+            } else if owner.as_str() != current {
+                return Err((Problem::StreamOwnershipUnconfirmed, None));
+            }
+        }
     }
     Ok(())
 }
@@ -726,6 +768,18 @@ async fn stop_every_stream<S: Screen>(
     by: Instant,
 ) -> Option<Trouble> {
     screen.drain(facts).await;
+    let trouble = stop_once(screen, facts, by).await;
+    screen.drain(facts).await;
+    trouble
+}
+
+/// The USB caller has just checked the same connection. Do not wait on a drain or make
+/// another request between that decision and its one stop attempt.
+async fn stop_once<S: Screen>(
+    screen: &mut S,
+    facts: &mut StreamFacts,
+    by: Instant,
+) -> Option<Trouble> {
     screen.enter(Stage::StreamStop);
     let trouble = if screen.now() >= by {
         Some((Problem::StreamStopUnanswered, None))
@@ -740,7 +794,6 @@ async fn stop_every_stream<S: Screen>(
         }
     };
     facts.stopped = Some(trouble.is_none());
-    screen.drain(facts).await;
     trouble
 }
 
@@ -766,7 +819,11 @@ fn stream_on(status: &serde_json::Value) -> bool {
 /// The datagrams `socket` holds now, counted and, on the USB video socket alone, sampled: each
 /// one ready is taken; when none is, the task yields once (the tunnel's own task may hold more)
 /// and takes on, and stops at the next that is not ready, or at [`MOST_TAKEN`].
-async fn taken(socket: Option<&UdpSocketHandle>, mut sample: Option<&mut VideoSample>) -> u64 {
+async fn taken(
+    socket: Option<&UdpSocketHandle>,
+    mut sample: Option<&mut VideoSample>,
+    leg: Leg,
+) -> u64 {
     let Some(socket) = socket else {
         return 0;
     };
@@ -775,7 +832,9 @@ async fn taken(socket: Option<&UdpSocketHandle>, mut sample: Option<&mut VideoSa
     while count < MOST_TAKEN {
         match tokio::time::timeout(Duration::ZERO, socket.recv()).await {
             Ok(Ok(datagram)) => {
-                if let Some(sample) = &mut sample {
+                if leg == Leg::Video
+                    && let Some(sample) = &mut sample
+                {
                     sample.datagram(&datagram.data);
                 }
                 count += 1;
@@ -845,7 +904,19 @@ pub async fn stream(
     };
     let mut phone = Phone::new(display, &mut tunnel, &handshake, context);
     phone.video_sample = target.usb_only().then(|| VideoSample::new(verify_decode));
-    streamed(&mut phone, ways, deadlines, &mut line).await;
+    if target.usb_only() {
+        // Keep a partial receipt even if a step overruns its own wait. This margin is
+        // inside the command deadline and outside every read/stop/decode deadline.
+        let by = deadlines.last + LAST_MARGIN / 2;
+        if tokio::time::timeout_at(by, streamed(&mut phone, ways, deadlines, &mut line))
+            .await
+            .is_err()
+        {
+            line.problem.get_or_insert(Problem::DeadlinePassed);
+        }
+    } else {
+        streamed(&mut phone, ways, deadlines, &mut line).await;
+    }
     Ok(Line::Stream(line))
 }
 
@@ -863,6 +934,7 @@ fn stream_line(device: u32, hold_ms: u64, ways: StreamWays, usb_only: bool) -> S
         stream: StreamFacts::default(),
         preflight: None,
         video_evidence: None,
+        cleanup: usb_only.then(|| UsbSettlement::NotStarted.into()),
         decode: None,
         status: None,
         stopped_status: None,
@@ -875,7 +947,8 @@ fn stream_line(device: u32, hold_ms: u64, ways: StreamWays, usb_only: bool) -> S
 /// `stream`'s steps once the display service is connected: the stream started ([`start_stream`],
 /// of the legs `ways` names) by the deadline less the reserve; held `hold_ms` (`stream_hold`, no
 /// later than that); the server's status read (`stream_status`); the stream stopped (`stream_stop`)
-/// and the status read again (`stopped_status`). Whatever ended the start, a start sent is stopped.
+/// and the status read again (`stopped_status`). USB requires the ownership check in
+/// [`finish_usb`]; the legacy paths retain their own start/stop rules.
 /// (ACIB-WAYS) With `--leave-on`, a stream started whole is left on once its status is read: no
 /// stop is sent, `stopped` is false and the status is not read again; a start that failed or was
 /// cut is stopped as ever.
@@ -886,6 +959,7 @@ async fn streamed<S: Screen>(
     line: &mut StreamLine,
 ) {
     let usb_only = line.usb_only == Some(true);
+    let mut owner = String::new();
     let mut decode_input = None;
     if usb_only {
         screen.enter(Stage::StreamPreflight);
@@ -896,78 +970,60 @@ async fn streamed<S: Screen>(
             return;
         }
     }
-    let mut facts = StreamFacts::default();
     let started = if screen.now() >= deadlines.gesture {
         Err((Problem::NoTimeLeft, None))
     } else {
+        if usb_only {
+            line.cleanup = Some(UsbSettlement::Interrupted.into());
+        }
         tokio::time::timeout_at(
             deadlines.gesture,
-            start_stream(screen, &mut facts, ways.streams),
+            start_stream(
+                screen,
+                &mut line.stream,
+                ways.streams,
+                usb_only.then_some(&mut owner),
+            ),
         )
         .await
-        .unwrap_or_else(|_| Err(cut(&facts)))
+        .unwrap_or_else(|_| Err(cut(&line.stream)))
     };
     if started.is_ok() {
         screen.enter(Stage::StreamHold);
         let holding = screen.now();
         let until = (holding + Duration::from_millis(line.hold_ms)).min(deadlines.gesture);
-        screen.idle_until(until, &mut facts).await;
+        screen.idle_until(until, &mut line.stream).await;
         line.held_ms = Some(whole_milliseconds(
             screen.now().saturating_duration_since(holding),
         ));
-        screen.enter(Stage::StreamStatus);
-        line.status = Some(screen.status(deadlines.lift).await.0);
-        // Never let packets first observed during teardown complete the sample.
         if usb_only {
             (line.video_evidence, decode_input) = screen.finish_sample();
+            if !line.video_evidence.as_ref().is_some_and(|evidence| {
+                evidence.confirmed() && evidence.sampled_datagrams() <= line.stream.video_datagrams
+            }) || (line.decode.is_some()
+                && !decode_input.as_ref().is_some_and(DecodeInput::complete))
+            {
+                line.problem = Some(Problem::VideoEvidenceIncomplete);
+            }
         }
+        screen.enter(Stage::StreamStatus);
+        line.status = Some(screen.status(deadlines.lift).await.0);
     }
-    let active = line.status.as_ref().is_some_and(|part| {
-        part.occupancy == Some(Occupancy::Occupied)
-            && part.sessions == Some(ways.streams.legs().len())
-    });
-    let format = line
-        .video_evidence
-        .as_ref()
-        .is_some_and(VideoEvidence::confirmed);
-    // Preserve the first failed check of the verification run, even if stopping also fails.
-    // Always run the usual teardown; the stop result and readback have their own fields.
-    let before_stop = if line.decode.is_some() && started.is_ok() {
-        if !format || !decode_input.as_ref().is_some_and(DecodeInput::complete) {
-            Some((Problem::VideoEvidenceIncomplete, None))
-        } else if !active {
-            Some((Problem::StreamActivityUnconfirmed, None))
-        } else {
-            None
+    if usb_only {
+        if let Err((problem, kind)) = started {
+            line.problem = Some(problem);
+            line.error_kind = kind;
+            line.cleanup = Some(
+                if line.stream.start_sent {
+                    UsbSettlement::Withheld
+                } else {
+                    UsbSettlement::NotStarted
+                }
+                .into(),
+            );
+            return;
         }
-    } else {
-        None
-    };
-    let left_on = ways.leave_on && started.is_ok();
-    let stopped = if left_on {
-        facts.stopped = Some(false);
-        None
-    } else {
-        stop_stream(screen, &mut facts, deadlines.stop).await
-    };
-    if facts.start_sent && !left_on {
-        screen.enter(Stage::StoppedStatus);
-        line.stopped_status = Some(screen.status(deadlines.last).await.0);
-    }
-    line.stream = facts;
-    (line.problem, line.error_kind) = split(started.err().or(before_stop).or(stopped));
-    if usb_only && line.problem.is_none() {
-        line.problem = if !active {
-            Some(Problem::StreamActivityUnconfirmed)
-        } else if line.stopped_status.as_ref().and_then(|part| part.occupancy)
-            != Some(Occupancy::Idle)
-        {
-            Some(Problem::StreamIdleUnconfirmed)
-        } else if !format {
-            Some(Problem::VideoEvidenceIncomplete)
-        } else {
-            None
-        };
+        finish_usb(screen, ways.streams, &owner, deadlines, line).await;
         if line.problem.is_none() && line.decode.is_some() {
             screen.enter(Stage::VideoDecode);
             let evidence = DecodeEvidence::verify(decode_input, deadlines.last.into_std());
@@ -976,7 +1032,89 @@ async fn streamed<S: Screen>(
             }
             line.decode = Some(evidence);
         }
+        return;
     }
+
+    let left_on = ways.leave_on && started.is_ok();
+    let stopped = if left_on {
+        line.stream.stopped = Some(false);
+        None
+    } else {
+        stop_stream(screen, &mut line.stream, deadlines.stop).await
+    };
+    if line.stream.start_sent && !left_on {
+        screen.enter(Stage::StoppedStatus);
+        line.stopped_status = Some(screen.status(deadlines.last).await.0);
+    }
+    (line.problem, line.error_kind) = split(started.err().or(stopped));
+}
+
+/// Only for an independently authorized, installation-exclusive media window. This operation
+/// cannot acquire that authority. No server-side session token or selective stop is assumed.
+async fn finish_usb<S: Screen>(
+    screen: &mut S,
+    streams: Streams,
+    owner: &str,
+    deadlines: Deadlines,
+    line: &mut StreamLine,
+) {
+    line.cleanup = Some(UsbSettlement::Withheld.into());
+    let same = !owner.is_empty() && screen.usb_session() == Some(owner);
+    let started = line.stream.start_sent
+        && line.stream.video_started
+        && line.stream.audio_started == (streams == Streams::AudioVideo);
+    if !same || !started {
+        line.problem
+            .get_or_insert(Problem::StreamOwnershipUnconfirmed);
+        return;
+    }
+    if line.status.as_ref().is_some_and(idle) {
+        line.cleanup = Some(UsbSettlement::AlreadyIdle.into());
+        line.problem
+            .get_or_insert(Problem::StreamActivityUnconfirmed);
+        return;
+    }
+    let active = line.status.as_ref().is_some_and(|status| {
+        status.outcome == PartOutcome::Answered
+            && status.error_kind.is_none()
+            && status.occupancy == Some(Occupancy::Occupied)
+            && status.sessions == Some(streams.legs().len())
+    });
+    if !active {
+        line.problem
+            .get_or_insert(Problem::StreamActivityUnconfirmed);
+        return;
+    }
+    if line.problem.is_some()
+        || !line.preflight.as_ref().is_some_and(idle)
+        || !line
+            .video_evidence
+            .as_ref()
+            .is_some_and(VideoEvidence::confirmed)
+    {
+        line.problem
+            .get_or_insert(Problem::StreamOwnershipUnconfirmed);
+        return;
+    }
+    if screen.now() >= deadlines.stop {
+        line.problem = Some(Problem::StreamStopUnanswered);
+        return;
+    }
+    line.cleanup = Some(UsbSettlement::StopUnconfirmed.into());
+    if let Some((problem, kind)) = stop_once(screen, &mut line.stream, deadlines.stop).await {
+        line.problem = Some(problem);
+        line.error_kind = kind;
+        return;
+    }
+    line.cleanup = Some(UsbSettlement::IdleUnconfirmed.into());
+    screen.enter(Stage::StoppedStatus);
+    let after = screen.status(deadlines.last).await.0;
+    if idle(&after) && screen.usb_session() == Some(owner) {
+        line.cleanup = Some(UsbSettlement::ConfirmedIdle.into());
+    } else {
+        line.problem = Some(Problem::StreamIdleUnconfirmed);
+    }
+    line.stopped_status = Some(after);
 }
 
 /// The problem and the error's kind of `trouble`, apart.
@@ -996,7 +1134,7 @@ async fn prepare<S: Screen>(
     facts: &mut StreamFacts,
     streams: Streams,
 ) -> Result<(), Trouble> {
-    start_stream(screen, facts, streams).await?;
+    start_stream(screen, facts, streams, None).await?;
     screen.enter(Stage::StreamSettle);
     let settled = screen.now() + STREAM_SETTLE;
     screen.idle_until(settled, facts).await;
@@ -1268,6 +1406,10 @@ mod tests {
         usb_statuses: std::collections::VecDeque<Part>,
         video: Option<VideoEvidence>,
         decode_input: Option<DecodeInput>,
+        session: Option<&'static str>,
+        replace_control: bool,
+        fail_start: Option<Leg>,
+        fail_stop: bool,
         asked: Vec<Asked>,
         stages: Vec<Stage>,
         sent: Vec<Report>,
@@ -1283,6 +1425,10 @@ mod tests {
                 usb_statuses: Default::default(),
                 video: None,
                 decode_input: None,
+                session: Some("local"),
+                replace_control: false,
+                fail_start: None,
+                fail_stop: false,
                 asked: Vec::new(),
                 stages: Vec::new(),
                 sent: Vec::new(),
@@ -1313,7 +1459,10 @@ mod tests {
             self.stages.push(stage);
         }
 
-        async fn idle_until(&mut self, at: Instant, _facts: &mut StreamFacts) {
+        async fn idle_until(&mut self, at: Instant, facts: &mut StreamFacts) {
+            if let Some(video) = self.video {
+                facts.video_datagrams = video.sampled_datagrams();
+            }
             self.passed = self.passed.max(at.saturating_duration_since(self.base));
         }
 
@@ -1327,6 +1476,12 @@ mod tests {
         async fn start(&mut self, leg: Leg, facts: &mut StreamFacts) -> Result<(), Trouble> {
             self.asked.push(Start(leg));
             facts.start_sent = true;
+            if self.fail_start == Some(leg) {
+                return Err((
+                    Problem::StreamStartFailed,
+                    Some(ErrorKind::ConnectionFailed),
+                ));
+            }
             match leg {
                 Leg::Audio => facts.audio_started = true,
                 Leg::Video => facts.video_started = true,
@@ -1334,13 +1489,23 @@ mod tests {
             Ok(())
         }
 
+        fn usb_session(&self) -> Option<&str> {
+            self.session
+        }
+
         async fn stop(&mut self) -> Result<(), ErrorKind> {
             self.asked.push(Stop);
+            if self.fail_stop {
+                return Err(ErrorKind::ConnectionFailed);
+            }
             Ok(())
         }
 
         async fn status(&mut self, _by: Instant) -> (Part, Option<serde_json::Value>) {
             self.asked.push(Status);
+            if self.replace_control && self.stages.last() == Some(&Stage::StreamStatus) {
+                self.session = Some("replacement");
+            }
             if let Some(part) = self.usb_statuses.pop_front() {
                 return (part, None);
             }
@@ -1509,7 +1674,13 @@ mod tests {
         assert_eq!(line.problem, None);
         let legacy = value(&line);
         assert_eq!(legacy["device"], 4);
-        for key in ["usb_only", "preflight", "video_evidence", "decode"] {
+        for key in [
+            "usb_only",
+            "preflight",
+            "video_evidence",
+            "decode",
+            "cleanup",
+        ] {
             assert!(legacy.get(key).is_none());
         }
 
@@ -1547,6 +1718,7 @@ mod tests {
             on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
             assert_eq!(screen.asked, [Status]);
             assert_eq!(answer.problem, Some(problem));
+            assert_eq!(answer.cleanup, Some(UsbSettlement::NotStarted.into()));
             assert!(!Line::Stream(answer).answered());
         }
 
@@ -1579,32 +1751,75 @@ mod tests {
         assert!(!unknown.evidence().confirmed());
         let headers = sample.evidence();
         assert!(headers.confirmed());
-        for (video, active, after, problem) in [
+        let mut foreign = packet(5, 100, 1);
+        foreign[11] = 8;
+        sample.datagram(&foreign);
+        let changed = sample.evidence();
+        assert!(!changed.confirmed());
+        for (video, active, after, problem, settlement) in [
             (
                 no_packets,
                 busy.clone(),
                 idle.clone(),
                 Some(Problem::VideoEvidenceIncomplete),
+                UsbSettlement::Withheld,
             ),
             (
                 no_picture,
                 busy.clone(),
                 idle.clone(),
                 Some(Problem::VideoEvidenceIncomplete),
+                UsbSettlement::Withheld,
+            ),
+            (
+                changed,
+                busy.clone(),
+                idle.clone(),
+                Some(Problem::VideoEvidenceIncomplete),
+                UsbSettlement::Withheld,
+            ),
+            (
+                headers,
+                occupancy(Some(true), Some(2), true),
+                idle.clone(),
+                Some(Problem::StreamActivityUnconfirmed),
+                UsbSettlement::Withheld,
+            ),
+            (
+                headers,
+                occupancy(Some(true), Some(1), false),
+                idle.clone(),
+                Some(Problem::StreamActivityUnconfirmed),
+                UsbSettlement::Withheld,
+            ),
+            (
+                headers,
+                Part::outcome_only(PartOutcome::NoAnswer, None),
+                idle.clone(),
+                Some(Problem::StreamActivityUnconfirmed),
+                UsbSettlement::Withheld,
             ),
             (
                 headers,
                 idle.clone(),
                 idle.clone(),
                 Some(Problem::StreamActivityUnconfirmed),
+                UsbSettlement::AlreadyIdle,
             ),
             (
                 headers,
                 busy.clone(),
                 busy.clone(),
                 Some(Problem::StreamIdleUnconfirmed),
+                UsbSettlement::IdleUnconfirmed,
             ),
-            (headers, busy.clone(), idle.clone(), None),
+            (
+                headers,
+                busy.clone(),
+                idle.clone(),
+                None,
+                UsbSettlement::ConfirmedIdle,
+            ),
         ] {
             let mut screen = TestScreen::new(None);
             screen.usb_statuses = [idle.clone(), active, after].into();
@@ -1612,24 +1827,150 @@ mod tests {
             let mut answer = stream_line(4, 100, ways, true);
             let deadlines = screen.deadlines();
             on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
-            assert_eq!(
-                screen.asked,
-                [
-                    Status,
-                    Bind(Leg::Video),
-                    Start(Leg::Video),
-                    Status,
-                    Stop,
-                    Status
-                ]
-            );
+            if matches!(
+                settlement,
+                UsbSettlement::Withheld | UsbSettlement::AlreadyIdle
+            ) {
+                assert_eq!(
+                    screen.asked,
+                    [Status, Bind(Leg::Video), Start(Leg::Video), Status]
+                );
+                assert_eq!(answer.stream.stopped, None);
+                assert!(answer.stopped_status.is_none());
+            } else {
+                assert_eq!(
+                    screen.asked,
+                    [
+                        Status,
+                        Bind(Leg::Video),
+                        Start(Leg::Video),
+                        Status,
+                        Stop,
+                        Status
+                    ]
+                );
+                assert_eq!(answer.stream.stopped, Some(true));
+            }
+            assert_eq!(answer.cleanup, Some(settlement.into()));
             assert_eq!(answer.problem, problem);
             let shown = value(&answer);
+            assert_eq!(
+                shown["cleanup"]["block_media"],
+                matches!(
+                    settlement,
+                    UsbSettlement::Withheld | UsbSettlement::IdleUnconfirmed
+                )
+            );
             assert!(shown.get("device").is_none());
             assert_eq!(shown["usb_only"], true);
             assert_eq!(shown["preflight"]["occupancy"], "idle");
             assert!(shown.get("decode").is_none());
             assert_eq!(Line::Stream(answer).answered(), problem.is_none());
+        }
+
+        let both = StreamWays::default();
+        let mut screen = TestScreen::new(None);
+        screen.usb_statuses = [
+            idle.clone(),
+            occupancy(Some(true), Some(2), true),
+            idle.clone(),
+        ]
+        .into();
+        screen.video = Some(headers);
+        let mut answer = stream_line(4, 100, both, true);
+        let deadlines = screen.deadlines();
+        on_a_runtime(streamed(&mut screen, both, deadlines, &mut answer));
+        assert_eq!(
+            screen.asked,
+            [
+                Status,
+                Bind(Leg::Audio),
+                Bind(Leg::Video),
+                Start(Leg::Audio),
+                Start(Leg::Video),
+                Status,
+                Stop,
+                Status
+            ]
+        );
+        assert_eq!(answer.cleanup, Some(UsbSettlement::ConfirmedIdle.into()));
+        assert!(Line::Stream(answer).answered());
+
+        // A failed second leg can leave the first running. Keep that first failure, never
+        // try to take over the server or even read back across an uncertain connection.
+        let mut screen = TestScreen::new(None);
+        screen.usb_statuses.push_back(idle.clone());
+        screen.fail_start = Some(Leg::Video);
+        let mut answer = stream_line(4, 100, both, true);
+        let deadlines = screen.deadlines();
+        on_a_runtime(streamed(&mut screen, both, deadlines, &mut answer));
+        assert_eq!(
+            screen.asked,
+            [
+                Status,
+                Bind(Leg::Audio),
+                Bind(Leg::Video),
+                Start(Leg::Audio),
+                Start(Leg::Video)
+            ]
+        );
+        assert!(answer.stream.audio_started && !answer.stream.video_started);
+        assert_eq!(answer.stream.stopped, None);
+        assert_eq!(answer.problem, Some(Problem::StreamStartFailed));
+        assert_eq!(answer.error_kind, Some(ErrorKind::ConnectionFailed));
+        assert_eq!(answer.cleanup, Some(UsbSettlement::Withheld.into()));
+        assert_eq!(value(&answer)["cleanup"]["block_media"], true);
+        let interrupted = Line::deadline_passed(
+            CommandName::Stream,
+            None,
+            None,
+            Some(Stage::StreamStart),
+            None,
+        )
+        .on_usb_stream(true, true);
+        assert_eq!(value(&interrupted)["cleanup"]["state"], "interrupted");
+        assert_eq!(value(&interrupted)["cleanup"]["block_media"], true);
+
+        // Even matching counts and a good sample cannot move a stop to another control
+        // connection. Nor does an unconfirmed stop permit another media request.
+        for (replace, stop_failure, outcome, problem) in [
+            (
+                true,
+                false,
+                UsbSettlement::Withheld,
+                Problem::StreamOwnershipUnconfirmed,
+            ),
+            (
+                false,
+                true,
+                UsbSettlement::StopUnconfirmed,
+                Problem::StreamStopFailed,
+            ),
+        ] {
+            let mut screen = TestScreen::new(None);
+            screen.usb_statuses = [idle.clone(), busy.clone(), idle.clone()].into();
+            screen.replace_control = replace;
+            screen.fail_stop = stop_failure;
+            screen.video = Some(headers);
+            let mut answer = stream_line(4, 100, ways, true);
+            let deadlines = screen.deadlines();
+            on_a_runtime(streamed(&mut screen, ways, deadlines, &mut answer));
+            assert_eq!(answer.problem, Some(problem));
+            assert_eq!(answer.cleanup, Some(outcome.into()));
+            assert_eq!(value(&answer)["cleanup"]["block_media"], true);
+            assert_eq!(answer.stream.stopped, stop_failure.then_some(false));
+            assert!(answer.stopped_status.is_none());
+            if replace {
+                assert_eq!(
+                    screen.asked,
+                    [Status, Bind(Leg::Video), Start(Leg::Video), Status]
+                );
+            } else {
+                assert_eq!(
+                    screen.asked,
+                    [Status, Bind(Leg::Video), Start(Leg::Video), Status, Stop]
+                );
+            }
         }
 
         // The exact same framing fixture is deliberately not a valid HEVC bitstream. A
@@ -1664,6 +2005,7 @@ mod tests {
             let decode = value(&answer.decode);
             if after == idle {
                 assert_eq!(answer.problem, Some(Problem::VideoDecodeFailed));
+                assert_eq!(answer.cleanup, Some(UsbSettlement::ConfirmedIdle.into()));
                 assert!(
                     screen
                         .stages
@@ -1675,6 +2017,7 @@ mod tests {
                 assert!(decode["measurement"].get("layout").is_none());
             } else {
                 assert_eq!(answer.problem, Some(Problem::StreamIdleUnconfirmed));
+                assert_eq!(answer.cleanup, Some(UsbSettlement::IdleUnconfirmed.into()));
                 assert_eq!(screen.stages.last(), Some(&Stage::StoppedStatus));
                 assert_eq!(decode["state"], "not_run");
                 assert!(decode.get("measurement").is_none());

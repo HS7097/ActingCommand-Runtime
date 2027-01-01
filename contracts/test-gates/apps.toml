@@ -2306,7 +2306,7 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::answer::tests::apps_names_no_identifier_when_more_than_the_bound_or_more_than_half_match",
     "actingcommand-ios-bridge::bin:acib::args::tests::max_matching_takes_its_limit_of_twenty_and_refuses_one_more",
 ]
-incident = ["#479 ACIB-0", "#535 B1", "#535 B2"]
+incident = ["#479 ACIB-0", "#535 B1", "#535 B2", "#535 B2a"]
 
 # Workflow #479 ACIB-1 (0.12.73; apps/acib, its README; brief rd-1118/brief-479-acib1-screenshot-foreground.md): acib screenshot takes --device and a non-empty --out, --via with one of its own words (screen_capture, the default, and instruments) and --timeout-ms, in any order; every other screenshot line is refused, no other command takes --out or --via, and there is no foreground command, the library offering no way to ask which application is in front (1, 2). A screenshot's line names the way, the picture's format, width and height as its header gives them and its length, and holds nothing of the picture's content (no text a chunk carries, no byte of its data); a picture whose header cannot be read keeps its length and its file, names no format or size and answers picture_header_truncated or picture_header_unknown, status 1 (3). Each way has a word of its own, the one --via takes and the line names (4). The header is read by the program's own lines, no image library: a PNG's signature and IHDR chunk give its width and height; a JPEG's first frame header after other segments, fill bytes and standalone markers gives them, for every start of frame code but 0xC4, 0xC8 and 0xCC (5, 6); bytes that end before the size, at every length, are truncated (7); a GIF, a TIFF, text, a PNG whose first chunk is not IHDR, a JPEG with no marker, a scan or the end before a frame header, a segment shorter than its length, and a size of 0 are unknown (8). Adapted (ACIB-0's own tests, in the row above): each_answer_is_one_json_line_of_its_shape_and_its_status holds a screenshot line, a header-truncated one and two screenshot refusals with their way, the_answers_hold_no_member_for_an_identifier the screenshot line's members, every_problem_word_is_this_programs_own_snake_case_word the eight new words. Fix round 1 (brief rd-1118/brief-479-acib1-fix1.md): a JPEG whose EXIF segment (APP1) holds an embedded thumbnail with a frame header of its own answers the outer picture's size, the segment skipped whole by its length (9); a picture that cannot be written whole into the file made (a write or the flush failing, after a part of it or none) has that file removed, once, after it is closed, and answers whether a file is left, only when the removal failed too; a picture written whole keeps its file and nothing is removed (10); a screenshot's deadline names the stage it was waiting in by one of five words of the program's own, session, tunnel, service_handshake, server_first_message and picture_request, one word per stage (11). Adapted (fix round 1, ACIB-0's own tests in the row above): each_answer_is_one_json_line_of_its_shape_and_its_status holds the two out_write_failed lines (out_left false and true) and a screenshot's deadline_passed line with its stage, and builds the devices deadline_passed line, of the same text, with the deadline's own constructor; the_answers_hold_no_member_for_an_identifier the members stage and out_left; every_problem_word_is_this_programs_own_snake_case_word the new word out_write_failed.
 [[gate]]
@@ -2419,7 +2419,7 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::tests::the_source_names_none_of_the_calls_this_program_never_makes",
     "actingcommand-ios-bridge::bin:acib::bridge::tests::an_answer_whose_number_is_of_no_request_is_given_to_no_process_and_counted",
 ]
-incident = ["#479 ACIB-3d", "#535 B1", "#535 B2"]
+incident = ["#479 ACIB-3d", "#535 B1", "#535 B2", "#535 B2a"]
 
 # #480 PG-2c (0.12.73; register §1.472; brief rd-1118/brief-480-pg2c-pause-stands.md; the coordinator's ruling 8 on board #480, who sends what): against the runtime client's scripted Runtime, the Lab's pause row (a person's or an agent's pause) sends pause_mode stand, and when the receipt's outcome carries a cause (scheduling_pause_standing under request_pause_scheduling_completed) its line's outcome runtime_scheduling_paused carries that outcome as its cause, exit 0; a recording's hold (pause_for_recording) sends quiet_or_lift; the rescue module's own client sends its hold's instance pause and global pause with quiet_or_lift
 [[gate]]
@@ -3224,6 +3224,9 @@ incident = ["#479 TPL-LIVE"]
 # idle readback without a second stream.
 # #535 B2: optional USB decode only after the stop and idle readback. The same synthetic
 # headers suffice for the format check but must fail decoding. Reject unknown sources and gaps.
+# #535 B2a: in the exclusive USB diagnostic stop only after all starts, a matching current
+# control session, source and status. No stop on partial, foreign, unknown or already idle.
+# The primary result and unresolved media isolation are independent.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3235,7 +3238,7 @@ tests = [
     "actingcommand-ios-bridge::bin:acib::args::tests::tap_repeat_takes_its_count_and_its_interval_on_tap_alone",
     "actingcommand-ios-bridge::bin:acib::hid::tests::tap_repeat_presses_and_lifts_in_one_stream",
 ]
-incident = ["#479 ACIB-WAYS", "#535 B1", "#535 B2"]
+incident = ["#479 ACIB-WAYS", "#535 B1", "#535 B2", "#535 B2a"]
 
 # Workflow #392 DA-2b-C1b (0.12.126; the coordinator's work order and ruling; contracts/display-adapter.md section 11, "Every live observation", "The answers" and "Not in this section"; contracts/lab-operations.json, the row ensure), actinglab against a Runtime host in the test over one fake instance of one-colour frames and a synthetic neutral 1280x720 package, the instance's display layout rule set and cleared by an instruction, and the MCP front over a made-up child: frame_coordinates of a projection on a translation's scale frame is its third form, every member (1334x750 to 1281x720, 1560x720, a portrait base by width), and under the identity and a pure scale the two forms as before, byte for byte; observe --capture --with-frame under the instance's rule by height writes the frame at the projection's size, 1560x720 on 1560x720 and 1281x720 on 1334x750, with the scale frame's statement, and once the rule is cleared 1280x720 with the base's, as before; do --capture --dry-run, ensure --capture (pressed) and wait --capture --page on 1334x750 under the rule are refused display_map_unresolved (translation_unsupported) at display_map_build with both sizes, their text naming observe --capture and do --capture with an element id, nothing pressed, do also under a rule on the safe area (safe_area_unavailable), and each answers as before once the rule is cleared (planned, arrived after one press, arrived); ac_lab_observe and ac_do answer the child's scale-frame statement member for member and the instructions say the scale frame's form, its applies_to and the device commands for a press by coordinates, the base form's sentence as it was
 [[gate]]

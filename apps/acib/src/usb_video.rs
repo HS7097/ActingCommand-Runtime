@@ -7,8 +7,10 @@
 
 use crate::usb_decode::DecodeInput;
 use idevice::services::core_device::display_stream::{
-    HevcDepacketizer, MediaNegotiationBlob, RtpPacket, is_rtcp, negotiation::STREAM_GROUP_SCREEN,
+    HevcDepacketizer, MediaNegotiationBlob, RtpPacket, SenderReport, is_rtcp,
+    negotiation::STREAM_GROUP_SCREEN,
     parse_answer_media_blob,
+    rtcp::{PT_BYE, PT_SENDER_REPORT},
 };
 use serde::Serialize;
 
@@ -60,12 +62,17 @@ pub struct VideoEvidence {
 }
 
 impl VideoEvidence {
+    pub fn sampled_datagrams(&self) -> u64 {
+        u64::from(self.rtp_packets) + u64::from(self.rtcp_packets)
+    }
+
     pub fn confirmed(&self) -> bool {
         self.negotiation
             == (Negotiation::Screen {
                 payload_type: HEVC_PT,
             })
             && self.payload_type == Some(HEVC_PT)
+            && self.rtp_packets > 0
             && self.source_matches == Some(true)
             && self.parameter_sets
             && self.sample == Sample::HevcHeaders
@@ -153,51 +160,65 @@ impl VideoSample {
     }
 
     pub fn read_failed(&mut self) {
-        if self.decode.is_none()
-            || matches!(
-                self.evidence.sample,
-                Sample::Incomplete | Sample::HevcHeaders
-            )
-        {
+        if matches!(
+            self.evidence.sample,
+            Sample::Incomplete | Sample::HevcHeaders
+        ) {
             self.evidence.sample = Sample::ReadFailed;
         }
     }
 
     pub fn datagram(&mut self, data: &[u8]) {
         let evidence = &mut self.evidence;
-        match (&self.decode, evidence.sample) {
-            (Some(input), _) if input.full() => return,
-            (_, Sample::Incomplete) | (Some(_), Sample::HevcHeaders) => {}
+        // Stop assembling/counting at the sample boundary, not checking for a change of
+        // source. The hold is still draining this socket until the final control read.
+        let sampling = match evidence.sample {
+            Sample::Incomplete => self.decode.as_ref().is_none_or(|input| !input.full()),
+            Sample::HevcHeaders => self.decode.as_ref().is_some_and(|input| !input.full()),
             _ => return,
+        };
+        if sampling {
+            if evidence.rtp_packets + evidence.rtcp_packets >= MAX_PACKETS
+                || data.len() > MAX_BYTES - self.bytes
+            {
+                evidence.sample = Sample::Limit;
+                return;
+            }
+            self.bytes += data.len();
         }
-        if evidence.rtp_packets + evidence.rtcp_packets >= MAX_PACKETS
-            || data.len() > MAX_BYTES - self.bytes
-        {
-            evidence.sample = Sample::Limit;
-            return;
-        }
-        self.bytes += data.len();
         if is_rtcp(data) {
-            evidence.rtcp_packets += 1;
+            if sampling {
+                evidence.rtcp_packets += 1;
+            }
+            let sender = SenderReport::parse_first(data);
+            if data.len() < 4
+                || data[0] >> 6 != 2
+                || data[1] == PT_BYE
+                || (data[1] == PT_SENDER_REPORT && sender.is_none())
+                || sender.is_some_and(|report| Some(report.ssrc) != self.expected_source)
+            {
+                evidence.sample = Sample::UnverifiedSource;
+            }
             return;
         }
         let Some(packet) = RtpPacket::parse(data) else {
             evidence.sample = Sample::InvalidPacket;
             return;
         };
-        evidence.rtp_packets += 1;
+        if sampling {
+            evidence.rtp_packets += 1;
+        }
         evidence.payload_type = Some(packet.payload_type);
         evidence.source_matches = self.expected_source.map(|source| source == packet.ssrc);
         if packet.payload_type != HEVC_PT {
             evidence.sample = Sample::UnsupportedPayload;
             return;
         }
-        if self.decode.is_some()
-            && (evidence.source_matches != Some(true)
-                || evidence.negotiation
-                    != (Negotiation::Screen {
-                        payload_type: HEVC_PT,
-                    }))
+        if evidence.source_matches != Some(true)
+            || evidence.negotiation
+                != (Negotiation::Screen {
+                    payload_type: HEVC_PT,
+                })
         {
             evidence.sample = Sample::UnverifiedSource;
             return;
@@ -222,6 +243,9 @@ impl VideoSample {
         }
         self.source = Some(packet.ssrc);
         self.next = Some(packet.sequence_number.wrapping_add(1));
+        if !sampling {
+            return;
+        }
         if let Some(input) = &mut self.decode
             && let Err(failure) = input.packet(packet.timestamp, packet.marker, data)
         {

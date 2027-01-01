@@ -1241,8 +1241,9 @@ this section.
   (`stopped_status`), each read a part as above. `stream` names `start_sent`, `audio_started`,
   `video_started`, `stopped` (named once a start was sent), `stop_error_kind`, and
   `audio_datagrams` and `video_datagrams`: how many datagrams the phone sent to the two sockets,
-  counted as they are taken off them, their bytes dropped unread by default. A start that was sent is
-  stopped, whatever came after it. What the phone shows while the stream is on is to be seen
+  counted as they are taken off them, their bytes dropped unread by default. The ordinary command
+  stops after a sent start, except for a successful `--leave-on`; `--usb-only` has the stricter
+  conditions below. What the phone shows while the stream is on is to be seen
   (T2).
 - `acib tap --device <n> --frame <W>x<H> --orientation <o> --at <x>,<y>`: one tap, the press held
   50 ms (the library's own tap, `hid.rs` 1161-1167). (ACIB-WAYS) This gesture and the three below
@@ -1311,22 +1312,56 @@ installation settings. It requires exactly one USB row matching that key on the 
 for the tunnel. Zero matches (`usb_device_missing`) or more than one (`usb_device_ambiguous`)
 refuse before pairing lookup. Network and unknown rows never qualify.
 
-USB answers name `usb_only: true` and omit the mux number, service response shapes, surface list
+USB observation lines name `usb_only: true` and omit the mux number, service response shapes, surface list
 and library text. A display status gives `occupancy` and, for a list, the count `sessions`. Only
 a boolean `running` false with an empty session list and no `streamConfig` (or an empty list or
-dictionary there) means `idle`. True and a nonempty session list means `occupied`. Other
-combinations, including an unread status, mean `unknown`. An occupied or unknown initial status
+dictionary there) means `idle`. True and a nonempty session list means `occupied`. An unread
+or inconsistent status, a nonempty or unrecognized `streamConfig`, or another top-level
+field besides these and `runDurationSeconds` means `unknown`. An occupied or unknown initial status
 answers `stream_occupied` or `stream_status_unknown`, status 1. The read-only `hid-probe` uses
 its usual `stream_status` read and still reports the other two parts.
 
-`stream` reads `preflight` (stage `stream_preflight`) on its display connection before any
-start. Only idle allows the usual short start, hold and stop. There is no additional start,
-stop, retry or change to the selected legs. This command changes device state and requires
-an independently exclusive window: a status read is **not** a lock. The library's stop is
-still `stopAll`. The in-stream `status` must show occupied with one session per requested
-leg (an observation to check, not an ownership test) and the `stopped_status` idle,
-otherwise `stream_activity_unconfirmed` or `stream_idle_unconfirmed`. Without decode verification,
-start and stop errors keep their precedence. Neither a session count nor a successful stop proves ownership.
+**Exclusive media window required.** Before invoking the active USB diagnostic, the caller
+must have independently established this installation's exclusive use of this phone's screen
+stream for the entire operation. This includes excluding concurrent media use by another
+tool, a Runtime task, a gesture or a reset. It does not reserve unrelated phone functions.
+If exclusivity cannot be guaranteed, do not start. No argument or status read grants it.
+
+`stream --usb-only` reads `preflight` on the same display connection before any start. Only
+explicit idle allows the short run. The library offers only `stopAll`. The command can send
+it once, on the original connection, only when **all** of the following hold:
+
+- Every requested leg answered its start using the same local client session; the session
+  has not changed (`stream_ownership_unconfirmed` otherwise).
+- The start's negotiation and the video received on its socket agree, with complete format
+  evidence as below and a complete prefix when verification was requested. A source change
+  seen after the prefix or a socket read failure also prevents stopping.
+- The last control read `status` positively reports activity, with exactly the number of
+  sessions expected for the started legs and no contradictory evidence. This check is
+  `stream_activity_unconfirmed` on failure, including a display already idle. No reconnection,
+  retry or other request intervenes before the stop.
+
+The command preserves the first `problem` separately from `cleanup.state`. `stream.stopped`
+is absent if no stop was attempted, and true only for an answered stop. Only after such an
+answer is `stopped_status` read on that connection; an idle answer is required for success.
+
+| `cleanup.state` | Meaning | `cleanup.block_media` |
+|---|---|---|
+| `not_started` | No start sent, including refusal at preflight | false |
+| `already_idle` | The service already reported idle; no stop sent | false |
+| `confirmed_idle` | The stop answered and idle was confirmed | false |
+| `withheld` | A start may have taken effect; no stop sent | true |
+| `stop_unconfirmed` | Stop did not answer successfully | true |
+| `idle_unconfirmed` | Stop answered, but idle was not confirmed (`stream_idle_unconfirmed`) | true |
+| `interrupted` | Interrupted after a start became possible | true |
+
+**On `block_media: true` or a missing receipt, isolate this device across aliases.** The
+caller must not submit another active media operation, including a cleanup `release`, until
+manual resolution. The one-shot bridge cannot enforce that across processes. A false flag
+settles only this call; it is not permission to start anything. The server's session entries
+are opaque: no echoed client ID or per-session stop has been established. The checks above
+apply only to the exclusive diagnostic. Simultaneous use, real device negotiation and
+ownership under concurrent changes remain unverified.
 
 The `video_evidence` of that same run is a format observation:
 
@@ -1340,15 +1375,16 @@ The `video_evidence` of that same run is a format observation:
   `source_matches` when comparable, never the source. `sample: hevc_headers` requires contiguous
   PT 100 RTP from one source, the three HEVC parameter sets (`parameter_sets`), a first
   random-access slice and a marker at that timestamp. Format-only sampling ends there or on a refusal
-  (`unsupported_payload`, `invalid_packet`, `discontinuity`, `limit`, `read_failed`); a short
+  (`unsupported_payload`, `unverified_source`, `invalid_packet`, `discontinuity`, `limit`, `read_failed`); a short
   or empty sample is `incomplete`. PT 123 is not evidence of supported AVC video.
 - Missing or conflicting evidence, including a different source or payload, answers
   `video_evidence_incomplete`, status 1. Without `--verify-decode`, status 0 establishes only
-  the observed framing and status checks.
+  the observed framing and status checks. After the sample ends, the existing hold checks
+  the headers of packets it still drains for source conflicts without extending the sample.
 
 **Verifying a short sample.** Only `stream --usb-only` takes `--verify-decode`, once, with
 `--timeout-ms` no greater than its default of 30000. It uses the same start and stop and
-the same video socket. It sends nothing to a second stream and does not keep a stream on.
+the same video socket. It does not start a second stream or use `--leave-on`.
 
 - The sample requires an unambiguous screen answer and a matching RTP source before
   reassembly (`unverified_source` otherwise). Within the same packet and byte limits, take
@@ -1856,7 +1892,7 @@ The problem words: `command_line_invalid`, `async_runtime_failed`, `deadline_pas
 `stream_stop_failed`, `stream_stop_unanswered`, `orientation_unknown`,
 `notifications_enable_failed`, `notifications_read_failed`, `state_not_heard`,
 `state_unrecognized`, `stream_not_on`, `usb_device_missing`, `usb_device_ambiguous`,
-`stream_occupied`, `stream_status_unknown`, `stream_activity_unconfirmed`,
+`stream_occupied`, `stream_status_unknown`, `stream_activity_unconfirmed`, `stream_ownership_unconfirmed`,
 `stream_idle_unconfirmed`, `video_evidence_incomplete`, `video_decode_failed`. The error kinds:
 `device_refused`, `answer_unreadable`, `connection_failed`, `xpc_failed`, `other` (each named,
 with its cause, where `probe`'s ways and `running`, `launch` and `stop` are described above; of

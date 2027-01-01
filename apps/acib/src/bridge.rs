@@ -463,7 +463,8 @@ pub async fn answer(request: Request, context: &Context) -> Printed {
         Printed::line(
             Line::refused_on(Some(command), device, via, failure)
                 .on_stop_way(stop_way)
-                .on_service_way(service_way),
+                .on_service_way(service_way)
+                .on_usb_stream(usb_only, context.steps.borrow().reached(Stage::StreamStart)),
         )
     })
 }
