@@ -157,6 +157,10 @@ fn pause_expiry_c3_a_status_pause_carries_its_deadline_only_when_it_has_one() {
             RuntimeOperation::status_with_pause_expiry(true),
             r#"{"operation":"status","with_pending_move":true,"with_pause_expiry":true}"#,
         ),
+        (
+            RuntimeOperation::status_with_handset_bindings(),
+            r#"{"operation":"status","with_handset_bindings":true}"#,
+        ),
     ] {
         assert_eq!(serde_json::to_string(&request).expect("Status"), bytes);
         assert_eq!(
@@ -165,7 +169,7 @@ fn pause_expiry_c3_a_status_pause_carries_its_deadline_only_when_it_has_one() {
         );
     }
     let off = serde_json::from_value::<RuntimeOperation>(json!({
-        "operation": "status", "with_pause_expiry": false
+        "operation": "status", "with_pause_expiry": false, "with_handset_bindings": false
     }))
     .expect("the flag is off");
     assert_eq!(off, RuntimeOperation::status());

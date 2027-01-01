@@ -48,6 +48,15 @@ fn db1_t5_the_mcp_tool_takes_config_and_leaves_bound_via_out() {
     let table = table::operation_table().expect("the operation table this build embeds reads");
     let catalog = Catalog::of(&table).expect("the table's tools are generated");
     let listed = catalog.listed(&Listing::Named(vec![OperationModule::Core]), &unrooted);
+    let listing = listed
+        .iter()
+        .find(|definition| definition["name"] == "ac_devices")
+        .expect("the read-only listing");
+    assert_eq!(
+        listing["inputSchema"]["properties"]["with_runtime"]["type"],
+        "boolean"
+    );
+    assert_eq!(listing["annotations"]["readOnlyHint"], true);
     let tool = listed
         .iter()
         .find(|definition| definition["name"] == TOOL)

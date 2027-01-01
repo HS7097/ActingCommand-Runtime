@@ -373,6 +373,41 @@ fn db2_t1_a_root_with_only_its_tools_lists_its_rows_and_says_no_binding_was_read
     );
     assert!(!printed(&served).contains("neutral-short"));
 
+    // The optional comparison needs the installed place. It cannot silently turn into a
+    // plain list or use a candidate or either caller-supplied salt as the installed domain.
+    let asked = params(json!({"with_runtime": true}));
+    assert_eq!(
+        refused(&core_ops::answer(row, &asked, &caller))["code"],
+        "install_state_root_unresolved"
+    );
+    for incompatible in [
+        json!({"config": text(&at.candidate), "with_runtime": true}),
+        json!({"key_salt": SALT_A, "with_runtime": true}),
+        json!({"key_salt_env": SALT_VARIABLE, "with_runtime": true}),
+    ] {
+        let argv =
+            core_ops::handed_words(row, &params(incompatible), Some(&at.root), &at.state_root)
+                .expect("devices")
+                .expect("the arguments");
+        let exit = devices::dispatch_in(&argv, &|_, _| panic!("no listing"), &salted)
+            .expect("the refusal");
+        assert_eq!(
+            usage(&exit),
+            (json!("--with-runtime"), json!("conflicting"))
+        );
+        assert!(!printed(&exit).contains(SALT_A));
+    }
+    let plain = |request| {
+        core_ops::handed_words(row, &params(request), Some(&at.root), &at.state_root)
+            .expect("devices")
+            .expect("the arguments")
+    };
+    assert_eq!(plain(json!({})), plain(json!({"with_runtime": false})));
+    assert_eq!(
+        plain(json!({"with_runtime": true})).last(),
+        Some(&OsString::from("--with-runtime"))
+    );
+
     // With the candidate whose state root holds a binding, that row carries its alias.
     devices::bind_candidate_from(
         &at.candidate,

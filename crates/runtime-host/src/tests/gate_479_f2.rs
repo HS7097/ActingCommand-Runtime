@@ -15,6 +15,7 @@
 // `gate_479_ios_run` pins what replaces them, the refusals that stay (a key, a text, a drill) among
 // them. The binding's record stays as F-2 pinned it, and the two helpers other gates share.
 
+use super::gate_369_s6c::send;
 use super::gate_398_rd1b::resolved_handset;
 use super::*;
 use actingcommand_contract::{
@@ -95,6 +96,17 @@ fn f2_a_bound_ios_handsets_binding_records_its_stored_key_as_its_fingerprint() {
         ),
     )
     .expect("runtime host");
+    let read = send(&host, RuntimeOperation::status_with_handset_bindings(), 479);
+    let Some(RuntimeResult::Status { status }) = read.result() else {
+        panic!("status with handset bindings");
+    };
+    let [row] = status.handset_bindings().expect("asked for bindings") else {
+        panic!("one iOS handset");
+    };
+    assert_eq!(row.instance_id, instance_id);
+    assert_eq!(row.instance_alias, POLICY_INSTANCE_ALIAS);
+    assert_eq!(row.system, actingcommand_contract::DeviceSystem::Ios);
+    assert_eq!(row.device_key.as_deref(), Some(KEY));
     let events = host
         .query_persisted_events_for_test(EventQuery::default())
         .expect("ledger events");

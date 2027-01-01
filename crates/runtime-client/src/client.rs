@@ -1158,6 +1158,26 @@ impl RuntimeClient {
         &self.shared.info
     }
 
+    /// Checks that the selected state root still names the exact Runtime this client reached.
+    /// Reuses the bounded discovery read; it does not reconnect or follow a replacement owner.
+    pub fn verify_current_owner(&self, state_root: &Path) -> RuntimeClientResult<()> {
+        const OPERATION: Location = ClientLocation::DiscoverRuntime.location();
+        let changed = || RuntimeClientError::fatal(ClientCode::RuntimeOwnerEpochChanged, OPERATION);
+        let address = self.shared.info.socket_addr().map_err(|_| changed())?;
+        if state_root != self.shared.state_root.as_path()
+            || read_runtime_info(state_root)? != self.shared.info
+            || self
+                .connection(OPERATION)?
+                .stream
+                .peer_addr()
+                .map_err(|_| changed())?
+                != address
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
     /// Starts a new local interaction on this same connection. Each operation still has its own request.
     pub fn begin_interaction(&self) -> RuntimeClientResult<Self> {
         let correlation = self
@@ -1240,6 +1260,13 @@ impl RuntimeClient {
         self.extended_status(RuntimeOperation::status_with_pause_expiry(
             with_pending_move,
         ))
+    }
+
+    /// The effective phone bindings, including unbound handsets, from the same registry read
+    /// as the status. Call only when this Runtime's manifest includes `runtime-client` 50.
+    /// A dropped request is handled as for [`Self::status_with_pending_move`], without replay.
+    pub fn status_with_handset_bindings(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_handset_bindings())
     }
 
     fn extended_status(
@@ -5187,6 +5214,23 @@ impl RuntimeClient {
             if receipt.result().is_none() {
                 return Err(connection.latch(RuntimeClientError::fatal(
                     ClientCode::RuntimeResultMissing,
+                    operation_name,
+                )));
+            }
+            // An older reply without the requested table cannot prove an empty registry.
+            // Conversely no earlier read, including a plain Status, may receive these keys.
+            if !receipt.matches_handset_bindings(&operation) {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeResultUnexpected,
+                    operation_name,
+                )));
+            }
+            if let Some(RuntimeResult::Status { status }) = receipt.result()
+                && status.handset_bindings().is_some()
+                && status.owner_epoch() != self.shared.info.owner_epoch()
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeOwnerEpochChanged,
                     operation_name,
                 )));
             }

@@ -24,11 +24,12 @@ const TABLE: &str = include_str!("../../../../contracts/lab-operations.json");
 
 /// Fix round 1: each row's parameters as the command line writes them (row, parameter, written
 /// form), in the table's order.
-const WRITTEN: [(&str, &str, &str); 12] = [
+const WRITTEN: [(&str, &str, &str); 13] = [
     ("devices", "config", "--config <file>"),
     ("devices", "root", "--root <dir>"),
     ("devices", "key_salt", "--key-salt <string>"),
     ("devices", "key_salt_env", "--key-salt-env <string>"),
+    ("devices", "with_runtime", "--with-runtime"),
     ("devices bind", "instance", "<instance>"),
     ("devices bind", "handle", "<handle>"),
     ("devices bind", "config", "--config <file>"),
@@ -110,7 +111,7 @@ fn db2_t5_help_answers_the_parameters_of_devices_and_devices_bind_as_the_table_h
 
     // What an installer looks for before it offers a phone.
     let devices = names(&answered[0]);
-    for name in ["root", "config", "key_salt", "key_salt_env"] {
+    for name in ["root", "config", "key_salt", "key_salt_env", "with_runtime"] {
         assert!(devices.iter().any(|given| given == name), "devices: {name}");
     }
     let bind = names(&answered[1]);

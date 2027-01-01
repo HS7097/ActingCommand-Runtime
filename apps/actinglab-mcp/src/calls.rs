@@ -205,7 +205,13 @@ impl Service {
             let place = runtime::place();
             let state_root = match (&place.state_root, operation.runtime) {
                 (Ok(state_root), RuntimeNeed::Required) => state_root.clone(),
-                (Ok(state_root), RuntimeNeed::Optional) if !operation.writes => state_root.clone(),
+                // Only devices --with-runtime connects, after checking the installed place. A
+                // plain listing, even with a candidate or caller's root, never opens a connection.
+                (Ok(state_root), RuntimeNeed::Optional)
+                    if !operation.writes && operation.name != "devices" =>
+                {
+                    state_root.clone()
+                }
                 // Since 0.12.200 a row that writes and works without the Runtime (`devices bind`,
                 // `devices unbind`) too: its serving code connects once it has written, if one runs.
                 _ => {

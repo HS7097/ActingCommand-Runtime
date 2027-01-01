@@ -123,8 +123,8 @@ pub struct Caller<'a> {
     /// How the rows that reach the Runtime reach it: a connection made for the call as a front
     /// connects (actinglab: [`Connection::per_call`]), or one the caller keeps. Every such row
     /// takes it, each of the three ways: the words of a command of this crate (its `dispatch_on`),
-    /// and the parameters read here. `codes`, `gap`, `packs`, `devices` and `standby packages` read
-    /// no Runtime. Since 0.12.200 `devices bind` and `devices unbind` ask one that runs to take the
+    /// and the parameters read here. `codes`, `gap`, `packs` and `standby packages` read no Runtime.
+    /// `devices` reads it only with `--with-runtime`. `devices bind` and `devices unbind` ask it to take the
     /// binding they wrote (`binding_apply`), and answer without one.
     pub connection: Connection<'a>,
     /// Workflow #434 LAB-5G1b: the answer budget. `None` (actinglab): the whole answer, the line
@@ -828,8 +828,7 @@ fn dispatched_with_state_root(
         "frame" => observe_export::dispatch_to(&argv, connection, frame_export(budget)),
         "preset" | "preset set" => perf_preset::dispatch_on(&argv, detail, connection),
         "evidence mark-seen" => evidence_read::dispatch_on(&argv, detail, connection),
-        // Reads no Runtime: the state root's binding file and adb.
-        "devices" => devices::dispatch(&argv),
+        "devices" => devices::dispatch_on(&argv, place.root.as_deref(), connection),
         // Workflow #513 hot slice 6: the file written, the Runtime that runs there takes it in use.
         "devices bind" | "devices unbind" => {
             devices::dispatch_live(&argv, &|root: Option<&Path>| {
