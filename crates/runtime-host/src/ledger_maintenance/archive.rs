@@ -68,13 +68,13 @@ fn active(deadline: Instant) -> Result<()> {
     Ok(())
 }
 
-fn invalid(reason: &'static str) -> LedgerMaintenanceFailure {
+fn invalid(detail: &'static str) -> LedgerMaintenanceFailure {
     let mut error = failure(
         HostCode::MaintenanceArchiveFailed,
         HostLocation::VerifyLedgerArchive,
     );
     error.cause.push_str(": ");
-    error.cause.push_str(reason);
+    error.cause.push_str(detail);
     error
 }
 
@@ -82,7 +82,7 @@ fn codec(error: ZipError, op: IoOp) -> LedgerMaintenanceFailure {
     let mut cause = Outcome::new(ContractCode::ForeignDataError)
         .raw_source(RawSource::Zip)
         .raw_text(error.to_string());
-    let reason = match error {
+    let detail = match error {
         ZipError::Io(error) => {
             cause = cause.caused_by(Outcome::from_io_error(&error, op));
             "ZIP I/O failed"
@@ -91,7 +91,7 @@ fn codec(error: ZipError, op: IoOp) -> LedgerMaintenanceFailure {
         ZipError::InvalidArchive(_) => "invalid ZIP structure",
         ZipError::UnsupportedArchive(_) => "unsupported ZIP structure",
     };
-    invalid(reason).linked(CauseRelation::CausedBy, cause.codes_only())
+    invalid(detail).linked(CauseRelation::CausedBy, cause.codes_only())
 }
 
 struct Segment<'a> {
