@@ -65,6 +65,16 @@ impl RuntimeDatabaseError {
         self.detail.as_deref()
     }
 
+    /// Only the exact SQLite interrupt result, as captured by the SQL error constructor.
+    /// An interrupted caller may still have received a different database failure.
+    pub fn is_sqlite_interrupt(&self) -> bool {
+        let interrupt = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT);
+        self == &Self::sql(
+            self.operation,
+            &rusqlite::Error::SqliteFailure(interrupt, None),
+        )
+    }
+
     pub const fn code(&self) -> Code {
         self.code
     }

@@ -45,6 +45,7 @@ actingcommand-scheduler = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 # Workflow #432 AGT-1b: `FakeForward`, for the worker's logic tests.
@@ -57,4 +58,3 @@ actingcommand-ledger-forensics = { workspace = true }
 actingcommand-lab-ops = { workspace = true }
 actingcommand-runtime-client = { workspace = true }
 tempfile = "3"
-zip = { workspace = true }

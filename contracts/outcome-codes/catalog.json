@@ -276,11 +276,11 @@
     },
     "actual_bytes": {
       "type": "integer",
-      "description": "The actual length in bytes."
+      "description": "The measured number of bytes. On ledger_check_memory_low this is available physical memory on the host."
     },
     "limit_bytes": {
       "type": "integer",
-      "description": "A length limit in bytes."
+      "description": "A size threshold in bytes. On ledger_check_memory_low this is the physical memory reserve or its higher recovery threshold."
     },
     "free_bytes": {
       "type": "integer",
@@ -3444,7 +3444,7 @@
     },
     "check_tables_left": {
       "type": "list<name>",
-      "description": "The tables that the check of the whole database file has not found sound yet in this round of the ledger's background check, in the order it reads them: the next one, or the one it reads now, is the first, and one that the write-ahead log stopped goes to the end. After the end of a pass it names the tables that every try has failed at so far. Absent before the first table of a round and after its last (contracts/ledger-observer.md §15, since 0.12.200)."
+      "description": "Tables the background check has not finished in this round, in the order it will check them. A statement interrupted by the write-ahead log moves its table to the end. A resource deferral preserves the order, including tables not yet attempted. Progress omits an empty list. The two resource warnings always include it, even if a final budget check failed after the last table passed (contracts/ledger-observer.md §15)."
     },
     "check_missing": {
       "type": "vocab:ledger_check_part",
@@ -3456,11 +3456,11 @@
     },
     "interrupted_at_unix_ms": {
       "type": "unix_ms",
-      "description": "When the latest whole-file check that did not run to its end was ended, or, for one the end of the Runtime cut off, when the next open of the ledger found it so; absent when none was (contracts/ledger-observer.md §15, since 0.12.196)."
+      "description": "When the write-ahead log last interrupted a whole-file check or the next open detected a check cut off by the end of the Runtime. A resource warning does not change this time (contracts/ledger-observer.md §15, since 0.12.196)."
     },
     "interrupted_by": {
       "type": "vocab:ledger_check_interruption",
-      "description": "What ended that whole-file check; there whenever interrupted_at_unix_ms is (contracts/ledger-observer.md §15, since 0.12.196)."
+      "description": "The log limit or Runtime end recorded with interrupted_at_unix_ms. A memory or budget warning leaves this pair unchanged (contracts/ledger-observer.md §15, since 0.12.196)."
     },
     "capacity_purposes": {
       "type": "list<vocab:capacity_purpose>",
@@ -7980,7 +7980,7 @@
           "description": "The pass has read every record, and the check of the whole database file starts. An open that finds this as the latest word knows that the Runtime ended while that check ran."
         },
         "waiting": {
-          "description": "Nothing is under way. The next pass reads from the first record."
+          "description": "No pass is under way. The next pass reads from the first record. Table checks can still be outstanding; this phase alone does not indicate a completed round."
         }
       }
     },
@@ -8001,7 +8001,7 @@
       }
     },
     "ledger_check_interruption": {
-      "description": "What ended a check of the whole database file before it had read all of it.",
+      "description": "An interruption of the whole-file check by the write-ahead log or the end of the Runtime. Resource deferrals are separate warnings.",
       "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/performance_status.rs",
@@ -11217,6 +11217,15 @@
         },
         "apply_change": {
           "description": "Ask the running Runtime to apply the swapped configuration for an instance addition or removal without restarting, then check status and the configuration fact snapshot."
+        },
+        "apply_binding": {
+          "description": "Ask the running Runtime to bind, rebind or unbind one ungrouped handset without changing the configuration. Neither the private file swap nor submission proves success. Require the original request's command.validated event, the intended live registration and the matching private file. Recovery never resends the request."
+        },
+        "apply_group_binding": {
+          "description": "Ask the running Runtime to move every member of one named group to a different unused USB phone of the same system in one request. Do not infer success from a file swap, submission or individual member records. Verify that the original owner recorded exactly one command.received and a matching command.validated with effect_disposition set to performed. Confirm the intended live registration of the entire group and the matching private file. Recovery never resends the request."
+        },
+        "guard_instance": {
+          "description": "Verify the original Runtime owner, selected configuration, settings, instance registrations and pauses before adding or removing one ungrouped emulator with --hot-only. Record the request and correlation IDs before each send. This step does not apply the change."
         },
         "prune": {
           "description": "Clean up surplus kept builds and old program files after a successful update, preserving protected builds and rollback targets."

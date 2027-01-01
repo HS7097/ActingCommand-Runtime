@@ -1994,6 +1994,44 @@
       "common_causes": "Memory pressure moved eligible records to disk, or the drained spill file was removed.",
       "handling": "Read segment_edge with count and buffer_bytes; ending values cover the stretch. Check ledger commits separately and leave spill files to the writer."
     },
+    "ledger_check_budget_unavailable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "required",
+        "elapsed_ms": "required",
+        "check_tables_left": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The ledger's background table check could not establish or maintain its resource budget. elapsed_ms measures this table attempt after the wait for the write-ahead log. check_tables_left lists unfinished tables and can be empty if a final sample or priority restoration failed after the last table passed.",
+      "common_causes": "The scrub could not obtain a reliable page size, cache-miss count or memory sample, or could not set or restore the checking thread's priority.",
+      "handling": "Read the source and error on the daemon's warning line. Check the separate ledger_check_progress or ledger_check_round_ended record for the result. A missing sample proves neither low memory nor corruption. Investigate repeated warnings and any ledger_check_overdue."
+    },
+    "ledger_check_memory_low": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "required",
+        "elapsed_ms": "required",
+        "check_tables_left": "required",
+        "actual_bytes": "required",
+        "limit_bytes": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.203",
+      "description": "The background table check yielded to physical memory pressure. actual_bytes is available system memory and limit_bytes is the current reserve or recovery threshold. elapsed_ms measures this table attempt after the wait for the write-ahead log.",
+      "common_causes": "Available physical memory reached the low threshold or has not yet recovered to the higher threshold. These values do not measure the Runtime's private memory or the size of the write-ahead log.",
+      "handling": "Check system memory pressure and check_tables_left. The scrub keeps completed tables and retries unfinished work on a later pass. Look for ledger_check_round_ended or a continuing ledger_check_overdue. This warning does not report corruption."
+    },
     "ledger_check_overdue": {
       "category": "warning",
       "ladder_class": "none",
@@ -2024,7 +2062,7 @@
       "status": "active",
       "since": "0.12.196",
       "description": "The ledger's background check has not completed a round for elapsed_ms. limit_ms is the greater of scrub_overdue_days in milliseconds and the whole-file check interval plus one day. check_missing is whole_file if a full pass over the records finished less than limit_ms ago, otherwise rows. The warning can recur daily until a round finishes. It does not report corruption.",
-      "common_causes": "The Runtime has not run long enough for a full pass, a restart interrupted the table checks, or the write-ahead log repeatedly delayed them. When present, interrupted_by describes the last interruption and check_tables_left lists unfinished tables.",
+      "common_causes": "The Runtime has not run long enough for a full pass, a restart interrupted the table checks, or the write-ahead log repeatedly delayed them. Check also for ledger_check_memory_low or ledger_check_budget_unavailable. interrupted_by reports only log or restart interruptions; check_tables_left lists unfinished tables.",
       "handling": "Review check_missing, the last completion times and the remaining tables in the scrub records. Allow a pass to finish on a running Runtime. For repeated log interruptions, investigate the write load and long reads. A separate ledger-maintenance verify --structure check on a stopped Runtime does not record a completed background round."
     },
     "ledger_check_progress": {
@@ -2057,7 +2095,7 @@
       "status": "active",
       "since": "0.12.196",
       "description": "Progress of the ledger's background check, including its search for saved progress at open. check_phase and check_position locate the pass; check_tables_left lists unfinished table checks when present. ledger_sequence identifies an unusable progress record that forced a fresh pass. With limit_bytes, the write-ahead log exceeded its ordinary limit during a table check; actual_bytes gives the measured length when available.",
-      "common_causes": "Opening or resuming the ledger, recording progress during a pass, completing a table, or continued writes while a table holds a read snapshot.",
+      "common_causes": "Opening or resuming the ledger, recording progress during a pass, completing a table, continued writes while a table holds a read snapshot, or saving unfinished tables before yielding to a resource limit.",
       "handling": "No action is normally needed. Use the phase and remaining tables to follow progress. Investigate repeated restarts from an unusable record or a separate overdue warning."
     },
     "ledger_check_round_ended": {
