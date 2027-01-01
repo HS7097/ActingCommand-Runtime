@@ -199,7 +199,7 @@ pub(super) struct ViewDisplay {
 struct WindowTarget {
     key: InstanceId,
     endpoint: ResolvedAdbEndpoint,
-    instance: Arc<()>,
+    instance: Arc<OnceLock<()>>,
     registration: Arc<AtomicBool>,
     /// The keeper and every outstanding serve retain the phase they started in.
     video: Arc<VideoPhase>,
@@ -227,7 +227,7 @@ enum WindowVideo {
 /// A control or a new managed open must make its own read (`stream` absent).
 struct WindowRead {
     registration: Arc<AtomicBool>,
-    instance: Arc<()>,
+    instance: Arc<OnceLock<()>>,
     endpoint: ResolvedAdbEndpoint,
     stream: Option<LiveStream>,
     result: OnceLock<TargetReading>,
@@ -477,7 +477,7 @@ impl DeviceState {
 
     fn begin_check(
         &mut self,
-        instance: &Arc<()>,
+        instance: &Arc<OnceLock<()>>,
         endpoint: &ResolvedAdbEndpoint,
         stream: Option<LiveStream>,
     ) -> Arc<WindowRead> {
@@ -1024,6 +1024,7 @@ impl HostShared {
             };
             let applications = || members.iter().filter_map(|member| registry.get(member));
             named.instance_alias == display.alias
+                && target.instance.get().is_none()
                 && Arc::ptr_eq(&named.window_registration, &target.instance)
                 && named.provenance() == ExecutionBackendProvenance::PhysicalDevice
                 && named.unresolved_emulator().is_none()

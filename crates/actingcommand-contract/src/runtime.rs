@@ -29,7 +29,7 @@ use crate::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -89,6 +89,8 @@ pub use emulator_host::*;
 // the Runtime runs, the answer of `ApplyInstanceChange`.
 mod instance_change;
 pub use instance_change::*;
+mod handset_binding;
+pub use handset_binding::*;
 // Workflow #392 (since 0.12.137; `runtime-client` 22): how the Runtime's own frame gate judges a
 // frame of a size on an instance, the answer of `DisplayRuleView`.
 mod display_rule;
@@ -191,8 +193,8 @@ pub use task_pause_lift::*;
 // byte that of 26, its answer too); `min` stays 18, declared [18, 27]. Revision 28 (PAUSE-EXPIRY):
 // the request member `PauseScheduling.expires_at_unix_ms`, which only a tool's instance hold with
 // a deadline sends (a request without it is byte for byte that of 27), and the status member
-// `InstancePauseState.expires_at_unix_ms`, answered on no connection bound to `ui` (nor one that
-// came `via` the UI), so the console gets every answer as before; `min` stays 18, declared
+// `InstancePauseState.expires_at_unix_ms`, withheld on a connection bound to `ui` (but not on the
+// Lab's connection `via` the UI), so the console gets every answer as before; `min` stays 18, declared
 // [18, 28]. Revision 29 (Workflow #515 INSTANCE-FACTS): each instance's parameter rows are the
 // runtime fact `config.parameters.instance.<instance id>` of their own (`runtime_fact.rs`), in
 // place of the one `config.parameters.instance`, which a reader of 28 or lower reads and finds
@@ -269,6 +271,14 @@ pub use task_pause_lift::*;
 // Revision 48: LiveViewControl, an explicit instruction for a device window, and its result
 // LiveViewControlled (InputCommitted for a gesture). All earlier exchanges stay as in revision
 // 47, so `min` stays 18, declared [18, 48].
+// Revision 49: a console can ask for instance pause deadlines with `Status.with_pause_expiry`.
+// Without it the request and answer stay as in revision 48; `min` stays 18, declared [18, 49].
+// Revision 50: only a Status with `with_handset_bindings` gets the registered phones. Earlier
+// requests and their answers retain their bytes; `min` stays 18, declared [18, 50].
+// Revision 51: `ApplyInstanceChange.expected_binding` guards a single handset change. Earlier
+// requests and their answers retain their bytes; `min` stays 18, declared [18, 51].
+// Revision 52: only `ApplyInstanceChange.expected_group_binding` selects an entire named
+// group and answers `HandsetGroupBindingApplied`. Earlier requests keep their bytes: [18, 52].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -2230,6 +2240,41 @@ impl RuntimeInstanceStatus {
     }
 }
 
+/// One registered handset instance, including an unbound one. The key is the installation's
+/// fingerprint, never a serial. Both nullable fields must be present: a missing field is not
+/// evidence that an instance has no group or no binding.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeHandsetBinding {
+    pub instance_id: InstanceId,
+    pub instance_alias: String,
+    pub system: crate::DeviceSystem,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub device_group: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub device_key: Option<String>,
+}
+
+impl fmt::Debug for RuntimeHandsetBinding {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RuntimeHandsetBinding")
+            .field("instance_id", &self.instance_id)
+            .field("instance_alias", &self.instance_alias)
+            .field("system", &self.system)
+            .field("device_group", &self.device_group)
+            .field("bound", &self.device_key.is_some())
+            .finish()
+    }
+}
+
+/// The member can be absent, but if present it must be an array, never null.
+fn read_handset_bindings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Box<[RuntimeHandsetBinding]>>, D::Error> {
+    Box::<[RuntimeHandsetBinding]>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeControlPlaneStatus {
@@ -2256,6 +2301,13 @@ pub struct RuntimeControlPlaneStatus {
     /// fact's other variants; the wire is the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     emulator_host: Option<Box<EmulatorHostStatus>>,
+    /// Revision 50: absent unless asked; an empty array means there are no registered handsets.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_handset_bindings"
+    )]
+    handset_bindings: Option<Box<[RuntimeHandsetBinding]>>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
     /// member derives `control` again. Not on the wire and not part of equality: a status read
     /// back equals the one written.
@@ -2272,6 +2324,7 @@ impl PartialEq for RuntimeControlPlaneStatus {
             && self.scheduling_pause == other.scheduling_pause
             && self.agent_wake == other.agent_wake
             && self.emulator_host == other.emulator_host
+            && self.handset_bindings == other.handset_bindings
     }
 }
 
@@ -2301,6 +2354,7 @@ impl RuntimeControlPlaneStatus {
             scheduling_pause: None,
             agent_wake: None,
             emulator_host: None,
+            handset_bindings: None,
             control_derived: false,
         };
         status.validate()?;
@@ -2327,6 +2381,69 @@ impl RuntimeControlPlaneStatus {
 
     pub fn emulator_host(&self) -> Option<&EmulatorHostStatus> {
         self.emulator_host.as_deref()
+    }
+
+    /// The handset subset of this same registry read, ordered by instance alias.
+    pub fn with_handset_bindings(
+        mut self,
+        mut rows: Vec<RuntimeHandsetBinding>,
+    ) -> RuntimeContractResult<Self> {
+        rows.sort_by(|left, right| left.instance_alias.cmp(&right.instance_alias));
+        self.validate_handset_bindings(&rows)?;
+        self.handset_bindings = Some(rows.into_boxed_slice());
+        Ok(self)
+    }
+
+    pub fn handset_bindings(&self) -> Option<&[RuntimeHandsetBinding]> {
+        self.handset_bindings.as_deref()
+    }
+
+    fn validate_handset_bindings(
+        &self,
+        rows: &[RuntimeHandsetBinding],
+    ) -> RuntimeContractResult<()> {
+        let invalid =
+            || RuntimeContractError::new(RuntimeContractCode::InvalidRuntimeStatusRegistry);
+        let mut instances = self.instances.iter();
+        let mut groups = BTreeMap::new();
+        let mut devices = BTreeMap::new();
+        for row in rows {
+            // The registry is sorted and unique. Walking it once also rejects duplicate and
+            // out-of-order rows, including an alias paired with another instance's id.
+            let instance = instances
+                .find(|instance| instance.instance_alias == row.instance_alias)
+                .ok_or_else(invalid)?;
+            if instance.instance_id != row.instance_id
+                || instance.backend_provenance
+                    != Some(crate::ExecutionBackendProvenance::PhysicalDevice)
+            {
+                return Err(invalid());
+            }
+            // As at assembly, a group of several shares one bound phone; two groups never do.
+            let group = row.device_group.as_deref();
+            let key = row.device_key.as_deref();
+            if let Some(name) = group {
+                if name.len() > 64 || validate_instance_alias(name).is_err() {
+                    return Err(invalid());
+                }
+                if let Some(previous) = groups.insert(name, (row.system, key))
+                    && (key.is_none() || previous != (row.system, key))
+                {
+                    return Err(invalid());
+                }
+            }
+            if let Some(key) = key {
+                if !crate::device_key_valid(key) {
+                    return Err(invalid());
+                }
+                if let Some(previous) = devices.insert((row.system.as_str(), key), group)
+                    && (group.is_none() || previous != group)
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Workflow #429 R-7a (§2.6 O-7 2): a status whose `control` was derived derives it again,
@@ -2368,6 +2485,9 @@ impl RuntimeControlPlaneStatus {
                 ));
             }
             previous_alias = Some(instance.instance_alias());
+        }
+        if let Some(rows) = self.handset_bindings() {
+            self.validate_handset_bindings(rows)?;
         }
         // Workflow #429 R-7a (§2.6 O-7 5): a `control` read in agrees with the members; the
         // check sits here because the global pause is a top-level member.
@@ -2694,8 +2814,8 @@ pub struct InstancePauseState {
     pub in_the_way: Vec<PauseObstacle>,
     /// PAUSE-EXPIRY (`runtime-client` 28; `contracts/scheduling-pause.md`, "Status"): when the
     /// Runtime lifts the pause by itself, the deadline its request set; absent for a pause without
-    /// one. Answered on no connection bound to `ui` (nor one that came `via` the UI), whose reader
-    /// of revision 27 or lower refuses a status that carries it.
+    /// one. A connection bound to `ui` gets it only on a Status that asks for it (revision 49).
+    /// The Lab's connection, including one `via` the UI, gets it without asking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_unix_ms: Option<u64>,
 }
@@ -4441,12 +4561,17 @@ pub enum RuntimeOperation {
     },
     /// The control plane's status. FGBG-1 (`runtime-client` 25): `with_pending_move` asks
     /// `emulator_host.pending_move` too ([`EmulatorHostStatus::pending_move`]), on any channel.
-    /// Absent (false), the request serializes, and the status answers, byte for byte as under
-    /// revision 24. A client sends it only to a Runtime whose manifest declares `runtime-client`
-    /// 25 or later.
+    /// Revision 49: `with_pause_expiry` asks for [`InstancePauseState::expires_at_unix_ms`] on
+    /// a console connection. Revision 50: `with_handset_bindings` asks for the effective handset
+    /// bindings. The flags are independent and omitted when false. Send each only to a Runtime
+    /// whose manifest includes its revision.
     Status {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_pending_move: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_pause_expiry: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_handset_bindings: bool,
     },
     ProjectInterface {
         request: ProjectInterfaceRequest,
@@ -4967,6 +5092,21 @@ pub enum RuntimeOperation {
         with_paused_tasks: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_device: bool,
+        /// Revision 51: a binding-only change against an exact earlier selection. Never
+        /// combine with a configuration candidate or either of the other extensions.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "handset_binding::present_member"
+        )]
+        expected_binding: Option<Box<HandsetBindingExpectation>>,
+        /// Revision 52: the complete named group, instead of a single ungrouped instance.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "handset_binding::present_member"
+        )]
+        expected_group_binding: Option<Box<HandsetGroupBindingExpectation>>,
     },
     // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
     // size is judged under on an instance, a read no client of revision 21 sends.
@@ -5107,10 +5247,12 @@ pub enum RuntimeOperation {
 }
 
 impl RuntimeOperation {
-    /// The status read, as every revision sends it (`Status` without `with_pending_move`).
+    /// The status read, as every revision sends it (no optional members).
     pub const fn status() -> Self {
         Self::Status {
             with_pending_move: false,
+            with_pause_expiry: false,
+            with_handset_bindings: false,
         }
     }
 
@@ -5118,6 +5260,26 @@ impl RuntimeOperation {
     pub const fn status_with_pending_move() -> Self {
         Self::Status {
             with_pending_move: true,
+            with_pause_expiry: false,
+            with_handset_bindings: false,
+        }
+    }
+
+    /// Revision 49: the console asks for instance pause deadlines, optionally alongside a move.
+    pub const fn status_with_pause_expiry(with_pending_move: bool) -> Self {
+        Self::Status {
+            with_pending_move,
+            with_pause_expiry: true,
+            with_handset_bindings: false,
+        }
+    }
+
+    /// Revision 50: ask for the effective handset bindings alongside the instance registry.
+    pub const fn status_with_handset_bindings() -> Self {
+        Self::Status {
+            with_pending_move: false,
+            with_pause_expiry: false,
+            with_handset_bindings: true,
         }
     }
 
@@ -5609,7 +5771,31 @@ impl RuntimeOperation {
             // Workflow #513 B1-1a: the part's name and the file's sha256 are judged against the
             // configuration file the Runtime reads, which only the Runtime knows
             // (`instance_change_refused`).
-            Self::ApplyInstanceChange { .. } => Ok(()),
+            Self::ApplyInstanceChange {
+                expected_binding: None,
+                expected_group_binding: None,
+                ..
+            } => Ok(()),
+            Self::ApplyInstanceChange {
+                config_sha256,
+                part,
+                dry_run,
+                with_paused_tasks,
+                with_device,
+                expected_binding,
+                expected_group_binding,
+            } => {
+                validate_canonical_sha256(config_sha256)?;
+                let valid = match (expected_binding, expected_group_binding) {
+                    (Some(one), None) => one.is_well_formed(*dry_run),
+                    (None, Some(group)) => group.is_well_formed(*dry_run),
+                    _ => false,
+                };
+                if part.is_some() || *with_paused_tasks || *with_device || !valid {
+                    return Err(RuntimeContractError::new(RuntimeErrorCode::InvalidRequest));
+                }
+                Ok(())
+            }
             // Workflow #392: the alias, a game a root's directory may be named (one path segment),
             // a frame of at least one pixel a side and a base of both sides, each at least one
             // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
@@ -6811,6 +6997,14 @@ pub enum RuntimeResult {
     InstanceChangeApplied {
         change: InstanceChange,
     },
+    /// One verified change of the whole named group. No member alone can answer this request.
+    HandsetGroupBindingApplied {
+        dry_run: bool,
+        config_sha256: String,
+        device_group: String,
+        members: Vec<HandsetGroupMember>,
+        candidate_sha256: String,
+    },
     /// Workflow #392 (`runtime-client` 22): `DisplayRuleView`: where the rule the frame is judged
     /// under comes from, and the kind of the frame's map or the gate's refusal.
     DisplayRuleViewed {
@@ -7124,6 +7318,13 @@ impl RuntimeReceipt {
             initiator: None,
         };
         receipt.validate()?;
+        if !receipt.matches_handset_bindings(request.operation())
+            || !receipt.matches_handset_binding_change(request.operation())
+        {
+            return Err(RuntimeContractError::new(
+                RuntimeContractCode::InvalidReceiptOutcome,
+            ));
+        }
         if let RuntimeOperation::LiveViewControl {
             view_id, action, ..
         } = request.operation()
@@ -7134,6 +7335,24 @@ impl RuntimeReceipt {
             ));
         }
         Ok(receipt)
+    }
+
+    /// A successful reply includes the handset registry exactly when this request asked for it.
+    /// Checked when the Runtime builds the receipt and when a client reads it off the wire.
+    pub fn matches_handset_bindings(&self, operation: &RuntimeOperation) -> bool {
+        let asked = matches!(
+            operation,
+            RuntimeOperation::Status {
+                with_handset_bindings: true,
+                ..
+            }
+        );
+        let answered = matches!(self.result(), Some(RuntimeResult::Status { status }) if status.handset_bindings().is_some());
+        match self.state {
+            RuntimeReceiptState::Failed | RuntimeReceiptState::Denied => !answered,
+            RuntimeReceiptState::Completed => asked == answered,
+            _ => !asked && !answered,
+        }
     }
 
     /// Workflow #429 R-6: a completed `StopInstanceRun` receipt. Its outcome is the kind's
@@ -7806,6 +8025,30 @@ impl RuntimeReceipt {
                     ));
                 }
                 view.validate()?;
+            }
+            Some(RuntimeResult::HandsetGroupBindingApplied {
+                dry_run,
+                config_sha256,
+                device_group,
+                members,
+                candidate_sha256,
+            }) => {
+                validate_canonical_sha256(config_sha256)?;
+                validate_sha256_hex(candidate_sha256)?;
+                if self.state != RuntimeReceiptState::Completed
+                    || self.terminal.is_some() == *dry_run
+                    || !outcome.is(ReceiptCode::ApplyInstanceChangeCompleted)
+                    || !handset_binding::valid_group_identities(
+                        device_group,
+                        members
+                            .iter()
+                            .map(|row| (row.instance_alias.as_str(), row.instance_id)),
+                    )
+                {
+                    return Err(RuntimeContractError::new(
+                        RuntimeContractCode::InvalidReceiptOutcome,
+                    ));
+                }
             }
             Some(RuntimeResult::SettingsConfigured { settings, .. })
                 if self.state != RuntimeReceiptState::Completed

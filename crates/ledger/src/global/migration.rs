@@ -5,7 +5,7 @@ use super::*;
 use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::{LedgerMigrationPhase, LedgerMigrationRecord, LedgerMigrationResult};
 use actingcommand_runtime_database::{
-    MaintenanceFile, MaintenanceLimits, RuntimeDatabase, digest, list_material,
+    DatabaseUsage, MaintenanceFile, MaintenanceLimits, RuntimeDatabase, digest, list_material,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -103,6 +103,32 @@ pub enum LedgerStorageStatus {
         head_sha256: Option<String>,
         migration: Option<Box<LedgerMigrationRecord>>,
     },
+}
+
+/// Only the head is authenticated. These lengths do not verify records or measure all history.
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerUsage {
+    pub head_sequence: u64,
+    pub canonical_record_sample: LedgerLengthSample,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerLengthSample {
+    pub limit: u64,
+    pub first_sequence: Option<u64>,
+    pub last_sequence: Option<u64>,
+    pub sample_count: u64,
+    pub sample_bytes: u64,
+}
+
+/// Limits on one contiguous archive planning read, independent of the SQL read budget.
+pub const ARCHIVE_MAX_RECORDS: u64 = 4_096;
+pub const ARCHIVE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// In-memory only: the exact stored BLOBs in sequence order, never a maintenance receipt.
+pub struct LedgerArchiveSegment {
+    pub head_sequence: u64,
+    pub records: Vec<Vec<u8>>,
 }
 
 /// No journal writes occur until this same held file is moved into the final writer.
@@ -239,6 +265,56 @@ impl LedgerMaintenance {
             material.push(("writer.lock".into(), lock.bytes()?));
         }
         Ok(material)
+    }
+
+    /// #285 D2a: a stopped formal root, under the same locks and deadline as backup. A database
+    /// larger than the backup bound must still be measurable; the read budget is for the probe.
+    pub fn usage(&self, root: &Path) -> GlobalLedgerResult<(DatabaseUsage, LedgerUsage)> {
+        self.validate_root(root)?;
+        self.lock.require_closed()?;
+        let (database, pages) = RuntimeDatabase::open_existing_for_usage(root)?;
+        self.validate_database(&database)?;
+        let ledger = sqlite::usage(
+            &database,
+            (self.limits.max_bytes, self.limits.max_events, self.deadline),
+        )?;
+        self.limits.check(0, 0, self.deadline)?;
+        Ok((pages, ledger))
+    }
+
+    /// Reads exactly `(after, through]` under this stopped root's locks. For a nonzero
+    /// `after` the stored hash at that position anchors the first row; no prefix is verified.
+    pub fn archive_segment(
+        &self,
+        root: &Path,
+        after: u64,
+        through: u64,
+    ) -> GlobalLedgerResult<LedgerArchiveSegment> {
+        self.validate_root(root)?;
+        self.lock.require_closed()?;
+        if after >= through {
+            return Err(GlobalLedgerError::request(
+                LedgerCode::InvalidSequence.code(),
+                LedgerLocation::MaintainLedger.location(),
+            ));
+        }
+        let count = through - after;
+        if count > ARCHIVE_MAX_RECORDS || count > self.limits.max_events as u64 {
+            return Err(GlobalLedgerError::request(
+                LedgerCode::LedgerReadBudgetExceeded.code(),
+                LedgerLocation::MaintainLedger.location(),
+            ));
+        }
+        let (database, _) = RuntimeDatabase::open_existing_for_usage(root)?;
+        self.validate_database(&database)?;
+        let segment = sqlite::archive_segment(
+            &database,
+            after,
+            through,
+            (self.limits.max_bytes, self.limits.max_events, self.deadline),
+        )?;
+        self.limits.check(0, 0, self.deadline)?;
+        Ok(segment)
     }
 
     /// A formal read under the maintenance limits (backup binding). Workflow #375 R5a: it
@@ -433,7 +509,10 @@ impl LedgerMaintenance {
         Some((self.limits.max_bytes, self.limits.max_events, self.deadline))
     }
     fn validate_database(&self, database: &RuntimeDatabase) -> GlobalLedgerResult<()> {
-        if database.root().canonicalize().map_err(|error| {
+        self.validate_root(database.root())
+    }
+    fn validate_root(&self, root: &Path) -> GlobalLedgerResult<()> {
+        if root.canonicalize().map_err(|error| {
             GlobalLedgerError::io(
                 LedgerCode::LedgerIo.code(),
                 LedgerLocation::ResolveDatabaseRoot.location(),

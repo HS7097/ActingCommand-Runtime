@@ -249,6 +249,7 @@ name = "actingcommand-ios-bridge"
 version = "0.1.0"
 dependencies = [
  "idevice",
+ "rust_h265",
  "serde",
  "serde_json",
  "sha2",
@@ -2348,6 +2349,12 @@ dependencies = [
  "smallvec",
  "sqlite-wasm-rs",
 ]
+
+[[package]]
+name = "rust_h265"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "136c8cbd70fc2e95b3d40a089a06f8af6a5d913aae29954ef26faf78369773f6"
 
 [[package]]
 name = "rustfft"

@@ -9,29 +9,37 @@
 //! [`SystemRuntime`] over `actingcommand-runtime-client` and the watchdog's start; the tests
 //! (`gate_inst2_*`) use a fake Runtime.
 
-use crate::watchdog::decide::{LiveOwner, OwnerLock};
+use super::instance_hot::{Member, Owner, Pause, Reply, View};
+use crate::watchdog::decide::{Journal as OwnerJournal, LiveOwner, OwnerLock};
 use crate::watchdog::observe;
 use crate::watchdog::start::{self, StartedProcess, Target, TickSeams};
-use actingcommand_contract::outcome::{Category, CodeStr, IoOp, Outcome};
+use actingcommand_contract::codes::ReceiptCode;
+use actingcommand_contract::outcome::{Category, CodeStr, Detail, IoOp, Outcome};
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
     CONFIG_START_FACT_KEY, ContainedRunState, ControlGateCode, DEVICE_LINK_FACT_KEY,
     ExternalDeviceAccess, FactScalar, FactValue, InstanceChange, InstanceId, InstancePauseStage,
     MAX_QUERY_RUNS_ROWS, OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow,
-    RequestId, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
-    ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
+    RequestId, RuntimeControlPlaneStatus, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState,
+    RuntimeResult, ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
     SchedulingPauseReason, SchedulingPauseScope, SchedulingResumeSelfCheck,
 };
+use actingcommand_contract::{
+    CorrelationId, HandsetBindingExpectation, HandsetBindingTarget, HandsetGroupBindingExpectation,
+    TerminalEvent,
+};
+use actingcommand_lab_ops::devices::{self, BindingSnapshot, BindingWriter, PreparedBinding};
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{
-    ClientCode, RuntimeClient, RuntimeClientError, SchedulingPauseAnswer,
+    ClientCode, InstallInstanceWrite, RuntimeClient, RuntimeClientError, SchedulingPauseAnswer,
 };
+use actingcommand_runtime_client::{HandsetBindingTerminal, PreparedHandsetBinding};
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// #480 PG-2c (register §1.472; `contracts/scheduling-pause.md`, "Two modes"): the mode of every
@@ -528,9 +536,250 @@ pub(crate) struct Closed {
     pub(crate) stopped: bool,
 }
 
+/// Only the matching terminal and its disposition leave this connection. Neither the
+/// request (which contains the phone's key) nor the whole receipt belongs in a journal.
+pub(crate) struct BindingDelivery {
+    pub(crate) terminal: TerminalEvent,
+    pub(crate) rejected: Option<Outcome>,
+}
+
+/// One installed Runtime connection. Preparing fixes both ids without sending; only the
+/// original session can consume that request. Recovery never prepares a replacement.
+pub(crate) trait BindingSession {
+    fn group_snapshot(&self) -> Result<BindingSnapshot, Outcome>;
+    fn group_stage(
+        &self,
+        writer: &BindingWriter,
+        ask: &devices::GroupBinding<'_>,
+        ms: u64,
+    ) -> Result<devices::PreparedGroupBinding, Outcome>;
+    fn group_dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(), Outcome>;
+    fn group_prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome>;
+    fn snapshot(&self) -> Result<BindingSnapshot, Outcome>;
+    fn stage(
+        &self,
+        writer: &BindingWriter,
+        alias: &str,
+        ticket: &str,
+        target: &HandsetBindingTarget,
+        ms: u64,
+    ) -> Result<PreparedBinding, Outcome>;
+    fn dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetBindingExpectation,
+    ) -> Result<(), Outcome>;
+    fn prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome>;
+    fn submit(&mut self) -> Result<BindingDelivery, Outcome>;
+    fn terminal(
+        &self,
+        owner: OwnerEpoch,
+        request: RequestId,
+        correlation: CorrelationId,
+        instance: InstanceId,
+    ) -> Result<Option<HandsetBindingTerminal>, Outcome>;
+}
+
+struct LiveBindingSession {
+    client: RuntimeClient,
+    root: PathBuf,
+    state: PathBuf,
+    prepared: Option<PreparedHandsetBinding>,
+    group_result: Option<RuntimeResult>,
+}
+
+impl BindingSession for LiveBindingSession {
+    fn group_snapshot(&self) -> Result<BindingSnapshot, Outcome> {
+        devices::group_binding_snapshot(&self.root, &self.state, &self.client)
+    }
+
+    fn group_stage(
+        &self,
+        writer: &BindingWriter,
+        ask: &devices::GroupBinding<'_>,
+        ms: u64,
+    ) -> Result<devices::PreparedGroupBinding, Outcome> {
+        devices::prepare_group_binding(writer, &self.root, &self.client, ask, ms)
+    }
+
+    fn group_dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(), Outcome> {
+        if !expected.is_well_formed(true) {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        let result = expected.applied(config_sha256);
+        let prepared = self
+            .client
+            .prepare_handset_group_binding(config_sha256, expected)
+            .map_err(|error| error.outcome())?;
+        let receipt = self
+            .client
+            .submit_handset_binding(prepared)
+            .map_err(|error| error.outcome())?;
+        if receipt.result() != Some(&result) {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        Ok(())
+    }
+
+    fn group_prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetGroupBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome> {
+        if !expected.is_well_formed(false) || self.prepared.is_some() {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        let result = expected.applied(config_sha256);
+        let prepared = self
+            .client
+            .prepare_handset_group_binding(config_sha256, expected)
+            .map_err(|error| error.outcome())?;
+        let ids = (prepared.request_id(), prepared.correlation_id());
+        self.prepared = Some(prepared);
+        self.group_result = Some(result);
+        Ok(ids)
+    }
+
+    fn snapshot(&self) -> Result<BindingSnapshot, Outcome> {
+        devices::binding_snapshot(&self.root, &self.state, &self.client)
+    }
+
+    fn stage(
+        &self,
+        writer: &BindingWriter,
+        alias: &str,
+        ticket: &str,
+        target: &HandsetBindingTarget,
+        ms: u64,
+    ) -> Result<PreparedBinding, Outcome> {
+        devices::prepare_binding(writer, &self.root, &self.client, alias, ticket, target, ms)
+    }
+
+    fn dry_run(
+        &self,
+        config_sha256: &str,
+        expected: HandsetBindingExpectation,
+    ) -> Result<(), Outcome> {
+        if expected.stage_ms.is_none() {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        let prepared = self
+            .client
+            .prepare_handset_binding(config_sha256, expected)
+            .map_err(|error| error.outcome())?;
+        self.client
+            .submit_handset_binding(prepared)
+            .map(|_| ())
+            .map_err(|error| error.outcome())
+    }
+
+    fn prepare(
+        &mut self,
+        config_sha256: &str,
+        expected: HandsetBindingExpectation,
+    ) -> Result<(RequestId, CorrelationId), Outcome> {
+        if expected.stage_ms.is_some() || self.prepared.is_some() {
+            return Err(Outcome::new(ClientCode::RuntimeResultUnexpected));
+        }
+        let prepared = self
+            .client
+            .prepare_handset_binding(config_sha256, expected)
+            .map_err(|error| error.outcome())?;
+        let ids = (prepared.request_id(), prepared.correlation_id());
+        self.prepared = Some(prepared);
+        Ok(ids)
+    }
+
+    fn submit(&mut self) -> Result<BindingDelivery, Outcome> {
+        let prepared = self
+            .prepared
+            .take()
+            .ok_or_else(|| Outcome::new(ClientCode::RuntimeResultUnexpected))?;
+        let ids = (prepared.request_id(), prepared.correlation_id());
+        let group_result = self.group_result.take();
+        match self.client.submit_handset_binding(prepared) {
+            Ok(receipt)
+                if receipt.state() == RuntimeReceiptState::Completed
+                    && group_result
+                        .as_ref()
+                        .is_none_or(|expected| receipt.result() == Some(expected))
+                    && (receipt.request_id(), receipt.correlation_id()) == ids =>
+            {
+                let terminal = receipt
+                    .terminal()
+                    .ok_or_else(|| Outcome::new(ClientCode::RuntimeResultUnexpected))?;
+                Ok(BindingDelivery {
+                    terminal,
+                    rejected: None,
+                })
+            }
+            Ok(_) => Err(Outcome::new(ClientCode::RuntimeResultUnexpected)),
+            Err(error) => {
+                let terminal = error
+                    .received_receipt()
+                    .filter(|receipt| {
+                        matches!(
+                            receipt.state(),
+                            RuntimeReceiptState::Denied | RuntimeReceiptState::Failed
+                        ) && (receipt.request_id(), receipt.correlation_id()) == ids
+                    })
+                    .and_then(|receipt| receipt.terminal());
+                match terminal {
+                    Some(terminal) => Ok(BindingDelivery {
+                        terminal,
+                        rejected: Some(error.outcome()),
+                    }),
+                    None => Err(error.outcome()),
+                }
+            }
+        }
+    }
+
+    fn terminal(
+        &self,
+        owner: OwnerEpoch,
+        request: RequestId,
+        correlation: CorrelationId,
+        instance: InstanceId,
+    ) -> Result<Option<HandsetBindingTerminal>, Outcome> {
+        self.client
+            .handset_binding_terminal(owner, request, correlation, instance)
+            .map_err(|error| error.outcome())
+    }
+}
+
 /// What the root's Runtime is asked. Every method answers for the Runtime of `state_root`; a
 /// failure is the client's or the watchdog's own outcome.
 pub(crate) trait RuntimeLink {
+    fn hot_view(&self, root: &Path, state_root: &Path) -> Result<View, Outcome>;
+    fn hot_write(
+        &self,
+        state_root: &Path,
+        owner: &Owner,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
+    ) -> Result<Reply, Outcome>;
+    fn binding_session(
+        &self,
+        root: &Path,
+        state_root: &Path,
+    ) -> Result<Box<dyn BindingSession>, Outcome>;
     /// The answering Runtime; `None` when no Runtime holds the state root's owner lock.
     fn status(&self, state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome>;
     /// The configuration facts. FACT-PREFIX (`runtime-client` 27): only the records
@@ -745,7 +994,209 @@ fn resume_seen(
         .map_err(|error| ResumeFailed::of(&error))
 }
 
+/// The owner journal is unreadable while locked. Only the current connection
+/// can attest to the owner; never substitute an unlocked historical record.
+fn instance_client(
+    state_root: &Path,
+    initiator: Option<Initiator>,
+) -> Result<(RuntimeClient, Owner, RuntimeControlPlaneStatus), Outcome> {
+    let unavailable = || {
+        super::refusal(
+            crate::codes::InstallLocation::ConfigReplace,
+            crate::codes::InstallRefusal::RuntimeNotRunning,
+        )
+        .path(state_root)
+    };
+    match observe::owner_journal(state_root)? {
+        (OwnerLock::Locked, OwnerJournal::Absent) => {}
+        (_, OwnerJournal::Unrecognised { failure }) => return Err(unavailable().caused_by(failure)),
+        _ => return Err(unavailable()),
+    }
+    let client = connect(state_root, initiator)?;
+    if client
+        .channel_unsupported()
+        .map_err(|error| error.outcome())?
+    {
+        return Err(unavailable());
+    }
+    let status = client.status().map_err(|error| error.outcome())?;
+    let info = client.runtime_info();
+    let current = observe::runtime_info(state_root).ok_or_else(unavailable)?;
+    if observe::owner_journal(state_root)?.0 != OwnerLock::Locked
+        || status.owner_epoch() != info.owner_epoch()
+        || current["owner_epoch"] != json!(info.owner_epoch())
+        || current["pid"] != info.pid()
+        || current["started_at_unix_ms"] != info.started_at_unix_ms()
+    {
+        return Err(unavailable());
+    }
+    let owner = Owner {
+        epoch: epoch_text(info.owner_epoch()),
+        pid: info.pid(),
+        started: info.started_at_unix_ms(),
+    };
+    Ok((client, owner, status))
+}
+
+fn unexpected() -> Outcome {
+    Outcome::new(ClientCode::RuntimeResultUnexpected)
+}
+
 impl RuntimeLink for SystemRuntime {
+    fn hot_view(&self, root: &Path, state_root: &Path) -> Result<View, Outcome> {
+        let (client, owner, status) = instance_client(state_root, self.initiator)?;
+        let read =
+            actingcommand_lab_ops::runtime_facts::read(&client, &CONFIG_FACT_PREFIXES, Some(root))
+                .map_err(|error| error.outcome())?;
+        let records = &read.snapshot.records;
+        let observed = |key: &str| -> Result<Option<u64>, Outcome> {
+            let mut found = records.iter().filter(|record| record.key == key);
+            let Some(record) = found.next() else {
+                return Ok(None);
+            };
+            if found.next().is_some()
+                || record.scope != RuntimeFactScope::Runtime
+                || record.source != actingcommand_contract::OriginModule::Runtime
+                || record.ttl_ms.is_some()
+                || !matches!(&record.value,FactValue::RecordList(rows) if key != CONFIG_SELECTION_FACT_KEY || rows.len()==1)
+            {
+                return Err(unexpected());
+            }
+            Ok(Some(record.observed_at_unix_ms))
+        };
+        let config = config_seen(records)?;
+        let mut instances = BTreeMap::new();
+        for row in status.instances() {
+            let id = serde_json::to_value(row.instance_id())
+                .map_err(|error| super::files::json_failure(&error))?;
+            let member = Member {
+                id: id.as_str().ok_or_else(unexpected)?.to_owned(),
+                pause: row.pause().map(|pause| Pause {
+                    reason: pause.pause_reason.clone(),
+                    revision: pause.revision,
+                    deadline: pause.expires_at_unix_ms,
+                    released: pause.stage == InstancePauseStage::Released,
+                }),
+            };
+            if instances
+                .insert(row.instance_alias().to_owned(), member)
+                .is_some()
+            {
+                return Err(unexpected());
+            }
+        }
+        Ok(View {
+            owner,
+            instances,
+            global: status.scheduling_pause().map(|pause| Pause {
+                reason: pause.pause_reason.clone(),
+                revision: pause.revision,
+                deadline: None,
+                released: false,
+            }),
+            pause_rows: config.paused,
+            selection: config.selection.ok_or_else(unexpected)?,
+            selected_at: observed(CONFIG_SELECTION_FACT_KEY)?.ok_or_else(unexpected)?,
+            version: read.config_version.ok_or_else(unexpected)?,
+            overrides_at: observed(CONFIG_OVERRIDES_FACT_KEY)?,
+            instructions: config.instruction_rows,
+        })
+    }
+
+    fn hot_write(
+        &self,
+        state_root: &Path,
+        owner: &Owner,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
+    ) -> Result<Reply, Outcome> {
+        let (client, current, _) = instance_client(state_root, self.initiator)?;
+        if &current != owner {
+            return Err(unexpected());
+        }
+        let receipt = client.install_instance_once(write, record)?;
+        if receipt.state() == RuntimeReceiptState::Denied {
+            return Ok(Reply::Denied {
+                terminal: receipt.terminal(),
+                cause: receipt.outcome().envelope(Detail::Full),
+            });
+        }
+        if receipt.state() != RuntimeReceiptState::Completed {
+            return Err(unexpected());
+        }
+        match (write, receipt.result()) {
+            (
+                InstallInstanceWrite::Apply { .. },
+                Some(RuntimeResult::InstanceChangeApplied { change }),
+            ) if receipt
+                .outcome()
+                .is(ReceiptCode::ApplyInstanceChangeCompleted) =>
+            {
+                Ok(Reply::Applied {
+                    terminal: receipt.terminal().ok_or_else(unexpected)?,
+                    change: Box::new(change.clone()),
+                })
+            }
+            (
+                InstallInstanceWrite::Pause { alias, .. },
+                Some(
+                    result @ RuntimeResult::SchedulingPaused {
+                        scope: SchedulingPauseScope::Instance { instance_alias },
+                        revision,
+                        drained: Some(_),
+                    },
+                ),
+            ) if instance_alias == alias
+                && receipt.outcome().is(ReceiptCode::PauseSchedulingCompleted) =>
+            {
+                quiet_hold(SchedulingPauseAnswer {
+                    result: result.clone(),
+                    outcome: receipt.outcome().clone(),
+                })
+                .map_err(|cause| {
+                    cause.joined(
+                        actingcommand_contract::outcome::CauseRelation::Related,
+                        receipt.outcome().clone(),
+                    )
+                })?;
+                Ok(Reply::Paused {
+                    revision: *revision,
+                })
+            }
+            (
+                InstallInstanceWrite::Return { alias, .. },
+                Some(RuntimeResult::SchedulingResumed {
+                    scope: SchedulingPauseScope::Instance { instance_alias },
+                    revision,
+                    selfcheck,
+                }),
+            ) if instance_alias == alias
+                && receipt.outcome().is(ReceiptCode::ResumeSchedulingCompleted) =>
+            {
+                Ok(Reply::Returned {
+                    revision: *revision,
+                    selfcheck: selfcheck.clone(),
+                })
+            }
+            _ => Err(unexpected().caused_by(receipt.outcome().clone())),
+        }
+    }
+
+    fn binding_session(
+        &self,
+        root: &Path,
+        state_root: &Path,
+    ) -> Result<Box<dyn BindingSession>, Outcome> {
+        let client = connect(state_root, self.initiator)?;
+        Ok(Box::new(LiveBindingSession {
+            client,
+            root: root.to_owned(),
+            state: state_root.to_owned(),
+            prepared: None,
+            group_result: None,
+        }))
+    }
+
     fn status(&self, state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome> {
         let (lock, _) = observe::owner_journal(state_root)?;
         if lock != OwnerLock::Locked {

@@ -966,7 +966,7 @@ fn b14_t13_instructions_others_set_meanwhile_are_no_fault_of_the_file() {
 }
 
 /// The self-check a resume's reconnect answers: passed, or failed as `failure`.
-fn reconnect(failure: Option<&str>) -> SchedulingResumeSelfCheck {
+pub(super) fn reconnect(failure: Option<&str>) -> SchedulingResumeSelfCheck {
     let ok = failure.is_none();
     SchedulingResumeSelfCheck {
         capture: SchedulingResumeCaptureCheck {

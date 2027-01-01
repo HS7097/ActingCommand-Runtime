@@ -279,6 +279,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     };
     let (mut report, mut notes) = summarize(&config_path, &checked, &resource_packages)
         .map_err(|(code, stage)| staged(ActingdError::config(code), stage))?;
+    report["adb_usage"] = adb_requirement.usage();
     notes.extend(vision_notes);
     // Workflow #384 D2-S2: the bound recognition package of each instance that names one, and
     // the readers missing for the catalog's realistic facts.

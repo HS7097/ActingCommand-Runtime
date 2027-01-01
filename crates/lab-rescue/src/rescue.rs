@@ -189,7 +189,7 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `external-runner check`; External runners E3: and `external-runner add`, `external-runner remove`
 /// and `external-runner update`; External runners L2: and `external-runner inspect`; External runners
 /// L3: and `external-runner host place` and `external-runner host list`).
-pub const SERVED: [&str; 49] = [
+pub const SERVED: [&str; 51] = [
     "up",
     "restart",
     "down",
@@ -210,6 +210,8 @@ pub const SERVED: [&str; 49] = [
     "config restore",
     "instance add",
     "instance device",
+    "instance binding",
+    "instance group-binding",
     "instance remove",
     "place",
     "unlock",
@@ -355,6 +357,34 @@ pub(crate) fn answer_with(
         "config restore" => config_swap(context, params, true),
         "instance add" => instance_add(context, params),
         "instance device" => instance_device(context, params),
+        "instance binding" => {
+            let changed = context
+                .paths(InstallLocation::InstanceBinding)
+                .and_then(|paths| {
+                    install::instance_binding::change(
+                        context.host,
+                        &paths,
+                        &context.location.state_root,
+                        context.initiator,
+                        params,
+                    )
+                });
+            line(context, changed.unwrap_or_else(Answer::new))
+        }
+        "instance group-binding" => {
+            let changed = context
+                .paths(InstallLocation::InstanceGroupBinding)
+                .and_then(|paths| {
+                    install::instance_binding::change_group(
+                        context.host,
+                        &paths,
+                        &context.location.state_root,
+                        context.initiator,
+                        params,
+                    )
+                });
+            line(context, changed.unwrap_or_else(Answer::new))
+        }
         "instance remove" => instance_remove(context, params),
         "place" => place(context, params),
         "unlock" => unlock(context),
@@ -933,7 +963,7 @@ fn duration_ms(text: &str) -> Option<u64> {
 }
 
 /// One step of a composite as its answer lists it: its name, its outcome and its members.
-fn step(name: &str, outcome: &Outcome, members: Value) -> Value {
+pub(crate) fn step(name: &str, outcome: &Outcome, members: Value) -> Value {
     json!({
         "step": name,
         "outcome": cli_line::outcome_value(outcome, cli_line::detail().unwrap_or(actingcommand_contract::outcome::Detail::Full)),
@@ -1907,6 +1937,16 @@ fn commit(
     } else {
         None
     };
+    let binding_writer = if changes_binding {
+        let root = locate::configured_state_root(commit.file)?;
+        let writer = devices::binding_writer(&root)?;
+        if !left.is_empty() && devices::rows_left_beside(commit.file)? != left {
+            return Err(install::refusal(command, InstallRefusal::BindingsChanged));
+        }
+        Some(writer)
+    } else {
+        None
+    };
     let binding = match commit.adding {
         Some(adding) => stage_binding(context, paths, commit.file, adding)?,
         None if left.is_empty() => None,
@@ -1916,6 +1956,9 @@ fn commit(
             context.host.now_unix_ms(),
         )?),
     };
+    if let (Some(writer), Some(staged)) = (&binding_writer, &binding) {
+        config_swap::guarded_destination(writer, &staged.live, command)?;
+    }
     // A move that needs no write still depends on the exact binding read by the staging
     // decision. Keep only its digest (null for absence) in the existing operation input.
     let fixed = binding
@@ -2573,10 +2616,28 @@ fn applies_without_restart(device: &instance_add::DeviceAsked) -> bool {
 fn instance_add(context: &Context<'_>, params: Params<'_>) -> Exit {
     const ADD: InstallLocation = instance_add::ADD;
     let run = || -> Result<Exit, Outcome> {
+        let hot_only = install::instance_hot::requested(params)?;
+        if hot_only && params.get("handset").is_some() {
+            return Err(cli_line::usage_invalid(
+                Some("--handset"),
+                ArgumentProblem::Conflicting,
+            ));
+        }
         let asked = instance_add::Asked::of(params)?;
         let paths = context.paths(ADD)?;
         journal::refuse_unfinished(ADD, &paths)?;
         let loaded = plan::load(&paths, ADD)?;
+        if hot_only {
+            let answer = install::instance_hot::change(
+                context.host,
+                &paths,
+                &loaded,
+                &context.location.state_root,
+                context.initiator,
+                install::instance_hot::Edit::Add(&asked),
+            )?;
+            return Ok(line(context, answer));
+        }
         let (composed, hot) = if running(context, &loaded, ADD)? {
             let hot = applies_without_restart(&asked.device) && instance_change::applies(&paths);
             let composed = if hot {
@@ -2691,6 +2752,17 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
         let paths = context.paths(REMOVE)?;
         journal::refuse_unfinished(REMOVE, &paths)?;
         let loaded = plan::load(&paths, REMOVE)?;
+        if install::instance_hot::requested(params)? {
+            let answer = install::instance_hot::change(
+                context.host,
+                &paths,
+                &loaded,
+                &context.location.state_root,
+                context.initiator,
+                install::instance_hot::Edit::Remove(&asked),
+            )?;
+            return Ok(line(context, answer));
+        }
         let composed = instance_remove::compose(&paths, &loaded, &asked)?;
         // External runners L1: a runner attached to the instance would name one the file no longer
         // has, which every start refuses: refused before anything is written, `next` naming the
@@ -2824,11 +2896,17 @@ fn remove_commit(
     } else {
         None
     };
-    let bindings = if removed.handset {
-        bindings_swap(
-            devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?,
-            false,
-        )
+    let binding_writer = if removed.handset {
+        Some(devices::binding_writer(&locate::configured_state_root(
+            file,
+        )?)?)
+    } else {
+        None
+    };
+    let bindings = if let Some(writer) = &binding_writer {
+        let staged = devices::stage_unbinding(file, &removed.alias, context.host.now_unix_ms())?;
+        config_swap::guarded_destination(writer, &staged.live, REMOVE)?;
+        bindings_swap(staged, false)
     } else {
         None
     };
@@ -4395,6 +4473,66 @@ fn state_root_claim(context: &Context<'_>, params: Params<'_>) -> Exit {
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
 }
 
+/// Only the direct diagnostic projects this pair. Older builds and checks made without
+/// the requested install root provide no evidence, even if the configuration passed.
+fn adb_usage(checked: &programs::Checked) -> Option<Value> {
+    if !checked.install_root || !checked.passed() {
+        return None;
+    }
+    let report = &checked.report;
+    let usage = report.get("adb_usage")?.as_object()?;
+    let count = usize::try_from(usage.get("instance_count")?.as_u64()?).ok()?;
+    let aliases = usage.get("other_aliases")?.as_array()?;
+    let instances = report["instances"].as_array()?;
+    if usage.len() != 2
+        || aliases.len() > count
+        || report["instance_count"].as_u64()? != instances.len() as u64
+        || report["adb_default"]["path"].as_str()?.is_empty()
+    {
+        return None;
+    }
+    match report["adb_default"]["state"].as_str()? {
+        "ok" => {}
+        "missing" | "sha256_mismatch" if count == aliases.len() => {}
+        _ => return None,
+    }
+    let mut registered = BTreeMap::new();
+    for instance in instances {
+        let alias = instance["alias"].as_str()?;
+        actingcommand_contract::validate_instance_alias(alias).ok()?;
+        let device = match instance["mode"].as_str()? {
+            "device_registry" => true,
+            "fixture_simulation" => false,
+            _ => return None,
+        };
+        if registered.insert(alias, device).is_some() {
+            return None;
+        }
+    }
+    // iOS handsets have registry entries but no adb. Their system is always explicit.
+    let ios = report["config_manifest"]["parameters"]
+        .as_array()?
+        .iter()
+        .filter(|row| {
+            row["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("instance.") && key.ends_with(".device_system"))
+                && row["value"]["value"] == "ios"
+        })
+        .count();
+    let devices = registered.values().filter(|&&device| device).count();
+    if devices.checked_sub(ios)? != count {
+        return None;
+    }
+    for other in aliases {
+        let alias = other.as_str()?;
+        if alias.contains(['/', '\\']) || registered.remove(alias) != Some(true) {
+            return None;
+        }
+    }
+    Some(json!({"instance_count": count, "other_aliases": aliases}))
+}
+
 /// `check-config [<file>]`: the live build's check-config of `file`, or of the root's
 /// configuration, judged as the root's (`--install-root`).
 fn check_config(context: &Context<'_>, params: Params<'_>) -> Exit {
@@ -4423,6 +4561,10 @@ fn check_config(context: &Context<'_>, params: Params<'_>) -> Exit {
             serde_json::to_value(&checked.summary).unwrap_or(Value::Null),
         );
         members.insert("install_root".to_owned(), Value::Bool(checked.install_root));
+        members.insert(
+            "adb_usage".to_owned(),
+            adb_usage(&checked).unwrap_or(Value::Null),
+        );
         Ok(if checked.passed() {
             cli_line::success(
                 members,

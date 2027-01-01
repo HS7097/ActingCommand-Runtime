@@ -76,6 +76,8 @@ pub(crate) use player_hold::player_hold_receipt_waits;
 #[cfg(test)]
 pub(crate) use player_hold::tests_override as player_hold_waits_for_test;
 pub use player_hold::{PreparedPlayerHoldAcquire, PreparedPlayerHoldRelease};
+mod handset_binding;
+pub use handset_binding::{HandsetBindingTerminal, PreparedHandsetBinding};
 // Workflow #407 GPU-1 C: official OCR reads DirectML evidence.
 #[cfg(test)]
 mod gate_407_gpu1c;
@@ -309,6 +311,8 @@ impl fmt::Debug for RuntimeClientConfig {
 
 struct RuntimeConnection {
     stream: TcpStream,
+    /// Allocated only when preparing a binding. No prepared write survives a reconnect.
+    binding_transport: Option<Arc<()>>,
     ids: IdentifierIssuer,
     /// Workflow #389 U-2: the binding every connection of this session declares.
     channel: ChannelBinding,
@@ -472,6 +476,15 @@ pub struct SchedulingPauseAnswer {
 pub struct SchedulingResumeAnswer {
     pub result: RuntimeResult,
     pub outcome: Outcome,
+}
+
+/// The only writes made by the Lab's hot-only emulator installer. The wire requests
+/// are the existing ones. A return can lift only a specific pause in this epoch.
+#[derive(Clone, Copy)]
+pub enum InstallInstanceWrite<'a> {
+    Pause { alias: &'a str, drain_ms: u64 },
+    Apply { config_sha256: &'a str },
+    Return { alias: &'a str, revision: u64 },
 }
 
 /// Since 0.12.197 (no wire change): what `realtime_control_as` answers, in the shape of
@@ -1058,6 +1071,7 @@ impl RuntimeClient {
                 state_root: config.state_root,
                 connection: Mutex::new(RuntimeConnection {
                     stream,
+                    binding_transport: None,
                     ids: IdentifierIssuer::new().map_err(|_| {
                         RuntimeClientError::fatal(
                             ClientCode::RuntimeIdentifierIssuerFailed,
@@ -1158,6 +1172,26 @@ impl RuntimeClient {
         &self.shared.info
     }
 
+    /// Checks that the selected state root still names the exact Runtime this client reached.
+    /// Reuses the bounded discovery read; it does not reconnect or follow a replacement owner.
+    pub fn verify_current_owner(&self, state_root: &Path) -> RuntimeClientResult<()> {
+        const OPERATION: Location = ClientLocation::DiscoverRuntime.location();
+        let changed = || RuntimeClientError::fatal(ClientCode::RuntimeOwnerEpochChanged, OPERATION);
+        let address = self.shared.info.socket_addr().map_err(|_| changed())?;
+        if state_root != self.shared.state_root.as_path()
+            || read_runtime_info(state_root)? != self.shared.info
+            || self
+                .connection(OPERATION)?
+                .stream
+                .peer_addr()
+                .map_err(|_| changed())?
+                != address
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
     /// Starts a new local interaction on this same connection. Each operation still has its own request.
     pub fn begin_interaction(&self) -> RuntimeClientResult<Self> {
         let correlation = self
@@ -1226,8 +1260,35 @@ impl RuntimeClient {
     /// `runtime-client` 25 or later; a Runtime that does not know the member and drops the
     /// connection is reported as `runtime_operation_unsupported`, as `pool_view` reports it.
     pub fn status_with_pending_move(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_pending_move())
+    }
+
+    /// Asks for each instance pause's deadline, if any, on a console connection. Set
+    /// `with_pending_move` to ask for the pending move in the same read. Call only when the
+    /// connected Runtime's manifest includes `runtime-client` 49. An older Runtime that drops
+    /// the request is reported as for [`Self::status_with_pending_move`]; no read is replayed.
+    pub fn status_with_pause_expiry(
+        &self,
+        with_pending_move: bool,
+    ) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_pause_expiry(
+            with_pending_move,
+        ))
+    }
+
+    /// The effective phone bindings, including unbound handsets, from the same registry read
+    /// as the status. Call only when this Runtime's manifest includes `runtime-client` 50.
+    /// A dropped request is handled as for [`Self::status_with_pending_move`], without replay.
+    pub fn status_with_handset_bindings(&self) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_handset_bindings())
+    }
+
+    fn extended_status(
+        &self,
+        request: RuntimeOperation,
+    ) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
         const OPERATION: Location = ClientLocation::RuntimeStatus.location();
-        match self.send_or_dropped(OPERATION, RuntimeOperation::status_with_pending_move())? {
+        match self.send_or_dropped(OPERATION, request)? {
             SentOutcome::Answered(result) => match *result {
                 RuntimeResult::Status { status } => Ok(status),
                 _ => Err(self.unexpected_result(OPERATION)),
@@ -2184,6 +2245,101 @@ impl RuntimeClient {
         self.apply_instance_change_asking(config_sha256, None, false, false, true)
     }
 
+    /// For an installed Lab transaction only. Record both original ids before writing
+    /// the frame. No reconnect, fallback, or retry. The caller needs the complete
+    /// receipt (including a Denied answer), not just a decoded change.
+    pub fn install_instance_once(
+        &self,
+        write: InstallInstanceWrite<'_>,
+        record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
+    ) -> Result<RuntimeReceipt, Outcome> {
+        let scope = |alias: &str| SchedulingPauseScope::Instance {
+            instance_alias: alias.to_owned(),
+        };
+        let (name, operation) = match write {
+            InstallInstanceWrite::Pause { alias, drain_ms } => (
+                ContractLocation::PauseScheduling.location(),
+                RuntimeOperation::PauseScheduling {
+                    scope: scope(alias),
+                    pause_reason: SchedulingPauseReason::new("instance.removing")
+                        .map_err(|error| Outcome::new(error.code()))?,
+                    drain_timeout_ms: drain_ms,
+                    pause_mode: SchedulingPauseMode::QuietOrLift,
+                    expires_at_unix_ms: None,
+                },
+            ),
+            InstallInstanceWrite::Apply { config_sha256 } => (
+                ClientLocation::RuntimeApplyInstanceChange.location(),
+                RuntimeOperation::ApplyInstanceChange {
+                    config_sha256: config_sha256.to_owned(),
+                    part: None,
+                    dry_run: false,
+                    with_paused_tasks: false,
+                    with_device: false,
+                    expected_binding: None,
+                    expected_group_binding: None,
+                },
+            ),
+            InstallInstanceWrite::Return { alias, revision } => (
+                ContractLocation::ResumeScheduling.location(),
+                RuntimeOperation::ResumeScheduling {
+                    scope: scope(alias),
+                    expected: Some(SchedulingPauseExpectation {
+                        owner_epoch: self.runtime_info().owner_epoch(),
+                        revision,
+                    }),
+                    person_dealt_with: false,
+                },
+            ),
+        };
+        let mut connection = self.connection(name).map_err(|error| error.outcome())?;
+        if let Some(error) = &connection.terminal_error {
+            return Err(error.outcome());
+        }
+        if connection.channel_unsupported
+            || connection.device_window
+            || connection.actor != EventActor::Cli
+            || connection.source != EventSource::Cli
+            || !matches!(
+                connection.channel,
+                ChannelBinding {
+                    channel: RuntimeChannel::Lab,
+                    via: None,
+                    initiator: Some(
+                        Initiator::LabCli
+                            | Initiator::LabRescue
+                            | Initiator::LabMcp
+                            | Initiator::LabAuthoring
+                    ),
+                }
+            )
+        {
+            return Err(Outcome::new(ClientCode::RuntimeRequestInvalid).operation(name));
+        }
+        let wait = match write {
+            InstallInstanceWrite::Pause { drain_ms, .. } => Some(
+                pause_scheduling_response_timeout(drain_ms, connection.io_timeout)
+                    .map_err(|error| error.outcome())?,
+            ),
+            _ => None,
+        };
+        let request = connection
+            .request(name, operation.clone(), self.correlation)
+            .map_err(|error| error.outcome())?;
+        record(request.request_id(), request.correlation_id())?;
+        match self.exchange_receipt(&mut connection, name, operation, request, wait) {
+            Ok(receipt) => Ok(receipt),
+            Err(error) => match error.received_receipt() {
+                Some(receipt)
+                    if receipt.state() == actingcommand_contract::RuntimeReceiptState::Denied =>
+                {
+                    Ok(receipt.clone())
+                }
+                _ => Err(error.outcome()),
+            },
+        }
+    }
+
     /// The change of the file whose hash is `config_sha256`, the paused tasks and the device asked for
     /// or not (`with_paused_tasks`, `with_device`): an answer names either only when it was asked.
     fn apply_instance_change_asking(
@@ -2203,6 +2359,8 @@ impl RuntimeClient {
                 dry_run,
                 with_paused_tasks,
                 with_device,
+                expected_binding: None,
+                expected_group_binding: None,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
@@ -3176,6 +3334,7 @@ impl RuntimeClient {
                 RuntimeClientError::fatal(SharedCode::RuntimeInfoInvalid, operation)
             })?;
             connection.stream = connect_runtime_stream(address, connection.io_timeout, operation)?;
+            connection.binding_transport = None;
             connection.terminal_error = None;
         }
         // Workflow #389 U-2: the new connection binds the same channel.
@@ -3725,6 +3884,7 @@ impl RuntimeClient {
             )
             .map_err(|error| connection.latch(error))?;
             connection.stream = stream;
+            connection.binding_transport = None;
             connection.terminal_error = None;
         }
 
@@ -5105,6 +5265,40 @@ impl RuntimeClient {
                     operation_name,
                 )));
             }
+            // The guarded write and its refusal must both echo this Lab connection's recorded
+            // channel. An untagged or differently tagged answer is not a confirmed rejection.
+            if matches!(
+                &operation,
+                RuntimeOperation::ApplyInstanceChange {
+                    expected_binding: Some(_),
+                    ..
+                } | RuntimeOperation::ApplyInstanceChange {
+                    expected_group_binding: Some(_),
+                    ..
+                }
+            ) && (receipt.channel()
+                != Some(connection.channel.recorded(request.source()).channel)
+                || receipt.via().is_some()
+                || receipt.initiator().is_some())
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeReceiptIdentityMismatch,
+                    operation_name,
+                )));
+            }
+            if let RuntimeOperation::ApplyInstanceChange {
+                expected_group_binding: Some(_),
+                dry_run,
+                ..
+            } = &operation
+                && receipt.error_projection().is_some()
+                && (receipt.result().is_some() || (*dry_run && receipt.terminal().is_some()))
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeResultUnexpected,
+                    operation_name,
+                )));
+            }
             if matches!(receipt.result(), Some(RuntimeResult::MaterialRead { .. }))
                 && !matches!(&operation, RuntimeOperation::ReadMaterial { .. })
                 || matches!(
@@ -5167,6 +5361,25 @@ impl RuntimeClient {
             if receipt.result().is_none() {
                 return Err(connection.latch(RuntimeClientError::fatal(
                     ClientCode::RuntimeResultMissing,
+                    operation_name,
+                )));
+            }
+            // An older reply without the requested table cannot prove an empty registry.
+            // Conversely no earlier read, including a plain Status, may receive these keys.
+            if !receipt.matches_handset_bindings(&operation)
+                || !receipt.matches_handset_binding_change(&operation)
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeResultUnexpected,
+                    operation_name,
+                )));
+            }
+            if let Some(RuntimeResult::Status { status }) = receipt.result()
+                && status.handset_bindings().is_some()
+                && status.owner_epoch() != self.shared.info.owner_epoch()
+            {
+                return Err(connection.latch(RuntimeClientError::fatal(
+                    ClientCode::RuntimeOwnerEpochChanged,
                     operation_name,
                 )));
             }

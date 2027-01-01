@@ -3190,6 +3190,104 @@ fn g1_status_device_held_round_trips_and_is_strict() {
     word["status"]["instances"][1]["device_held"]["device_group_wait"] =
         serde_json::json!("fenced");
     assert!(serde_json::from_value::<RuntimeResult>(word).is_err());
+
+    // The two members of a phone's group each have a binding. A third, unbound handset is
+    // still in the registry. An ordinary status never carries the extra member.
+    let empty = RuntimeControlPlaneStatus::new(owner_epoch, Vec::new()).expect("no instances");
+    assert_eq!(
+        serde_json::to_string(&empty).expect("ordinary status"),
+        format!(
+            r#"{{"owner_epoch":{},"instances":[]}}"#,
+            serde_json::to_string(&owner_epoch).unwrap()
+        )
+    );
+    let physical = |alias| {
+        instance(alias)
+            .with_backend_metadata(crate::ExecutionBackendProvenance::PhysicalDevice, None)
+    };
+    let plain = RuntimeControlPlaneStatus::new(
+        owner_epoch,
+        vec![physical("node.b"), physical("node.a"), physical("node.c")],
+    )
+    .expect("three applications");
+    let before = serde_json::to_value(&plain).expect("ordinary status");
+    assert!(before.get("handset_bindings").is_none());
+    let rows = plain
+        .instances()
+        .iter()
+        .map(|instance| {
+            let grouped = instance.instance_alias() != "node.c";
+            RuntimeHandsetBinding {
+                instance_id: instance.instance_id(),
+                instance_alias: instance.instance_alias().to_owned(),
+                system: if grouped {
+                    crate::DeviceSystem::Android
+                } else {
+                    crate::DeviceSystem::Ios
+                },
+                device_group: grouped.then(|| "device.one".to_owned()),
+                device_key: grouped.then(|| format!("sha256:{}", "1".repeat(64))),
+            }
+        })
+        .collect::<Vec<_>>();
+    let with = plain
+        .clone()
+        .with_handset_bindings(rows.iter().rev().cloned().collect())
+        .expect("one binding per member");
+    assert_eq!(with.handset_bindings(), Some(rows.as_slice()));
+    let wire = serde_json::to_value(&with).expect("bindings on request");
+    let unbound = &wire["handset_bindings"][2];
+    assert_eq!(unbound.get("device_key"), Some(&serde_json::Value::Null));
+    assert_eq!(unbound.get("device_group"), Some(&serde_json::Value::Null));
+    let read: RuntimeControlPlaneStatus = serde_json::from_value(wire.clone()).expect("bindings");
+    read.validate().expect("matching registry");
+    assert_eq!(read, with);
+    for field in ["device_group", "device_key"] {
+        let mut incomplete = wire.clone();
+        incomplete["handset_bindings"][2]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(serde_json::from_value::<RuntimeControlPlaneStatus>(incomplete).is_err());
+    }
+    let mut missing = wire.clone();
+    missing["handset_bindings"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<RuntimeControlPlaneStatus>(missing).is_err());
+    for (index, field, invalid) in [
+        (
+            1,
+            "instance_id",
+            wire["handset_bindings"][0]["instance_id"].clone(),
+        ),
+        (1, "instance_alias", serde_json::json!("node.a")),
+        (2, "device_key", serde_json::json!("not-a-key")),
+        (1, "device_key", serde_json::Value::Null),
+        (1, "device_group", serde_json::json!("another.group")),
+        (1, "system", serde_json::json!("ios")),
+    ] {
+        let mut invalid_wire = wire.clone();
+        invalid_wire["handset_bindings"][index][field] = invalid;
+        let invalid: RuntimeControlPlaneStatus =
+            serde_json::from_value(invalid_wire).expect("typed row");
+        assert!(invalid.validate().is_err(), "{field}");
+    }
+    let mut original = wire;
+    original.as_object_mut().unwrap().remove("handset_bindings");
+    assert_eq!(original, before);
+    for (operation, status) in [
+        (RuntimeOperation::status(), with),
+        (RuntimeOperation::status_with_handset_bindings(), plain),
+    ] {
+        assert!(
+            RuntimeReceipt::success(
+                &request(operation),
+                RuntimeReceiptState::Completed,
+                None,
+                RuntimeResult::Status { status }
+            )
+            .is_err()
+        );
+    }
 }
 
 /// #480 PG-2c (register §1.472; `runtime-client` 12): `PauseScheduling.pause_mode` is `stand` when

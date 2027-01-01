@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 32] = [
+pub static READ_HERE: [Reads; 34] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -62,6 +62,7 @@ pub static READ_HERE: [Reads; 32] = [
             // Workflow #515 T3: an Android handset's two optional members.
             "android_user_id",
             "launch_component",
+            "hot_only",
         ],
     ),
     // Workflow #479 INST-H: what device drives an instance: a handset's form or an emulator's.
@@ -82,8 +83,16 @@ pub static READ_HERE: [Reads; 32] = [
             "hot_only",
         ],
     ),
+    reads(
+        "instance binding",
+        &["alias", "expect", "device_key", "unbind"],
+    ),
+    reads(
+        "instance group-binding",
+        &["device_group", "member", "expect", "device_key"],
+    ),
     // Workflow #513 B1-3b: the instance taken out while the Runtime runs.
-    reads("instance remove", &["alias"]),
+    reads("instance remove", &["alias", "hot_only"]),
     // Workflow #463 S3-2: and the authorization a placement names, with the packages it enables.
     // C2 (the coordinator's ruling of 12-08 on the Lab's gaps): and the switch that only checks.
     reads(

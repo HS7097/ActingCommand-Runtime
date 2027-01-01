@@ -424,9 +424,103 @@ fn assert_dry_run_refused(problem: &'static str) {
     assert!(registered(&host, TARGET));
 }
 
+fn remove_only(host: &FakeHost, root: &Path) -> (Value, u8) {
+    rescue_line(
+        host,
+        root,
+        "instance remove",
+        json!({"alias":TARGET,"hot_only":true}),
+    )
+}
+
 #[test]
 fn b13b_t1_the_removal_holds_its_target_alone_and_applies() {
     let temp = TempDir::new().expect("tempdir");
+    // #513, 89ff94f5: remove.rs::removed_and_restarted drops the target's
+    // override too. Neither a surviving target row nor a peer edit is that delta.
+    for case in ["only", "target", "retained", "peer"] {
+        let host = FakeHost::new(&temp.path().join(format!("work-overrides-{case}")));
+        let root = running(temp.path(), &format!("overrides-{case}"), &host, APPLIES);
+        let key = |id: &str| {
+            actingcommand_runtime_config::instance_key(
+                id,
+                actingcommand_runtime_config::STUCK_RECOVERY_COOLDOWN_SECS,
+            )
+        };
+        let target = key(ID_A);
+        let peer = key(ID_B);
+        let retained = (peer.clone(), "60".to_owned());
+        host.runtime
+            .instructions
+            .borrow_mut()
+            .push((target.clone(), "120".to_owned()));
+        if case != "only" {
+            host.runtime
+                .instructions
+                .borrow_mut()
+                .push(retained.clone());
+        }
+        host.runtime.hot_overrides_at.set(Some(8));
+        if case != "retained" {
+            host.runtime.drops_at_apply.borrow_mut().push(target);
+        }
+        if case == "peer" {
+            host.runtime.drops_at_apply.borrow_mut().push(peer.clone());
+            host.runtime
+                .sets_at_apply
+                .borrow_mut()
+                .push((peer, "90".to_owned()));
+        }
+        let (line, exit) = remove_only(&host, &root);
+        if matches!(case, "only" | "target") {
+            assert_eq!(exit, 0, "{line}");
+            if case == "only" {
+                assert!(host.runtime.instructions.borrow().is_empty());
+            } else {
+                assert_eq!(host.runtime.instructions.borrow().as_slice(), [retained]);
+            }
+            assert_eq!(host.runtime.hot_overrides_at.get(), Some(9));
+            assert!(!unfinished(&root));
+        } else {
+            assert_ne!(exit, 0, "{line}");
+            let id = &line["operation_id"];
+            assert_ne!(
+                rescue_line(&host, &root, "op resume", json!({"op":id})).1,
+                0
+            );
+            assert!(unfinished(&root));
+        }
+        assert_eq!(
+            request_words(&host),
+            [
+                "dry run".to_owned(),
+                format!("pause {TARGET} {REMOVING}"),
+                "apply".to_owned()
+            ]
+        );
+    }
+    for held in [false, true] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{held}")));
+        let root = running(temp.path(), &format!("guarded-{held}"), &host, APPLIES);
+        let old = config_of(&root);
+        host.runtime.pause_as(OTHER, PERSON);
+        if held {
+            host.runtime.pause_as(TARGET, PERSON);
+        }
+        let (line, exit) = remove_only(&host, &root);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["runtime_restarted"], false);
+        assert_eq!(config_of(&root), without(&old, TARGET));
+        assert!(!registered(&host, TARGET));
+        assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(PERSON));
+        let mut expected = vec!["dry run".to_owned()];
+        if !held {
+            expected.push(format!("pause {TARGET} {REMOVING}"));
+        }
+        expected.push("apply".to_owned());
+        assert_eq!(request_words(&host), expected);
+        assert!(!unfinished(&root));
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "removed", &host, APPLIES);
     let old = config_of(&root);
@@ -550,6 +644,42 @@ fn b13b_t4_a_dry_run_refused_subsystems_changed_is_refused() {
 #[test]
 fn b13b_t5_a_runtime_that_cannot_be_asked_is_refused() {
     let temp = TempDir::new().expect("tempdir");
+    for case in ["offline", "old", "handset", "group", "identity", "denied"] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{case}")));
+        let client = if case == "old" { BEFORE } else { APPLIES };
+        let root = running(temp.path(), &format!("guarded-{case}"), &host, client);
+        match case {
+            "offline" => host.runtime.running.set(false),
+            "handset" | "group" => {
+                let mut config = config_of(&root);
+                if case == "group" {
+                    config["instances"][0]["device_group"] = json!("neutral.group");
+                } else {
+                    config["instances"][0]["device"] = json!({"kind":"handset","transport":"usb"});
+                }
+                write_json(&root.join("actingd.config.json"), &config);
+                *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+            }
+            "identity" => {
+                host.runtime
+                    .instance_ids
+                    .borrow_mut()
+                    .insert(TARGET.to_owned(), ID_B.to_owned());
+            }
+            "denied" => host
+                .runtime
+                .changes
+                .borrow_mut()
+                .push_back(FakeChange::Refused("not_single_instance")),
+            _ => {}
+        }
+        let before = (file_hash(&root), journals(&root));
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{case}: {line}");
+        assert!(line.get("next").is_none());
+        assert_eq!((file_hash(&root), journals(&root)), before);
+        assert!(request_words(&host).iter().all(|word| word == "dry run"));
+    }
     // A Runtime that does not know the request: the client's `runtime_operation_unsupported`.
     let host = FakeHost::new(&temp.path().join("work-unknown"));
     let root = running(temp.path(), "unknown", &host, APPLIES);
@@ -629,6 +759,79 @@ fn b13b_t5_a_runtime_that_cannot_be_asked_is_refused() {
 #[test]
 fn b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pause() {
     let temp = TempDir::new().expect("tempdir");
+    // A completed hand-back and a failed reconnect are both true. Preserve
+    // the original refusal as well as the actual return and its revision.
+    let host = FakeHost::new(&temp.path().join("work-check"));
+    let root = running(temp.path(), "guard-return-check", &host, APPLIES);
+    let old = file_hash(&root);
+    host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Refused("instance_not_quiet"),
+    ]);
+    host.runtime.selfchecks_at_release.borrow_mut().insert(
+        TARGET.to_owned(),
+        super::gate_513_b1_4::reconnect(Some("capture_check_failed")),
+    );
+    let (answer, exit) = remove_only(&host, &root);
+    assert_ne!(exit, 0, "{answer}");
+    assert_eq!(
+        top_value(&answer, "install_refusal"),
+        "config_refused_by_target"
+    );
+    assert!(link_of(&answer["outcome"], "instance_change_refused").is_some());
+    assert!(link_of(&answer["outcome"], "capture_check_failed").is_some());
+    assert_eq!(answer["failed_checks"], json!(["selfcheck"]));
+    let returned = &answer["hand_back"]["reply"]["returned"];
+    assert!(returned["revision"].is_u64());
+    assert_eq!(
+        returned["selfcheck"]["failure_code"],
+        "capture_check_failed"
+    );
+    assert_eq!(host.runtime.pause_of(TARGET), None);
+    assert_eq!(file_hash(&root), old);
+    assert!(!unfinished(&root));
+    assert_eq!(request_words(&host).len(), 4);
+    for lost in [false, true] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{lost}")));
+        let root = running(
+            temp.path(),
+            &format!("guard-refusal-{lost}"),
+            &host,
+            APPLIES,
+        );
+        let old = file_hash(&root);
+        host.runtime.pause_as(OTHER, REMOVING);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Refused("instance_not_quiet"),
+        ]);
+        if lost {
+            host.runtime
+                .unanswered_resume
+                .borrow_mut()
+                .push(TARGET.to_owned());
+        }
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(file_hash(&root), old);
+        assert_eq!(host.runtime.pause_of(OTHER).as_deref(), Some(REMOVING));
+        assert_eq!(unfinished(&root), lost);
+        if lost {
+            let id = &line["operation_id"];
+            for command in ["op resume", "undo", "op resume"] {
+                let (answer, exit) = rescue_line(&host, &root, command, json!({"op":id}));
+                assert_ne!(exit, 0, "{answer}");
+                assert_eq!(answer["hand_back"], line["hand_back"]);
+                assert!(link_of(&answer["outcome"], "shutdown_wait_timeout").is_some());
+            }
+        } else {
+            assert!(link_of(&line["outcome"], "instance_change_refused").is_some());
+            assert_eq!(host.runtime.pause_of(TARGET), None);
+        }
+        let calls = request_words(&host);
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert!(calls[3].starts_with(&format!("resume {TARGET}")));
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "not-quiet", &host, APPLIES);
     let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
@@ -713,6 +916,53 @@ fn b13b_t6_an_apply_refused_not_quiet_puts_the_file_back_and_releases_its_own_pa
 #[test]
 fn b13b_t7_an_apply_with_no_answer_leaves_the_file_and_the_pause() {
     let temp = TempDir::new().expect("tempdir");
+    for case in ["pause", "replacement", "apply", "late"] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{case}")));
+        let root = running(temp.path(), &format!("guard-lost-{case}"), &host, APPLIES);
+        let old = file_hash(&root);
+        let sent = matches!(case, "apply" | "late");
+        host.runtime.lose_pause_answer.set(case == "pause");
+        host.runtime.replace_pause.set(case == "replacement");
+        if sent {
+            host.runtime.changes.borrow_mut().extend([
+                FakeChange::Judged(Skip::Nothing),
+                FakeChange::Lost {
+                    applied: case == "late",
+                },
+            ]);
+        }
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{case}: {line}");
+        let id = &line["operation_id"];
+        let installed = file_hash(&root);
+        assert_eq!(installed != old, sent);
+        let calls = request_words(&host);
+        assert_eq!(calls.len(), if sent { 3 } else { 2 }, "{calls:?}");
+        assert!(line["pause"]["request_id"].is_string());
+        assert!(line["pause"]["correlation_id"].is_string());
+        let log = journal_of(&root, id.as_str().expect("operation id"));
+        let guard = step_of(&log, "guard_instance");
+        assert_eq!(guard["evidence"]["pause"], line["pause"]);
+        assert_eq!(guard["state"], if sent { "done" } else { "started" });
+        if sent {
+            assert_eq!(step_of(&log, "apply_change")["state"], "started");
+            assert_eq!(guard["evidence"]["apply"], line["apply"]);
+        }
+        // A later pause under the same spelling grants neither release nor a retry.
+        if case != "late" {
+            host.runtime.pause_as(TARGET, REMOVING);
+        }
+        for command in ["op resume", "undo", "op resume"] {
+            let (answer, exit) = rescue_line(&host, &root, command, json!({"op":id}));
+            assert_ne!(exit, 0, "{answer}");
+            assert_eq!(answer["next"], json!({"resume":["op","resume",id]}));
+            assert_eq!(answer["pause"], line["pause"]);
+            assert_eq!(answer["apply"], line["apply"]);
+            assert!(unfinished(&root));
+            assert_eq!(file_hash(&root), installed);
+        }
+        assert_eq!(request_words(&host), calls);
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "lost", &host, APPLIES);
     let old = config_of(&root);
@@ -979,6 +1229,99 @@ fn b13b_t10_op_resume_with_no_runtime_ends_by_what_the_journal_holds() {
 #[test]
 fn b13b_t11_undo_before_the_apply_puts_the_file_back_and_releases_the_pause() {
     let temp = TempDir::new().expect("tempdir");
+    // #513, 89ff94f5: a failure opening the write connection, before the
+    // callback, has no ids, unlike the lost responses in t7.
+    for (step, command) in [
+        (super::journal::StepKind::GuardInstance, "op resume"),
+        (super::journal::StepKind::ApplyChange, "op resume"),
+        (super::journal::StepKind::ApplyChange, "undo"),
+    ] {
+        let name = format!("not-sent-{step:?}-{command}");
+        let host = FakeHost::new(&temp.path().join(format!("work-{name}")));
+        let root = running(temp.path(), &name, &host, APPLIES);
+        let old = file_hash(&root);
+        host.runtime.hot_connection_failure.set(Some(step));
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        let id = line["operation_id"]
+            .as_str()
+            .expect("interrupted operation");
+        let log = journal_of(&root, id);
+        assert_eq!(step_of(&log, "apply_change")["state"], "planned");
+        assert!(line.get("apply").is_none());
+        let owns = step == super::journal::StepKind::ApplyChange;
+        assert_eq!(file_hash(&root) != old, owns);
+        if !owns {
+            assert_eq!(step_of(&log, "guard_instance")["state"], "planned");
+            assert!(line.get("pause").is_none());
+        }
+        if command == "undo" {
+            host.runtime.selfchecks_at_release.borrow_mut().insert(
+                TARGET.to_owned(),
+                super::gate_513_b1_4::reconnect(Some("capture_check_failed")),
+            );
+            host.crash_before_retire.set(true);
+            let (interrupted, exit) = rescue_line(&host, &root, "undo", json!({"op":id}));
+            assert_ne!(exit, 0, "{interrupted}");
+            assert!(unfinished(&root));
+        }
+        let (answer, exit) = rescue_line(&host, &root, "op resume", json!({"op":id}));
+        assert_ne!(exit, 0, "{answer}");
+        assert_eq!(answer["not_submitted"], true);
+        assert!(link_of(&answer["outcome"], "shutdown_wait_timeout").is_some());
+        if command == "undo" {
+            assert_eq!(top_value(&answer, "install_refusal"), "post_check_failed");
+            assert!(link_of(&answer["outcome"], "capture_check_failed").is_some());
+        }
+        assert_eq!(file_hash(&root), old);
+        assert_eq!(host.runtime.pause_of(TARGET), None);
+        let mut expected = vec!["dry run".to_owned()];
+        if owns {
+            expected.extend([
+                format!("pause {TARGET} {REMOVING}"),
+                format!("resume {TARGET}"),
+            ]);
+        }
+        assert_eq!(request_words(&host), expected);
+        assert!(!unfinished(&root));
+    }
+    for replaced in [false, true] {
+        let host = FakeHost::new(&temp.path().join(format!("guard-work-{replaced}")));
+        let root = running(
+            temp.path(),
+            &format!("guard-rollback-{replaced}"),
+            &host,
+            APPLIES,
+        );
+        let old = file_hash(&root);
+        host.crash_after.set(Some(3));
+        let (line, exit) = remove_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        let id = &line["operation_id"];
+        let current = file_hash(&root);
+        if replaced {
+            host.runtime.pause_as(TARGET, REMOVING);
+        }
+        let (answer, exit) = rescue_line(&host, &root, "undo", json!({"op":id}));
+        if replaced {
+            assert_ne!(exit, 0, "{answer}");
+            assert_eq!(file_hash(&root), current);
+            assert_eq!(host.runtime.pause_of(TARGET).as_deref(), Some(REMOVING));
+            assert_eq!(request_words(&host).len(), 2);
+        } else {
+            assert_eq!(exit, 0, "{answer}");
+            assert_eq!(file_hash(&root), old);
+            assert_eq!(host.runtime.pause_of(TARGET), None);
+            assert_eq!(
+                request_words(&host),
+                [
+                    "dry run".to_owned(),
+                    format!("pause {TARGET} {REMOVING}"),
+                    format!("resume {TARGET}")
+                ]
+            );
+        }
+    }
     let host = FakeHost::new(&temp.path().join("work"));
     let root = running(temp.path(), "undo-before", &host, APPLIES);
     let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");

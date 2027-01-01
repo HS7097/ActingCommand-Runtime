@@ -365,7 +365,7 @@ one would be (section Records).
 
 | Kind | Block | Class | Sent by | G14 |
 |---|---|---|---|---|
-| Status, MonitorStatus, RuntimeFactSnapshot, ProjectInterface, QueryEvents, SubscribeEvents, ReadMaterial, ResourceTargetView | general | read (FGBG-1, `runtime-client` 25: `Status` takes the optional `with_pending_move`, which asks `emulator_host.pending_move`; absent, the request is revision 24's; FACT-PREFIX, `runtime-client` 27: `RuntimeFactSnapshot` takes the optional `key_prefixes`, which keeps the records whose key starts with one of them and adds `records_total` to the answer, its header and `config_version` the whole read's; absent, the request is revision 26's, [runtime-fact-store.md](runtime-fact-store.md), "Read operation") | cli, mcp, ui; the Lab channel too | no (a failed ReadMaterial is recorded as today) |
+| Status, MonitorStatus, RuntimeFactSnapshot, ProjectInterface, QueryEvents, SubscribeEvents, ReadMaterial, ResourceTargetView | general | read (`Status` takes three independent booleans, omitted when false: `with_pending_move` asks for `emulator_host.pending_move` (revision 25); `with_pause_expiry` asks for instance pause deadlines on `ui` (revision 49; [scheduling-pause.md](scheduling-pause.md), "Status"); `with_handset_bindings` asks for [effective handset bindings](#effective-handset-bindings) (revision 50). Send each only to a Runtime declaring its revision. With none, the request is revision 24's. FACT-PREFIX, `runtime-client` 27: `RuntimeFactSnapshot` takes the optional `key_prefixes`, which keeps the records whose key starts with one of them and adds `records_total` to the answer, its header and `config_version` the whole read's; absent, the request is revision 26's, [runtime-fact-store.md](runtime-fact-store.md), "Read operation") | cli, mcp, ui; the Lab channel too | no (a failed ReadMaterial is recorded as today) |
 | ObserveReadonly, CaptureSequence | general | read (frames) | cli `observe`, `stream`; mcp `ac_observe`, `ac_stream` (new); both pin `Explicit`. Lab channel: actinglab's capture commands and `runtime observe`, pinned `Lab` | yes |
 | DiscoverInstances | general | read (instance discovery) | cli `emulator discover` (and acsetup's instance step); mcp `ac_emulator_discover` (new); ui instance discovery | yes (the request only; a successful discovery appends no observation record, Workflow #383 AO-4q) |
 
@@ -1100,16 +1100,119 @@ that answered it, and so are a pool row's `goal` numbers (`stock`, `held`, `gap`
 pages under one identity may show the holdings of two evaluations. A moved declaration is
 `goal_page_view_declaration_moved` as for every part.
 
+### Effective handset bindings
+
+`RuntimeClient::status_with_handset_bindings()` sends `Status` with `with_handset_bindings: true`
+only on an explicit call. The caller first checks that the selected Runtime supports
+`runtime-client` 50. Earlier readers reject unknown status members. The Runtime omits
+`handset_bindings` unless this request asks for it, including on later reads of the same
+connection. The project interface never asks for it.
+
+On success, `handset_bindings` is an array in instance alias order. It comes from the same
+registration sample as `instances`, under the same `owner_epoch`. Each physical handset instance
+has one row with the following five required members:
+
+- `instance_id` and `instance_alias` match the same instance in `instances`.
+- `system` is `android` or `ios`.
+- `device_group` is the registered group name, or `null` if none.
+- `device_key` is the installation's [device fingerprint](device-binding.md), or `null` if unbound.
+  Each member of a group of several carries the same system and bound key.
+
+A disconnected phone retains its key. The read neither enumerates devices nor reads a binding
+file. Failure to establish a binding fails the read; `[]` means no registered handset instances.
+The client rejects a missing or unsolicited array and an answer from another owner epoch. When
+comparing against a file, `verify_current_owner(state_root)` checks the client's root and the
+complete Runtime discovery record again without switching owners. A read grants no write access.
+
+### Conditional handset binding
+
+Only the installed Lab's explicit binding operation sends `ApplyInstanceChange.expected_binding`
+(`runtime-client` 51). The caller first checks the running owner and its installed capability.
+The connection must be bound to `lab` without `via`, with a CLI, MCP, authoring or rescue initiator
+and the installer's CLI envelope. The recorded channel is therefore `cli` or `mcp` under the usual
+channel map. This does not admit an instruction on a UI connection.
+
+The outer `config_sha256` names the exact configuration in use (`sha256:` followed by 64 lowercase
+hex digits). No configuration file changes: omit `part`, `with_device` and `with_paused_tasks`.
+The condition is a closed object; a null condition is invalid. It carries:
+
+- `owner_epoch`, the `config.selection` record's `selection_observed_at_unix_ms`, the effective
+  `config_version` and `overrides_observed_at_unix_ms` of `host.config_overrides` (explicit null
+  if absent). These integer values must round-trip exactly.
+- `registry_sha256`: SHA-256 of the bytes `actingcommand.handset-registry.v1` followed by LF and
+  the compact UTF-8 JSON array of all [effective handset bindings](#effective-handset-bindings)
+  sorted by alias. The field order is `instance_id`, `instance_alias`, `system`, `device_group`,
+  `device_key`; the two nullable fields are never omitted.
+- `source`, one exact row of that registry with no group (even a named group of one is excluded).
+  `target` is `{"kind":"bind","device_key":"…"}` on the same system or `{"kind":"unbind"}`.
+  No change of key is a no-op handled before submission. A key is an installation fingerprint,
+  never an address, transport number or raw identifier.
+- `previous_file`, either `{"kind":"absent"}` or `{"kind":"present","sha256":"…"}`, and
+  `candidate_sha256` of the entire replacement. The two file digests and the registry digest are
+  64 lowercase hex digits without a prefix. Only a dry run sends `stage_ms`, the positive numeric
+  suffix of the staged binding file beside the live one. No path is accepted.
+
+The dry run checks the candidate without changing anything. The live apply checks the same
+selection, original registration, availability and exact new file again. Both replies use the
+existing `InstanceChangeApplied`: the same configuration digest and `dry_run`, kind `change`,
+the same instance id and alias, only `device_binding` changed and no device or task list.
+A preflight success has no terminal event. A live success has one.
+
+`prepare_handset_binding` fixes the request and correlation ids before the installer records
+possible dispatch. `submit_handset_binding` consumes it on that same connection once. A lost
+receipt is not an unsupported read and causes no reconnect, retry, restart or rollback.
+The installer keeps ids and comparison digests, never the request, a binding row or a salt.
+On a fresh connection to the same owner, `handset_binding_terminal` looks up the original pair
+of ids in the ledger. It requires one `command.received` followed by exactly one
+`command.validated` with effect `performed` or `command.rejected` with effect `not_performed`,
+linked to that instance. The terminal sequence and event id must match any original receipt.
+Absent or conflicting evidence stays unresolved. A terminal alone does not establish which
+files and registration are current; the caller checks both again.
+
+### Conditional handset group binding
+
+Only an installed Lab that verified the running owner supports `runtime-client` 52 may send
+`ApplyInstanceChange.expected_group_binding`. It uses the same channel, unchanged configuration,
+preflight and single submission as a [conditional handset binding](#conditional-handset-binding).
+The object replaces `expected_binding`: neither may be null or sent with the other. No configuration
+part, device report or task list is requested. Omitting the new member preserves the old protocol.
+
+The condition has revision 51's fields with these differences:
+
+- `source` is a closed object with `device_group` and `members`. The group is named (1–64 bytes
+  under the alias rules). Its complete, nonempty array of [handset rows](#effective-handset-bindings)
+  is strictly increasing by alias, with distinct instance ids. Every row names that group, the same
+  system and the same non-null device key. A named group of one uses this form too.
+- `previous_file` must be present. The only target is `bind` to a different, unoccupied key for
+  a single verified USB phone of the same system. A group cannot unbind, gain or lose members,
+  or change their order in the configuration. Both preflight and apply verify the actual group
+  and its members individually. A matching digest of the entire registry cannot confirm a subset.
+
+`prepare_handset_group_binding` prepares one request for all the members. Only this form can
+answer `HandsetGroupBindingApplied {dry_run, config_sha256, device_group, members, candidate_sha256}`.
+Both hashes and the group name match the request. The answer's `members` are exactly the
+confirmed `{instance_alias, instance_id}` pairs in the same order. No device key is returned.
+The original completion code applies. A preflight has no terminal; one completed live apply
+has one terminal. An individual instance change never answers a group request.
+
+The smallest confirmed instance id, the group's [scheduling key](device-group.md), links the
+command and its terminal, even when it is not the first alias. Individual `runtime.instance_bound`
+records do not settle the command. On a missing receipt use the initial request and correlation
+ids, that link and the same owner as above. Require the complete registration, file and selection
+to agree with the terminal. Partial evidence remains unresolved; never submit again.
+
 ### Changing one instance while the Runtime runs
 
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
-`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?}`, a general
-instruction not on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
+`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?, with_device?, expected_binding?, expected_group_binding?}`
+is a general instruction outside the `ui` list. Except for the [group form](#conditional-handset-group-binding),
+it answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256,
 kind, instance_alias?, instance_id?, changed_members?, paused_tasks?, device?}` (`with_device` and
 `device`: "A change of an entry", "The emulator"), `kind` one of `unchanged`, `add`,
 `remove`, `change` and (Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one
-change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too). The
-Runtime
+change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too).
+The [conditional binding](#conditional-handset-binding) above has its own preflight and apply.
+Without either binding condition, the Runtime
 reads the file as its start reads its configuration (the same reader, assembly, adb requirement
 and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
 instance's alone, so a package of another instance broken on disk since the start is refused only

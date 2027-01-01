@@ -326,9 +326,16 @@ impl HostShared {
                 },
                 failure_outcome: None,
             }),
-            RuntimeOperation::Status { with_pending_move } => {
-                self.control_plane_status(validated.channel(), *with_pending_move)
-            }
+            RuntimeOperation::Status {
+                with_pending_move,
+                with_pause_expiry,
+                with_handset_bindings,
+            } => self.control_plane_status(
+                validated.channel(),
+                *with_pending_move,
+                *with_pause_expiry,
+                *with_handset_bindings,
+            ),
             RuntimeOperation::DiscoverInstances => self.discover_instances(validated),
             RuntimeOperation::ProjectInterface { request } => self.project_interface(request),
             RuntimeOperation::ProjectPolicyInputIdentity {
@@ -954,10 +961,39 @@ impl HostShared {
             // the apply of one instance added, recorded as a general instruction is.
             RuntimeOperation::ApplyInstanceChange {
                 config_sha256,
+                dry_run,
+                expected_group_binding: Some(expected),
+                ..
+            } => self.guarded_group_binding(
+                request,
+                validated,
+                self.connection_channel(connection_id)?,
+                config_sha256,
+                expected,
+                *dry_run,
+            ),
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256,
+                dry_run,
+                expected_binding: Some(expected),
+                expected_group_binding: None,
+                ..
+            } => self.guarded_binding(
+                request,
+                validated,
+                self.connection_channel(connection_id)?,
+                config_sha256,
+                expected,
+                *dry_run,
+            ),
+            RuntimeOperation::ApplyInstanceChange {
+                config_sha256,
                 part,
                 dry_run,
                 with_paused_tasks,
                 with_device,
+                expected_binding: None,
+                expected_group_binding: None,
             } => self.apply_instance_change(
                 request,
                 validated,

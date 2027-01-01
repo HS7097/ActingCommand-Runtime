@@ -43,12 +43,14 @@ use crate::front::{Connection, Front};
 use crate::initiator::Initiator;
 use crate::runtime_facts::FACT_PREFIX_REVISION;
 use crate::table;
+use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    ConfigSelection, DEVICE_BINDING_MEMBER, DeviceBinding, IdentifierIssuer, InstanceChange,
-    InstanceChangeKind, OriginModule, RUNTIME_FACT_SCHEMA_VERSION, RuntimeErrorCode,
-    RuntimeErrorProjection, RuntimeFactSnapshot, RuntimeOperation, RuntimeOperationKind as Kind,
-    RuntimeReceiptState, RuntimeRequest, RuntimeResult, parse_device_bindings,
+    ConfigSelection, DEVICE_BINDING_MEMBER, DeviceBinding, DeviceBindings, IdentifierIssuer,
+    InstanceChange, InstanceChangeKind, OriginModule, RUNTIME_FACT_SCHEMA_VERSION,
+    RuntimeErrorCode, RuntimeErrorProjection, RuntimeFactSnapshot, RuntimeOperation,
+    RuntimeOperationKind as Kind, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
+    parse_device_bindings,
 };
 use actingcommand_runtime_client::ClientCode;
 use actingcommand_runtime_client::test_support::{
@@ -78,6 +80,8 @@ const UNBIND: [&str; 3] = ["devices", "unbind", PHONE];
 const HANDSHAKE: [Kind; 2] = [Kind::Health, Kind::BindChannel];
 /// The Runtime's code for the fence of an instance.
 const FENCED: &str = "instance_resources_fenced";
+/// The transient Windows writer claim, never a binding or a recovery record.
+const WRITER_CLAIM: &str = "device-bindings.lock";
 
 /// An install root with its selected configuration and its Runtime's manifest, and a state root.
 struct Installed {
@@ -153,18 +157,108 @@ impl Installed {
         actingcommand_runtime_config::sha256_text(&bytes)
     }
 
-    /// The private binding file: the one file of the state root's private folder, if there is one.
-    fn private_file(&self) -> Option<PathBuf> {
-        let folder = self.state.join("private");
-        if !folder.exists() {
-            return None;
+    fn private_entries(&self) -> Vec<fs::DirEntry> {
+        let folder = devices::private_folder(&self.state);
+        match fs::symlink_metadata(&folder) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(error) => panic!("inspect the private folder: {error}"),
+            Ok(metadata) => assert!(metadata.is_dir(), "the private folder"),
         }
-        let mut files = fs::read_dir(&folder)
+        fs::read_dir(folder)
             .expect("list the private folder")
-            .map(|entry| entry.expect("a folder entry").path())
-            .collect::<Vec<_>>();
+            .map(|entry| {
+                let entry = entry.expect("a folder entry");
+                assert!(
+                    entry.file_type().expect("entry type").is_file(),
+                    "{entry:?}"
+                );
+                entry
+            })
+            .collect()
+    }
+
+    /// After the command returns, only the live file may be left. Checking an
+    /// absence must not acquire a guard or create the folder.
+    fn private_file(&self) -> Option<PathBuf> {
+        let mut files = self.private_entries();
         assert!(files.len() <= 1, "{files:?}");
-        files.pop()
+        assert!(files.iter().all(|entry| entry.file_name() != WRITER_CLAIM));
+        let live = devices::live_sha256(&self.state).expect("check the live file");
+        assert_eq!(files.len(), usize::from(live.is_some()), "{files:?}");
+        files.pop().map(|entry| entry.path())
+    }
+
+    /// Only inside the Runtime callback: the replacement is already readable,
+    /// but the writer must still exclude a second change on this state root.
+    fn while_asked(&self) -> (PathBuf, DeviceBindings) {
+        let files = self.private_entries();
+        #[cfg(windows)]
+        {
+            assert_eq!(files.len(), 2, "{files:?}");
+            let claim = files
+                .iter()
+                .find(|entry| entry.file_name() == WRITER_CLAIM)
+                .expect("the Windows writer claim");
+            assert_eq!(claim.metadata().expect("claim metadata").len(), 0);
+            let denied = fs::File::open(claim.path()).expect_err("the claim is held exclusively");
+            // Opening the existing claim for read is distinct from trying to
+            // create it. A delete-on-close file can also report pending deletion.
+            const ACCESS_DENIED: i32 = 5;
+            const SHARING_VIOLATION: i32 = 32;
+            const DELETE_PENDING: i32 = 303;
+            assert!(
+                matches!(
+                    denied.raw_os_error(),
+                    Some(ACCESS_DENIED | SHARING_VIOLATION | DELETE_PENDING)
+                ),
+                "unexpected error opening claim: {denied}"
+            );
+        }
+        #[cfg(not(windows))]
+        assert_eq!(files.len(), 1, "{files:?}");
+
+        let Err(blocked) = devices::binding_writer(&self.state) else {
+            panic!("a second writer entered the callback");
+        };
+        assert!(
+            blocked.is(ActingctlCode::DeviceBindingsWriteFailed),
+            "{blocked}"
+        );
+        let [cause] = blocked.causes() else {
+            panic!("one lock failure: {blocked}");
+        };
+        let cause = cause.outcome();
+        assert!(cause.is(ContractCode::ForeignOsError), "{blocked}");
+        assert_eq!(cause.value("io_op"), Some(&json!("lock")));
+        #[cfg(windows)]
+        {
+            let claim = fs::canonicalize(devices::private_folder(&self.state))
+                .expect("the writer's directory")
+                .join(WRITER_CLAIM);
+            assert_eq!(cause.value("path"), Some(&json!(text(&claim))));
+            assert!(
+                cause
+                    .value("os_error")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|n| n != 0),
+                "{blocked}"
+            );
+        }
+        // The binding writer names its actual destination even on refusal. Use
+        // only the matching entry of this folder, never an arbitrary JSON file.
+        let target = blocked
+            .value("path")
+            .and_then(Value::as_str)
+            .expect("binding target");
+        let file = files
+            .iter()
+            .map(fs::DirEntry::path)
+            .find(|path| path == Path::new(target))
+            .expect("the live binding file");
+        assert_ne!(file.file_name().expect("live name"), WRITER_CLAIM);
+        let bytes = fs::read(&file).expect("read while the guard is held");
+        let bindings = parse_device_bindings(&bytes).expect("the file's own rules");
+        (file, bindings)
     }
 
     fn private_bytes(&self) -> Option<Vec<u8>> {
@@ -352,18 +446,25 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
     let once_bound = |answer: Asked| {
         let (at, asked) = (&at, &asked);
         move || {
-            assert!(at.binds(), "the file holds the binding first");
+            let (_, bindings) = at.while_asked();
+            assert_eq!(
+                bindings.get(PHONE).and_then(DeviceBinding::serial),
+                Some(SERIAL),
+                "the file holds the binding first"
+            );
             asked.set(asked.get() + 1);
             answer.clone()
         }
     };
     let exit = at.run(&BIND, &once_bound(Asked::NoRuntime));
     assert_eq!(answered(&exit), bound(json!({"restart_required": true})));
+    assert!(at.binds());
     let exit = at.run(&BIND, &once_bound(Asked::InEffect));
     assert_eq!(
         answered(&exit),
         bound(json!({"restart_required": false, "applied": true, "binding_file": "new"}))
     );
+    assert!(at.binds());
     let why = Outcome::new(ActingctlCode::ConfigGenerationMismatch).path(at.configuration());
     let exit = at.run(&BIND, &once_bound(Asked::AtNextStart(why)));
     let (line, why) = left(&exit);
@@ -373,9 +474,14 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
         bound(json!({"restart_required": true, "applied": false, "binding_file": "new"}))
     );
     assert_eq!(asked.get(), 3, "asked once each");
+    assert!(at.binds());
 
     let exit = at.run(&UNBIND, &|| {
-        assert!(!at.binds(), "the file holds no binding first");
+        let (_, bindings) = at.while_asked();
+        assert!(
+            bindings.iter().next().is_none(),
+            "the file holds no binding first"
+        );
         Asked::InEffect
     });
     assert_eq!(
@@ -388,18 +494,22 @@ fn hot6_l1_the_answer_says_whether_the_runtime_took_the_binding() {
             "binding_file": "new",
         })
     );
+    assert!(!at.binds());
+    let empty = at.private_bytes().expect("the unbound file");
     let never = || -> Asked { panic!("nothing is asked") };
     let exit = at.run(&UNBIND, &never);
     assert_eq!(
         answered(&exit),
         json!({"alias": PHONE, "unbound": false, "restart_required": false})
     );
+    assert_eq!(at.private_bytes(), Some(empty));
     let candidate = text(&at.configuration());
     let exit = at.run_at(["--config", candidate.as_str()], &BIND, &never);
     assert_eq!(
         answered(&exit),
         bound(json!({"restart_required": true, "config": candidate}))
     );
+    assert!(at.binds());
 }
 
 #[test]
@@ -427,7 +537,13 @@ fn hot6_l2_a_phone_somebody_has_puts_the_file_back_and_no_answer_keeps_it() {
         let mut others = before;
         others.push(b'\n');
         let exit = at.run(&UNBIND, &|| {
-            let file = at.private_file().expect("the private file");
+            // Even during the live call a cooperating writer cannot enter. A manual edit
+            // of the child file is still possible and must never be undone as ours.
+            let (file, bindings) = at.while_asked();
+            assert!(
+                bindings.iter().next().is_none(),
+                "the unbind precedes the manual edit"
+            );
             fs::write(file, &others).expect("another hand's file");
             refused()
         });
@@ -436,6 +552,7 @@ fn hot6_l2_a_phone_somebody_has_puts_the_file_back_and_no_answer_keeps_it() {
             ["instance_change_refused", "changed_elsewhere"]
         );
         assert_eq!(at.private_bytes().as_ref(), Some(&others));
+        drop(devices::binding_writer(&at.state).expect("the writer was released"));
 
         let lost = || Asked::Unknown(Outcome::new(ClientCode::RuntimeConnectFailed));
         let exit = at.run(&UNBIND, &lost);
@@ -493,6 +610,8 @@ fn applies(
                 dry_run: false,
                 with_paused_tasks: false,
                 with_device: false,
+                expected_binding: None,
+                expected_group_binding: None,
             }
         );
         answer(request)
@@ -682,9 +801,14 @@ fn hot6_l4_a_bind_of_one_application_moves_its_phones_whole_group() {
         (BESIDE, "usb:8", PHONE, SERIAL_OTHER),
     ] {
         let exit = at.run(&["devices", "bind", alias, handle], &|| {
-            assert_eq!(at.serials(), on([Some(serial), Some(serial), None]));
+            let (_, bindings) = at.while_asked();
+            assert_eq!(bindings.iter().count(), 2);
+            let actual = [PHONE, BESIDE, ALONE]
+                .map(|name| bindings.get(name).and_then(DeviceBinding::serial));
+            assert_eq!(actual, [Some(serial), Some(serial), None]);
             Asked::AtNextStart(refusal("unsupported_change"))
         });
+        assert_eq!(at.serials(), on([Some(serial), Some(serial), None]));
         let (said, why) = left(&exit);
         assert_eq!(why, "instance_change_refused");
         let further = json!({

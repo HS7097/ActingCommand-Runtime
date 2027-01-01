@@ -321,7 +321,7 @@ process.
   installation's record or one that cannot be read, it replaces it and keeps it ("Handing a
   state root over"); it refuses an identity file that cannot be read without `--new-identity`.
 - **`actingd unlock-owner`** ([actingd-unlock-owner.md](actingd-unlock-owner.md)) and **every
-  `actingd ledger-maintenance` pass** (`dry-run`, `import`, `backup`, `restore` and `verify`,
+  `actingd ledger-maintenance` pass** (`dry-run`, `import`, `backup`, `restore`, `usage`, `archive-plan` and `verify`,
   with or without `--full` and `--frame-query`; [ledger-maintenance.md](ledger-maintenance.md))
   make the same read-only check before they take the owner lock, with the same codes
   (`check_state_root_installation` their operation), and **never mint and never claim**. Every

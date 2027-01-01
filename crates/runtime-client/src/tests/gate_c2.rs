@@ -474,6 +474,175 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
             Some(&sent.request_id())
         );
     }
+
+    // The requested empty registry is a real answer. A missing or unsolicited one, or a
+    // different owner behind the same connection, latches before a caller can use the data.
+    for (ask, answer, stale) in [
+        (true, true, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), move |owner| {
+            vec![ScriptedConnection::new().request(move |request| {
+                let epoch = if stale {
+                    *IdentifierIssuer::new()
+                        .expect("issuer")
+                        .mint_owner_epoch()
+                        .expect("another epoch")
+                        .transport()
+                } else {
+                    owner
+                };
+                let status =
+                    RuntimeControlPlaneStatus::new(epoch, Vec::new()).expect("empty registry");
+                let status = if ask {
+                    assert_eq!(
+                        request.operation(),
+                        &RuntimeOperation::status_with_handset_bindings()
+                    );
+                    status
+                        .with_handset_bindings(Vec::new())
+                        .expect("no handsets")
+                } else {
+                    assert_eq!(request.operation(), &RuntimeOperation::status());
+                    status
+                };
+                let reply = ScriptedAnswer::completed(request, RuntimeResult::Status { status });
+                if ask == answer {
+                    return reply;
+                }
+                // Corrupt only the returned member, after the Runtime's own check.
+                let ScriptedAnswer::Receipt(receipt) = reply else {
+                    panic!("a receipt")
+                };
+                let mut wire = serde_json::to_value(receipt).expect("receipt");
+                let status = &mut wire["result"]["status"];
+                if answer {
+                    status["handset_bindings"] = serde_json::json!([]);
+                } else {
+                    status.as_object_mut().unwrap().remove("handset_bindings");
+                }
+                ScriptedAnswer::Receipt(Box::new(
+                    serde_json::from_value(wire).expect("wrong selection"),
+                ))
+            })]
+        });
+        let client = connect(root.path(), IO);
+        client
+            .verify_current_owner(root.path())
+            .expect("same owner");
+        let result = if ask {
+            client.status_with_handset_bindings()
+        } else {
+            client.status()
+        };
+        if ask == answer && !stale {
+            let status = result.expect("an explicit empty list");
+            assert_eq!(status.owner_epoch(), runtime.owner_epoch());
+            assert!(status.handset_bindings().expect("asked").is_empty());
+            assert!(
+                client
+                    .verify_current_owner(&root.path().join("other"))
+                    .is_err()
+            );
+        } else {
+            let expected = if stale {
+                ClientCode::RuntimeOwnerEpochChanged
+            } else {
+                ClientCode::RuntimeResultUnexpected
+            };
+            let error = result.expect_err("no usable registry");
+            assert_eq!(error.code(), expected.code());
+            assert_eq!(client.health().expect_err("latched"), error);
+        }
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
+    }
+
+    // A late outcome is a read on a fresh connection. A received command alone, another
+    // instance, or two terminals must never turn into a completed or rejected binding.
+    use crate::HandsetBindingTerminal;
+    use actingcommand_contract::{ChannelBinding, DiagnosticCode, RuntimeChannel};
+    for (terminals, rejected) in [(0, false), (1, false), (1, true), (2, false), (2, true)] {
+        let mut ledger = RunLedger::new();
+        let request_id = ledger.request_id;
+        let correlation = ledger.issuer.mint_correlation_id().unwrap();
+        let instance = ledger.issuer.mint_instance_id().unwrap();
+        let other = *ledger.issuer.mint_instance_id().unwrap().transport();
+        let links = ledger
+            .request_links
+            .clone()
+            .with_instance_id(instance)
+            .with_correlation_id(correlation);
+        ledger = ledger.record(
+            RunLedger::runtime_origin(),
+            links.clone(),
+            CommandPayloadDraft::received_on_channel(
+                EventAction::RuntimeAction,
+                Some(ChannelBinding::new(RuntimeChannel::Cli)),
+                AuditInput::new(),
+            )
+            .into(),
+        );
+        for index in 0..terminals {
+            let payload = if rejected {
+                CommandPayloadDraft::rejected_with_outcome(
+                    EventAction::RuntimeAction,
+                    DiagnosticCode::CommandRejected,
+                    EffectDisposition::NotPerformed,
+                    Outcome::new(RuntimeErrorCode::InvalidRequest),
+                    AuditInput::new(),
+                )
+            } else {
+                CommandPayloadDraft::validated(
+                    EventAction::RuntimeAction,
+                    EffectDisposition::Performed,
+                    AuditInput::new(),
+                )
+            };
+            let linked = if rejected && index > 0 {
+                // A second terminal of the same request carrying a conflicting correlation.
+                links
+                    .clone()
+                    .with_correlation_id(ledger.issuer.mint_correlation_id().unwrap())
+            } else {
+                links.clone()
+            };
+            ledger = ledger.record(RunLedger::runtime_origin(), linked, payload.into());
+        }
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), |_| {
+            vec![ScriptedConnection::new().ledger(ledger.events)]
+        });
+        let client = connect(root.path(), IO);
+        let read = |id| {
+            client
+                .handset_binding_terminal(
+                    runtime.owner_epoch(),
+                    request_id,
+                    *correlation.transport(),
+                    id,
+                )
+                .expect("complete query")
+        };
+        let answer = read(*instance.transport());
+        match (terminals, rejected) {
+            (1, false) => assert!(matches!(
+                answer,
+                Some(HandsetBindingTerminal::Applied { sequence: 2, .. })
+            )),
+            (1, true) => assert!(
+                matches!(answer, Some(HandsetBindingTerminal::Rejected { sequence: 2, cause, .. })
+                if cause.is(RuntimeErrorCode::InvalidRequest))
+            ),
+            _ => assert!(answer.is_none()),
+        }
+        assert!(read(other).is_none());
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
+    }
 }
 
 // G5 (R2), test plan §4 #7's replacement: an input whose receipt never came, past its finite

@@ -237,6 +237,8 @@ tests = [
 incident = ["#429 R-7a"]
 
 # Workflow #429 R-7a (0.12.35; register §1.233; design R-7a §3.3.2, §7.1): the runtime client's player hold methods over the scripted Runtime: prepare writes nothing and fixes the request id the attempt names, submit writes once and never again, another handle is refused runtime_player_hold_prepared_client_mismatch unsent; a frame an older Runtime drops is A7 / R8 runtime_operation_unsupported with the settlement and the handle usable; a dropped receipt of a finished acquire is A2 runtime_player_hold_settled, not uncertain, class runtime, its values on the outcome; a receipt-read deadline that passes is runtime_receipt_timeout and timed_out (A1, A9, R1, R6), the old connection closed and the handle usable, also under a shorter session deadline; another epoch settles through a temporary client (A11) and leaves the handle latched runtime_owner_epoch_changed; an unreadable status is P1, not final, the handle latched; a real receipt (player_hold_interrupted, not_implemented) is returned unsettled and the stored attempt settles A11 later; the two codes' class; the socket timeout is the whole wait formula and the deadline the formula without IO; at the IPC layer a close before the deadline is the header failure and after it the timeout
+# Revision 51: a prepared handset apply cannot move between clients and retains both original ids on a dropped receipt, without reconnect or replay.
+# Revision 52: one group preview and one live request. A partial membership reply latches the client without a retry.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -574,6 +576,8 @@ incident = ["#336 PKG-S4"]
 # Latch rules (#382 C-2 G5, ScriptedRuntime): a fatal rejection, a receipt-header timeout, an end of stream before the deadline and another owner epoch on the reconnect latch the client, and its next call never reaches the Runtime; a non-fatal rejection does not latch. An input whose receipt never came keeps its request context and is sent once (replaces test plan §4 #7)
 # Revision 48: no second window input after a lost reply; a reply for another view latches the client.
 # A dropped window close, renew or status keeps its original transport error without a reconnect.
+# Revision 50: an empty handset registry is explicit; a missing, unsolicited or stale registry latches the client.
+# Revision 51: only a matching received command and one performed or refused terminal establish a conditional binding result.
 [[gate]]
 key = "R2"
 coverage = "Y"
@@ -919,6 +923,7 @@ tests = [
 incident = ["#463 S3-3"]
 
 # Workflow #437 G1 fix round 2 (0.12.67; register §1.433; brief rd-1116/brief-437-g1-fix3.md; contracts/component-interfaces.md, the runtime-client row 10; contracts/runtime-interface.md, RuntimeInstanceStatus.device_held): the status member device_held {device_group_wait: close_unconfirmed, alias} round-trips in its instance's row of a Status result, and a row without it has no device_held key; an unknown member of it and a word other than close_unconfirmed are refused
+# Revision 50: handset bindings name their registered instances and one bound phone per group. An unbound handset is explicit, missing data and mismatched request selections are refused.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1309,6 +1314,8 @@ tests = [
 incident = ["client reads 45"]
 
 # Workflow #513, an emulator renumbered, the contract's half (since 0.12.200; runtime-client 46; contracts/component-interfaces.md, the row of revision 46), no Runtime and no clock: an ApplyInstanceChange without with_device is the text of revision 45, one that spells it false reads back as one without it, and asked it carries true (k1); a reader of 45, which refuses unknown members, reads the answer to a request that did not ask and not the one with device, whose two sides are written with an emulator's index, name and running or a handset's system (k2); only an apply of a change names a device, each side with the members of its kind, same_name what the two names say, two without a name being alike (k3); instance_index, instance_name and nemu_app_index need the instance quiet and are no handset's (k4)
+# Revision 51: an explicit expected_binding is closed and mutually exclusive with other options; the receipt names exactly the guarded change, with its terminal only on apply.
+# Revision 52: keep the earlier bytes, reject mixed conditions, incomplete or mismatched groups and occupied targets; only an exact group answer can complete the request.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -1463,6 +1470,8 @@ tests = [
 incident = ["FACT-PREFIX"]
 
 # PAUSE-EXPIRY (the coordinator's work order of 12-16; runtime-client 28; contracts/scheduling-pause.md, "Operations and origin gate", "Persistence and expiry", "Status"; contracts/component-interfaces.md, the runtime-client row of revision 28): a PauseScheduling without expires_at_unix_ms encodes as revision 27's members alone, in both modes and both scopes, without the member's name, and decodes back to the same bytes (c1); a deadline on an instance pause of quiet_or_lift validates and round-trips under expires_at_unix_ms, on the global scope it is invalid_scheduling_pause_expiry_scope and on stand or the mode absent invalid_scheduling_pause_expiry_mode, and the declared bounds are 60 000 and 86 400 000 ms (c2); an instance's status pause without a deadline is revision 27's members alone and one with it carries expires_at_unix_ms and round-trips (c3)
+# Revision 49: c3 also checks both earlier Status encodings and the two ways to ask for pause deadlines.
+# Revision 50: c3 also checks the explicit handset read and the unchanged bytes for all four earlier requests.
 [[gate]]
 coverage = "Y"
 tests = [

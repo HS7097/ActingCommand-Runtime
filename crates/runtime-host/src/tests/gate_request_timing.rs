@@ -314,14 +314,10 @@ fn request_timing_h2_every_lock_a_read_waits_for_is_in_its_wait() {
 fn request_timing_h3_a_connections_requests_are_counted_by_kind() {
     let mut scene = Scene::start();
     let mut client = TestClient::connect(&scene.host);
-    let status = client.request(RuntimeOperation::Status {
-        with_pending_move: false,
-    });
+    let status = client.request(RuntimeOperation::status());
     client.send(&status);
     client.send(&status);
-    let status = client.request(RuntimeOperation::Status {
-        with_pending_move: false,
-    });
+    let status = client.request(RuntimeOperation::status());
     client.send(&status);
     client.send(&client.request(schedule_explanation()));
     let refused = client.send(&client.request(RuntimeOperation::PoolView {

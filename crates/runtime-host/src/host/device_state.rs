@@ -722,12 +722,22 @@ pub(super) fn add_handset(
     instance_id: InstanceId,
     alias: &str,
 ) -> RuntimeHostResult<()> {
+    add_handsets(shared, [(instance_id, alias)])
+}
+
+/// Publish the complete device to the sampler under one lock, with one first due time.
+pub(super) fn add_handsets<'a>(
+    shared: &Arc<HostShared>,
+    members: impl IntoIterator<Item = (InstanceId, &'a str)>,
+) -> RuntimeHostResult<()> {
     let now_ms = shared.monotonic_ms()?;
     let config = shared.device_state_config()?;
     let mut states = lock(&shared.device_states, DeviceStateLocation::Sample)?;
-    states
-        .machine
-        .add(instance_id, alias.to_owned(), now_ms, &config);
+    for (instance_id, alias) in members {
+        states
+            .machine
+            .add(instance_id, alias.to_owned(), now_ms, &config);
+    }
     if states.sampler.is_none() {
         states.sampler = Some(spawn_sampler(shared)?);
     }
