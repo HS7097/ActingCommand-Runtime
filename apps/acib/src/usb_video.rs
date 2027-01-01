@@ -55,10 +55,13 @@ fn control_matches(mut data: &[u8], expected: u32) -> bool {
         let known = match kind {
             PT_SENDER_REPORT | PT_RECEIVER_REPORT => {
                 let fixed = if kind == PT_SENDER_REPORT { 24 } else { 4 };
-                body.len() == fixed + 24 * count
-                    && body[fixed..]
-                        .chunks_exact(24)
-                        .all(|block| block.starts_with(&source))
+                let Some(reports) = body.get(fixed..) else {
+                    return false;
+                };
+                let (blocks, remainder) = reports.as_chunks::<24>();
+                remainder.is_empty()
+                    && blocks.len() == count
+                    && blocks.iter().all(|block| block.starts_with(&source))
             }
             PT_SDES => descriptions_match(body, count, &source),
             PT_APP => body.len() >= 8, // Source and four-byte name; opaque application data.
