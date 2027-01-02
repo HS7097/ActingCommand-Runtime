@@ -1057,19 +1057,22 @@ ends at its next holding check. The rungs:
   failure, when the admitted actions need ADB, is `recovery_ladder_adb_not_ready`; admission
   refusals keep the loader's code; failures are recorded as `runtime.failed` with category
   `recovery_ladder`. Workflow #437 LADDER-FRONT (since 0.12.205): on a member of a device group of
-  several the package runs only with the member's own application in front. Unless the ladder knows
-  it there under the lease it holds, it first renews the key to `hold.claim_ttl_ms` and reads what
-  is in front once, as a switch does. It knows it from such a read, and from an application restart
-  rung whose startup package ended busy, which stopped the others and started it; the lease stays
-  the ladder's through its rungs' runs and holds (each run hands the key straight back to the
-  continuation), so a rerun after a busy end or after the settle gate's hold reads nothing again,
-  and a ladder that got the device anew does. With the member's own application not in front (on an
-  iOS handset, no answer included) the package is not run, the rung is recorded `skipped` with the
-  outcome `recovery_rung_skipped_not_in_front` and no skip reason, and the climb goes on, without a
-  probe or a hold, to the next rung; with none left it ends `exhausted`, caused by that outcome. A
-  read that fails fails the rung with its own code. A pause, a tool's hold or a shutdown that came
-  while the read was made starts nothing: the ladder makes its holding check again right after it
-  ([device-group.md](device-group.md), "Where the switch runs").
+  several the package runs only with the member's own application in front. Before every run of it, a
+  rerun after a busy end or after the settle gate's hold too, the ladder renews the key to
+  `hold.claim_ttl_ms` and reads what is in front once, as a switch does. With another application or
+  the home screen there (on an iOS handset: its own not installed, not running or suspended) the
+  package is not run, the rung is recorded `skipped` with the outcome
+  `recovery_rung_skipped_not_in_front` and no skip reason, and the climb goes on, without a probe or
+  a hold, to the next rung; with none left it ends `exhausted`, caused by that outcome. Where the
+  device does not say (no resumed activity reported, or no answer of an iOS handset) or the read
+  fails, the package runs if the ladder knows the application in front under the lease it holds:
+  from an earlier read, or from an application restart rung whose startup package ended busy, which
+  stopped the others and started it. The lease stays the ladder's through its rungs' runs and holds
+  (each run hands the key straight back to the continuation); a ladder that got the device anew knows
+  nothing yet. Where it does not know it, no answer skips the rung as above and a read that fails
+  fails it with its own code; a read that left the instance fenced does so either way. A pause, a
+  tool's hold or a shutdown that came while the read was made starts nothing: the ladder makes its
+  holding check again right after it ([device-group.md](device-group.md), "Where the switch runs").
 - `application_restart`: the assigned application is restarted (Workflow #369-2). The checks
   the startup package's run makes come first: a known unavailable capture or input channel its
   entry needs (`capture_unavailable` / `input_unavailable`), or an ADB baseline that does not

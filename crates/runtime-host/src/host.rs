@@ -437,6 +437,8 @@ pub(crate) mod external_adb;
 // several, and their one entry (no caller in the Runtime yet).
 mod switch;
 pub use switch::ApplicationSwitch;
+#[cfg(test)]
+pub(crate) use switch::OwnFront;
 mod task_diagnostic;
 // A pause lifted by hand (`runtime-client` 36): `LiftTaskPause` records a person's lift of a pair's
 // pause once and lifts it; a start lifts again the pauses it restores whose lift is recorded.

@@ -58,10 +58,11 @@
 //!
 //! Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs"): on a
 //! member of a device group of several the return-home package runs only with the member's own
-//! application in front, read before it unless known there under the lease the ladder holds
-//! (`return_home_kept_back`): a ladder that waited for its key gets it with another member's
-//! application there, whose pages the package may know. Otherwise the rung is skipped and the
-//! application restart, which switches, recovers it.
+//! application in front, read before every run of it (`return_home_kept_back`): a ladder that
+//! waited for its key gets it with another member's application there, whose pages the package may
+//! know, and a person may have opened one during a hold. Otherwise the rung is skipped and the
+//! application restart, which switches, recovers it. Where the device does not say, the application
+//! is in front if the ladder saw it there under the lease it holds, and is not otherwise.
 //!
 //! One ladder per instance per cool-down window: a trigger while a ladder holds or waits for
 //! the instance (read from the scheduler) is suppressed or queued behind it (B3); one inside the
@@ -93,6 +94,7 @@ use super::lease::{ClaimGrantSlot, HostClaim, HostClaimAdmission};
 use super::resource_fence::manual_claim;
 use super::runtime_config::ladder_profile;
 use super::startup_package::{HostPackageRun, PendingStartupPackage};
+use super::switch::OwnFront;
 use super::*;
 use crate::codes::ApplicationUpdateCode;
 use crate::codes::EntryRecoveryEnd;
@@ -4317,50 +4319,61 @@ impl HostShared {
     /// Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs"):
     /// why the return-home package is not run now on a member of a device group of several: no input
     /// is held to the application in front, so the package would press wherever it knows the page it
-    /// sees, in another member's application too. What is in front is read once, as a switch reads it
-    /// (`own_application_in_front`), unless the ladder knows its own application there under the lease
-    /// it holds (`HostKey::own_front_known`): from an earlier read, or from the application restart
-    /// rung, which stopped the others and started it. No other member gets the device before the
-    /// ladder lets it go, so a rerun after a hold asks nothing again, and one answer an iOS handset
-    /// fails to give does not restart an application the ladder waits for. Before the read the key
-    /// is renewed to what the ladder's claim is granted (`hold.claim_ttl_ms`), since after a hold no
-    /// more than the margin is left of it, less than one read may take.
+    /// sees, in another member's application too. What is in front is read once before every run of
+    /// it, a rerun after a hold too (`own_application_in_front`): no other member gets the device
+    /// before the ladder lets it go, but a person who paused another member meanwhile, handed back at
+    /// once, may have opened it. Before the read the key is renewed to what the ladder's claim is
+    /// granted (`hold.claim_ttl_ms`), since after a hold no more than the margin is left of it, less
+    /// than one read may take.
     ///
-    /// `None` with the member's own application in front, and, with nothing renewed or read, where it
-    /// is known there and for an instance that is no such member. After a read the holding check is
-    /// made again (`rung_step_interrupted`): a read may take longer than any step before it, and a
-    /// pause, a takeover or a shutdown that came meanwhile starts nothing. Another application, the
-    /// home screen or no answer of an iOS handset skips the rung
+    /// `None` with the member's own application in front, and, with nothing renewed or read, for an
+    /// instance that is no such member. A device that does not say what is in front (`Untold`), or
+    /// whose read failed short of a fence, counts as the application in front where the ladder knows
+    /// it there under the lease it holds (`HostKey::own_front_known`): from an earlier read, or from
+    /// the application restart rung, which stopped the others and started it. So one answer an iOS
+    /// handset fails to give does not restart an application the ladder waits for. Before the package
+    /// runs the holding check is made again (`rung_step_interrupted`): a read may take longer than any
+    /// step before it, and a pause, a takeover or a shutdown that came meanwhile starts nothing.
+    ///
+    /// Another application or the home screen, and no answer where nothing is known, skips the rung
     /// (`recovery_rung_skipped_not_in_front`), and the climb goes on to the next rung: the application
     /// restart, which stops the member in front itself, or, with none left, its end. A read that fails
-    /// fails the rung with its own code (`application_foreground_unknown`, or the fence's), and a
-    /// refused renewal with the refusal's.
+    /// where nothing is known fails the rung with its own code (`application_foreground_unknown`); a
+    /// read that left the instance fenced, a key the scheduler no longer takes and a refused renewal
+    /// fail it with theirs, whatever is known.
     fn return_home_kept_back(
         &self,
         pending: &PendingRecoveryLadder,
         key: &mut HostKey,
     ) -> RuntimeHostResult<Option<RungAttempt>> {
-        if !self.switch_applies(pending.instance_id) || key.own_front_known() {
+        if !self.switch_applies(pending.instance_id) {
             return Ok(None);
         }
         if let Some(failed) = self.ladder_step_renewal(key, pending.claim_ttl_ms())? {
             return Ok(Some(failed));
         }
-        let in_front =
+        let front =
             self.own_application_in_front(pending.links.clone(), &key.token, key.connection_id)?;
-        Ok(match in_front {
-            Ok(true) => {
-                key.set_own_front(true);
-                self.rung_step_interrupted(pending, key, false)?
+        let known = key.own_front_known();
+        match front {
+            Ok(OwnFront::InFront) => key.set_own_front(true),
+            Ok(OwnFront::Untold) if known => {}
+            Err(failure)
+                if known && failure.code() == HostCode::ApplicationForegroundUnknown.as_str() => {}
+            Ok(OwnFront::NotInFront | OwnFront::Untold) => {
+                key.set_own_front(false);
+                return Ok(Some(RungAttempt::SkippedBy {
+                    outcome: Outcome::new(HostCode::RecoveryRungSkippedNotInFront),
+                }));
             }
-            Ok(false) => Some(RungAttempt::SkippedBy {
-                outcome: Outcome::new(HostCode::RecoveryRungSkippedNotInFront),
-            }),
-            Err(failure) => Some(RungAttempt::Failed {
-                run_id: None,
-                reason: failure.code(),
-            }),
-        })
+            Err(failure) => {
+                return Ok(Some(RungAttempt::Failed {
+                    run_id: None,
+                    reason: failure.code(),
+                }));
+            }
+        }
+        self.rung_step_interrupted(pending, key, false)
     }
 
     /// R1: the failed run's bound recovery package (or the configured return-home package,
@@ -4481,6 +4494,8 @@ impl HostShared {
             && let Err(failure) =
                 self.stop_others_before_start(pending.links.clone(), &key.token, key.connection_id)?
         {
+            // Workflow #437 LADDER-FRONT: what the ladder knew in front does not stand any more.
+            key.set_own_front(false);
             return Ok(RungAttempt::Failed {
                 run_id: None,
                 reason: failure.code(),
@@ -4500,9 +4515,9 @@ impl HostShared {
             Err(error) => Err(error),
         };
         // Workflow #437 LADDER-FRONT: a startup run that reached a page of its package with the
-        // others stopped has the member's application in front, as after a switch before a run, so
-        // the return-home rerun after its busy end reads nothing. After any other end it is not
-        // known there.
+        // others stopped has the member's application in front, as after a switch before a run, which
+        // stands for the return-home rerun after its busy end where the device then does not say.
+        // After any other end it is not known there.
         if switches {
             key.set_own_front(matches!(attempt, Ok(RungAttempt::Busy { .. })));
         }

@@ -3,8 +3,9 @@
 //! Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs";
 //! `contracts/emulator-control.md`, "Rungs", `return_home`): on a member of a device group of
 //! several the ladder's return-home package runs only with the member's own application in front,
-//! read before it unless the ladder knows it there under the lease it holds; otherwise the rung is
-//! skipped and the application restart, which switches, recovers the member.
+//! read before every run of it; otherwise the rung is skipped and the application restart, which
+//! switches, recovers the member. Where the device does not say, what the ladder knows in front under
+//! the lease it holds stands.
 //!
 //! A, B and D are one device group and C is alone on its own device, each with its own application
 //! and the neutral startup package, whose one step restarts the application and whose home is the
@@ -17,7 +18,7 @@
 //! Tests 11 and 15 build a host of their own, whose ladder a scheduled run's failure starts. Neutral
 //! names only.
 
-use super::gate_369_s6c::{head, pause, resume, send};
+use super::gate_369_s6c::{head, instance_scope, pause, resume, send};
 use super::gate_387_d1c::ladder_manifest;
 use super::gate_398_rd1b::resolved_handset;
 use super::gate_403::unconfirmed_input_failure;
@@ -59,8 +60,22 @@ const TERMINAL: [u8; 3] = [0, 0, 255];
 const RECHECK_MS: u64 = 40_000;
 const MAX_WAIT_MS: u64 = 100_000;
 
+/// The busy return-home package's page it leaves by one press.
+const BUSY_ERROR: [u8; 3] = [255, 255, 0];
+
 /// A finished rung as [`rung_outcomes`] reads it.
 type Rung = (RecoveryRung, RecoveryRungOutcome, Option<String>);
+
+/// What A's device answers the read before a rerun.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    /// A's own application is in front.
+    Own,
+    /// It does not say.
+    Nothing,
+    /// The read fails.
+    Failure,
+}
 
 // ---- The fixture.
 
@@ -210,6 +225,16 @@ impl Bench {
                 Some(own.clone())
             }
         }));
+    }
+
+    /// The next read of what is in front of `alias`'s device fails.
+    fn fail_front_read(&self, alias: &str) {
+        *self
+            .state(alias)
+            .foreground_error_once
+            .lock()
+            .expect("one-shot foreground error") =
+            Some(DeviceError::transient("fixture foreground query failed"));
     }
 
     /// `alias`'s captures show `first` as their first pixel, over a moving row with `moving`, until
@@ -753,22 +778,14 @@ fn ladder_front_5_a_front_that_cannot_be_read_sends_nothing_and_lets_the_device_
     let packages = TempDir::new().expect("tempdir");
     let bench = Bench::start(&packages, json!({}));
     bench.screen_until_started(A, Some(NO_PAGE), true);
-    let fail_next_read = || {
-        *bench
-            .state(A)
-            .foreground_error_once
-            .lock()
-            .expect("one-shot foreground error") =
-            Some(DeviceError::transient("fixture foreground query failed"));
-    };
     let captures = bench.state(A).capture_count.load(Ordering::Acquire);
     // The restart rung's holding check, right before its own read.
     let (at, go) = hold_next_rung_step(&bench.host);
 
-    let ladder = bench.hand_over_from_b(fail_next_read);
+    let ladder = bench.hand_over_from_b(|| bench.fail_front_read(A));
     at.recv_timeout(GATE_WAIT)
         .expect("the restart rung is about to switch");
-    fail_next_read();
+    bench.fail_front_read(A);
     go.send(()).expect("the rung goes on");
 
     assert_eq!(
@@ -836,12 +853,13 @@ fn ladder_front_6_with_its_own_application_in_front_the_rung_runs_after_one_read
     bench.close();
 }
 
-/// Seen in front once, A's own application is not asked for again under the same lease: each of the
-/// three reruns after a hold runs without a read, though the device would not answer one any more
-/// (as an iOS handset at times does not), and a rung that is busy again holds again. No application
-/// command is sent, and the return-home rung recovers A.
+/// Seen in front once, A's own application is read again before each of the three reruns after a hold,
+/// once. Still in front, the rerun goes on, and a rung that is busy again holds again; so it does
+/// where the device does not say (as an iOS handset at times does not) and where the read fails,
+/// since A was seen there under the same lease. No application command is sent, and the return-home
+/// rung recovers A.
 #[test]
-fn ladder_front_7_a_rerun_after_a_hold_reads_nothing_again() {
+fn ladder_front_7_a_rerun_after_a_hold_reads_once_and_no_answer_leaves_what_was_seen() {
     let packages = TempDir::new().expect("tempdir");
     let busy = busy_config(RECHECK_MS, MAX_WAIT_MS, "stop");
     // What each recheck's screen shows: its first pixel, and whether it moves.
@@ -871,93 +889,121 @@ fn ladder_front_7_a_rerun_after_a_hold_reads_nothing_again() {
             vec![(Some(NO_PAGE), false), (None, false)],
         ),
     ] {
-        let bench = Bench::start_with(&packages, json!({"busy": hold}), &return_home);
-        bench.front_until_started(A, Some(APP_A));
-        bench.screen_until_started(A, Some(NO_PAGE), moving);
-        let ladder = bench.drill(A, 4_370);
-        let mut expected = Vec::new();
-        for (first, still_moving) in rechecks {
-            expected.push(held(code));
-            bench.await_hold(ladder, expected.len());
-            assert_eq!(rung_outcomes(&bench.ladder(ladder)), expected, "{case}");
-            bench.front_until_started(A, None);
-            bench.screen_until_started(A, first, still_moving);
-            bench.clock.advance(RECHECK_MS);
+        for answer in [Answer::Own, Answer::Nothing, Answer::Failure] {
+            let bench = Bench::start_with(&packages, json!({"busy": hold}), &return_home);
+            bench.front_until_started(A, Some(APP_A));
+            bench.screen_until_started(A, Some(NO_PAGE), moving);
+            let ladder = bench.drill(A, 4_370);
+            let mut expected = Vec::new();
+            for &(first, still_moving) in &rechecks {
+                expected.push(held(code));
+                bench.await_hold(ladder, expected.len());
+                assert_eq!(
+                    rung_outcomes(&bench.ladder(ladder)),
+                    expected,
+                    "{case}, {answer:?}"
+                );
+                match answer {
+                    Answer::Own => {}
+                    Answer::Nothing => bench.front_until_started(A, None),
+                    Answer::Failure => bench.fail_front_read(A),
+                }
+                bench.screen_until_started(A, first, still_moving);
+                bench.clock.advance(RECHECK_MS);
+            }
+            expected.push(recovered(RecoveryRung::ReturnHome));
+            assert_eq!(
+                bench.ended(A, ladder),
+                (expected, RecoveryLadderOutcome::Recovered, 1),
+                "{case}, {answer:?}"
+            );
+            assert_eq!(
+                bench.front_reads(A),
+                1 + rechecks.len(),
+                "{case}, {answer:?}: once before each run"
+            );
+            for alias in [A, B, D] {
+                assert!(
+                    bench.actions(alias).is_empty(),
+                    "{case}, {answer:?}: {alias}"
+                );
+            }
+            bench.close();
         }
-        expected.push(recovered(RecoveryRung::ReturnHome));
-        assert_eq!(
-            bench.ended(A, ladder),
-            (expected, RecoveryLadderOutcome::Recovered, 1),
-            "{case}"
-        );
-        assert_eq!(bench.front_reads(A), 1, "{case}");
-        for alias in [A, B, D] {
-            assert!(bench.actions(alias).is_empty(), "{case}: {alias}");
-        }
-        bench.close();
     }
 }
 
-/// A rerun under a lease in which A's application was not seen in front yet reads it: the first read
-/// fails, with a code whose class the settle gate is set to hold on here. After the hold no more
-/// than `hold.margin_ms` is left of the key, and the read before the rerun takes 20 s: the key is
-/// renewed first, so the rerun has it and recovers A.
+/// After a hold no more than `hold.margin_ms` is left of the key, and the read before the rerun takes
+/// 20 s: the key is renewed first, so the rerun has it and recovers A, seen in front before the hold
+/// or not yet seen there under this lease (its first read failed, with a code whose class the settle
+/// gate is set to hold on here). Not yet seen, a device that does not say has A not in front: the
+/// rerun is kept back, nothing is pressed, and the application restart recovers A.
 #[test]
 fn ladder_front_8_the_key_is_renewed_before_a_slow_read_after_a_hold() {
     const READ_MS: u64 = 20_000;
     let packages = TempDir::new().expect("tempdir");
     let mut busy = screen_hold();
-    busy["screen"]["classes"] = json!(["environment_fault"]);
-    // A claim's time below the hold's, so that the hold renews the key and ends with the margin.
-    let bench = Bench::start(
-        &packages,
-        json!({"hold": {"claim_ttl_ms": RECHECK_MS}, "busy": busy}),
-    );
-    *bench
-        .state(A)
-        .foreground_error_once
-        .lock()
-        .expect("one-shot foreground error") =
-        Some(DeviceError::transient("fixture foreground query failed"));
-    let clock = Arc::clone(&bench.clock);
-    *bench
-        .state(A)
-        .foreground_script
-        .lock()
-        .expect("foreground script") = Some(Arc::new(move |_: usize, _: usize| {
-        clock.advance(READ_MS);
-        Some(APP_A.to_owned())
-    }));
-    bench.screen_until_started(A, Some(NO_PAGE), true);
-    let ladder = bench.drill(A, 4_370);
-    // The hold renews the key after its record and before it waits: until then the clock stands.
-    wait_until("the hold's renewal of the key", || {
-        let events = all_events(&bench.host);
-        let held = phases(&events).into_iter().find_map(|(event, phase)| {
-            matches!(phase, RuntimeLifecyclePhase::RecoveryRungFinished { .. })
-                .then(|| event.sequence())
-        });
-        held.is_some_and(|held| {
-            events.iter().any(|event| {
-                event.sequence() > held && event.event_type() == EventType::LeaseRenewed
-            })
-        })
-    });
-    bench.screen_until_started(A, None, false);
-    bench.clock.advance(RECHECK_MS);
-    assert_eq!(
-        bench.ended(A, ladder),
+    busy["screen"]["classes"] = json!(["pack_logic_mismatch", "environment_fault"]);
+    let rerun = || (vec![recovered(RecoveryRung::ReturnHome)], 1, 2);
+    for (case, seen, front, (rungs, tried, reads)) in [
+        ("seen before the hold", true, Some(APP_A), rerun()),
+        ("not seen yet", false, Some(APP_A), rerun()),
         (
-            vec![
-                held(HostCode::RecoveryRungScreenChanging),
-                recovered(RecoveryRung::ReturnHome),
-            ],
-            RecoveryLadderOutcome::Recovered,
-            1
-        )
-    );
-    assert_eq!(bench.front_reads(A), 2);
-    bench.close();
+            "not seen yet, and no answer",
+            false,
+            None,
+            (
+                vec![kept_back(), recovered(RecoveryRung::ApplicationRestart)],
+                2,
+                3,
+            ),
+        ),
+    ] {
+        // A claim's time below the hold's, so that the hold renews the key and ends with the margin.
+        let bench = Bench::start(
+            &packages,
+            json!({"hold": {"claim_ttl_ms": RECHECK_MS}, "busy": busy}),
+        );
+        if !seen {
+            bench.fail_front_read(A);
+        }
+        let clock = Arc::clone(&bench.clock);
+        *bench
+            .state(A)
+            .foreground_script
+            .lock()
+            .expect("foreground script") = Some(Arc::new(move |_: usize, _: usize| {
+            clock.advance(READ_MS);
+            front.map(str::to_owned)
+        }));
+        bench.screen_until_started(A, Some(NO_PAGE), true);
+        let ladder = bench.drill(A, 4_370);
+        // The hold renews the key after its record and before it waits: until then the clock stands.
+        wait_until("the hold's renewal of the key", || {
+            let events = all_events(&bench.host);
+            let held = phases(&events).into_iter().find_map(|(event, phase)| {
+                matches!(phase, RuntimeLifecyclePhase::RecoveryRungFinished { .. })
+                    .then(|| event.sequence())
+            });
+            held.is_some_and(|held| {
+                events.iter().any(|event| {
+                    event.sequence() > held && event.event_type() == EventType::LeaseRenewed
+                })
+            })
+        });
+        bench.screen_until_started(A, None, false);
+        bench.clock.advance(RECHECK_MS);
+        let mut expected = vec![held(HostCode::RecoveryRungScreenChanging)];
+        expected.extend(rungs);
+        assert_eq!(
+            bench.ended(A, ladder),
+            (expected, RecoveryLadderOutcome::Recovered, tried),
+            "{case}"
+        );
+        assert_eq!(bench.front_reads(A), reads, "{case}");
+        assert_eq!(bench.inputs().is_empty(), front.is_none(), "{case}");
+        bench.close();
+    }
 }
 
 /// The application restart rung: B's stop takes a minute of the key, which is renewed again before
@@ -1219,10 +1265,11 @@ fn ladder_front_12_a_pause_that_comes_during_the_read_lets_nothing_start() {
 }
 
 /// What a ladder knows in front it knows under its own lease only. A's ladder saw A in front and
-/// holds on a moving screen when "pause all" ends it. B gets the device next, and its screen is
-/// A's home, which A's package would press on. A's return-home rung, run again by the ladder that
-/// gets the device back after B, reads what is in front anew and is kept back: nothing is pressed in
-/// B, and the application restart recovers A.
+/// holds on a moving screen when "pause all" ends it. B gets the device next, its screen is A's home,
+/// which A's package would press on, and the device does not say what is in front. To A's
+/// return-home rung, run again by the ladder that gets the device back after B, what was seen before
+/// stands for nothing: it is kept back, nothing is pressed in B, and the application restart
+/// recovers A.
 #[test]
 fn ladder_front_13_a_rerun_after_the_device_changed_hands_reads_anew() {
     let packages = TempDir::new().expect("tempdir");
@@ -1258,7 +1305,7 @@ fn ladder_front_13_a_rerun_after_the_device_changed_hands_reads_anew() {
     assert_eq!(on.state(), RuntimeReceiptState::Completed, "{on:?}");
 
     let ladder = bench.hand_over_from_b(|| {
-        bench.front_until_started(A, Some(APP_B));
+        bench.front_until_started(A, None);
         bench.screen_until_started(A, None, false);
     });
     assert_eq!(
@@ -1282,12 +1329,12 @@ fn ladder_front_13_a_rerun_after_the_device_changed_hands_reads_anew() {
 }
 
 /// The application restart rung ends busy itself: B, in front at first, was stopped and A's startup
-/// package ended on its activity page, so A is in front, and the return-home rerun after the hold
-/// reads nothing, though the device would not answer. The ladder waits and recovers A, where a rung
-/// kept back would have left the climb with no rung to go on to. The startup package here is the
+/// package ended on its activity page, so A is known in front, which stands for the one read before
+/// the return-home rerun, where the device does not say. The ladder waits and recovers A, where a
+/// rung kept back would have left the climb with no rung to go on to. The startup package here is the
 /// busy one itself, which starts nothing, so the rung's stop is A's one command.
 #[test]
-fn ladder_front_14_a_restart_that_ends_busy_is_held_and_rerun_without_a_read() {
+fn ladder_front_14_a_restart_that_ends_busy_is_held_and_rerun_without_an_answer() {
     let packages = TempDir::new().expect("tempdir");
     let startup = packages.path().join("busy-startup.zip");
     fs::write(&startup, busy_return_home_package()).expect("write the startup package");
@@ -1328,8 +1375,8 @@ fn ladder_front_14_a_restart_that_ends_busy_is_held_and_rerun_without_a_read() {
     );
     assert_eq!(
         bench.front_reads(A),
-        2,
-        "before the return-home package, and by the restart's switch"
+        3,
+        "before the return-home package, by the restart's switch and before the rerun"
     );
     assert!(bench.inputs().is_empty());
     assert_eq!(bench.actions(B), [ApplicationLifecycleAction::Stop]);
@@ -1488,6 +1535,75 @@ fn ladder_front_15_a_phone_that_does_not_answer_skips_the_rung_and_restarts_the_
     }
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the phone's host");
+}
+
+/// A person takes over another member of the device while A's ladder waits. A was seen in front; its
+/// return-home package met a screen that still moved, or ended busy, and runs again after the hold.
+/// Meanwhile B is paused, which has no work of its own on the device and is handed back at once, and
+/// opened by hand: another server's client of A's game, on a page A's package leaves by a press. The
+/// rerun reads B in front: the rung is skipped and nothing is pressed in B. The climb goes on to its
+/// next rung.
+#[test]
+fn ladder_front_16_another_member_opened_by_hand_during_a_hold_keeps_the_rerun_back() {
+    let packages = TempDir::new().expect("tempdir");
+    for (case, hold, return_home, moving, code, shown) in [
+        (
+            "a moving screen",
+            screen_hold(),
+            return_home_package(),
+            true,
+            HostCode::RecoveryRungScreenChanging,
+            None,
+        ),
+        (
+            "a busy end",
+            busy_config(RECHECK_MS, MAX_WAIT_MS, "stop"),
+            busy_return_home_package(),
+            false,
+            HostCode::RecoveryRungBusyOutcome,
+            Some(BUSY_ERROR),
+        ),
+    ] {
+        let bench = Bench::start_with(&packages, json!({"busy": hold}), &return_home);
+        bench.front_until_started(A, Some(APP_A));
+        bench.screen_until_started(A, Some(NO_PAGE), moving);
+        let ladder = bench.drill(A, 4_370);
+        bench.await_hold(ladder, 1);
+        let paused = pause(&bench.host, instance_scope(B), 4_374);
+        assert_eq!(
+            paused.state(),
+            RuntimeReceiptState::Completed,
+            "{case}: {paused:?}"
+        );
+        assert_eq!(
+            pause_stage(&bench.host, B),
+            Some(InstancePauseStage::Released),
+            "{case}"
+        );
+        bench.front_until_started(A, Some(APP_B));
+        bench.screen_until_started(A, shown, false);
+        bench.clock.advance(RECHECK_MS);
+        assert_eq!(
+            bench.ended(A, ladder),
+            (
+                vec![
+                    held(code),
+                    kept_back(),
+                    recovered(RecoveryRung::ApplicationRestart)
+                ],
+                RecoveryLadderOutcome::Recovered,
+                2
+            ),
+            "{case}"
+        );
+        assert!(bench.inputs().is_empty(), "{case}: nothing is pressed");
+        assert_eq!(
+            bench.front_reads(A),
+            3,
+            "{case}: before each run of the package, and by the restart's switch"
+        );
+        bench.close();
+    }
 }
 
 /// A fake device each of whose application commands takes `each_ms` on the manual Runtime clock;

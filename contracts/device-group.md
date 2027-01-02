@@ -671,14 +671,19 @@ on which the entry is switched off.
   package knows (another server's client of the same game). With the member's own application not in
   front the rung is skipped ([emulator-control.md](emulator-control.md), "Rungs") and nothing is
   stopped or pressed; the climb's next rung, the application restart, then switches, and a climb
-  with no such rung left ends `exhausted` on the skip. A read that fails fails the rung
-  with its own code, and the application restart rung's own read decides there. It is asked once
-  under one lease: what the ladder knows in front (by that read, or because its application restart
-  rung stopped the others and its startup package then ended busy on a page of its own) stays in
-  front for as long as it holds the device, since no other member is given the device meanwhile, so
-  the package's rerun after a hold asks nothing (`HostKey::own_front`, `host/host_claims.rs`); a
-  ladder that lost the device and got it anew asks again. Whether a person opened another
-  application by hand during such a hold is not looked for. Since 0.12.205 the
+  with no such rung left ends `exhausted` on the skip. It is asked before every run of the package,
+  a rerun after a hold too. A device that does not say what is in front (no resumed activity
+  reported; an iOS handset that gives no answer) has the member's application not in front, and a
+  read that fails fails the rung with its own code, the application restart rung's own read then
+  deciding there; but not where the ladder knows the application in front under the lease it holds
+  (`HostKey::own_front`, `host/host_claims.rs`): by an earlier read, or because its application
+  restart rung stopped the others and its startup package then ended busy on a page of its own. What
+  it knows stands there, short of a read that fenced the instance, and the package runs again: an
+  application the ladder waits for is not restarted for want of an answer. Only a device that says
+  that something else is in front keeps such a rerun back. A ladder that lost the device and got it
+  anew knows nothing yet. What a person opens by hand during a hold is not watched for, but the
+  Runtime looks at what is in front before each rerun and, where it sees another application, leaves
+  it alone: the package does not run. Since 0.12.205 the
   application restart rung also renews the key again between its stop of the others and its own.
 - Never inside a run. A package's own `application` effect restarts the member's application,
   which is in front already.

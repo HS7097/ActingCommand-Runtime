@@ -1269,7 +1269,11 @@ preparation").
   answer (`not_in_front`, `unknown`, a press not known to have ended, no `acib`) is no application
   in front, so the switch stops every other member and runs the member's startup package, as when
   an Android device reports no member's package in front ([device-group.md](device-group.md), "The
-  switch before a run"). A child whose end cannot be confirmed fails the read as an ADB failure
+  switch before a run"). Since 0.12.205 the ladder's return-home rung asks it too, and tells two of
+  them apart: `not_in_front` with `not_installed`, `not_running` or `suspended` says that the
+  application is not in front; any other but `in_front` says nothing
+  ([emulator-control.md](emulator-control.md), "Rungs", `return_home`). A child whose end cannot be
+  confirmed fails the read as an ADB failure
   does (the switch's step `foreground_read`, the instance fenced). It leaves no reading for an
   input, which reads its own orientation. `in_front` does not rule out that the application left the
   front within the last second (seen on a phone: the application just left still says `Running` for

@@ -145,7 +145,7 @@ use crate::failure_identity::identifier_text;
 use actingcommand_contract::IssuedCausationId;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CodeStr, LadderClass, Outcome};
-use actingcommand_device::DeviceResourceQuiescence;
+use actingcommand_device::{DeviceResourceQuiescence, IosFront, IosFrontMismatch};
 use std::collections::btree_map::Entry;
 
 /// SWITCH-ALERT: a series is told once it holds this many failed switches at least (the
@@ -296,6 +296,37 @@ impl FrontLoss {
             (ApplicationLifecycleAction::Launch | ApplicationLifecycleAction::Restart, true) => {
                 None
             }
+        }
+    }
+}
+
+/// Workflow #437 LADDER-FRONT (0.12.205): what one read of a member's device says of the member's own
+/// application ([`HostShared::own_application_in_front`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnFront {
+    /// It is in front.
+    InFront,
+    /// It is not, and the device said so: another application or the home screen is there, or an iOS
+    /// handset answered that its own is not installed, does not run or is suspended.
+    NotInFront,
+    /// The device did not say: no resumed activity reported, or no answer of an iOS handset.
+    Untold,
+}
+
+impl OwnFront {
+    /// What `acib front` answered of an iOS handset, of either shape. `orientation_differs` says
+    /// nothing of what is in front: both shapes were asked about, so the interface turned meanwhile.
+    const fn of_ios(front: IosFront) -> Self {
+        match front {
+            IosFront::InFront(_) => Self::InFront,
+            IosFront::NotInFront(
+                IosFrontMismatch::IosNotInstalled
+                | IosFrontMismatch::IosNotRunning
+                | IosFrontMismatch::IosSuspended,
+            ) => Self::NotInFront,
+            IosFront::NotInFront(IosFrontMismatch::IosOrientationDiffers)
+            | IosFront::Unknown(_)
+            | IosFront::PressUnsettled => Self::Untold,
         }
     }
 }
@@ -1293,16 +1324,17 @@ impl HostShared {
     }
 
     /// Step 1 of a switch for `alias`, `token`'s member: the key must still validate as the device's,
-    /// then one foreground read through the member's registration. The step's own failure otherwise:
-    /// the scheduler's refusal, before any device step, or the read's
+    /// then one foreground read through the member's registration (`read`). The step's own failure
+    /// otherwise: the scheduler's refusal, before any device step, or the read's
     /// ([`Self::switch_read_failed`], its records under `links`).
-    fn read_front(
+    fn read_front<T>(
         &self,
         links: EventLinksDraft,
         token: &LeaseToken,
         connection_id: ConnectionId,
         alias: &str,
-    ) -> RuntimeHostResult<Result<crate::ForegroundApplicationObservation, RuntimeHostError>> {
+        read: impl FnOnce(&ExecutionKernel) -> actingcommand_device::DeviceResult<T>,
+    ) -> RuntimeHostResult<Result<T, RuntimeHostError>> {
         let now = self.monotonic_ms()?;
         if let Err(error) = lock(&self.scheduler, HostLocation::ValidateRuntimeLease)?
             .validate_write(token, connection_id, now)
@@ -1313,8 +1345,8 @@ impl HostShared {
             )
             .naming_lease(token.lease_id())));
         }
-        match self.execution()?.observe_foreground_application(alias) {
-            Ok(observation) => Ok(Ok(observation)),
+        match read(self.execution()?) {
+            Ok(answer) => Ok(Ok(answer)),
             Err(error) => self
                 .switch_read_failed(links, token.instance_id(), alias, &error)
                 .map(Err),
@@ -1322,17 +1354,18 @@ impl HostShared {
     }
 
     /// Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs"):
-    /// whether the application of `token`'s member is in front of its device, by step 1 of a switch
-    /// ([`Self::read_front`]) and nothing more: nothing is stopped, started or recorded, and what the
-    /// host holds in front stays as it was. An iOS handset that answers anything but that it is in
-    /// front, no answer included, has it not in front, as in a switch. The failure of the step is the
-    /// step's own, as [`Self::switch_application`] refuses a member it cannot tell.
+    /// whether the application of `token`'s member is in front of its device ([`OwnFront`]), by step
+    /// 1 of a switch ([`Self::read_front`]) and nothing more: nothing is stopped, started or
+    /// recorded, and what the host holds in front stays as it was. Of an iOS handset the answer is the
+    /// device layer's own, since a switch takes an application that is not in front and no answer
+    /// alike. The failure of the step is the step's own, as [`Self::switch_application`] refuses a
+    /// member it cannot tell.
     pub(super) fn own_application_in_front(
         &self,
         links: EventLinksDraft,
         token: &LeaseToken,
         connection_id: ConnectionId,
-    ) -> RuntimeHostResult<Result<bool, RuntimeHostError>> {
+    ) -> RuntimeHostResult<Result<OwnFront, RuntimeHostError>> {
         let Some(resolved) = self.switch_registration(token.instance_id())? else {
             return Ok(Err(member_mismatch()));
         };
@@ -1340,9 +1373,26 @@ impl HostShared {
         let Some(own) = self.execution()?.assigned_application_id(alias) else {
             return Ok(Err(no_assigned_application()));
         };
+        if resolved.handset_system() == Some(actingcommand_contract::DeviceSystem::Ios) {
+            return Ok(self
+                .read_front(links, token, connection_id, alias, |execution| {
+                    execution.observe_ios_application_front(alias)
+                })?
+                .map(OwnFront::of_ios));
+        }
         Ok(self
-            .read_front(links, token, connection_id, alias)?
-            .map(|observation| observation.shows(&own, observation.assigned_user)))
+            .read_front(links, token, connection_id, alias, |execution| {
+                execution.observe_foreground_application(alias)
+            })?
+            .map(|observation| {
+                if observation.shows(&own, observation.assigned_user) {
+                    OwnFront::InFront
+                } else if observation.foreground.is_some() {
+                    OwnFront::NotInFront
+                } else {
+                    OwnFront::Untold
+                }
+            }))
     }
 
     /// The switch's steps for `token`'s member, a member of a device group of several
@@ -1367,7 +1417,10 @@ impl HostShared {
         let Some(own) = self.execution()?.assigned_application_id(alias) else {
             return Ok(Err(no_assigned_application()));
         };
-        let observation = match self.read_front(links.clone(), token, connection_id, alias)? {
+        let read = self.read_front(links.clone(), token, connection_id, alias, |execution| {
+            execution.observe_foreground_application(alias)
+        })?;
+        let observation = match read {
             Ok(observation) => observation,
             Err(cause) => {
                 return Ok(Err(switch_failed(
@@ -2384,7 +2437,7 @@ impl RuntimeHost {
         &self,
         token: &LeaseToken,
         connection_id: ConnectionId,
-    ) -> RuntimeHostResult<Result<bool, RuntimeHostError>> {
+    ) -> RuntimeHostResult<Result<OwnFront, RuntimeHostError>> {
         let location = crate::codes::test_spellings::TestLocation::SwitchEntriesForTest;
         self.shared_ref(location)?.own_application_in_front(
             EventLinksDraft::default(),

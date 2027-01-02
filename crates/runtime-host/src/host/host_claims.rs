@@ -129,14 +129,16 @@ pub(super) struct HostKey {
     pub(super) connection_id: ConnectionId,
     /// Workflow #437 LADDER-FRONT (`contracts/device-group.md`, "Where the switch runs"): the lease
     /// of this hold under which a ladder knows its member's own application to be in front of the
-    /// device ([`Self::own_front_known`]); `None` until it does, and for every other holder.
+    /// device ([`Self::own_front_known`]); `None` until it does, once it read another there, and for
+    /// every other holder.
     pub(super) own_front: Option<LeaseId>,
 }
 
 impl HostKey {
     /// Whether the member's own application is known to be in front under the lease the key holds
     /// now: nobody else has held the device since, so nothing of the Runtime's put another
-    /// application there.
+    /// application there. A person may have, so it stands only where the device does not say what is
+    /// in front (`return_home_kept_back`, `host/recovery_ladder.rs`).
     pub(super) fn own_front_known(&self) -> bool {
         self.own_front == Some(self.token.lease_id())
     }

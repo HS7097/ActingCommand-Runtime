@@ -2311,6 +2311,21 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         ))
     }
 
+    /// Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-binding.md`, "An iOS handset", "The
+    /// application in front"): read-only, whether the instance's assigned application is in front of
+    /// its iOS handset, of either shape: the read [`Self::observe_foreground_application`] makes of
+    /// such a handset, in the device layer's own answers, so that an application that is not in front
+    /// is told from no answer. Opens no device session. Providers without an iOS handset keep this
+    /// refusal.
+    fn observe_ios_application_front(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        Err(DeviceError::transient(
+            "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
     /// Starts, stops or restarts the emulator instance itself through its provider. Opens no
     /// device session. Providers without an instance-control surface keep this typed refusal.
     fn control_instance(

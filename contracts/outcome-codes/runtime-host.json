@@ -24240,8 +24240,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.205",
-      "description": "Recovery skipped the return-home rung on a device that several applications share, because the instance's own application was not in front. The return-home package was not run and nothing was pressed. Once the recovery has seen the application in front, or has restarted it, it does not look again while it holds the device.",
-      "common_causes": "Another application of the device took its turn before the recovery got the device. An iOS handset that does not answer that the application is in front is read the same way.",
+      "description": "Recovery skipped the return-home rung on a device that several applications share, because the instance's own application was not in front. The return-home package was not run and nothing was pressed. The recovery looks before every run of the package, one after a wait too.",
+      "common_causes": "Another application of the device took its turn before the recovery got the device, or a person opened one while the recovery waited. A device that does not say what is in front is read the same way until the recovery has seen the application in front, or has restarted it, while it holds the device.",
       "handling": "None for the skip itself: the climb goes on to its next rung. An application restart after this one stops the other applications and starts the instance's own; read its result. A climb with no such rung left ends exhausted with this code as its cause."
     },
     "recovery_emulator_start_hand_off_refused": {

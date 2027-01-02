@@ -690,6 +690,16 @@ impl ExecutionKernel {
             .observe_ios_front(instance_alias, width, height)
     }
 
+    /// Workflow #437 LADDER-FRONT (0.12.205): read-only, whether the application is in front of an iOS
+    /// handset, of either shape (`ExecutionBackendProvider::observe_ios_application_front`), driven on
+    /// the provider directly outside any session; the device error comes back untyped for the host.
+    pub fn observe_ios_application_front(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFront> {
+        self.provider.observe_ios_application_front(instance_alias)
+    }
+
     /// Drives the provider's instance control surface directly: no session is opened, touched
     /// or closed here. The host closes the instance's device session first; after a start or
     /// restart its preparation phase reopens the session and keeps it (Workflow #191 H), after a
