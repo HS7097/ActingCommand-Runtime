@@ -32,7 +32,7 @@ have a provably closed owner.
 
 Workflow #453 S11 (since 0.12.60, [state-root-installation.md](state-root-installation.md)): when
 the directory of `--config` holds the installer's own `install\state.json`, every pass (`dry-run`,
-`import`, `backup`, `restore`, `usage`, `archive-plan`, `reclaim-plan` and `reclaim-build` of a stopped root and `verify`, with or without `--full` and `--frame-query`) first
+`import`, `backup`, `restore`, `usage`, `archive-plan`, `reclaim-plan` and `reclaim-build` of a stopped root, `reclaim-swap`, `reclaim-undo`, `reclaim-restore` and `verify`, with or without `--full` and `--frame-query`) first
 reads the state root's installation record as a start does, before it takes the owner: every pass
 takes the owner and so writes to the state root (the owner journal's open and close records),
 `verify` without flags included. Another installation's record, or a record while the
@@ -51,10 +51,13 @@ actingd ledger-maintenance usage --config runtime.json
 actingd ledger-maintenance archive-plan --config runtime.json --after <u64> --through <u64>
 actingd ledger-maintenance reclaim-plan --config runtime.json --request request.json
 actingd ledger-maintenance reclaim-build --config runtime.json --request request.json
+actingd ledger-maintenance reclaim-swap --config runtime.json --request request.json
+actingd ledger-maintenance reclaim-undo --config runtime.json --request request.json
+actingd ledger-maintenance reclaim-restore --config runtime.json --request request.json
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
 
-`usage`, `archive-plan`, `reclaim-plan` and `reclaim-build` accept only their options shown above, each
+`usage`, `archive-plan` and the five commands of the reclaim accept only their options shown above, each
 exactly once.
 Extra flags are `maintenance_option_invalid`;
 the following flag rules apply to the other operations.
@@ -385,7 +388,7 @@ so what an earlier build let go has to be planned again. 2: the line of `time_ou
 `reclaim-build --config <config> --request <request.json>` (Workflow #285 R4) carries out an approved plan:
 it writes a new database into a folder of its own, compares it with the one it was made from, and only
 when it passes every check writes `build.json` beside it. **The state root's database and its log are only
-read**, and nothing puts the new database in their place. No other command and no start runs it. It takes
+read**; only `reclaim-swap` puts the new database in their place. No other command and no start runs it. It takes
 a stopped root, or a marked copy, as `reclaim-plan` does, and a running Runtime's root is refused. It has
 no time limit, says at every `progress_interval_ms` how far it is, and the first Ctrl+C stops it
 (`maintenance_check_interrupted`).
@@ -463,6 +466,19 @@ them found first: a row or a segment by its place; of `frames_same` the file and
 database answered about it; of the Lab relations the run only one of them has; of `start_reads_present`
 how many records of each type are gone. It also has how long each pass took.
 
+Two of them are asked early, for the rest takes long: `usage_accounted` once more as soon as the records are
+copied, where a segment the old ledger had counted whole is held against what was just read of it, and then
+the command ends with its word before the comparison; and with `compare` `head_same` first, so that a root
+a Runtime ran on since is told at once. With `compare`, `records_accounted` also holds how many records stay
+and went against what `build.json` or `written.json` says.
+
+When the two databases are compared and the check of the structure still runs, it is said on stderr: `INFO
+actingd: ledger-maintenance reclaim-build compared the two databases, no answer yet: passed=<true|false>
+checks_not_passed=<words or none>`; the lines after it are of `pass=wait`. Ctrl+C then, where a check did not
+pass, answers with what was found, `structure_sound` among the ones not passed. A comparison that broke off
+has in its developer line what the check of the structure had found, and that the folder can be compared
+again.
+
 **`build.json`** is the last thing written: `{"schema": "actingcommand.ledger-reclaim-build.v1", "qualified":
 true, "build_sha256", "build"}`, `build_sha256` the digest of the member `build` as compact JSON. `build` has
 `plan_sha256`, `rule_version`, `head_sequence`, `head_sha256`, `left` and `removed` (each `records` and
@@ -478,7 +494,8 @@ key is not copied; the new database is read with the key of its root. Beside it 
 `-shm` may remain of the reading.
 
 **`written.json`** (`"schema": "actingcommand.ledger-reclaim-written.v1"`) is there from the moment the
-database was written to its end, before it is compared: by which plan, from what (`source`) and how much.
+database was written to its end, before it is compared: by which plan, from what (`source`, `head_sequence`
+and `head_sha256`) and how much.
 It says nothing of whether the database may be used. It is there so that one that did not pass, whose
 comparison was stopped or that broke off in it can be compared again without being written once more: the
 same request with `compare` `true`. Passing then qualifies nothing: the answer has `qualified` false, and no
@@ -487,6 +504,128 @@ same request with `compare` `true`. Passing then qualifies nothing: the answer h
 On success `status` is `reclaim-build-sqlite`, or `reclaim-compare-sqlite` with `compare`, with `qualified`
 (whether the folder has a `build.json`), `plan_sha256`, `head_sequence`, `left`, `removed`, `spared_records`
 (not with `compare`), `database`, `checks`, `steps`, `elapsed_ms` and, of a copy, `copied_at_unix_ms`.
+
+## Putting the new database in its place (since 0.12.206)
+
+`reclaim-swap --config <config> --request <request.json>` (Workflow #285 R5) puts a database that passed
+`reclaim-build` in the place of a stopped state root's own, which it moves whole into a folder of its own.
+Only a person runs it. It holds the owner's and the writer's locks from before its first look to after its
+last move, and refuses a root a Runtime runs on and one `ledger-copy.json` marks as a copy. It has no time
+limit and says how far it is as `reclaim-build` does; Ctrl+C stops it as long as no file was moved.
+
+| Member | |
+|---|---|
+| `schema` | `actingcommand.ledger-reclaim-swap-request.v1` |
+| `new_dir` | The `out_dir` of the `reclaim-build`. |
+| `retired_dir` | Where the old database goes: into a folder in this one, named by `built_at_unix_ms` of `build.json`. Outside the state root and `new_dir`, and on their volume: the files are moved and never copied. |
+| `merge_wal` | `true` copies the write-ahead log of the old database into its file first, once; `false` by default. |
+| `progress_interval_ms` | 30,000 by default, 1,000 to 3,600,000. |
+
+**What it asks before it moves anything**, each refused as `ledger_reclaim_place_refused` with its word as
+`name`, and no file moved: `new_dir` has a whole `build.json` (a `written.json` and a passed `compare` are no
+word for a database; without one it is `maintenance_arguments_invalid`, `field` `/new_dir`); it names every
+check but `start_reads_present` and `file_same` (`checks`); it was made from a stopped root, and the old
+database file still has the length, the time of its last write and the log it had (`source`; a log that held
+something and holds nothing now was copied into the file, and `head` tells the rest); the new database has
+nothing in its log (`new_log`), reads with the key of this root, is of format 3 and keeps a log
+(`new_ledger`), and says of itself the plan, the rules, the source and the number of reclaimed records
+`build.json` says (`told`); no dump waits for the next start (`dump`); the old one has nothing in its log, or
+`merge_wal` is set (`log`); it reads and no record of it was reclaimed (`old_ledger`); both end with the
+record `build.json` names (`head`); and the whole new file has the digest of `build.json` (`file`).
+
+**Where it stands is told by where the files are**, and by nothing else:
+
+| State root | `new_dir` | Folder in `retired_dir` | |
+|---|---|---|---|
+| has it | has it | no | Not swapped: it checks and swaps. |
+| no | has it | has it | Cut between the two moves: it checks the same and moves the new one in. |
+| has it | no | has it | Swapped: it says so and moves nothing (`activated` false), where the root's database is the one of this `build.json`. |
+| anything else | | | `ledger_reclaim_files_unexpected`, with what each of the three has. |
+
+It moves the old log and its index, which hold nothing, then the old file, then the new one, each by its
+name alone, and does not stop between them. The log and the index of the new database are left behind. A
+crash or a failure in between leaves one of the rows above, and **the same request goes on from there**;
+until then no Runtime starts on a root without a database, and none makes an empty one. The old database is
+not changed by a byte but for a log that was copied into it.
+
+On success `status` is `reclaim-swap-sqlite`, with `activated` (whether this run moved it), `plan_sha256`,
+`head_sequence`, `retired` (the name of the old one's folder), `merged_wal`, `steps` and `elapsed_ms`. The
+receipt and the developer line name no path.
+
+## Putting the old one back (since 0.12.206)
+
+`reclaim-undo --config <config> --request <request.json>` (Workflow #285 R5) moves the new database into
+`new_dir` and the old one back into the state root, as long as nothing is lost with the new one.
+
+The request has the members of the swap's, `schema` `actingcommand.ledger-reclaim-undo-request.v1`, with the
+same two folders, `merge_wal` for the new database's log, and `listed_records`, how many records a refusal
+lists (10 by default, 1 to 1,000).
+
+It reads every record the new database was given after the swap, each checked and none missing. Only these
+may be lost:
+
+- the start of an owner epoch and what it says of itself: `runtime.started`, `runtime.takeover`,
+  `runtime.instance_bound`, `provider.startup_observed`, `runtime.fact_snapshot` and the lifecycle records of
+  how an epoch began, ran and ended and of what it saw of its devices;
+- runtime facts whose key begins with `config.`, `device.`, `backend.`, `health.`, `host.storage`,
+  `host.contained_settlement` or `host.idle_state`;
+- the ledger's own records of a recovery, a gap, its health and an imported dump, and the performance records;
+- of no run: a probe, a capture and a recognition with the frame it stored, and a lease and an admission the
+  Runtime took itself.
+
+Any other one refuses the undo: `ledger_reclaim_undo_refused`, with how many there are as `count` and the
+first as `ledger_sequence`, and the first `listed_records` of them in the report's `records` (`sequence`,
+`event_type` and, where it has one, `fact_key`, `phase` and `run_id`). So a changed setting, a pause, a hold,
+a command, a task, an outside fact or a file that was cleaned up since keeps the new database, and
+`reclaim-restore` is the way to a record that is missed.
+
+It asks the old database in its folder `source`, `old_ledger` and `head` as the swap does, that no dump waits
+and that the new one's log holds nothing or `merge_wal` is set. The table of the swap holds, read from the
+other end: where both are out of their places it moves the old one back, so it also takes back a swap that
+was cut, and where the old one is in the root there is nothing to do. On success `status` is
+`reclaim-undo-sqlite`, with the swap's members and `records_since`, how many records went with the new
+database. That one is no longer the file `build.json` names: another swap needs a new plan and a new build.
+The owner journal keeps the epochs that ran on the new database; a start on the old one takes them as it
+takes the epochs of these commands, which no ledger has either.
+
+## Writing reclaimed records back (since 0.12.206)
+
+`reclaim-restore --config <config> --request <request.json>` (Workflow #285 R5) writes records that were
+reclaimed back into a stopped root's ledger from the database it was made from, which is only read.
+
+| Member | |
+|---|---|
+| `schema` | `actingcommand.ledger-reclaim-restore-request.v1` |
+| `old_dir` | The folder of the old database: the one `reclaim-swap` put it into, or of a whole copy of it, on any volume. |
+| `sequences` | Records by their sequences; none by default. |
+| `runs` | Runs by their ids, every record of them; none by default. |
+| `kinds` | Of an event type a stretch of the ledger: `event_type`, `from_sequence`, `to_sequence`; none by default. |
+| `plan_dir` | The folder of the plan they were reclaimed by: rows of `ledger_reclaimed` that cannot be trusted are first written anew by it; not done by default. |
+| `progress_interval_ms` | 30,000 by default, 1,000 to 3,600,000. |
+
+A request that names neither a record nor `plan_dir` is refused. What it names and is there is counted
+(`there_already`) and left as it is.
+
+- **The two belong together**, or nothing is written and it is `ledger_reclaim_source_mismatch`, with the
+  check as `name`: the ledger is of format 3 (`format`), the other one has every record (`old_format`), reads
+  with the key of this root and ends with the record `ledger_reclaim_state` names as the source's
+  (`old_head`), and the tables have the same columns (`columns`); with `plan_dir`, the plan is the one that
+  was carried out (`plan`).
+- **Each record** is checked against its hash, its tag and the hash of the one before it, and where it is
+  written back against the records on both sides of it that are there.
+- **One transaction for each segment** of 65,536 sequences has its records with their link, artifact and
+  frame index rows, clears their bits, takes them out of `ledger_reclaimed_counts` and
+  `ledger_reclaimed_runs`, where a row that comes to none goes, and raises `generation`. Ctrl+C, a failure or
+  a crash leaves the segments that were written, and the same request goes on with the others.
+- **`facts_before_sequence` stays** where it is, until no record of any type through it is missing.
+- **A row of `ledger_reclaimed` that cannot be trusted**, or that is missing, is written anew from
+  `plan.bits`: the records of its segment that are not there, each of which the plan let go, as many as
+  `ledger_reclaimed_counts` has; otherwise it is the damage it is (`sequence_discontinuity`,
+  `ledger_index_mismatch`).
+
+On success `status` is `reclaim-restore-sqlite`, with `activated` (whether anything was written), `restored`
+(`records`, `bytes`), `there_already`, `rewritten_segments`, `generation`, `facts_before_sequence` while it
+has one, `steps` and `elapsed_ms`.
 
 ## Frozen source and one transaction
 
