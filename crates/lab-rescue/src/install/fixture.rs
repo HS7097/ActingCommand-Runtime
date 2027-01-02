@@ -279,6 +279,59 @@ pub(super) fn live_root(base: &Path, name: &str, build: &BuildSpec) -> PathBuf {
     root
 }
 
+/// How an owner of [`write_owners`] went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OwnerRun {
+    /// A Runtime that used a device and stopped in order.
+    Stopped,
+    /// A Runtime whose process died: its journal ends open.
+    Died,
+    /// An offline command's: opened and closed, nothing between.
+    Offline,
+}
+
+/// The owner journal of `root`'s state root: `owners`, each its epoch and how it went, one after the
+/// other, as the Runtime's owner guard writes them (`contracts/owner-journal.md`).
+pub(super) fn write_owners(root: &Path, owners: &[(&str, OwnerRun)]) {
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+    let state_root = config["state_root"].as_str().expect("the state root");
+    let mut lines: Vec<Value> = Vec::new();
+    let mut opened_at = 1_800_000_000_000_u64;
+    for (epoch, run) in owners {
+        let mut add = |closed_at: Option<u64>, disposition: &str| {
+            let revision = lines.len() + 1;
+            lines.push(json!({
+                "schema_version": "actingcommand.runtime-owner.v2",
+                "revision": revision,
+                "owner_epoch": epoch,
+                "pid": 7_000,
+                "started_at_unix_ms": opened_at,
+                "active": closed_at.is_none(),
+                "active_instances": [],
+                "closed_at_unix_ms": closed_at,
+                "resource_disposition": disposition,
+            }));
+        };
+        add(None, "none");
+        if *run != OwnerRun::Offline {
+            add(None, "in_use");
+        }
+        if *run == OwnerRun::Stopped {
+            add(None, "confirmed_closed");
+        }
+        if *run != OwnerRun::Died {
+            add(Some(opened_at + 60_000), "none");
+        }
+        opened_at += 3_600_000;
+    }
+    let journal = lines
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    fs::write(Path::new(state_root).join("owner.lock"), journal).expect("the owner journal");
+}
+
 /// Every file below `dir` with its bytes, by its path relative to `dir` (`/` separators).
 pub(super) fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();

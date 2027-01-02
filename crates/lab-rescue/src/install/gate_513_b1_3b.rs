@@ -49,8 +49,8 @@
 // emulator, no sleep; every root is a temporary folder with neutral files.
 
 use super::fixture::{
-    BuildSpec, C1, FakeChange, FakeHost, OnceHook, Skip, code, live_root, run, sha256_hex, tree,
-    word, write_json,
+    BuildSpec, C1, FakeChange, FakeHost, OnceHook, OwnerRun, Skip, code, live_root, run,
+    sha256_hex, tree, word, write_json, write_owners,
 };
 use super::host::RunningImage;
 use super::runtime::config_seen;
@@ -1936,7 +1936,9 @@ fn left(host: &FakeHost, root: &Path, label: &str) -> String {
 // stays, and the answer names the resume that ends it, and none where the pause was another party's. And
 // when, once it was sent, the file from before goes back with no Runtime running: the one it was asked of
 // may have dropped the application's pause with it, and the next start would bring the application back
-// without the pause a person set.
+// without the pause a person set; so may another that was started on the candidate since. And when the
+// file from before copied back by hand leaves no command that ends it, or the answer keeps quiet about
+// that pause.
 #[test]
 fn b13b_t22_a_hot_only_removal_whose_reply_or_runtime_is_gone_is_settled() {
     use super::gate_513_b1_2::terminal;
@@ -2110,24 +2112,71 @@ fn b13b_t22_a_hot_only_removal_whose_reply_or_runtime_is_gone_is_settled() {
         }
     }
 
-    // Refused, but another owner started on the candidate before anybody asked, and dropped the pause
-    // with the application: gone too, it leaves a file from before that would bring the application back
-    // without it.
-    let (host, root) = fresh("refused-then-started");
-    host.runtime.pause_as(TARGET, PERSON);
-    lost(&host, false);
-    let id = left(&host, &root, "refused");
-    let installed = file_hash(&root);
-    *host.runtime.hot_terminal.borrow_mut() = Some(terminal(false));
-    host.runtime.starts_on(&root);
-    let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
-    assert_ne!(exit, 0, "{line}");
-    host.runtime.running.set(false);
-    let (line, exit) = resume(&host, &root, &id);
-    assert_eq!(exit, 0, "{line}");
-    assert_eq!(line["settled_by"], "kept", "{line}");
-    assert_eq!(file_hash(&root), installed);
-    assert!(!unfinished(&root));
+    // Refused, or never sent, but another Runtime started on the candidate and dropped the pause with the
+    // application: gone too, asked anything while it ran or not, it leaves a file from before that would
+    // bring the application back without it.
+    for case in ["refused, asked", "unsent, not asked"] {
+        let (host, root) = fresh(&case.replace([' ', ','], "-"));
+        host.runtime.pause_as(TARGET, PERSON);
+        let refused = case.starts_with("refused");
+        if refused {
+            lost(&host, false);
+        } else {
+            host.crash_after.set(Some(3));
+        }
+        let asked = host.runtime.owner.borrow().epoch.clone();
+        let id = left(&host, &root, case);
+        let installed = file_hash(&root);
+        if refused {
+            *host.runtime.hot_terminal.borrow_mut() = Some(terminal(false));
+            host.runtime.starts_on(&root);
+            let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+            assert_ne!(exit, 0, "{case}: {line}");
+        }
+        write_owners(
+            &root,
+            &[
+                (asked.as_str(), OwnerRun::Died),
+                ("epoch-later", OwnerRun::Died),
+            ],
+        );
+        host.runtime.running.set(false);
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(line["settled_by"], "later_start", "{case}: {line}");
+        assert_eq!(file_hash(&root), installed, "{case}");
+        assert!(!unfinished(&root), "{case}");
+    }
+
+    // Sent, and the file from before copied back by hand: that stands, the operation ends, and the answer
+    // says that the application's pause may be gone, and names the resume of the one it set itself.
+    for held in [false, true] {
+        let (host, root) = fresh(&format!("overtaken-{held}"));
+        if held {
+            host.runtime.pause_as(TARGET, PERSON);
+        }
+        let config = root.join("actingd.config.json");
+        let before = fs::read(&config).expect("the configuration");
+        lost(&host, false);
+        let id = left(&host, &root, "overtaken");
+        fs::write(&config, &before).expect("the file from before, back");
+        host.runtime.running.set(false);
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 1, "held {held}: {line}");
+        assert_eq!(top_value(&line, "install_refusal"), "config_base_changed");
+        assert_eq!(line["settled_by"], "superseded", "held {held}: {line}");
+        assert!(line["applied"].is_null(), "held {held}: {line}");
+        assert!(
+            line["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("the application's pause")),
+            "held {held}: {line}"
+        );
+        let next = (!held).then(|| json!({"resume": [["resume", TARGET]]}));
+        assert_eq!(line.get("next"), next.as_ref(), "held {held}: {line}");
+        assert_eq!(fs::read(&config).expect("the configuration"), before);
+        assert!(!unfinished(&root), "held {held}");
+    }
 
     // Before the apply, the answer of the pause lost; after a refusal, that of its hand-back. Neither
     // could ever be sent again: with their owner gone the operation ends without them.

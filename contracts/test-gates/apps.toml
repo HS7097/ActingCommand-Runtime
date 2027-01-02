@@ -2730,11 +2730,16 @@ tests = [
 incident = ["12-27 production stop"]
 
 # Workflow #513 (since 0.12.205; contracts/runtime-watchdog.md, "Observation", U): whole task ticks over gate_382_a4's crashed root with an unfinished change that outlived the Runtime it asked. A conditional binding of one instance or of a group, and an addition or removal with --hot-only, each with its swap done, its apply started and no answer, or a success received or found in the ledger: the tick starts the Runtime, names the operation in the report's unsettled_operation and in its start's line, the operation is still unfinished, and the reading the Lab's restart passes is that of a success alone (t1). The swap under way, not sent, closed, put back, a return or a hand-back begun beside a success too, a refusal received or found, a receipt and a ledger that disagree, undone, rolled back, ended, without its record, its guard or the switch, of another kind, id or schema: watchdog_installer_unfinished and nothing started, as before (t2).
+# What the Lab asks of the owner journal once no Runtime runs, whether one was started after the asked one:
+# an owner after it that never closed or wrote more than its opening and close, folded since or not, or one
+# with those two and a start's log written meanwhile; never the asked one's own records nor an offline
+# command's epoch; a journal that does not read is a failure (t3).
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-watchdog::lib::gate_513_unsettled::unsettled_t1_a_change_that_owes_only_its_answer_is_started_beside_and_named",
     "actingcommand-watchdog::lib::gate_513_unsettled::unsettled_t2_every_state_near_it_stands_aside_as_before",
+    "actingcommand-watchdog::lib::gate_513_unsettled::unsettled_t3_a_runtime_started_since_is_told_from_an_offline_commands_epoch",
 ]
 incident = ["#513"]
 
@@ -3105,7 +3110,12 @@ incident = ["#513 B0"]
 # selection and registration together with the file, its ledger readable or not; with no Runtime a recorded
 # success stays and its undo is refused, and anything else, taken or not, goes back to the file from before;
 # the Lab's up ends a recorded success first and names it, and its restart goes past that one alone; the
-# command named again keeps --hot-only (t12).
+# command named again keeps --hot-only (t12). With no Runtime one that another was started on since stays
+# as well, and one only an offline command's epoch follows goes back; another change's configuration, or the
+# one from before copied back beside a recorded success, used by whoever answers or not, stays, ends the
+# operation as superseded with applied null, and the next start takes it, up ending it first itself; an undo
+# that stopped half way before such a start ends with the change in effect; and a recorded success its own
+# Runtime does not bear out names the restart before the resume (t13).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3121,6 +3131,7 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t10_a_file_another_hand_replaced_ends_the_refused_apply",
     "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t11_the_answers_of_a_change_are_classified",
     "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t13_a_hot_only_addition_started_on_since_stays_and_an_overtaken_one_ends",
 ]
 incident = ["#513 B1-2"]
 
@@ -3419,7 +3430,9 @@ incident = ["#513 B1-3a"]
 # stays and next.resume names it, another party's is not named. With no Runtime the file from before goes
 # back only before the apply was sent, and the next start holds the application as before; once sent, taken
 # or not, answered or not, the file without the application stays, so that one a person holds never comes
-# back without its pause, nor after a refusal once another owner started on that file (t22).
+# back without its pause, nor after a refusal or unsent once another owner started on that file; and with the
+# file from before copied back by hand that file stands, the operation ends as superseded, and its note says
+# that the pause may be gone (t22).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4823,6 +4836,11 @@ incident = ["12-28 an emulator known by its number alone"]
 # moves; another change's file, used by whoever answers or with none running, ends it as superseded and
 # stays; stopped in the middle of the return, or ended and not retired, it ends on the next run; and of
 # these journals the watchdog's reading passes the unanswered one and the one with a success alone.
+# And with none running once another was started on its file since (t13): the change stays, sent or not,
+# answered or not, and its undo is refused; the asked one's own records, an offline command's epoch and a
+# journal that does not read, which the answer says, leave it going back; an undo that stopped half way
+# before such a start ends with the change in effect; and a recorded success whose own Runtime uses other
+# settings by now names the restart before the resume, which ends it then.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4838,5 +4856,6 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t10_a_pause_lost_with_the_change_fails_the_checks",
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t11_another_partys_pause_is_neither_taken_nor_ended",
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back",
+    "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t13_a_binding_another_runtime_was_started_on_since_stays",
 ]
 incident = ["#513"]

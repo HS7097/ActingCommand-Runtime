@@ -10,12 +10,18 @@
 // journals are the members the watchdog reads, as the Lab's `instance_binding` and `instance_hot`
 // write them; that what they really write is read so is asserted beside them (crates/lab-rescue,
 // `swap_t12`, `b12_t12`, `b13b_t22`).
+//
+// And what the Lab asks of the owner journal once no Runtime runs (`observe::started_since`): whether
+// another Runtime was started on those files since.
 
 use super::gate_382_a4::{Behaviour, FakeMachine, describe, install_root, tick};
 use super::install_state::{awaits_only_its_answer, owes_only_its_end, unfinished_operation};
+use super::observe::started_since;
+use actingcommand_contract::outcome::Outcome;
 use serde_json::{Value, json};
-use std::fs;
+use std::fs::{self, File};
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 use tempfile::TempDir;
 
 const OP: &str = "op-1700000000000";
@@ -317,4 +323,147 @@ fn unsettled_t2_every_state_near_it_stands_aside_as_before() {
         assert_eq!(machine.spawned(), 0, "{case}");
         assert!(report.data.get("unsettled_operation").is_none(), "{case}");
     }
+}
+
+const ASKED: &str = "epoch-asked";
+const LATER: &str = "epoch-later";
+const OFFLINE: &str = "epoch-offline";
+const FIRST_OPENED: u64 = 1_700_000_000_000;
+const HOUR: u64 = 3_600_000;
+
+// How an owner went, by the records its guard leaves (contracts/owner-journal.md).
+#[derive(Clone, Copy)]
+enum Went {
+    // A device used, closed in order.
+    Served,
+    // A device used, its process died.
+    Died,
+    // Opened and closed, nothing between: an offline command, or a Runtime that used no device.
+    Quiet,
+}
+
+// The records of `owners`, the first opened at FIRST_OPENED, each an hour after the one before it and
+// closed half an hour after it opened.
+fn owner_records(owners: &[(&str, Went)]) -> Vec<Value> {
+    let mut records: Vec<Value> = Vec::new();
+    let mut opened_at = FIRST_OPENED;
+    for (epoch, went) in owners {
+        let record = |closed_at: Option<u64>, disposition: &str| {
+            json!({
+                "schema_version": "actingcommand.runtime-owner.v2",
+                "revision": 1,
+                "owner_epoch": epoch,
+                "pid": 10,
+                "started_at_unix_ms": opened_at,
+                "active": closed_at.is_none(),
+                "active_instances": [],
+                "closed_at_unix_ms": closed_at,
+                "resource_disposition": disposition,
+            })
+        };
+        let closed = record(Some(opened_at + HOUR / 2), "none");
+        records.push(record(None, "none"));
+        match went {
+            Went::Served => {
+                records.push(record(None, "in_use"));
+                records.push(record(None, "confirmed_closed"));
+                records.push(closed);
+            }
+            Went::Died => records.push(record(None, "in_use")),
+            Went::Quiet => records.push(closed),
+        }
+        opened_at += HOUR;
+    }
+    for (index, record) in records.iter_mut().enumerate() {
+        record["revision"] = json!(index + 1);
+    }
+    records
+}
+
+// The owner journal of `records`, and, with `logged_at`, one start's log last written then: what
+// `started_since` says of ASKED.
+fn since(records: &[Value], logged_at: Option<u64>) -> Result<bool, Outcome> {
+    let base = TempDir::new().expect("tempdir");
+    let logs = base.path().join("watchdog");
+    fs::create_dir_all(&logs).expect("the log folder");
+    let text = records
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect::<String>();
+    fs::write(base.path().join("owner.lock"), text).expect("the owner journal");
+    if let Some(logged_at) = logged_at {
+        File::create(logs.join("actingd-1.log"))
+            .and_then(|log| log.set_modified(UNIX_EPOCH + Duration::from_millis(logged_at)))
+            .expect("the start's log");
+    }
+    started_since(base.path(), &[logs], ASKED)
+}
+
+// Goes red when a Runtime started after the asked one is not seen, so that the file it ran on is taken
+// away: one that stopped in order, one whose process died, one an offline command's epoch follows, one
+// that used no device but left its log, and one of a journal folded or begun anew since. And when what
+// is no start is taken for one: the asked owner's own records, or the epoch `ledger-maintenance` and
+// `claim-state-root` open and close. A journal that does not read is a failure, never an answer.
+#[test]
+fn unsettled_t3_a_runtime_started_since_is_told_from_an_offline_commands_epoch() {
+    use Went::{Died, Quiet, Served};
+    for (case, owners, started) in [
+        ("the asked one alone, dead", vec![(ASKED, Died)], false),
+        ("the asked one alone, closed", vec![(ASKED, Served)], false),
+        ("one before it", vec![(LATER, Served), (ASKED, Died)], false),
+        (
+            "one that stopped",
+            vec![(ASKED, Died), (LATER, Served)],
+            true,
+        ),
+        ("one that died", vec![(ASKED, Served), (LATER, Died)], true),
+        ("offline", vec![(ASKED, Died), (OFFLINE, Quiet)], false),
+        (
+            "one that stopped, then offline",
+            vec![(ASKED, Died), (LATER, Served), (OFFLINE, Quiet)],
+            true,
+        ),
+        (
+            "offline, then one that died",
+            vec![(ASKED, Died), (OFFLINE, Quiet), (LATER, Died)],
+            true,
+        ),
+        ("a journal begun anew", vec![(LATER, Served)], true),
+        ("none", Vec::new(), false),
+    ] {
+        assert_eq!(since(&owner_records(&owners), None), Ok(started), "{case}");
+    }
+
+    // An epoch with its opening and its close alone: a start's log written meanwhile makes it a Runtime's;
+    // the asked one's own log does not.
+    let quiet = owner_records(&[(ASKED, Served), (LATER, Quiet)]);
+    let opened_at = FIRST_OPENED + HOUR;
+    for (logged_at, started) in [
+        (opened_at - 1, false),
+        (opened_at, true),
+        (opened_at + HOUR / 2, true),
+        (opened_at + HOUR, false),
+    ] {
+        assert_eq!(since(&quiet, Some(logged_at)), Ok(started), "{logged_at}");
+    }
+
+    // Folded by the one that runs: the asked one's last record in the checkpoint, or no more named there.
+    let fold = |records: &[Value], folded: usize| {
+        let mut lines = vec![json!({
+            "schema_version": "actingcommand.runtime-owner-checkpoint.v1",
+            "last_record": records[folded - 1],
+        })];
+        lines.extend_from_slice(&records[folded..]);
+        lines
+    };
+    let asked = owner_records(&[(ASKED, Served)]);
+    assert_eq!(since(&fold(&asked, 3), None), Ok(false));
+    let both = owner_records(&[(ASKED, Died), (LATER, Served)]);
+    for folded in [2, 3, 4] {
+        assert_eq!(since(&fold(&both, folded), None), Ok(true), "{folded}");
+    }
+
+    let unread = since(&[json!({"schema_version": "neutral"})], None)
+        .expect_err("no owner record, so no answer");
+    assert_eq!(unread.code().as_str(), "watchdog_journal_unrecognised");
 }

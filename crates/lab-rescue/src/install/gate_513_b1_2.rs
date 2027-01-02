@@ -47,13 +47,14 @@
 // - `b12_t11_the_answers_of_a_change_are_classified` (ruling 38): Denied is the Runtime's refusal;
 //   the client's `runtime_operation_unsupported` a dry run the Runtime does not know and, for an
 //   apply, no settled answer; any other failure no settled answer.
-// - `b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled` (since 0.12.205).
+// - `b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled` (since 0.12.205);
+// - `b12_t13_a_hot_only_addition_started_on_since_stays_and_an_overtaken_one_ends` (since 0.12.205).
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files.
 
 use super::fixture::{
-    BuildSpec, C1, FakeChange, FakeHost, OnceHook, Skip, change_refused, code, live_root, run,
-    sha256_hex, tree, word, write_json,
+    BuildSpec, C1, FakeChange, FakeHost, OnceHook, OwnerRun, Skip, change_refused, code, live_root,
+    run, sha256_hex, tree, word, write_json, write_owners,
 };
 use super::host::RunningImage;
 use super::runtime::ChangeFailed;
@@ -1818,8 +1819,8 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
 
     // Its own owner answers and its ledger holds the terminal: checked as an answered one, or put
     // back as a refused one. Nothing is sent again. Another application a person paused since is no
-    // part of the addition, whose end stands over a stop before it was retired.
-    for (performed, theirs) in [(true, false), (true, true), (false, false)] {
+    // part of the addition, nor of its way back, whose end stands over a stop before it was retired.
+    for (performed, theirs) in [(true, false), (true, true), (false, false), (false, true)] {
         let (host, root, old, id) = stopped_add(
             temp.path(),
             "unanswered",
@@ -1852,7 +1853,7 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
         let (line, exit) = resume(&host, &root, &id);
         assert_eq!(exit, u8::from(!performed), "{line}");
         assert_eq!(line["applied"], performed, "{line}");
-        if theirs {
+        if theirs && performed {
             assert_eq!(line["settled_by"], "answered", "{line}");
         } else {
             assert!(line.get("settled_by").is_none(), "{line}");
@@ -2048,7 +2049,7 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
     assert!(unfinished(&root));
 
     // One side alone settles nothing: this owner's selection is the file from before and the
-    // candidate is in place; and another hand's file, which no Runtime's absence makes ours.
+    // candidate is in place.
     let (host, root, old, id) = stopped_add(temp.path(), "unanswered", "apart");
     let swapped = file_hash(&root);
     host.runtime.restart_restored();
@@ -2059,16 +2060,7 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
         assert_eq!(file_hash(&root), swapped);
         assert!(unfinished(&root));
     }
-    let config = root.join("actingd.config.json");
-    let candidate = fs::read(&config).expect("the candidate");
-    touch(&config);
-    let theirs = file_hash(&root);
     host.runtime.running.set(false);
-    let (line, exit) = resume(&host, &root, &id);
-    assert_ne!(exit, 0, "{line}");
-    assert_eq!(file_hash(&root), theirs);
-    assert!(unfinished(&root));
-    fs::write(&config, candidate).expect("the candidate again");
 
     // Stopped in the middle of the return: no start is made beside it any more, and the next run
     // ends it, here under an owner started by hand on the file it put back.
@@ -2105,6 +2097,207 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
         assert_eq!(line["runtime_running"], later, "{line}");
         assert!(line.get("settled_by").is_none(), "{line}");
         assert_eq!(file_hash(&root), swapped);
+        assert!(!unfinished(&root));
+    }
+}
+
+// Goes red when, with no Runtime running, an addition another Runtime was started on since is taken back
+// out of the file, or one only an offline command's epoch follows stays in it. When another change's
+// configuration, or the one from before put back by hand beside a recorded success, leaves the operation
+// without a command that ends it, so that no start and no release goes past it, or is moved, or is said
+// not to hold the addition. When an undo that stopped half way before a Runtime was started keeps the
+// operation unfinished for good. And when `op resume` of a recorded success that its own Runtime does
+// not bear out names no way out.
+#[test]
+fn b12_t13_a_hot_only_addition_started_on_since_stays_and_an_overtaken_one_ends() {
+    use OwnerRun::{Died, Offline, Stopped};
+    const LATER: &str = "epoch-later";
+    let temp = TempDir::new().expect("tempdir");
+    let resume = |host: &FakeHost, root: &Path, id: &str| {
+        rescue_line(host, root, "op resume", json!({"op": id}))
+    };
+    let asked = |host: &FakeHost| host.runtime.owner.borrow().epoch.clone();
+    let copy_of = |root: &Path, id: &str| {
+        let ms = id
+            .strip_prefix("op-")
+            .expect("the operation's milliseconds");
+        root.join(format!("actingd.config.json.prev-{ms}"))
+    };
+
+    for stop in ["before the send", "unanswered", "applied unanswered"] {
+        for run in [Stopped, Died] {
+            let label = format!("{stop}, {run:?}");
+            let (host, root, _, id) = stopped_add(temp.path(), stop, &format!("{run:?}"));
+            let installed = file_hash(&root);
+            let words = request_words(&host);
+            write_owners(&root, &[(asked(&host).as_str(), Died), (LATER, run)]);
+            host.runtime.running.set(false);
+
+            let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+            assert_ne!(exit, 0, "{label}: {line}");
+            assert!(
+                refusal_of(&line["outcome"], "change_applied").is_some(),
+                "{label}: {line}"
+            );
+            assert!(unfinished(&root), "{label}");
+
+            let (line, exit) = resume(&host, &root, &id);
+            assert_eq!(exit, 0, "{label}: {line}");
+            assert_eq!(line["applied"], true, "{label}: {line}");
+            assert_eq!(line["settled_by"], "later_start", "{label}: {line}");
+            assert_eq!(line["runtime_running"], false, "{label}: {line}");
+            assert_eq!(line["next"], json!({"up": ["up"]}), "{label}: {line}");
+            assert!(line["note"].is_string(), "{label}: {line}");
+            assert_eq!(line["added"]["alias"], ADDED, "{label}: {line}");
+            assert_eq!(file_hash(&root), installed, "{label}");
+            assert!(!unfinished(&root), "{label}");
+            assert_eq!(request_words(&host), words, "{label}");
+        }
+    }
+
+    let (host, root, old, id) = stopped_add(temp.path(), "unanswered", "offline");
+    write_owners(
+        &root,
+        &[(asked(&host).as_str(), Died), ("epoch-offline", Offline)],
+    );
+    host.runtime.running.set(false);
+    let (line, exit) = resume(&host, &root, &id);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(line["settled_by"], "returned", "{line}");
+    assert!(line.get("lookup_failed").is_none(), "{line}");
+    assert_eq!(file_hash(&root), old);
+    assert!(!unfinished(&root));
+
+    // Another change's configuration in place, used by whoever answers or with none running: it stays,
+    // and the next start takes it.
+    for (case, stop, put_back, later, command) in [
+        ("sent, none", "unanswered", false, false, "op resume"),
+        ("sent, a later owner", "unanswered", false, true, "undo"),
+        ("unsent, none", "before the send", false, false, "undo"),
+        ("answered, none", "answered", false, false, "op resume"),
+        ("answered, put back", "answered", true, false, "op resume"),
+    ] {
+        let name = case.replace(',', "");
+        let (host, root, old, id) = stopped_add(temp.path(), stop, &name);
+        let config = root.join("actingd.config.json");
+        if put_back {
+            fs::copy(copy_of(&root, &id), &config).expect("put back by hand");
+            assert_eq!(file_hash(&root), old, "{case}");
+        } else {
+            touch(&config);
+        }
+        let there = file_hash(&root);
+        host.runtime.running.set(false);
+        if later {
+            host.runtime.starts_on(&root);
+        }
+        let (line, exit) = rescue_line(&host, &root, command, json!({"op": id}));
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "config_base_changed",
+            "{case}: {line}"
+        );
+        assert_eq!(line["settled_by"], "superseded", "{case}: {line}");
+        assert_eq!(line.get("applied"), Some(&Value::Null), "{case}: {line}");
+        assert_eq!(line["runtime_running"], later, "{case}: {line}");
+        assert!(line["note"].is_string(), "{case}: {line}");
+        assert!(line.get("next").is_none(), "{case}: {line}");
+        assert_eq!(file_hash(&root), there, "{case}");
+        assert!(!unfinished(&root), "{case}");
+        if !later && !put_back {
+            holds_added_at_start(&host);
+            let (line, exit) = rescue_line(&host, &root, "up", json!({}));
+            assert_eq!(exit, 0, "{case}: {line}");
+            assert!(host.runtime.running.get(), "{case}");
+            assert_eq!(file_hash(&root), there, "{case}");
+        }
+    }
+
+    // The start ends a recorded success so itself; and ended so and not yet retired, nothing of it is
+    // left to compare.
+    let (host, root, _, id) = stopped_add(temp.path(), "answered", "overtaken retire");
+    touch(&root.join("actingd.config.json"));
+    host.runtime.running.set(false);
+    host.crash_before_retire.set(true);
+    assert_ne!(resume(&host, &root, &id).1, 0);
+    assert!(unfinished(&root));
+    let (line, exit) = resume(&host, &root, &id);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(line["settled_by"], "superseded", "{line}");
+    assert!(!unfinished(&root));
+    let (host, root, _, id) = stopped_add(temp.path(), "answered", "overtaken start");
+    touch(&root.join("actingd.config.json"));
+    let there = file_hash(&root);
+    host.runtime.running.set(false);
+    holds_added_at_start(&host);
+    let (line, exit) = rescue_line(&host, &root, "up", json!({}));
+    assert_eq!(exit, 0, "{line}");
+    let settled = &line["settled_operation"];
+    assert_eq!(settled["operation_id"], id.as_str(), "{line}");
+    assert_eq!(settled["settled_by"], "superseded", "{line}");
+    assert!(settled["applied"].is_null(), "{line}");
+    assert_eq!(file_hash(&root), there);
+    assert!(!unfinished(&root));
+
+    // An undo that stopped before it moved a file, and a Runtime started by hand on the file still there:
+    // `op resume`, while that one answers or once it is gone, ends the addition as in effect.
+    for answers in [true, false] {
+        let case = format!("undo then answering {answers}");
+        let (host, root, _, id) = stopped_add(temp.path(), "unanswered", &case);
+        let installed = file_hash(&root);
+        let owner = asked(&host);
+        let (copy, aside) = (copy_of(&root, &id), root.join("aside"));
+        fs::rename(&copy, &aside).expect("the copy from before, away");
+        host.runtime.running.set(false);
+        let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+        assert_ne!(exit, 0, "{case}: {line}");
+        let journal = journals(&root).pop().expect("the journal").1;
+        assert!(journal["undo"].is_object(), "{case}: {journal}");
+        assert_eq!(file_hash(&root), installed, "{case}");
+        fs::rename(&aside, &copy).expect("the copy from before, back");
+        if answers {
+            host.runtime.starts_on(&root);
+        } else {
+            write_owners(&root, &[(owner.as_str(), Died), (LATER, Stopped)]);
+        }
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(line["applied"], true, "{case}: {line}");
+        assert_eq!(
+            line["settled_by"],
+            if answers { "in_use" } else { "later_start" },
+            "{case}: {line}"
+        );
+        assert_eq!(file_hash(&root), installed, "{case}");
+        let journal = journals(&root).pop().expect("the journal").1;
+        assert!(journal["undo"].is_null(), "{case}: {journal}");
+        assert!(!unfinished(&root), "{case}");
+    }
+
+    // Its own owner answers, and what it uses is not what the recorded success says: the answer names the
+    // restart before the resume, and not while the answer is still owed.
+    for stop in ["unanswered", "answered"] {
+        let (host, root, _, id) = stopped_add(temp.path(), stop, "way out");
+        let installed = file_hash(&root);
+        let (line, exit) = resume(&host, &root, &id);
+        assert_ne!(exit, 0, "{stop}: {line}");
+        assert!(unfinished(&root), "{stop}");
+        if stop == "unanswered" {
+            assert!(line.get("way_out").is_none(), "{line}");
+            continue;
+        }
+        assert_eq!(
+            line["way_out"]["steps"],
+            json!([["restart"], ["op", "resume", id]]),
+            "{line}"
+        );
+        assert!(line["way_out"]["note"].is_string(), "{line}");
+        host.runtime.starts_on(&root);
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["settled_by"], "in_use", "{line}");
+        assert_eq!(file_hash(&root), installed);
         assert!(!unfinished(&root));
     }
 }
