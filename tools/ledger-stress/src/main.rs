@@ -2,12 +2,11 @@
 
 //! `ledger-stress --help` says what it takes; the library says what it does.
 
+use actingcommand_ledger_stress::error::REFUSED;
 use std::process::ExitCode;
 
-/// A limit was crossed, or what it limits was never measured.
+/// A limit was crossed, what it limits was never measured, or a brake stopped the run.
 const NOT_WITHIN: u8 = 3;
-/// Refused, or a wrong command line.
-const REFUSED: u8 = 2;
 
 fn main() -> ExitCode {
     let arguments = std::env::args_os()

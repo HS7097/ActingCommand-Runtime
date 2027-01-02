@@ -4,7 +4,7 @@
 //! of the run and the summary know of the ones before.
 
 use crate::error::StressError;
-use crate::options::{KillPoint, Load};
+use crate::options::{Brake, KillPoint, Load};
 use actingcommand_contract::LedgerCheckPhase;
 use actingcommand_contract::outcome::Outcome;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,8 @@ pub struct Sample {
     pub check_rows: u64,
     pub check_rows_total: u64,
     pub available_memory_bytes: u64,
+    /// The free space of the copy's volume.
+    pub free_disk_bytes: u64,
     pub working_set_bytes: u64,
     pub private_bytes: u64,
     /// The time since the line before of this process, and what the process read and wrote in it.
@@ -137,7 +139,15 @@ pub enum Line {
         at: At,
         point: KillPoint,
     },
-    /// The writer is closed and the process ends by itself.
+    /// A brake stopped the process: from here on it sends no record, and ends.
+    Stopped {
+        at: At,
+        brake: Brake,
+        /// The brake's line, and what was there instead.
+        least: u64,
+        measured: u64,
+    },
+    /// The writer, if one was opened, is closed and the process ends by itself.
     End {
         at: At,
         writing_ms: u64,
@@ -151,6 +161,7 @@ impl Line {
             | Self::Opened { at, .. }
             | Self::Report { at, .. }
             | Self::Kill { at, .. }
+            | Self::Stopped { at, .. }
             | Self::End { at, .. } => *at,
             Self::Sample(sample) => sample.at,
         }
@@ -224,6 +235,7 @@ impl Curve {
                 Line::Start { at, .. } => {
                     progress.processes = at.process;
                     progress.written_ms += std::mem::take(&mut of_process);
+                    progress.stopped = false;
                 }
                 Line::Opened { head, .. } => progress.head = progress.head.max(*head),
                 Line::Sample(sample) => {
@@ -231,6 +243,7 @@ impl Curve {
                     progress.head = progress.head.max(sample.head);
                 }
                 Line::Kill { .. } => progress.kills += 1,
+                Line::Stopped { .. } => progress.stopped = true,
                 Line::End { writing_ms, .. } => of_process = *writing_ms,
                 Line::Report { .. } => {}
             }
@@ -253,6 +266,8 @@ pub struct Progress {
     pub head: u64,
     /// The last process ended by itself.
     pub ended: bool,
+    /// A brake stopped the last process.
+    pub stopped: bool,
 }
 
 impl Progress {

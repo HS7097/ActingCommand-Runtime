@@ -10,6 +10,8 @@
 //!   most until the next record or second is due.
 //! - **A kill point** is looked for once a second. The process asks to be ended and goes on writing
 //!   until it is, so that the end finds it at work.
+//! - **A brake** is looked at before the open and once a second. Below one the process sends nothing
+//!   more, closes its writer and ends, and the curve says which brake it was.
 
 use crate::copy_guard::MarkedCopy;
 use crate::curve::{
@@ -17,7 +19,7 @@ use crate::curve::{
 };
 use crate::error::StressError;
 use crate::mix::{FactImage, Mix, encoded_bytes};
-use crate::options::{KillPoint, Load};
+use crate::options::{Brake, Brakes, KillPoint, Load};
 use crate::surroundings::{Reading, Surroundings};
 use crate::writer::{self, WatchedClock, WriterParts, WriterSaid};
 use actingcommand_contract::outcome::Outcome;
@@ -38,11 +40,13 @@ use std::time::Duration;
 /// How long the last records may take to be written once all are sent.
 const LAST_RECORDS_WAIT_MS: u64 = 600_000;
 
-/// Runs one process of the run `load`, which goes on where the curve in `out` ends.
+/// Runs one process of the run `load`, which goes on where the curve in `out` ends. One that a brake
+/// stopped ended well: what stopped it is in the curve.
 pub fn run(
     copy: &MarkedCopy,
     out: &Path,
     load: &Load,
+    brakes: Brakes,
     mut around: Surroundings,
 ) -> Result<(), StressError> {
     copy.check_output(out)?;
@@ -62,6 +66,7 @@ pub fn run(
     let reading = around.meter.read()?;
     let mut segment = Segment {
         load,
+        brakes,
         database: copy.root().join(DATABASE_FILE),
         wal: copy.root().join(format!("{DATABASE_FILE}-wal")),
         parts: WriterParts {
@@ -82,6 +87,9 @@ pub fn run(
         sent: Sent::default(),
     };
     segment.begin()?;
+    if segment.brake()? {
+        return segment.end();
+    }
     let ledger = segment.open(copy, &section)?;
     let written = segment.write(&ledger, mix, facts);
     let closed = segment.close(ledger);
@@ -93,11 +101,7 @@ pub fn run(
             return Err(error);
         }
     }
-    let end = Line::End {
-        at: segment.at(),
-        writing_ms: segment.sent.writing_ms,
-    };
-    segment.curve.write(&end)
+    segment.end()
 }
 
 /// What this process has sent, and what of it is not answered yet.
@@ -115,6 +119,7 @@ struct Sent {
 
 struct Segment<'a> {
     load: &'a Load,
+    brakes: Brakes,
     database: PathBuf,
     wal: PathBuf,
     parts: WriterParts,
@@ -161,6 +166,48 @@ impl Segment<'_> {
         self.curve.write(&line)
     }
 
+    fn end(&mut self) -> Result<(), StressError> {
+        let line = Line::End {
+            at: self.at(),
+            writing_ms: self.sent.writing_ms,
+        };
+        self.curve.write(&line)
+    }
+
+    /// Whether the newest reading lies below a brake, which the curve then says.
+    fn brake(&mut self) -> Result<bool, StressError> {
+        let reading = self.last.1;
+        let pulled = [
+            (
+                Brake::AvailableMemory,
+                self.brakes.available_memory_bytes,
+                reading.available_memory_bytes,
+            ),
+            (
+                Brake::FreeDisk,
+                self.brakes.free_disk_bytes,
+                reading.free_disk_bytes,
+            ),
+        ]
+        .into_iter()
+        .find(|(_, least, measured)| measured < least);
+        let Some((brake, least, measured)) = pulled else {
+            return Ok(false);
+        };
+        eprintln!(
+            "ERROR ledger-stress: stopped, {} is {measured} bytes and is to be at least {least}",
+            brake.text()
+        );
+        let line = Line::Stopped {
+            at: self.at(),
+            brake,
+            least,
+            measured,
+        };
+        self.curve.write(&line)?;
+        Ok(true)
+    }
+
     /// The writer, opened on a thread of its own so that the curve goes on meanwhile.
     fn open(
         &mut self,
@@ -196,7 +243,8 @@ impl Segment<'_> {
         Ok(ledger)
     }
 
-    /// Writes for what is left of the run's seconds, then waits until every record is committed.
+    /// Writes for what is left of the run's seconds, or until a brake is pulled, then waits until
+    /// every record sent is committed.
     fn write(
         &mut self,
         ledger: &GlobalLedger,
@@ -218,13 +266,17 @@ impl Segment<'_> {
             let next = opened + every - self.before.written_ms % every;
             (image, every, next)
         });
-        loop {
+        let stopped = loop {
             if self.around.parent_gone.load(Ordering::Relaxed) {
                 return Err(StressError::ParentGone);
             }
             let now = self.now();
             self.sent.writing_ms = now.min(end) - opened;
-            if let Some(sample) = self.line_when_due(Some(ledger), Step::Starting)? {
+            let sample = self.line_when_due(Some(ledger), Step::Starting)?;
+            if self.brake()? {
+                break true;
+            }
+            if let Some(sample) = sample {
                 self.ask_for_the_end_when_due(&sample)?;
             }
             while due(records) < end
@@ -247,7 +299,7 @@ impl Segment<'_> {
                 }
             }
             if now >= end && due(records) >= end {
-                break;
+                break false;
             }
             let next = facts
                 .as_ref()
@@ -258,8 +310,10 @@ impl Segment<'_> {
             if self.sent.waiting.is_empty() {
                 self.around.pace.sleep_until(next);
             }
+        };
+        if !stopped {
+            self.sent.writing_ms = wanted;
         }
-        self.sent.writing_ms = wanted;
         let from = self.now();
         loop {
             self.line_when_due(Some(ledger), Step::Starting)?;

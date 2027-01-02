@@ -6,6 +6,7 @@
 use crate::copy_guard::{MARKER_FILE, MARKER_SENTENCE};
 use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{IdentifierIssuanceError, SanitizationError};
+use actingcommand_host_metrics::CapacityUnavailable;
 use actingcommand_ledger::GlobalLedgerError;
 use actingcommand_runtime_config::ConfigFailure;
 use actingcommand_runtime_database::RuntimeDatabaseError;
@@ -13,6 +14,9 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
+
+/// The program's exit code when it is refused, or its command line is wrong.
+pub const REFUSED: u8 = 2;
 
 /// Why a directory is not one the tool writes to. Nothing in it has been written then.
 #[derive(Debug)]
@@ -33,10 +37,15 @@ pub enum Refusal {
     OwnerUnreadable { path: PathBuf },
     /// A file every state root has is missing.
     MaterialMissing { path: PathBuf },
-    /// Such a file is reached through a link and lies in another directory.
+    /// A file the ledger's writer opens is a link, lies behind one, or is no file at all.
     LinkedElsewhere { path: PathBuf },
+    /// Such a file has other names on its volume: it is another directory's file as well.
+    HardLinked { path: PathBuf, names: u64 },
     /// The output directory lies inside the copy.
     OutputInside { path: PathBuf },
+    /// The output directory is, or lies in, a directory that `sign` makes a state root or an
+    /// installation.
+    OutputInStateRoot { path: PathBuf, sign: PathBuf },
     /// Something could not be looked at, so nothing is known.
     Unreadable { path: PathBuf, error: io::Error },
 }
@@ -85,13 +94,28 @@ impl fmt::Display for Refusal {
             Self::MaterialMissing { path } => {
                 write!(formatter, "the copy is not whole: no {}", path.display())
             }
-            Self::LinkedElsewhere { path } => {
-                write!(formatter, "{} is a link out of the copy", path.display())
-            }
+            Self::LinkedElsewhere { path } => write!(
+                formatter,
+                "{} is a link, or lies behind one: it is no file of the copy's own",
+                path.display()
+            ),
+            Self::HardLinked { path, names } => write!(
+                formatter,
+                "{} has {names} names (hard links): what is written to it is written to the file of \
+                 another directory too, which may be a state root in use. The copy needs a file of \
+                 its own",
+                path.display()
+            ),
             Self::OutputInside { path } => write!(
                 formatter,
                 "the output directory {} lies inside the copy",
                 path.display()
+            ),
+            Self::OutputInStateRoot { path, sign } => write!(
+                formatter,
+                "the output directory {} lies in a state root or an installation: {} is there",
+                path.display(),
+                sign.display()
             ),
             Self::Unreadable { path, error } => {
                 write!(formatter, "{} cannot be read: {error}", path.display())
@@ -105,7 +129,11 @@ impl fmt::Display for Refusal {
 pub enum StressError {
     /// The command line is not one the tool takes.
     Usage(String),
+    /// Refused before anything was written.
     Refused(Refusal),
+    /// The copy was no longer one once the ledger's lock was held. No file of it was written; the
+    /// output directory holds the curve begun before.
+    RefusedAtTheLock(Refusal),
     /// A file of the output directory, or the tool's own program, could not be used.
     File {
         path: PathBuf,
@@ -136,11 +164,13 @@ pub enum StressError {
     /// The copy's ledger is not in the storage format a Runtime of this build starts on.
     NotFormal,
     /// The copy was taken while the Runtime removed a stored frame: its ledger takes no record
-    /// until a Runtime has started on it once.
+    /// until that removal is settled, which this tool does not do.
     RemovalPending,
     /// The operating system did not give the memory or the read and write counters.
     Counters(Code),
     CountersSystem(io::Error),
+    /// The operating system did not give the free space of the copy's volume.
+    FreeDisk(CapacityUnavailable),
     /// The ledger ends before a record that the curve says was committed.
     RecordsMissing {
         seen: u64,
@@ -168,6 +198,11 @@ impl fmt::Display for StressError {
         match self {
             Self::Usage(text) => formatter.write_str(text),
             Self::Refused(refusal) => write!(formatter, "refused, nothing written: {refusal}"),
+            Self::RefusedAtTheLock(refusal) => write!(
+                formatter,
+                "refused once the ledger's lock was held, no file of the state root written: \
+                 {refusal}"
+            ),
             Self::File { path, error } => write!(formatter, "{}: {error}", path.display()),
             Self::OtherRun { path } => write!(
                 formatter,
@@ -206,14 +241,19 @@ impl fmt::Display for StressError {
                 "the copy's ledger is not in the storage format a Runtime of this build starts on",
             ),
             Self::RemovalPending => formatter.write_str(
-                "the copy was taken while the Runtime removed a stored frame, and its ledger takes \
-                 no record until that is settled: start a Runtime without instances on the copy \
-                 once, end it, and run the tool again",
+                "the copy was taken while the Runtime removed a stored frame: its ledger holds a \
+                 removal that is not settled and takes no record until it is. This tool does not \
+                 settle it, so this copy cannot be used; take another one",
             ),
             Self::Counters(code) => write!(formatter, "the memory counters: {code}"),
             Self::CountersSystem(error) => {
                 write!(formatter, "the read and write counters: {error}")
             }
+            Self::FreeDisk(unavailable) => write!(
+                formatter,
+                "the free space of the copy's volume: {}",
+                unavailable.detail
+            ),
             Self::RecordsMissing { seen, head } => write!(
                 formatter,
                 "the ledger ends at record {head}, and the curve saw record {seen} committed"
@@ -232,16 +272,19 @@ impl fmt::Display for StressError {
 }
 
 impl StressError {
-    /// Whether the tool was asked for something it does not do, as against having failed at it.
+    /// Whether the tool was asked for something it does not do, as against having failed at it: in
+    /// this process, or in the segment it started.
     pub fn is_refusal(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Usage(_)
-                | Self::Refused(_)
-                | Self::OtherRun { .. }
-                | Self::Setting(_)
-                | Self::RecordBytes { .. }
-        )
+            | Self::Refused(_)
+            | Self::RefusedAtTheLock(_)
+            | Self::OtherRun { .. }
+            | Self::Setting(_)
+            | Self::RecordBytes { .. } => true,
+            Self::Segment(status) => status.code() == Some(i32::from(REFUSED)),
+            _ => false,
+        }
     }
 }
 

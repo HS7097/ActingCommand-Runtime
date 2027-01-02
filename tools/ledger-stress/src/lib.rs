@@ -22,7 +22,7 @@ pub mod supervise;
 pub mod surroundings;
 pub mod writer;
 
-use crate::copy_guard::{MARKER_FILE, MARKER_SENTENCE, MarkedCopy};
+use crate::copy_guard::{MARKER_FILE, MARKER_SENTENCE, MarkedCopy, check_output_place};
 use crate::error::StressError;
 use crate::options::{Command, USAGE};
 use crate::surroundings::Surroundings;
@@ -46,11 +46,13 @@ pub fn run(arguments: &[String]) -> Result<bool, StressError> {
         Command::Segment(options) => {
             let copy = MarkedCopy::check(&options.state_root)?;
             let load = options.load(&copy);
-            let around = Surroundings::of_child_process().map_err(StressError::Thread)?;
-            segment::run(&copy, &options.out, &load, around)?;
+            let around =
+                Surroundings::of_child_process(copy.root()).map_err(StressError::Thread)?;
+            segment::run(&copy, &options.out, &load, options.brakes, around)?;
             Ok(true)
         }
         Command::Summary { out, limits } => {
+            check_output_place(&out)?;
             let summary = summary::write(&out, &limits)?;
             print!("{}", summary.text);
             Ok(summary.is_within())

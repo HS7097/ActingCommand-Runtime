@@ -4,8 +4,10 @@
 //! and the way to be ended. A gate test puts its own in place of each.
 
 use crate::error::StressError;
+use actingcommand_host_metrics::{CapacityTarget, sample_capacity};
 use actingcommand_ledger::LedgerScrubClock;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -58,10 +60,12 @@ impl Pace for SystemPace {
     }
 }
 
-/// The machine's memory and this process's own counters, read once.
+/// The machine's memory, the free space of the copy's volume and this process's own counters, read
+/// once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
     pub available_memory_bytes: u64,
+    pub free_disk_bytes: u64,
     pub working_set_bytes: u64,
     pub private_bytes: u64,
     /// What the process read and wrote since it started, from the disk or from the system's cache.
@@ -73,7 +77,28 @@ pub trait Meter: Send {
     fn read(&mut self) -> Result<Reading, StressError>;
 }
 
-pub struct SystemMeter;
+pub struct SystemMeter {
+    /// The state root whose volume's free space is read.
+    root: PathBuf,
+}
+
+impl SystemMeter {
+    pub fn of(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+        }
+    }
+
+    fn free_disk_bytes(&self) -> Result<u64, StressError> {
+        let target = CapacityTarget {
+            path: self.root.clone(),
+        };
+        match sample_capacity(&[target]).into_iter().next() {
+            Some(sample) => sample.available_bytes.map_err(StressError::FreeDisk),
+            None => Err(StressError::CountersSystem(io::ErrorKind::NotFound.into())),
+        }
+    }
+}
 
 impl Meter for SystemMeter {
     fn read(&mut self) -> Result<Reading, StressError> {
@@ -84,6 +109,7 @@ impl Meter for SystemMeter {
         let (read_bytes, write_bytes) = own_transfers().map_err(StressError::CountersSystem)?;
         Ok(Reading {
             available_memory_bytes: physical.available_bytes,
+            free_disk_bytes: self.free_disk_bytes()?,
             working_set_bytes: own.working_set_bytes,
             private_bytes: own.private_bytes,
             read_bytes,
@@ -126,9 +152,9 @@ pub struct Surroundings {
 }
 
 impl Surroundings {
-    /// Those of a segment that [`crate::supervise`] started: it is ended through its output and
-    /// learns from its input that it is alone.
-    pub fn of_child_process() -> io::Result<Self> {
+    /// Those of a segment that [`crate::supervise`] started on the copy `root`: it is ended through
+    /// its output and learns from its input that it is alone.
+    pub fn of_child_process(root: &Path) -> io::Result<Self> {
         let parent_gone = Arc::new(AtomicBool::new(false));
         let raised = Arc::clone(&parent_gone);
         thread::Builder::new()
@@ -140,7 +166,7 @@ impl Surroundings {
             })?;
         Ok(Self {
             pace: Arc::new(SystemPace::start()),
-            meter: Box::new(SystemMeter),
+            meter: Box::new(SystemMeter::of(root)),
             scrub_clock: Arc::new(crate::writer::ProcessClock::start()),
             log_clock: None,
             ask_to_be_ended: Box::new(|| {

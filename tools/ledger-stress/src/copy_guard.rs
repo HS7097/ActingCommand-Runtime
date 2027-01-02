@@ -5,13 +5,20 @@
 //! only looks, and whatever it cannot tell it refuses. A [`MarkedCopy`] is made by [`MarkedCopy::check`]
 //! alone, and the ledger's writer is opened for nothing else.
 //!
+//! - **No installation**: no record of one in the state root, no `install` folder in it, and no
+//!   installation root above it. It is looked for first, by names alone: what is said of a state
+//!   root in use then does not hold the marker's text, ready to be written there.
 //! - **The marker** ([`MARKER_FILE`]) is written by hand; the tool never writes it. Its second
 //!   line names the directory itself, so the marker of a directory copied or moved elsewhere no
-//!   longer holds. It is looked at first: in a directory without one nothing else is opened.
-//! - **No installation**: no record of one in the state root, no `install` folder in it, and no
-//!   installation root above it.
+//!   longer holds. In a directory without one no file is opened.
+//! - **Files of its own**: what the ledger's writer opens is no link and has no second name. A
+//!   database hard-linked into the copy to save the space is the other directory's database too, and
+//!   nothing else would tell that a Runtime uses it: the locks lie in other files.
 //! - **No live owner**: the owner journal is not locked, and the process its last record names as
 //!   the owner does not run. A process that cannot be told apart counts as running.
+//!
+//! What the tool writes beside the copy, its output directory, may lie in no state root either
+//! ([`check_output_place`]).
 
 use crate::error::Refusal;
 use actingcommand_contract::OWNER_JOURNAL_LIMIT;
@@ -37,6 +44,15 @@ const INSTALLATION_RECORD: &str = "installation.json";
 /// An installation root's folder, and the file in it that makes a directory one.
 const INSTALL_FOLDER: &str = "install";
 const INSTALLER_STATE: &str = "state.json";
+/// What makes a directory a state root or an installation, each enough by itself.
+const STATE_ROOT_SIGNS: [&[&str]; 6] = [
+    &[DATABASE_FILE],
+    &[INTEGRITY_KEY_FILE],
+    &[OWNER_FILE],
+    &[LEDGER_FOLDER, WRITER_LOCK],
+    &[INSTALLATION_RECORD],
+    &[INSTALL_FOLDER, INSTALLER_STATE],
+];
 const MARKER_LIMIT: u64 = 16 * 1024;
 /// A process created later than this after the recorded start has the owner's number by chance, as
 /// the Runtime's own take-over judges it.
@@ -68,25 +84,11 @@ impl MarkedCopy {
         let root = state_root
             .canonicalize()
             .map_err(|error| unreadable(state_root, error))?;
-        check_marker(&root)?;
         check_installation(&root)?;
+        check_marker(&root)?;
+        // Before the owner journal, whose lock is tried: it may be another directory's file.
+        check_files(&root)?;
         check_owner(&root.join(OWNER_FILE))?;
-        for path in [
-            root.join(DATABASE_FILE),
-            root.join(INTEGRITY_KEY_FILE),
-            root.join(LEDGER_FOLDER).join(WRITER_LOCK),
-        ] {
-            if !is_regular_file(&path)? {
-                return Err(Refusal::MaterialMissing { path });
-            }
-            // A folder of the copy that is a link leads to somebody else's file.
-            let resolved = path
-                .canonicalize()
-                .map_err(|error| unreadable(&path, error))?;
-            if !resolved.starts_with(&root) {
-                return Err(Refusal::LinkedElsewhere { path });
-            }
-        }
         Ok(Self { root })
     }
 
@@ -100,24 +102,50 @@ impl MarkedCopy {
         &self.root
     }
 
-    /// Refuses an output directory inside the copy. `output` need not exist yet: the part of it that
-    /// does is resolved.
+    /// Refuses an output directory inside the copy or in any other state root.
     pub fn check_output(&self, output: &Path) -> Result<(), Refusal> {
-        let absolute = std::path::absolute(output).map_err(|error| unreadable(output, error))?;
-        for part in absolute.ancestors() {
-            match part.canonicalize() {
-                Ok(resolved) if resolved.starts_with(&self.root) => {
-                    return Err(Refusal::OutputInside {
+        if resolved_part(output)?.starts_with(&self.root) {
+            return Err(Refusal::OutputInside {
+                path: output.to_path_buf(),
+            });
+        }
+        check_output_place(output)
+    }
+}
+
+/// Refuses an output directory that is, or lies in, a state root or an installation, a Runtime's own
+/// or a copy.
+pub fn check_output_place(output: &Path) -> Result<(), Refusal> {
+    let resolved = resolved_part(output)?;
+    for directory in resolved.ancestors() {
+        for parts in STATE_ROOT_SIGNS {
+            let sign = directory.join(parts.iter().collect::<PathBuf>());
+            match fs::symlink_metadata(&sign) {
+                Ok(_) => {
+                    return Err(Refusal::OutputInStateRoot {
                         path: output.to_path_buf(),
+                        sign,
                     });
                 }
-                Ok(_) => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(unreadable(part, error)),
+                Err(error) => return Err(unreadable(&sign, error)),
             }
         }
-        Err(unreadable(output, io::ErrorKind::NotFound.into()))
     }
+    Ok(())
+}
+
+/// The part of `output` that exists, resolved: an output directory is made when a run begins.
+fn resolved_part(output: &Path) -> Result<PathBuf, Refusal> {
+    let absolute = std::path::absolute(output).map_err(|error| unreadable(output, error))?;
+    for part in absolute.ancestors() {
+        match part.canonicalize() {
+            Ok(resolved) => return Ok(resolved),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(unreadable(part, error)),
+        }
+    }
+    Err(unreadable(output, io::ErrorKind::NotFound.into()))
 }
 
 /// `path` as a person writes it, without the verbatim prefix Windows gives a resolved path.
@@ -136,13 +164,70 @@ fn unreadable(path: &Path, error: io::Error) -> Refusal {
     }
 }
 
-/// Whether a file of its own, no link, is at `path`; `false` when nothing is there.
-fn is_regular_file(path: &Path) -> Result<bool, Refusal> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(metadata.is_file() && !metadata.file_type().is_symlink()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(unreadable(path, error)),
+/// Every file the ledger's writer opens is there, where a state root always has it, and is this
+/// directory's alone: no link, behind no link, and without a second name.
+fn check_files(root: &Path) -> Result<(), Refusal> {
+    let beside_database = |suffix: &str| root.join(format!("{DATABASE_FILE}{suffix}"));
+    let files = [
+        (root.join(DATABASE_FILE), true),
+        (root.join(INTEGRITY_KEY_FILE), true),
+        (root.join(LEDGER_FOLDER).join(WRITER_LOCK), true),
+        (beside_database("-wal"), false),
+        (beside_database("-shm"), false),
+        (beside_database("-journal"), false),
+        (root.join(WRITER_LOCK), false),
+        (root.join(OWNER_FILE), false),
+    ];
+    for (path, always_there) in files {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+            Ok(_) => return Err(Refusal::LinkedElsewhere { path }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if always_there {
+                    return Err(Refusal::MaterialMissing { path });
+                }
+                continue;
+            }
+            Err(error) => return Err(unreadable(&path, error)),
+        }
+        // A folder of the copy that is a link leads to somebody else's file.
+        let resolved = path
+            .canonicalize()
+            .map_err(|error| unreadable(&path, error))?;
+        if !resolved.starts_with(root) {
+            return Err(Refusal::LinkedElsewhere { path });
+        }
+        let names = names_of(&path).map_err(|error| unreadable(&path, error))?;
+        if names != 1 {
+            return Err(Refusal::HardLinked { path, names });
+        }
     }
+    Ok(())
+}
+
+/// How many names (hard links) the file at `path` has on its volume. It is opened for its
+/// attributes alone, which works whoever else has it open or locked.
+#[cfg(windows)]
+fn names_of(path: &Path) -> io::Result<u64> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let file = fs::OpenOptions::new().access_mode(0).open(path)?;
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle stays open for the whole call, and the call writes only the local
+    // structure it is given, which outlives it.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(u64::from(information.nNumberOfLinks))
+}
+
+#[cfg(not(windows))]
+fn names_of(path: &Path) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::symlink_metadata(path)?.nlink())
 }
 
 fn same_path(written: &str, actual: &str) -> bool {

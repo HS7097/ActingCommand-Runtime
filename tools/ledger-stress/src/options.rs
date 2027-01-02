@@ -12,18 +12,25 @@ use std::path::PathBuf;
 
 pub const USAGE: &str = "\
 ledger-stress run --state-root <copy> --out <directory> --records-per-second <n[.nnn]>
-                  --record-bytes <mean> --seconds <of writing> [more] [limits]
+                  --record-bytes <mean> --seconds <of writing>
+                  --stop-below-available-memory-bytes <n> --stop-below-free-disk-bytes <n>
+                  [more] [limits]
 ledger-stress summary --out <directory> [limits]
 
 run     opens the ledger's writer on a marked copy of a state root, writes synthetic records at the
         rate given while the background check goes its way, and appends a line a second to
         <out>/curve.jsonl; at the end it writes <out>/summary.md. Given again with the same settings
-        it goes on where the curve ends. It refuses a directory without a marker, with a live owner
-        or with an installation, and then has written nothing.
+        it goes on where the curve ends. It refuses a directory without a marker, with a live owner,
+        with an installation or with a hard-linked file, and then has written nothing.
 summary judges a curve once more, by other limits.
 
+        --out lies in no state root, neither the copy nor another.
         --record-bytes is the mean of the seven records of a screenshot; those of the steps and runs
         between them are smaller. Every other value of the ledger is the shipped default.
+        --stop-below-... are the brakes, looked at once a second: below one of them, the machine's
+        available memory or the free space of the copy's volume, nothing more is written, the ledger
+        is closed and the run ends, which its summary says. An open or a close under way is not cut
+        short.
 
 more:   --snapshot-bytes <n>              a whole fact store of this size, sealed again and again
         --snapshot-every-seconds <n>      60 unless given
@@ -35,8 +42,8 @@ limits: --min-available-memory-bytes <n>  --max-wal-bytes <n>  --max-latency-ms 
         --max-open-ms <n>  --max-whole-file-read-bytes-per-second <n>
         --table-checked <table>           the check read it to its end, sound, at least once
 
-exit:   0 within every limit, 1 failed, 2 refused or a wrong command line, 3 a limit was crossed or
-        what it limits was never measured
+exit:   0 within every limit, 1 failed, 2 refused or a wrong command line, 3 a limit was crossed,
+        what it limits was never measured, or a brake stopped the run
 ";
 
 const DEFAULT_SNAPSHOT_EVERY_SECONDS: u64 = 60;
@@ -53,6 +60,33 @@ pub enum KillPoint {
     WholeFile,
     /// Once the write-ahead log's file has this length.
     WalBytes(u64),
+}
+
+/// What a brake watches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Brake {
+    /// The machine's available memory.
+    AvailableMemory,
+    /// The free space of the copy's volume.
+    FreeDisk,
+}
+
+impl Brake {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::AvailableMemory => "available memory",
+            Self::FreeDisk => "free disk",
+        }
+    }
+}
+
+/// The least a run leaves the machine: below one of them it stops writing and ends. A run has to
+/// name both, and may go on later with others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Brakes {
+    pub available_memory_bytes: u64,
+    pub free_disk_bytes: u64,
 }
 
 /// What a run writes and how: the same in all its segments, and kept in its curve.
@@ -76,6 +110,7 @@ pub struct RunOptions {
     pub state_root: PathBuf,
     pub out: PathBuf,
     pub limits: Limits,
+    pub brakes: Brakes,
     /// Its `state_root` is empty until the copy is resolved ([`Self::load`]).
     load: Load,
 }
@@ -131,6 +166,10 @@ fn parse_run(arguments: &[String]) -> Result<RunOptions, StressError> {
         state_root: given.required("--state-root")?.into(),
         out: given.required("--out")?.into(),
         limits: given.limits()?,
+        brakes: Brakes {
+            available_memory_bytes: given.brake("--stop-below-available-memory-bytes")?,
+            free_disk_bytes: given.brake("--stop-below-free-disk-bytes")?,
+        },
         load: Load {
             state_root: String::new(),
             records_per_1000_s: thousandths(&given.required("--records-per-second")?)?,
@@ -194,6 +233,11 @@ impl Given {
     fn required(&mut self, name: &str) -> Result<String, StressError> {
         self.optional(name)?
             .ok_or_else(|| usage(format!("{name} is missing")))
+    }
+
+    /// A brake cannot be left out, nor be put where nothing pulls it.
+    fn brake(&mut self, name: &str) -> Result<u64, StressError> {
+        above_zero(name, &self.required(name)?)
     }
 
     fn limit(&mut self, name: &str) -> Result<Option<u64>, StressError> {

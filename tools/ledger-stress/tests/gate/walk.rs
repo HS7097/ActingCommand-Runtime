@@ -84,6 +84,7 @@ impl Meter for Steady {
         self.looks += 1;
         Ok(Reading {
             available_memory_bytes: 8 << 30,
+            free_disk_bytes: 8 << 30,
             working_set_bytes: 64 << 20,
             private_bytes: 32 << 20,
             read_bytes: self.looks * READ_A_LINE,
@@ -165,7 +166,8 @@ fn a_process_writes_at_its_rate_beside_the_check_with_a_line_a_second() {
         }),
         parent_gone: Arc::new(AtomicBool::new(false)),
     };
-    segment::run(&copy, &out, &load, around).expect("the process writes for its seconds");
+    segment::run(&copy, &out, &load, options.brakes, around)
+        .expect("the process writes for its seconds");
 
     let curve = Curve::read(&out.join(CURVE_FILE)).expect("the curve");
     assert_eq!(curve.torn, 0);

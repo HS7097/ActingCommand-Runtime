@@ -56,6 +56,7 @@ fn sample(second: u64, table: Option<&str>) -> Sample {
         check_rows: 1,
         check_rows_total: 2,
         available_memory_bytes: 1_000,
+        free_disk_bytes: 1_000,
         working_set_bytes: 1,
         private_bytes: 1,
         elapsed_ms: 1_000,
@@ -128,9 +129,12 @@ fn a_curve_at_every_limit_is_within() {
     assert!(summary.is_within());
 }
 
+/// What is changed in every line, the place of the limit it crosses, and the first second it does.
+type Crossing = (fn(&mut Sample), usize, u64);
+
 #[test]
 fn each_limit_is_crossed_by_its_own_quantity_alone_and_says_where() {
-    let cases: [(fn(&mut Sample), usize, u64); 3] = [
+    let cases: [Crossing; 3] = [
         (
             |sample| sample.available_memory_bytes -= sample.at.second / 2,
             1,

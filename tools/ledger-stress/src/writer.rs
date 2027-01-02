@@ -6,8 +6,10 @@
 //! (`--set ledger_observer.scrub_rows_per_second=20000`), each within the range the configuration
 //! gives it; nothing of the check is changed here.
 //!
-//! [`failure_plan`] follows `ledger_failure_plan` of `crates/runtime-host/src/host.rs`, which is that
-//! crate's own: a value it begins to hand the writer is to be handed here too. One thing differs: a
+//! [`failure_plan`] follows `ledger_failure_plan` of `crates/runtime-host/src/host.rs`. The two are
+//! no one function: only that crate knows both the ledger and the configuration, and this tool does
+//! not link the Runtime's host. So **a change of one is a change of the other**, and the gate
+//! `tests/gate/same_plan.rs` fails while they hand the writer different values. One thing differs: a
 //! dump stays in the copy, never in the folder a Runtime falls back to.
 
 use crate::copy_guard::MarkedCopy;
@@ -210,7 +212,7 @@ pub fn open(
         ..MaintenanceLimits::default()
     };
     let maintenance = LedgerMaintenance::acquire(copy.root(), false, limits, limits.deadline()?)?;
-    copy.check_again()?;
+    copy.check_again().map_err(StressError::RefusedAtTheLock)?;
     let database = Arc::new(RuntimeDatabase::open_existing_for_start(copy.root())?);
     if !maintenance.formal_ready(&database)? {
         return Err(StressError::NotFormal);
@@ -234,6 +236,7 @@ pub fn open(
     Ok(ledger)
 }
 
+/// What the Runtime hands its writer: change `ledger_failure_plan` of the host with it (above).
 fn failure_plan(
     copy: &MarkedCopy,
     section: &LedgerObserverConfig,

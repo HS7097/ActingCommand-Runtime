@@ -3,10 +3,12 @@
 //! The one page a run is read by: which limits were crossed, where, and what each step of the check
 //! cost beside the writes. It is made from the curve alone, so it can be made again with other
 //! limits. A limit whose quantity was never measured counts as not kept: an absent number proves
-//! nothing.
+//! nothing. A brake that stopped the run is a limit crossed, whatever the limits given, and stays one
+//! when the run went on later.
 
 use crate::curve::{CURVE_FILE, Curve, Line, Sample, Step};
 use crate::error::StressError;
+use crate::options::Brake;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -63,7 +65,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// Whether every limit was kept and the run is whole.
+    /// Whether every limit was kept, no brake was pulled and the run is whole.
     pub fn is_within(&self) -> bool {
         self.judged
             .iter()
@@ -124,6 +126,7 @@ pub fn judge(curve: &Curve, limits: &Limits) -> Summary {
     for table in &limits.tables_checked {
         judged.push(table_checked(curve, table));
     }
+    judged.extend(brakes_pulled(curve));
     let text = page(curve, &judged);
     Summary { judged, text }
 }
@@ -258,6 +261,33 @@ fn table_checked(curve: &Curve, table: &str) -> Judged {
     }
 }
 
+/// The brakes that stopped a process of the run, each as it was the first time; none when none did.
+fn brakes_pulled(curve: &Curve) -> Vec<Judged> {
+    let mut judged = BTreeMap::<Brake, Judged>::new();
+    for line in &curve.lines {
+        if let Line::Stopped {
+            at,
+            brake,
+            least,
+            measured,
+        } = line
+        {
+            judged
+                .entry(*brake)
+                .or_insert_with(|| Judged {
+                    limit: format!("brake: {}, bytes", brake.text()),
+                    allowed: format!("at least {least}"),
+                    measured: measured.to_string(),
+                    verdict: Verdict::Crossed,
+                    crossed_at: Some(at.second),
+                    crossed_times: 0,
+                })
+                .crossed_times += 1;
+        }
+    }
+    judged.into_values().collect()
+}
+
 /// Lines added up.
 #[derive(Default)]
 struct Totals {
@@ -267,6 +297,7 @@ struct Totals {
     write_bytes: u64,
     most_read: u64,
     least_available: Option<u64>,
+    least_free_disk: Option<u64>,
     most_working_set: u64,
     most_private: u64,
     most_wal: u64,
@@ -286,6 +317,11 @@ impl Totals {
             self.least_available
                 .unwrap_or(u64::MAX)
                 .min(sample.available_memory_bytes),
+        );
+        self.least_free_disk = Some(
+            self.least_free_disk
+                .unwrap_or(u64::MAX)
+                .min(sample.free_disk_bytes),
         );
         self.most_working_set = self.most_working_set.max(sample.working_set_bytes);
         self.most_private = self.most_private.max(sample.private_bytes);
@@ -363,6 +399,7 @@ fn page(curve: &Curve, judged: &[Judged]) -> String {
             "step",
             "seconds",
             "available memory, least",
+            "free disk, least",
             "working set, most",
             "private memory, most",
             "read, mean",
@@ -379,6 +416,7 @@ fn page(curve: &Curve, judged: &[Judged]) -> String {
                 step.text().to_owned(),
                 totals.lines.to_string(),
                 mib(totals.least_available.unwrap_or(0)),
+                mib(totals.least_free_disk.unwrap_or(0)),
                 mib(totals.most_working_set),
                 mib(totals.most_private),
                 mib(totals.mean(totals.read_bytes)),
@@ -468,7 +506,13 @@ fn say_the_processes(page: &mut String, curve: &Curve) {
                 String::new(),
                 String::new(),
             ),
-            Line::End { at, .. } => (at, "closed".to_owned(), String::new(), String::new()),
+            Line::Stopped { at, brake, .. } => (
+                at,
+                format!("stopped by its brake: {}", brake.text()),
+                String::new(),
+                String::new(),
+            ),
+            Line::End { at, .. } => (at, "ended".to_owned(), String::new(), String::new()),
             Line::Start { .. } | Line::Sample(_) | Line::Report { .. } => continue,
         };
         row(

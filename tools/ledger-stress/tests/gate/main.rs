@@ -14,11 +14,19 @@ use std::time::Duration;
 /// The bound of every wait in these gate tests.
 const GATE_WAIT: Duration = Duration::from_secs(120);
 
+mod brake;
 mod not_shipped;
 mod refusals;
 mod restart;
+mod same_plan;
 mod summary;
 mod walk;
+
+/// The brakes a run has to name; what a machine has left never lies below 1 byte.
+const BRAKES: [&str; 2] = [
+    "--stop-below-available-memory-bytes",
+    "--stop-below-free-disk-bytes",
+];
 
 /// A state root in `home` as an installation leaves one: its database, its key and a formal, empty
 /// ledger, every file of it closed.
@@ -56,7 +64,8 @@ fn mark(root: &Path) {
     mark_as(root, root);
 }
 
-/// The command line `command` on `root`, with `more` after the arguments every run has.
+/// The command line `command` on `root`, with `more` after the arguments every run has. A brake that
+/// `more` does not set is one nothing pulls.
 fn command_line(command: &str, root: &Path, out: &Path, more: &[&str]) -> Vec<String> {
     let path = |path: &Path| path.to_str().expect("a path of this test").to_owned();
     let mut line = vec![
@@ -66,6 +75,9 @@ fn command_line(command: &str, root: &Path, out: &Path, more: &[&str]) -> Vec<St
         "--out".to_owned(),
         path(out),
     ];
+    for brake in BRAKES.iter().filter(|brake| !more.contains(brake)) {
+        line.extend([(*brake).to_owned(), "1".to_owned()]);
+    }
     line.extend(more.iter().map(|argument| (*argument).to_owned()));
     line
 }

@@ -14,7 +14,7 @@ const LEFT_OUT: &str = "--exclude actingcommand-ledger-stress";
 /// A program that is shipped, which these files must name: they are still the ones to look in.
 const SHIPPED: &str = "actingledger";
 
-fn repository() -> PathBuf {
+pub fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -22,7 +22,7 @@ fn names_the_tool(line: &str) -> bool {
     line.contains("ledger-stress") || line.contains("ledger_stress")
 }
 
-fn read(path: &Path) -> String {
+pub fn read(path: &Path) -> String {
     let bytes = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     String::from_utf8_lossy(&bytes).into_owned()
 }

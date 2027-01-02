@@ -11,10 +11,14 @@ use actingcommand_host_metrics::{ProcessProbe, probe_process};
 use actingcommand_ledger::owner_journal::RuntimeOwnerRecord;
 use actingcommand_ledger_stress::copy_guard::{MARKER_FILE, MARKER_SENTENCE, MarkedCopy};
 use actingcommand_ledger_stress::error::{Refusal, StressError};
+use actingcommand_ledger_stress::writer::{
+    self, ProcessClock, WatchedClock, WriterParts, WriterSaid,
+};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::SystemTime;
 use tempfile::TempDir;
 
@@ -27,10 +31,11 @@ const LOAD: [&str; 6] = [
     "1",
 ];
 
-/// Everything under a directory, itself included: when each was changed and what each file holds.
-type Contents = BTreeMap<PathBuf, (SystemTime, Option<Vec<u8>>)>;
+/// Everything under a directory, itself included: when each was changed and what each file holds. A
+/// link is not followed.
+pub type Contents = BTreeMap<PathBuf, (SystemTime, Option<Vec<u8>>)>;
 
-fn contents(directory: &Path) -> Contents {
+pub fn contents(directory: &Path) -> Contents {
     let mut found = Contents::new();
     let mut left = vec![directory.to_path_buf()];
     while let Some(path) = left.pop() {
@@ -41,6 +46,8 @@ fn contents(directory: &Path) -> Contents {
                     .expect("a folder")
                     .map(|entry| entry.expect("an entry").path()),
             );
+            None
+        } else if metadata.file_type().is_symlink() {
             None
         } else {
             Some(fs::read(&path).expect("a file"))
@@ -120,9 +127,8 @@ fn this_process_started() -> u64 {
 fn a_directory_nobody_marked_is_refused_untouched() {
     let home = tempfile::tempdir().expect("a home");
     let root = state_root(home.path());
-    // What makes it a production one comes second: without a marker nothing else is looked at.
+    // That a Runtime owns it comes second: without a marker no file is opened.
     write_owner(&root, true, this_process_started());
-    fs::write(root.join("installation.json"), "{}").expect("the installation record");
 
     let refusal = refused(&home, &root, None);
     let Refusal::MarkerMissing { expected } = &refusal else {
@@ -132,6 +138,19 @@ fn a_directory_nobody_marked_is_refused_untouched() {
     let said = refusal.to_string();
     assert!(
         said.contains(MARKER_FILE) && said.contains(MARKER_SENTENCE) && said.contains(expected),
+        "{said}"
+    );
+
+    // Of one an installation uses it says that alone, and hands nobody the marker to write into it.
+    fs::write(root.join("installation.json"), "{}").expect("the installation record");
+    let refusal = refused(&home, &root, None);
+    assert!(
+        matches!(refusal, Refusal::Installation { .. }),
+        "{refusal:?}"
+    );
+    let said = refusal.to_string();
+    assert!(
+        !said.contains(MARKER_FILE) && !said.contains(MARKER_SENTENCE),
         "{said}"
     );
 }
@@ -246,6 +265,135 @@ fn a_marked_directory_that_is_no_whole_copy_is_refused_untouched() {
         assert!(
             matches!(refusal, Refusal::MaterialMissing { .. }),
             "{missing}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_copy_with_a_hard_linked_file_is_refused_and_the_other_directory_untouched() {
+    for linked in [
+        "runtime-state.sqlite",
+        "runtime-state.sqlite-wal",
+        "runtime-state.sqlite-shm",
+        "runtime-state.key",
+        "ledger/writer.lock",
+        "owner.lock",
+    ] {
+        let (home, root) = marked_copy();
+        // A state root in use, whose file got a second name in the copy to save the space.
+        let in_use = home.path().join("in use");
+        fs::create_dir(&in_use).expect("the state root in use");
+        let original = in_use.join("the file");
+        let second = root.join(linked);
+        if second.exists() {
+            fs::rename(&second, &original).expect("the file of the state root in use");
+        } else {
+            fs::write(&original, "what the Runtime wrote").expect("a file beside the database");
+        }
+        fs::hard_link(&original, &second).expect("its second name");
+
+        // `refused` compares every byte and time of change beside the copy too: the original's.
+        let refusal = refused(&home, &root, None);
+        let Refusal::HardLinked { path, names: 2 } = &refusal else {
+            panic!("{linked}: {refusal:?}");
+        };
+        assert!(path.ends_with(linked), "{linked}: {refusal:?}");
+    }
+}
+
+/// A folder of the copy that is a junction leads the writer's lock out of it.
+#[cfg(windows)]
+#[test]
+fn a_copy_whose_ledger_folder_is_a_junction_is_refused_untouched() {
+    let (home, root) = marked_copy();
+    let elsewhere = home.path().join("elsewhere");
+    fs::rename(root.join("ledger"), &elsewhere).expect("the folder of another state root");
+    let output = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(root.join("ledger"))
+        .arg(&elsewhere)
+        .output()
+        .expect("mklink runs");
+    assert!(output.status.success(), "{output:?}");
+
+    let refusal = refused(&home, &root, None);
+    assert!(
+        matches!(refusal, Refusal::LinkedElsewhere { .. }),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn a_copy_that_is_none_any_more_once_its_lock_is_held_is_refused_untouched() {
+    let (home, root) = marked_copy();
+    let copy = MarkedCopy::check(&root).expect("a marked copy");
+    // Between the look and the lock another directory came to its place.
+    fs::rename(root.join(MARKER_FILE), home.path().join("aside")).expect("move the marker aside");
+    let before = contents(home.path());
+
+    let section = writer::section(&BTreeMap::new()).expect("the shipped section");
+    let parts = WriterParts {
+        scrub_clock: Arc::new(WatchedClock::new(Arc::new(ProcessClock::start()))),
+        log_clock: None,
+        said: Arc::new(WriterSaid::default()),
+    };
+    let error = writer::open(&copy, &section, &parts, 1_752_147_200_000)
+        .err()
+        .expect("no ledger is opened");
+    assert!(
+        matches!(
+            error,
+            StressError::RefusedAtTheLock(Refusal::MarkerMissing { .. })
+        ),
+        "{error:?}"
+    );
+    // It is a refusal by its exit code, and says no more than is so: the curve has begun by then.
+    assert!(error.is_refusal());
+    assert!(!error.to_string().contains("nothing written"), "{error}");
+    assert!(contents(home.path()) == before, "a refusal changed a file");
+}
+
+#[test]
+fn an_output_directory_in_any_state_root_is_refused_untouched() {
+    // Each thing a state root in use or an installation shows is enough by itself.
+    for sign in [
+        "runtime-state.sqlite",
+        "runtime-state.key",
+        "owner.lock",
+        "ledger/writer.lock",
+        "installation.json",
+        "install/state.json",
+    ] {
+        let (home, root) = marked_copy();
+        let in_use = home.path().join("in use");
+        let path = in_use.join(sign);
+        fs::create_dir_all(path.parent().expect("its folder")).expect("its folder");
+        fs::write(&path, "{}").expect("what the state root shows");
+        let before = contents(home.path());
+        for out in [in_use.clone(), in_use.join("not yet").join("out")] {
+            let summary = [
+                "summary",
+                "--out",
+                out.to_str().expect("a path of this test"),
+            ];
+            for line in [
+                command_line("run", &root, &out, &LOAD),
+                command_line("segment", &root, &out, &LOAD),
+                summary.map(str::to_owned).to_vec(),
+            ] {
+                let answer = actingcommand_ledger_stress::run(&line);
+                assert!(
+                    matches!(
+                        answer,
+                        Err(StressError::Refused(Refusal::OutputInStateRoot { .. }))
+                    ),
+                    "{line:?}: {answer:?}"
+                );
+            }
+        }
+        assert!(
+            contents(home.path()) == before,
+            "{sign}: a refusal changed something"
         );
     }
 }

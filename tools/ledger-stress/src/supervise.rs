@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A run from outside: it starts one process after the other, ends each where that one asks for it,
-//! and starts the next cold, until the run's seconds are written. It ends the process it started
-//! itself, through that process's own handle, and no other.
+//! and starts the next cold, until the run's seconds are written or a brake stopped one. It ends the
+//! process it started itself, through that process's own handle, and no other.
 
 use crate::copy_guard::MarkedCopy;
 use crate::curve::{CURVE_FILE, Curve};
@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Runs `options`, whose command line after `run` was `arguments`, and judges the curve. Given the
-/// output directory of a run that did not finish, it goes on with that run.
+/// output directory of a run that did not finish, one a brake stopped included, it goes on with that
+/// run.
 pub fn run(options: &RunOptions, arguments: &[String]) -> Result<Summary, StressError> {
     let copy = MarkedCopy::check(&options.state_root)?;
     copy.check_output(&options.out)?;
@@ -87,8 +88,13 @@ fn run_processes(
         let status = process.wait().map_err(failed)?;
         taken.map_err(failed)?;
         let after = Curve::read(&curve)?.progress();
+        let began = after.processes > before.processes;
+        if began && after.stopped && after.ended {
+            // The brake is the result, which the summary says; the next process is not started.
+            return Ok(());
+        }
         let ended_as_asked = after.kills > before.kills || after.is_done(load);
-        if after.processes == before.processes || !ended_as_asked {
+        if !began || !ended_as_asked {
             return Err(StressError::Segment(status));
         }
     }
