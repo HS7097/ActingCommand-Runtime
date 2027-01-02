@@ -5,10 +5,13 @@
 //! backend's continuous stream ([`super::CaptureBackend::live_stream`]), apart from any session, so
 //! that whatever holds one reads the stream as the backend keeps it.
 //!
-//! A handle does three things and nothing else: it waits, at most as long as its reader says, for a
-//! picture newer than the one its reader had; it tells the stream's current video size; and it
-//! answers that the stream ended. Once the backend that handed it closes or is dropped, by
-//! whichever path, it answers that the stream ended, at once, and a reader waiting on it is woken.
+//! A handle does five things and nothing else: it waits, at most as long as its reader says, for a
+//! picture newer than the one its reader had; it tells the stream's current video size; it tells how
+//! a picture of it came (since 0.12.206: how long ago, and how late); it tells whether the stream
+//! waits for its next packet or has one in hand (since 0.12.206), for a stream that brings nothing
+//! new may stand still or be stuck; and it answers that the stream ended. Once the backend that
+//! handed it closes or is dropped, by whichever path, it answers that the stream ended, at once, and
+//! a reader waiting on it is woken.
 //!
 //! A picture is the stream's own decoded picture, shared and never copied or converted when it is
 //! taken. It gives its sequence, its size, its capture time (estimated as a capture of the stream
@@ -35,6 +38,45 @@ pub trait LiveStreamSource: Send + Sync {
     /// The stream's current video size, `None` before its first session; [`LiveStreamEnded`] once
     /// it ended.
     fn video_size(&self) -> Result<Option<CaptureExtent>, LiveStreamEnded>;
+
+    /// How the picture numbered `sequence` came, seen from the instant `at`, its lag counted from
+    /// the fastest picture that came within `lag_window` before it or after it. `None` for a
+    /// picture the stream has not had yet, and for one it no longer knows: it knows those of the
+    /// last seconds alone.
+    fn arrival(
+        &self,
+        sequence: u64,
+        lag_window: Duration,
+        at: Instant,
+    ) -> Option<LiveStreamArrival>;
+
+    /// What the stream's own thread, which takes its packets in, is at, and for how long at the
+    /// instant `at`.
+    fn intake(&self, at: Instant) -> LiveStreamIntake;
+}
+
+/// The longest window a reader can have the fastest picture of a stream looked for in
+/// ([`LiveStreamSource::arrival`]), which bounds what the stream keeps for it. A longer one is this
+/// one.
+pub const MAX_LIVE_STREAM_LAG_WINDOW: Duration = Duration::from_secs(60 * 60);
+
+/// How a picture of a stream came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveStreamArrival {
+    /// How long before the instant asked from it came.
+    pub ago: Duration,
+    /// How much longer it was on its way than the stream's fastest picture of the window: what it
+    /// waited in a queue before it was read. The part of the way every picture takes is not in it.
+    pub lag: Duration,
+}
+
+/// What the thread that takes a stream's packets in is at, and for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveStreamIntake {
+    /// It waits for the next packet: a picture of everything that reached it is there.
+    Waiting(Duration),
+    /// It has a packet, which it reads or decodes: a picture no reader can have yet may be in it.
+    Busy(Duration),
 }
 
 /// The read-only handle of one continuous stream. Its clones are the same stream
@@ -57,6 +99,21 @@ impl LiveStream {
     /// [`LiveStreamSource::video_size`].
     pub fn video_size(&self) -> Result<Option<CaptureExtent>, LiveStreamEnded> {
         self.source.video_size()
+    }
+
+    /// [`LiveStreamSource::arrival`].
+    pub fn arrival(
+        &self,
+        sequence: u64,
+        lag_window: Duration,
+        at: Instant,
+    ) -> Option<LiveStreamArrival> {
+        self.source.arrival(sequence, lag_window, at)
+    }
+
+    /// [`LiveStreamSource::intake`].
+    pub fn intake(&self, at: Instant) -> LiveStreamIntake {
+        self.source.intake(at)
     }
 
     /// Whether `other` is a handle of this very stream.
