@@ -148,7 +148,9 @@ refused for it.** What each number is and what it costs, however long the histor
 
 - **Not counted**: the log is its largest use since the start, cut back only by a clean stop,
   so it is in no growth. Spilled frames, recordings of the Lab and everything outside the
-  state root are in none of the numbers but `free_bytes`. `archive_bytes` and
+  state root are in none of the numbers but `free_bytes`. A file whose size cannot be read is left out
+  of the materials and counted in `materials_unread_files`; the cleaner's walk goes on and lists it as
+  ever. `archive_bytes` and
   `migration_peak_bytes` are `null` in the Lab's block: names kept for what later slices of
   #285 take out of the database, and for the room that needs.
 - **The growth** (`growth_bytes_per_day`, since `growth_since_unix_ms`; it can be negative) is

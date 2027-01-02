@@ -945,7 +945,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   *The first row* is the reading. Always there: `free_warn_bytes` and `days_left_warn` (integers, the two
   lines it was judged by, 0 off). Where they are known: `free_bytes`; `database_bytes`,
   `database_free_bytes` and `log_bytes`; `materials_bytes`, `materials_files` and
-  `materials_counted_at_unix_ms`; `growth_bytes_per_day` (negative when less is stored) and
+  `materials_counted_at_unix_ms`, with `materials_unread_files` when the size of so many more files could
+  not be read; `growth_bytes_per_day` (negative when less is stored) and
   `growth_since_unix_ms`; `days_left`. While a warning holds, since when and when it was last said:
   `free_low_since_unix_ms` and `free_low_said_at_unix_ms`, `days_low_since_unix_ms` and
   `days_low_said_at_unix_ms`. Every time is a `timestamp_ms`, every other member an `integer`. The Lab's

@@ -53,6 +53,8 @@ const AT: &str = "at_unix_ms";
 const DATABASE_BYTES: &str = "database_bytes";
 const MATERIALS_BYTES: &str = "materials_bytes";
 const MATERIALS_FILES: &str = "materials_files";
+/// The files whose size the walk could not read; absent when there are none.
+const MATERIALS_UNREAD_FILES: &str = "materials_unread_files";
 const MATERIALS_COUNTED_AT: &str = "materials_counted_at_unix_ms";
 /// The members of the two warnings: since when each holds, and when it was last said.
 const FREE_LOW: [&str; 2] = ["free_low_since_unix_ms", "free_low_said_at_unix_ms"];
@@ -303,6 +305,7 @@ impl Kept {
                 size: MaterialSize {
                     files: number(first, MATERIALS_FILES)?,
                     bytes: number(first, MATERIALS_BYTES)?,
+                    unread_files: number(first, MATERIALS_UNREAD_FILES).unwrap_or(0),
                 },
                 counted_at_unix_ms: number(first, MATERIALS_COUNTED_AT)?,
             })
@@ -393,6 +396,12 @@ impl Kept {
         }
         put(MATERIALS_BYTES, materials.map(|count| count.size.bytes));
         put(MATERIALS_FILES, materials.map(|count| count.size.files));
+        put(
+            MATERIALS_UNREAD_FILES,
+            materials
+                .map(|count| count.size.unread_files)
+                .filter(|files| *files > 0),
+        );
         if let Lasts::Days(days) = lasts {
             put("days_left", Some(days));
         }
@@ -708,6 +717,7 @@ mod tests {
                 size: MaterialSize {
                     files: 7,
                     bytes: materials,
+                    unread_files: 1,
                 },
                 counted_at_unix_ms: at_unix_ms - 1_000,
             }),
@@ -897,6 +907,7 @@ mod tests {
             Some(0),
             "the last sum there was"
         );
+        assert_eq!(number(&unknown.rows[0], MATERIALS_UNREAD_FILES), Some(1));
 
         let off = Kept::of_rows(&unknown.rows).take(
             reading(T0 + 3 * DAY_MS + HOUR_MS, GIB, 100 * GIB, 0),
