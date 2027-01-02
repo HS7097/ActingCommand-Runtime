@@ -3358,6 +3358,10 @@
       "type": "vocab:live_view_probe_step",
       "description": "The step at which the Lab's live-view probe could not map or read the surface of the view it opened, on lab_live_view_surface_unreadable, with os_error beside it when a system call refused (the console's live view, the Lab's probe, contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183)."
     },
+    "live_view_tap_stop": {
+      "type": "vocab:live_view_tap_stop",
+      "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing, on lab_live_view_tap_not_sent (contracts/lab-two-entries.md section 9.3 \"A probe of a window's control\", since 0.12.205)."
+    },
     "realtime_press": {
       "type": "vocab:realtime_press",
       "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182), or, since 0.12.195, the agent's own input of a press."
@@ -13630,6 +13634,28 @@
         },
         "platform": {
           "description": "The Lab probe cannot use the Windows surface reader on this platform."
+        }
+      }
+    },
+    "live_view_tap_stop": {
+      "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing: the value live_view_tap_stop of lab_live_view_tap_not_sent (since 0.12.205). Nothing was pressed under any of these words. A refusal of the Runtime, a point outside the picture among them, keeps the Runtime's own code.",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "LiveViewTapStop"
+      },
+      "tokens": {
+        "window_not_live": {
+          "description": "The window the row opened ended, or its surface did not show live video within the 20 seconds the row waits for it. The row asks for the device only after that, so it asked for nothing. The answer's video says what the window showed last, with its pause or end word."
+        },
+        "control_waiting": {
+          "description": "The Runtime accepted the takeover, but the device was still with somebody else when the row's wait_seconds were over. The row neither shortens the other's work nor waits on."
+        },
+        "tap_not_offered": {
+          "description": "The window holds the device, and the capabilities the Runtime answered with the hold do not include a tap."
+        },
+        "frame_not_shown": {
+          "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it."
         }
       }
     },

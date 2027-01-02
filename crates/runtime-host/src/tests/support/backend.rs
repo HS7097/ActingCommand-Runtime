@@ -146,6 +146,9 @@ pub(super) struct FakeState {
     fail_emulator_start: AtomicBool,
     emulator_actions: std::sync::Mutex<Vec<actingcommand_contract::EmulatorInstanceAction>>,
     emulator: emulator_controller::FakeEmulatorController,
+    // Since 0.12.205: the next read of the scripted emulator's state (taken once) sends on the
+    // first, then waits for the second, as the vendor's tool takes its time.
+    state_read_hold: std::sync::Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     // #503 EMU-UNSTOP: the process table the provider's read and end of the instance's processes
     // go through (`FakeInstanceProcesses`); without it the provider has no processes to read, as
     // a provider without emulators.
@@ -2650,7 +2653,19 @@ impl ExecutionBackendProvider for FakeProvider {
                         actingcommand_execution_kernel::ExecutionKernelLocation::EmulatorControlSupport.location(),
                     )
             })
-            .and_then(|entry| entry.state.emulator.read_state());
+            .and_then(|entry| {
+                let hold = entry
+                    .state
+                    .state_read_hold
+                    .lock()
+                    .expect("fake state read hold")
+                    .take();
+                if let Some((entered, release)) = hold {
+                    entered.send(()).expect("the test listens for the held read");
+                    release.recv().expect("the test releases the held read");
+                }
+                entry.state.emulator.read_state()
+            });
         self.count_state_read(false);
         read
     }

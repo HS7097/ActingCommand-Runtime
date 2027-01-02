@@ -140,6 +140,10 @@ use actingcommand_scheduler::{ClaimKind, SchedulerError};
 use serde_json::{Value, json};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+// Since 0.12.205: the Lab's probe of a window's control, on this gate's phone (s6_l1, s6_l2) and on its
+// paired emulator (s6_l3).
+mod lab_control;
+
 /// The configured `retry_ms`, shorter than a view's longest lease.
 const RETRY_MS: u64 = 10_000;
 /// The shortest `retry_ms`, for many tries within one lease.
@@ -623,6 +627,46 @@ fn host_of(
         .expect("the application on its emulator");
     }
     host
+}
+
+/// A host of `ALIAS` alone on a discovered emulator whose capture and input are registered as one
+/// pair, as a window's control needs them; its video comes from `displays`. The fake's own frames are
+/// no such pair's, so the Runtime refuses each refresh of a control here once it captured.
+fn paired_emulator(
+    root: &TempDir,
+    clock: &Arc<ManualRuntimeClock>,
+    displays: &FakeDisplays,
+) -> (Arc<FakeState>, RuntimeHost) {
+    let pair = super::gate_hs3::registration(actingcommand_device::TouchBackendChoice::NemuIpc);
+    let resolved = ExecutionBackendRegistry::new([pair])
+        .expect("paired registry")
+        .resolve(super::gate_hs3::ALIAS)
+        .expect("paired emulator");
+    let registration = resolved.configuration().expect("the configured backends");
+    let state = Arc::new(FakeState {
+        emulator_profile: Some(resolved.capabilities().expect("paired profile").clone()),
+        ..FakeState::default()
+    });
+    *state.backends.lock().expect("the pair") = Some((
+        registration.input_backend.clone(),
+        registration.capture_backend.clone(),
+    ));
+    state.emulator_control.store(true, Ordering::Release);
+    state.physical_task_geometry.store(true, Ordering::Release);
+    state.observed_open.store(true, Ordering::Release);
+    *state.display_streams.lock().expect("video") = Some(Arc::new(displays.clone()));
+    let host = RuntimeHost::start(
+        config(root)
+            .with_runtime_clock(clock.clone())
+            .with_config_manifest(manifest(named())),
+        Arc::new(FakeProvider::one(
+            ALIAS,
+            resolved.instance_id(),
+            Arc::clone(&state),
+        )),
+    )
+    .expect("host with a paired emulator");
+    (state, host)
 }
 
 /// `display_stream` naming `ALIAS` and `OTHER`, tried again after [`RETRY_MS`].
@@ -1992,38 +2036,10 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
 
     // A paired emulator changes name under the same number and port while the window waits.
     // Its video was opened successfully; the first actual access on the grant must check again.
-    let pair = super::gate_hs3::registration(actingcommand_device::TouchBackendChoice::NemuIpc);
-    let resolved = ExecutionBackendRegistry::new([pair])
-        .expect("paired registry")
-        .resolve(super::gate_hs3::ALIAS)
-        .expect("paired emulator");
-    let registration = resolved.configuration().expect("the configured backends");
-    let state = Arc::new(FakeState {
-        emulator_profile: Some(resolved.capabilities().expect("paired profile").clone()),
-        ..FakeState::default()
-    });
-    *state.backends.lock().expect("the pair") = Some((
-        registration.input_backend.clone(),
-        registration.capture_backend.clone(),
-    ));
-    state.emulator_control.store(true, Ordering::Release);
-    state.physical_task_geometry.store(true, Ordering::Release);
-    state.observed_open.store(true, Ordering::Release);
     let displays = FakeDisplays::default();
-    *state.display_streams.lock().expect("video") = Some(Arc::new(displays.clone()));
     let root = TempDir::new().expect("tempdir");
     let clock = manual_clock();
-    let host = RuntimeHost::start(
-        config(&root)
-            .with_runtime_clock(clock.clone())
-            .with_config_manifest(manifest(named())),
-        Arc::new(FakeProvider::one(
-            ALIAS,
-            resolved.instance_id(),
-            Arc::clone(&state),
-        )),
-    )
-    .expect("host with a paired emulator");
+    let (state, host) = paired_emulator(&root, &clock, &displays);
     let ids = IdentifierIssuer::new().expect("issuer");
     let owner = connection(4_670);
     let running = || emulator_controller::running_state(FAKE_EMULATOR_ADB_PORT);

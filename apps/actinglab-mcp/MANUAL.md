@@ -480,6 +480,25 @@ naming this file.
   map, most often because it runs in another logon session than the Runtime, is
   `lab_live_view_surface_unreadable` with `live_view_probe_step` and `os_error`; the view is closed
   then, as after every failure once it was opened.
+- `window` true (since 0.12.205) opens a device window instead, as a console opens one apart: it asks
+  the device for a video stream, so give `seconds` 10 or more; `states` shows `paused` until the
+  first picture came.
+- `ac_live_view_control` (since 0.12.205) does once what a person does in such a window: it takes
+  control of the device, refreshes the picture, taps the one point you give (`x` and `y`, the
+  device's pixels, as `ac_frame` shows them) and hands the device back. **It presses the device**:
+  look first, and give a point where a tap does nothing. The tap comes some seconds after the call,
+  once the device's video has started (20 at most, else `lab_live_view_tap_not_sent`), and lands on
+  whatever application is in front then, whether or not it is the one you name. It never takes the
+  device from work that has it: by default it does not wait, and fails with nothing tapped.
+  `wait_seconds` (0 to 60, default 0) has it wait, and **then it taps the screen that work left,
+  which you have not seen**: give it only where the point is safe on that screen too.
+- A released pause without a deadline and the global pause do not stop `ac_live_view_control`, as they
+  do not stop `ac_tap`; a pause with a deadline does, `ac_takeover`'s among them. Cancelling the call
+  does not stop it either: the tap is still sent, and `ac_events` shows it.
+- Read `taps_sent`, `press.state` and `handed_back` of its answer. `press.state` `failed` and
+  `unknown` both mean that the tap may have been pressed. Whenever `taps_sent` is 1 and `press.state`
+  is not `denied`, whatever the call's own outcome, never call again before you have read its records
+  (`ac_events` with `request` the `press.request_id`): a second call is a second tap.
 
 ## 7 What is listed and what is refused
 

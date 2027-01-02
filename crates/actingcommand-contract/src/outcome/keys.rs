@@ -1161,6 +1161,9 @@ outcome_keys! {
     // probe could not map or read the surface of the view it opened
     // (`lab_live_view_surface_unreadable`). ----
     live_view_probe_step: vocab(live_view_probe_step),
+    // ---- The Lab's probe of a device window's control (since 0.12.205; contracts/lab-two-entries.md
+    // §9.3): why its one tap was not sent (`lab_live_view_tap_not_sent`). ----
+    live_view_tap_stop: vocab(live_view_tap_stop),
     // ---- Realtime S3 (contracts/runtime-interface.md, `RealtimeControl`): a realtime judgement
     // that pressed nothing for want of safe evidence or pressed without seeing its page in time
     // (`realtime_not_pressed`, `realtime_unconfirmed`): the click it was about, what the screen

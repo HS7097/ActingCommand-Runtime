@@ -310,6 +310,9 @@ actingcommand_contract::outcome_codes! {
         // map or read the surface of the view the Runtime opened (`live_view_probe_step` the step,
         // `os_error` the system's code where a call refused); the view was closed.
         LabLiveViewSurfaceUnreadable => "lab_live_view_surface_unreadable": error / none,
+        // Since 0.12.205 (`crate::live_view_probe::control`): `live-view control` sent the Runtime no
+        // tap (`live_view_tap_stop` why); the Runtime refused nothing.
+        LabLiveViewTapNotSent => "lab_live_view_tap_not_sent": error / none,
         // ---- end of the probe
     }
 }
@@ -1195,6 +1198,23 @@ actingcommand_contract::outcome_vocabulary! {
         WriterError => "writer_error",
         /// The platform has no surface (it exists on Windows only).
         Platform => "platform",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Why `live-view control` sent the Runtime no tap although the Runtime refused nothing
+    /// (vocabulary `live_view_tap_stop`, the value of `lab_live_view_tap_not_sent`, since 0.12.205).
+    /// The row then hands the window back, as after every other end.
+    pub enum LiveViewTapStop: "live_view_tap_stop" {
+        /// The window ended, or its surface showed no live video in the time the row waits for it: the
+        /// device was not asked for.
+        WindowNotLive => "window_not_live",
+        /// The takeover still waited for the device when the row's own wait ended.
+        ControlWaiting => "control_waiting",
+        /// The device is held, and the Runtime offers no tap on it.
+        TapNotOffered => "tap_not_offered",
+        /// The view's surface did not show the frame the Runtime's refresh answered.
+        FrameNotShown => "frame_not_shown",
     }
 }
 

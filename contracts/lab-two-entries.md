@@ -268,8 +268,8 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `DisplayRuleView` | read | on the list since Workflow #392 (0.12.137; `runtime-client` 22; the coordinator's rulings of 12-05), its first reader the console: how the Runtime's own frame gate judges a frame of a size on an instance for a game, read from the configuration and the game root, recording nothing and touching no device ([runtime-interface.md](runtime-interface.md), "The rule a frame is judged under") |
 | `PoolView` | read | on the list since POOL-VIEW (`runtime-client` 23; the coordinator's rulings P1 to P8), its first reader the console's resource bar: one application's pools as the Runtime reads them at the request, each reading or why there is none, its capacity, its regeneration rule and the names its game root gives it, recording nothing and storing nothing; asked with `with_book` (Workflow #522 BOOK-B5-1, `runtime-client` 39), also what the application's resource book says beside each reading; the Lab's row `pools` sends it too ([runtime-interface.md](runtime-interface.md), "The pools of an application") |
 | `QueryRuns` | read | on the list since Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): one page of a window's runs read by the run index, recording nothing ([global-ledger-query.md](global-ledger-query.md), "QueryRuns by the run index"). The operations `runs`, `diagnose` and `report export` send it, and each stays whole on this entry, as `MonitorStatus` keeps `status` whole; Workflow #468 S4b, which added the kind, left it off the list only because no operation sent it then |
-| `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device ([live-view.md](live-view.md)); served since S2 (0.12.182), and since S5 (0.12.194) a view's open and its end are recorded, nothing else; since 0.12.183 the Lab's debugging row `live-view probe` sends them on the `lab` entry (section 9.3, "A live view probe") |
-| `LiveViewControl` | write | `runtime-client` 48: an explicit takeover on the connection that opened the [video window](live-view.md), a poll, refresh, one gesture or release. No Lab operation sends this instruction. The host keeps the lease. |
+| `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device ([live-view.md](live-view.md)); served since S2 (0.12.182), and since S5 (0.12.194) a view's open and its end are recorded, nothing else; since 0.12.183 the Lab's debugging row `live-view probe` sends them on the `lab` entry (section 9.3, "A live view probe"), and since 0.12.205 `live-view control` all but the status (there, "A probe of a window's control") |
+| `LiveViewControl` | write | `runtime-client` 48: an explicit takeover on the connection that opened the [video window](live-view.md), a poll, refresh, one gesture or release. Since 0.12.205 the Lab's debugging row `live-view control` sends it on the `lab` entry, one tap at the caller's point (section 9.3, "A probe of a window's control"); no other row does. The host keeps the lease. |
 | `LiftTaskPause` | write | on the list since a pause lifted by hand (0.12.183; `runtime-client` 36; the coordinator's rulings of 12-20 on lifting a pause by hand, item 11), before the console sends it: a person's lift of the pause that holds a task on an application, with a closed word of why ([policy-suspension.md](policy-suspension.md), "A lift by hand"); the Lab's row `task lift` sends it too (section 9.3) |
 | `RunInstanceTask`, `EditResourceTarget`, `AcquirePlayerHold`, `ReleasePlayerHold` | write | on the list before they are built (#429 R-5, R-13c, R-7b); until then the Runtime answers them `not_implemented` |
 | `RecordClientAction` | write | transitional: the console's button trace, until UI-L1 ships; LAB-7 takes it off the list, since the G14 record's initiator replaces it |
@@ -280,8 +280,7 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
   signatures, debug packages, evidence export, pin release, drills, pack load and unload, fact
   publishing (`PublishFact`, `PublishFacts`), monitor settings, the agent wake test, event
   subscriptions, the project projection, the planning session and the authoring and debug events.
-- **A clean mapping.** `LiveViewControl` is on `ui_kinds` but in `not_exposed` as `unsent`:
-  it adds no CLI or MCP command. For shared operations, the operation's `entries` hold
+- **A clean mapping.** For shared operations, the operation's `entries` hold
   `ui` (section 9). The console builds those requests and reads their answers with `lab-ops`' own
   types, a Runtime crate it pins as it pins `runtime-client`, so the name, the parameters and the
   output are the CLI's and MCP's.
@@ -1809,7 +1808,7 @@ package"). They send no request of their own kind.
 
 Since 0.12.183 (the coordinator's rulings of 12-20 on the probe, items 10 to 12, which replace the
 1.0.0 ruling that no Lab row sends a view's requests). One debugging row,
-`live-view probe <instance> [--seconds <n>] [--max-fps <n>] [--edge original|<pixels>]`
+`live-view probe <instance> [--seconds <n>] [--max-fps <n>] [--edge original|<pixels>] [--window]`
 (`ac_live_view_probe`), entry `lab` only, which the CLI module serves itself (`core_ops`,
 `crates/lab-ops/src/live_view_probe.rs`): a coordinator or an agent checks whether a device's
 live view ([live-view.md](live-view.md)) has frames, and how many a second, where no console runs.
@@ -1824,6 +1823,12 @@ live view ([live-view.md](live-view.md)) has frames, and how many a second, wher
   `CloseLiveView`. Since 0.12.194 the Runtime records that the view opened and that it ended
   ([live-view.md](live-view.md), "The two records of a view"), as of any view, and nothing of the
   other requests; the row's own record is its line, as every Lab row's.
+- **A device window** (`--window`, since 0.12.205). The open carries `window_for`, the instance's id,
+  on a connection of the row's own, and so asks the device for a video stream
+  ([live-view.md](live-view.md), "Read-only video windows"); the answer says `window: true`. Give
+  `seconds` enough for the stream to start: until then the view is `paused`. Never with `--edge
+  original` (`conflicting`), and only of a Runtime whose install root's manifest declares
+  `runtime-client` 47 (`runtime_operation_unsupported` otherwise). Without the flag nothing changed.
 - **Read.** The surface the open names is mapped read-only in the Lab's process; its header and
   the latest frame's members are read under their seqlocks as the surface crate's reader reads
   them, never a byte of a picture ([live-view-surface.md](live-view-surface.md),
@@ -1848,6 +1853,52 @@ live view ([live-view.md](live-view.md)) has frames, and how many a second, wher
   (`open_file_mapping`), a surface's name being local to its session. If the header shows
   `ended`, the probe returns `end` and the surface's counts without renewing, querying status
   or closing the view. A failed close after a complete read returns its error and the full answer.
+
+#### A probe of a window's control
+
+Since 0.12.205. One debugging row, `live-view control <instance> <x> <y> [--wait-seconds <n>]`
+(`ac_live_view_control`), entry `lab` only, served by the CLI module's code
+(`crates/lab-ops/src/live_view_probe/control.rs`): it does once, where no console runs, what a person
+does in a console's device window ([live-view.md](live-view.md), "Window control"). It opens the
+window, takes control, refreshes, taps once and hands the device back.
+
+- **The point is the caller's.** `x` and `y` are required, in the device's pixels as `frame` shows
+  them. The row looks at no picture and chooses no point; it answers the picture's pixel it sent and
+  the device's pixel the Runtime presses for it. A point outside the device is the Runtime's to refuse
+  (`live_view_control_point_outside`).
+- **The tap lands on what is in front.** No application is checked or brought forward: `instance`
+  names the device, and the tap goes to whatever is in front on it at that moment, as `tap`'s does.
+- **The video comes first.** The device is asked for only once the window shows `live`, for 20 seconds
+  at most: until then the Runtime may still be checking a discovered emulator's name and port, and
+  would refuse the first refresh (`live_view_control_unavailable`). A window that ended, or was not
+  live in time, is `lab_live_view_tap_not_sent` (`live_view_tap_stop` `window_not_live`), the device
+  not asked for; `video` has what it showed last.
+- **The device is asked for, never taken.** The takeover waits in the Runtime's own queue, for
+  `wait_seconds` at most (0 to 60; 0, the default, asks once and does not wait). Work that has the
+  device runs on. A refusal keeps the Runtime's code; a wait that ends first is
+  `lab_live_view_tap_not_sent` (`control_waiting`). Nothing is refreshed or tapped then. **Whoever
+  gives `wait_seconds` taps the screen that work left**, which nobody has looked at: give it only
+  where the point is safe on that screen too.
+- **Which pauses hold it back.** One with a deadline does (`live_view_control_unavailable`), a
+  takeover's among them, so do not run `takeover` first; so does a hold still handing the device
+  back. A released pause without a deadline, a person's, and the global pause do not, as they do not
+  hold back `tap` ([scheduling-pause.md](scheduling-pause.md)); the row leaves them as they are.
+- **At most one tap**, sent once (`taps_sent`), on a frame taken just before. A refresh the Runtime
+  refuses for the age of its frame (`live_view_control_frame_stale`, as where the capture starts
+  cold) is sent once more under the same takeover, before any tap; `refreshes` counts them.
+- **`failed` and `unknown` may both have been pressed**: the Runtime took the tap and it failed, or no
+  receipt came. Neither is sent again. Whenever `taps_sent` is 1 and `press.state` is not `denied`,
+  whatever the row's own outcome, read the records of `press.request_id` (`events --request`) before
+  calling the row again: a second call is a second tap. Through MCP a cancelled call goes on, and its
+  tap is still sent.
+- **The hand-back is the close.** Whatever came, the window is closed once; `handed_back` says whether
+  the Runtime confirmed it. After a lost receipt the connection sends nothing more (`close_failed`),
+  and the Runtime returns the device when it ends with the row. A `close_failed` of
+  `live_view_unknown` is a window that had ended by itself, which holds nothing either.
+- **Answered**, numbers, ids and end states only, never an image: `video`, `takeover`, `refreshes`,
+  `frame`, `press`, `taps_sent`, `handed_back` and the close's counts (the operation table's
+  `output`). Success, `lab_operation_completed`, is a tap the Runtime committed and a window it
+  closed. Only a Runtime whose install root's manifest declares `runtime-client` 48 is asked.
 
 #### Comparing handset bindings
 

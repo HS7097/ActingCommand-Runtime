@@ -8760,6 +8760,16 @@ tests = [
 ]
 incident = ["#535 iPhone window"]
 
+# gate_live_view_s6::lab_control (host): the Lab's probe of a device window's control (0.12.205; contracts/lab-two-entries.md §9.3, "A probe of a window's control"), the row's own code connected over TCP as the command line connects to a real host with a fake phone or emulator, what reached the device counted: one call presses it once, at the pixel given, on the frame its own refresh took, one intent and one commit in the ledger under the frame and action ids the answer names, the device free again and a person's earlier pause as it was; a point outside is refused live_view_control_point_outside and presses nothing more (l1); a phone another window holds (live_view_control_busy) or a task has (waited for as long as the row may) is not pressed, the other's claim stands and nothing of the row stays queued, and once it is free the same call presses it once; under a pause with a deadline the row is refused live_view_control_unavailable, nothing pressed, the pause as it was (l2); on a discovered emulator whose name check for the window's video is held the row asks for nothing, and once the window is live both its refreshes pass the Runtime's own check of the target and capture from the emulator, where a row that took over at once is refused before any capture; the fake's frames are no paired session's, so the Runtime calls both stale: no third refresh, no press, the emulator free again (l3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::lab_control::s6_l1_the_lab_taps_the_phone_once_where_it_is_told_and_hands_it_back",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::lab_control::s6_l2_a_phone_somebody_else_has_is_left_to_them_and_not_pressed",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::lab_control::s6_l3_an_emulator_is_asked_for_once_its_windows_own_check_is_over",
+]
+incident = ["live view window control"]
+
 # gate_live_first_frame (host): the console's live view, the first frame of a device no session took a frame of since the Runtime started, while a view of it is open (0.12.190; contracts/live-view.md, "Where the frames come from"; no new code, no configuration key, no interface revision), on a real host with a fake device, the Runtime's manual clock and the surface crate's reader (Windows only): a view opened before any frame of the device was taken, then two observations, each in the cap's turn: the first one's frame is on the surface, delivered 1 and dropped 0, and the next one's too, delivered 2 and dropped 0 (h1); the display turned between the two: both on the surface, each in its own size, dropped 0 (h2). That the first frame after a stream stopped, on a device none was taken of, is shown is gate_live_view_s6's h15, which now takes one frame where it took two
 [[gate]]
 coverage = "Y"

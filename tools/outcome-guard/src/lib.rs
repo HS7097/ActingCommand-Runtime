@@ -768,6 +768,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: devices bind and devices unbind tell a binding the Runtime refused for a fence, which its next start takes, from one refused while somebody has the phone (Workflow #513 hot slice 6; contracts/device-binding.md, \"Choosing a device\"), by a code of the runtime host, which lab-ops does not depend on; this one function spells it",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/live_view_probe/control.rs",
+        item: Some("frame_stale"),
+        checks: &[Check::G5],
+        reason: "standing: live-view control sends a refresh once more, before its one tap, only when the Runtime refused it for the age of its frame (contracts/lab-two-entries.md section 9.3, \"A probe of a window's control\"), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],

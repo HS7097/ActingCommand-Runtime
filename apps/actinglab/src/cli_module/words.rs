@@ -77,7 +77,8 @@ use serde_json::{Map, Value};
 /// `515-FOCUS`), since Realtime S4 its row `takeover mode` (slice `REALTIME-S4`), since Realtime
 /// S5 its rows `realtime pause`, `realtime resume` and `realtime step` (slice `REALTIME-S5`),
 /// since a pause lifted by hand its row `task lift` (slice `TASK-LIFT`), since the console's live
-/// view's probe its row `live-view probe` (slice `LIVE-VIEW-PROBE`), since Workflow #522 C its
+/// view's probe its rows `live-view probe` and, since 0.12.205, `live-view control` (slice
+/// `LIVE-VIEW-PROBE`), since Workflow #522 C its
 /// row `layout boxes` (slice `522-C`), since the offline trial of an unknown screen its row
 /// `unknown-screen probe` (slice `UNKNOWN-SCREEN-S4`), its row `color probe` (slice
 /// `COLOR-PROBE`), and since Workflow #526 standby its rows `standby`, `standby set`, `standby
