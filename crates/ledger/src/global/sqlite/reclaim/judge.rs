@@ -2,9 +2,13 @@
 
 //! The judgment of a reclaim plan: each record of the ledger once, whether it may go.
 //!
-//! A record goes only when its type is a step or an observation by class, its look-back has passed,
-//! and no rule of [`LedgerReclaimRule`] keeps it. Every read of an index that could miss a record that
-//! keeps another is checked for being whole first, or the record it cannot tell about stays.
+//! A record goes only when its type is a step or an observation by class, its look-back has passed by
+//! the clock and by the ledger's order, and no rule of [`LedgerReclaimRule`] keeps it. Every read of an
+//! index that could miss a record that keeps another is checked for being whole, or the record it
+//! cannot tell about stays.
+//!
+//! The judgment reads records that may go themselves (the end of a step finishes its press), so a
+//! ledger is judged whole before anything of it goes, never a part at a time.
 
 use super::super::{
     SqlValue, authenticated_head, decode, encode, failure, frame_refs, read_history_rows,
@@ -13,8 +17,9 @@ use super::super::{
 };
 use super::plan::{
     LedgerReclaimAmount, LedgerReclaimBits, LedgerReclaimClass, LedgerReclaimKept,
-    LedgerReclaimKind, LedgerReclaimPlan, LedgerReclaimRule, LedgerReclaimStartLine,
-    LedgerReclaimUndecided, LedgerReclaimUnjudged, RULE_VERSION,
+    LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimPlan, LedgerReclaimRule,
+    LedgerReclaimStartLine, LedgerReclaimUndecided, LedgerReclaimUnfinished,
+    LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, RULE_VERSION,
 };
 use super::{LedgerReclaimCutoffs, LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimPass};
 use super::{PLAN, Watch};
@@ -33,12 +38,16 @@ use actingcommand_contract::{
 use actingcommand_runtime_database::{RuntimeDatabase, digest};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row, params_from_iter};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Each run's first and last record, from the run's link index alone.
 const RUN_SPANS: &str = "SELECT run_id,MIN(sequence),MAX(sequence) FROM ledger_links INDEXED BY ledger_links_run WHERE run_id>'' GROUP BY run_id";
 /// The records of a type that belong to a run: the type index and the link row's key.
 const RUN_RECORDS: &str = "SELECT e.sequence,l.run_id FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?2 AND e.sequence<=?3 AND l.run_id IS NOT NULL ORDER BY e.sequence";
+/// The presses of the runs' steps and what ends one, in the ledger's order, each with its run and the
+/// action of its step: a press was announced (0), its effect completed or its step finished (1). Each
+/// part is in order by the type index, so they are merged and nothing is sorted.
+const STEP_EFFECTS: &str = "SELECT e.sequence,l.run_id,l.action_id,0 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?4 AND e.sequence<=?5 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,1 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?2 AND e.sequence>?4 AND e.sequence<=?5 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,1 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?3 AND e.sequence>?4 AND e.sequence<=?5 AND l.run_id IS NOT NULL ORDER BY 1";
 /// The records of a type with their runs and times.
 const TIMED_RECORDS: &str = "SELECT e.sequence,l.run_id,e.timestamp_unix_ms FROM ledger_events e INDEXED BY ledger_view_index_type_v1 LEFT JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?2 AND e.sequence<=?3 ORDER BY e.sequence";
 /// The records of a type with their bytes.
@@ -61,9 +70,10 @@ const WALK: &str = "SELECT e.sequence,e.event_type,e.severity,e.origin_source,e.
 
 /// Tests: every statement of the plan, for the plan check; [`INDEX_NAMES`] reads its table whole.
 #[cfg(test)]
-pub(super) const STATEMENTS: [&str; 11] = [
+pub(super) const STATEMENTS: [&str; 12] = [
     RUN_SPANS,
     RUN_RECORDS,
+    STEP_EFFECTS,
     TIMED_RECORDS,
     STORED_RECORDS,
     TERMINAL_FACTS,
@@ -112,10 +122,73 @@ impl Bits {
     }
 }
 
+/// The end of a look-back, by the clock and by the ledger's order.
+#[derive(Clone, Copy)]
+struct Expiry {
+    before_unix_ms: u64,
+    /// The first record of that time or a later one. Nothing in the ledger promises that its times
+    /// only rise: a clock that was set back writes old times after newer records. So none from this
+    /// one on has outlived the look-back, whatever time it names.
+    before_sequence: u64,
+}
+
+impl Expiry {
+    fn of(ledger: &Ledger<'_>, before_unix_ms: u64) -> GlobalLedgerResult<Self> {
+        let first_after = time_start(ledger.connection, before_unix_ms)?;
+        Ok(Self {
+            before_unix_ms,
+            before_sequence: first_after.unwrap_or_else(|| ledger.head.saturating_add(1)),
+        })
+    }
+}
+
+/// The ends of the three look-backs ([`LedgerReclaimCutoffs`]).
+#[derive(Clone, Copy)]
+struct Expiries {
+    observations: Expiry,
+    steps: Expiry,
+    evidence: Expiry,
+}
+
+impl Expiries {
+    fn of(ledger: &Ledger<'_>, cutoffs: LedgerReclaimCutoffs) -> GlobalLedgerResult<Self> {
+        Ok(Self {
+            observations: Expiry::of(ledger, cutoffs.observations_before_unix_ms)?,
+            steps: Expiry::of(ledger, cutoffs.steps_before_unix_ms)?,
+            evidence: Expiry::of(ledger, cutoffs.evidence_before_unix_ms)?,
+        })
+    }
+
+    fn lines(&self) -> LedgerReclaimLines {
+        LedgerReclaimLines {
+            observations_before_sequence: self.observations.before_sequence,
+            steps_before_sequence: self.steps.before_sequence,
+            evidence_before_sequence: self.evidence.before_sequence,
+        }
+    }
+}
+
+/// A place in the ledger and the time it names.
+#[derive(Clone, Copy)]
+struct Moment {
+    sequence: u64,
+    at_unix_ms: u64,
+}
+
+impl Moment {
+    /// The later of the two by each of its members: what is over by both is over by this.
+    fn or_later(self, other: Self) -> Self {
+        Self {
+            sequence: self.sequence.max(other.sequence),
+            at_unix_ms: self.at_unix_ms.max(other.at_unix_ms),
+        }
+    }
+}
+
 /// The end of a run.
 #[derive(Clone, Copy)]
 struct Terminal {
-    at_unix_ms: u64,
+    at: Moment,
     succeeded: bool,
     /// It is, or may be, the one a start writes for a run its predecessor was cut in.
     cut: bool,
@@ -131,8 +204,11 @@ struct Run {
     requested: bool,
     dispatches_admitted: u64,
     dispatches_completed: u64,
-    effects_begun: u64,
-    effects_completed: u64,
+    /// It began a step: what the step does is announced (a press) or is not (starting the
+    /// application, a program of somebody else's).
+    began: bool,
+    /// The actions of its steps whose latest press has no end yet.
+    open_effects: BTreeSet<String>,
     /// The index table still holds one of its intents open.
     open_intent: bool,
     terminal: Option<Terminal>,
@@ -141,9 +217,8 @@ struct Run {
     live_frame: bool,
     kept_frame: bool,
     held: bool,
-    /// Its terminal's time; without one, the time of the start after its last record. None while its
-    /// start goes on.
-    settled_at_unix_ms: Option<u64>,
+    /// Its terminal; without one, the start after its last record. None while its start goes on.
+    settled: Option<Moment>,
 }
 
 impl Run {
@@ -151,7 +226,7 @@ impl Run {
         self.terminal = Some(match self.terminal {
             Some(known) if known.indexed && !next.indexed => known,
             Some(known) if known.indexed == next.indexed => Terminal {
-                at_unix_ms: known.at_unix_ms.max(next.at_unix_ms),
+                at: known.at.or_later(next.at),
                 succeeded: known.succeeded && next.succeeded,
                 cut: known.cut || next.cut,
                 indexed: known.indexed,
@@ -164,13 +239,25 @@ impl Run {
         self.terminal.is_some_and(|terminal| terminal.succeeded)
     }
 
-    /// What it began has no known end: an effect, a dispatch or an intent is open, or it pressed
-    /// something and was cut before it could say how that ended.
-    fn unfinished(&self) -> bool {
-        self.effects_begun > self.effects_completed
-            || self.dispatches_admitted > self.dispatches_completed
-            || self.open_intent
-            || (self.effects_begun > 0 && self.terminal.is_none_or(|terminal| terminal.cut))
+    /// Why what it began has no known end, if it has none.
+    ///
+    /// Every attempt of a step has an action of its own, and a press is ended by a later record of its
+    /// own action alone: by the completion of its effect, or by the end of the step, which is written
+    /// only where every input of the step was made. How many there are of each tells nothing: starting
+    /// the application completes an effect nobody announced, and a list is scrolled, or several things
+    /// are chosen, by more presses than are completed.
+    fn unfinished(&self) -> Option<LedgerReclaimUnfinished> {
+        if !self.open_effects.is_empty() {
+            Some(LedgerReclaimUnfinished::OpenEffect)
+        } else if self.dispatches_admitted > self.dispatches_completed {
+            Some(LedgerReclaimUnfinished::OpenDispatch)
+        } else if self.open_intent {
+            Some(LedgerReclaimUnfinished::OpenIntent)
+        } else if self.began && self.terminal.is_none_or(|terminal| terminal.cut) {
+            Some(LedgerReclaimUnfinished::Cut)
+        } else {
+            None
+        }
     }
 }
 
@@ -200,7 +287,8 @@ struct Named {
 }
 
 impl Named {
-    fn none(head: u64) -> GlobalLedgerResult<Self> {
+    /// Nothing named yet, of a ledger whose steps expire by `steps`.
+    fn before(head: u64, steps: Expiry) -> GlobalLedgerResult<Self> {
         Ok(Self {
             by_index: Bits::through(head)?,
             by_projection: Bits::through(head)?,
@@ -210,7 +298,7 @@ impl Named {
             facts: Bits::through(head)?,
             first_entries: Bits::through(head)?,
             unreadable: Bits::through(head)?,
-            fact_watermark: head,
+            fact_watermark: steps.before_sequence.saturating_sub(1),
         })
     }
 }
@@ -353,15 +441,16 @@ pub(super) fn judge(
         head,
         watch,
     };
+    let expiries = Expiries::of(&ledger, inputs.cutoffs)?;
     let starts = starts(&ledger)?;
     let start_line = start_line(database, &ledger, inputs, &starts)?;
-    let mut named = Named::none(head)?;
+    let mut named = Named::before(head, expiries.steps)?;
     let mut runs = runs(&ledger, inputs, &starts, &mut named)?;
     watch.enter(LedgerReclaimPass::Named);
     name_records(&ledger, inputs, start_line.sequence, &mut runs, &mut named)?;
     watch.enter(LedgerReclaimPass::Records);
     let judged = Judge {
-        cutoffs: inputs.cutoffs,
+        expiries,
         start_line: start_line.sequence,
         holds: &inputs.holds,
         runs: &runs,
@@ -387,6 +476,7 @@ pub(super) fn judge(
         head_sha256,
         head_unix_ms,
         cutoffs: inputs.cutoffs,
+        cutoff_lines: expiries.lines(),
         start_line,
         fact_watermark: named.fact_watermark,
         holds: inputs.holds.clone(),
@@ -396,6 +486,7 @@ pub(super) fn judge(
         undecided: judged.undecided,
         kinds: judged.kinds,
         kept: judged.kept,
+        unfinished: judged.unfinished,
         unjudged: judged.unjudged,
         bits,
         removed: judged.removed.0,
@@ -454,10 +545,11 @@ fn start_line(
         inputs.starts.planning_checkpoint,
         inputs.starts.fact_snapshot,
     ];
+    let dump_waits = inputs.starts.dump_waits;
     let sequence = named
         .into_iter()
         .collect::<Option<Vec<_>>>()
-        .filter(|_| frame_index_whole)
+        .filter(|_| frame_index_whole && !dump_waits)
         .and_then(|named| named.into_iter().min())
         .map_or(1, |least| least.max(1));
     let [
@@ -473,6 +565,7 @@ fn start_line(
         planning_checkpoint,
         fact_snapshot,
         frame_index_whole,
+        dump_waits,
     })
 }
 
@@ -528,13 +621,10 @@ fn runs(
     ledger.of_runs(EventType::PolicyDispatchCompleted, &mut runs, |run, _| {
         run.dispatches_completed += 1;
     })?;
-    ledger.of_runs(EventType::TaskEffectIntent, &mut runs, |run, _| {
-        run.effects_begun += 1;
+    ledger.of_runs(EventType::TaskStepStarted, &mut runs, |run, _| {
+        run.began = true;
     })?;
-    // A refusal always follows a completion, which is the one that counts.
-    ledger.of_runs(EventType::TaskEffectCompleted, &mut runs, |run, _| {
-        run.effects_completed += 1;
-    })?;
+    effects(ledger, &mut runs)?;
     ledger.of_runs(EventType::CaptureCompleted, &mut runs, |run, sequence| {
         run.last_capture = Some(sequence);
     })?;
@@ -552,7 +642,10 @@ fn runs(
             if let Some(run) = runs.named(text(row, 1)?) {
                 let known = indexed.get(&sequence).copied();
                 run.ends(Terminal {
-                    at_unix_ms: ordered(row, 2)?,
+                    at: Moment {
+                        sequence,
+                        at_unix_ms: ordered(row, 2)?,
+                    },
                     succeeded,
                     // A start writes a cancellation; of one the run index does not list, nothing says
                     // that it was not that.
@@ -583,11 +676,14 @@ fn runs(
     }
 
     for run in runs.0.values_mut() {
-        run.settled_at_unix_ms = match run.terminal {
-            Some(terminal) => Some(terminal.at_unix_ms),
+        run.settled = match run.terminal {
+            Some(terminal) => Some(terminal.at),
             None => starts
                 .get(starts.partition_point(|(sequence, _)| *sequence <= run.last_sequence))
-                .map(|(_, at_unix_ms)| *at_unix_ms),
+                .map(|(sequence, at_unix_ms)| Moment {
+                    sequence: *sequence,
+                    at_unix_ms: *at_unix_ms,
+                }),
         };
         if !run.succeeded()
             && let Some(frame) = run.last_capture
@@ -602,6 +698,35 @@ fn runs(
         }
     }
     Ok(runs)
+}
+
+/// The presses the runs' steps began, and which of them have an end ([`Run::unfinished`]). A press
+/// without an action cannot be found again: it stays open.
+fn effects(ledger: &Ledger<'_>, runs: &mut Runs) -> GlobalLedgerResult<()> {
+    let mut values = Vec::new();
+    for event_type in [
+        EventType::TaskEffectIntent,
+        EventType::TaskEffectCompleted,
+        EventType::TaskStepFinished,
+    ] {
+        values.push(SqlValue::Text(views::key(event_type)?));
+    }
+    values.extend([0, ledger.head].map(|sequence| SqlValue::Integer(encode(sequence))));
+    ledger.each(STEP_EFFECTS, &values, |row| {
+        ledger.watch.at(ordered(row, 0)?);
+        let Some(run) = runs.named(text(row, 1)?) else {
+            return Ok(());
+        };
+        let action = text(row, 2)?;
+        if count(row, 3)? == 0 {
+            run.began = true;
+            run.open_effects
+                .insert(action.unwrap_or_default().to_owned());
+        } else if let Some(action) = action {
+            run.open_effects.remove(action);
+        }
+        Ok(())
+    })
 }
 
 /// The terminals the run index lists, by their sequences: whether each is the one a start writes for a
@@ -677,8 +802,6 @@ fn name_records(
     }
 
     // The facts through the watermark: the latest of each key, whichever of the two it is.
-    named.fact_watermark = time_start(ledger.connection, inputs.cutoffs.steps_before_unix_ms)?
-        .map_or(ledger.head, |first_after| first_after.saturating_sub(1));
     let mut latest = HashMap::<String, u64>::new();
     for event_type in [EventType::FactPublished, EventType::FactInvalidated] {
         ledger.of_type(
@@ -812,9 +935,16 @@ enum Fate {
     Undecided(LedgerReclaimUndecided),
 }
 
+/// The runs of one cause that did not finish what they began, and what stays because of them.
+#[derive(Default)]
+struct Unfinished<'a> {
+    runs: HashSet<&'a str>,
+    kept: LedgerReclaimAmount,
+}
+
 /// What the walk judges by.
 struct Judge<'a> {
-    cutoffs: LedgerReclaimCutoffs,
+    expiries: Expiries,
     start_line: u64,
     holds: &'a [LedgerReclaimHold],
     runs: &'a Runs,
@@ -829,6 +959,7 @@ struct Judged {
     undecided: LedgerReclaimAmount,
     kinds: Vec<LedgerReclaimKind>,
     kept: Vec<LedgerReclaimKept>,
+    unfinished: Vec<LedgerReclaimUnfinishedRuns>,
     unjudged: Vec<LedgerReclaimUnjudged>,
 }
 
@@ -836,6 +967,9 @@ struct Judged {
 struct Kind {
     class: LedgerReclaimClass,
     fact: bool,
+    /// Its link rows tell what a run began and how it ended. A missing one would hide that from the
+    /// first pass, and other records of the run would go because of it.
+    tells_of_runs: bool,
     total: [LedgerReclaimAmount; 2],
     remove: [LedgerReclaimAmount; 2],
 }
@@ -844,12 +978,15 @@ impl Kind {
     fn of(name: &str) -> Self {
         let event_type =
             serde_json::from_value::<EventType>(serde_json::Value::String(name.to_owned())).ok();
+        let class = LedgerReclaimClass::of(event_type);
         Self {
-            class: LedgerReclaimClass::of(event_type),
+            class,
             fact: matches!(
                 event_type,
                 Some(EventType::FactPublished | EventType::FactInvalidated)
             ),
+            tells_of_runs: class == LedgerReclaimClass::NeverReclaimed
+                || event_type == Some(EventType::TaskStepStarted),
             total: Default::default(),
             remove: Default::default(),
         }
@@ -874,24 +1011,31 @@ impl Judge<'_> {
             },
             None => None,
         };
-        // A record written after its run was settled counts from its own time.
+        // A record written after its run was settled counts from its own time and place.
+        let own = Moment {
+            sequence: record.sequence,
+            at_unix_ms: record.at_unix_ms,
+        };
         let counts_from = match run {
-            Some(run) => match run.settled_at_unix_ms {
-                Some(settled) => settled.max(record.at_unix_ms),
+            Some(run) => match run.settled {
+                Some(settled) => settled.or_later(own),
                 None => return Ok(Fate::Stays(Rule::WithinLookBack)),
             },
-            None => record.at_unix_ms,
+            None => own,
         };
         let steps = record.class == LedgerReclaimClass::Steps;
-        let cutoff = if warning || (steps && run.is_some_and(|run| !run.succeeded())) {
-            self.cutoffs.evidence_before_unix_ms
+        let expiry = if warning || (steps && run.is_some_and(|run| !run.succeeded())) {
+            self.expiries.evidence
         } else if steps {
-            self.cutoffs.steps_before_unix_ms
+            self.expiries.steps
         } else {
-            self.cutoffs.observations_before_unix_ms
+            self.expiries.observations
         };
-        if counts_from >= cutoff {
+        if counts_from.at_unix_ms >= expiry.before_unix_ms {
             return Ok(Fate::Stays(Rule::WithinLookBack));
+        }
+        if counts_from.sequence >= expiry.before_sequence {
+            return Ok(Fate::Stays(Rule::TimeOutOfOrder));
         }
 
         let (named, sequence) = (self.named, record.sequence);
@@ -902,7 +1046,7 @@ impl Judge<'_> {
             Rule::NamedByIndex
         } else if named.by_projection.has(sequence) {
             Rule::NamedByProjection
-        } else if of_run(Run::unfinished) {
+        } else if of_run(|run| run.unfinished().is_some()) {
             Rule::UnfinishedRun
         } else if of_run(|run| run.live_frame) || named.by_live_frame.has(sequence) {
             Rule::LiveFrame
@@ -936,6 +1080,7 @@ impl Judge<'_> {
         let known = severities()?;
         let mut kinds = HashMap::<String, Kind>::new();
         let mut kept = BTreeMap::<_, LedgerReclaimAmount>::new();
+        let mut unfinished = BTreeMap::<_, Unfinished<'_>>::new();
         let mut unjudged = BTreeMap::<_, LedgerReclaimAmount>::new();
         let mut removed = Bits::through(ledger.head)?;
         let mut last = 0_u64;
@@ -971,6 +1116,12 @@ impl Judge<'_> {
                 instance: text(row, 7)?,
                 run: text(row, 8)?,
             };
+            if kind.tells_of_runs && !record.has_links {
+                return Err(failure(
+                    LedgerCode::LedgerIndexMismatch.code(),
+                    LedgerLocation::VerifySqliteRelations.location(),
+                ));
+            }
             let amount = LedgerReclaimAmount {
                 records: 1,
                 bytes: count(row, 5)?,
@@ -989,7 +1140,18 @@ impl Judge<'_> {
                     removed.set(sequence);
                     return Ok(());
                 }
-                Fate::Stays(rule) => kept.entry((kind.class, rule)).or_default(),
+                Fate::Stays(rule) => {
+                    if rule == LedgerReclaimRule::UnfinishedRun
+                        && let Some((id, run)) =
+                            record.run.and_then(|id| self.runs.0.get_key_value(id))
+                        && let Some(cause) = run.unfinished()
+                    {
+                        let of_cause = unfinished.entry(cause).or_default();
+                        of_cause.runs.insert(id.as_str());
+                        of_cause.kept.add(amount);
+                    }
+                    kept.entry((kind.class, rule)).or_default()
+                }
                 Fate::Undecided(cause) => unjudged.entry((kind.class, cause)).or_default(),
             };
             stays.add(amount);
@@ -998,7 +1160,7 @@ impl Judge<'_> {
         if last != ledger.head {
             return Err(discontinuity());
         }
-        Ok(Judged::of(removed, kinds, kept, unjudged))
+        Ok(Judged::of(removed, kinds, kept, unfinished, unjudged))
     }
 }
 
@@ -1007,6 +1169,7 @@ impl Judged {
         removed: Bits,
         kinds: HashMap<String, Kind>,
         kept: BTreeMap<(LedgerReclaimClass, LedgerReclaimRule), LedgerReclaimAmount>,
+        unfinished: BTreeMap<LedgerReclaimUnfinished, Unfinished<'_>>,
         unjudged: BTreeMap<(LedgerReclaimClass, LedgerReclaimUndecided), LedgerReclaimAmount>,
     ) -> Self {
         let mut judged = Self {
@@ -1018,6 +1181,14 @@ impl Judged {
             kept: kept
                 .into_iter()
                 .map(|((class, rule), kept)| LedgerReclaimKept { class, rule, kept })
+                .collect(),
+            unfinished: unfinished
+                .into_iter()
+                .map(|(cause, of_cause)| LedgerReclaimUnfinishedRuns {
+                    cause,
+                    runs: of_cause.runs.len() as u64,
+                    kept: of_cause.kept,
+                })
                 .collect(),
             unjudged: unjudged
                 .into_iter()

@@ -136,8 +136,9 @@ pub use super::sqlite::reclaim::{
     LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimAnswer, LedgerReclaimBits,
     LedgerReclaimClass, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
     LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimKept, LedgerReclaimKind,
-    LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress, LedgerReclaimRule,
-    LedgerReclaimStartLine, LedgerReclaimStarts, LedgerReclaimUndecided, LedgerReclaimUnjudged,
+    LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress,
+    LedgerReclaimRule, LedgerReclaimStartLine, LedgerReclaimStarts, LedgerReclaimUndecided,
+    LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
 };
 
 /// No journal writes occur until this same held file is moved into the final writer.
@@ -240,6 +241,16 @@ impl LedgerMaintenance {
         self.limits.check(0, 0, self.deadline)?;
         let (database, _) = RuntimeDatabase::open_existing_for_usage(&self.root)?;
         Ok(Arc::new(database))
+    }
+
+    /// Workflow #285 R1: whether a dump an earlier Runtime left waits for the next start of this root: in
+    /// the root itself, or in `fallback_dir`, where one is named by the path of the root it was written
+    /// for. That path is not known of a copy, so there only the copy itself is looked at.
+    pub fn dump_waits(&self, fallback_dir: Option<&Path>) -> GlobalLedgerResult<bool> {
+        let fallback = fallback_dir
+            .filter(|_| !self.copied)
+            .map(|directory| fallback_dump_path(directory, &self.root));
+        write_failure::dump_at(&self.root.join(LEDGER_DUMP_FILE_NAME), fallback.as_deref())
     }
 
     /// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): judges every

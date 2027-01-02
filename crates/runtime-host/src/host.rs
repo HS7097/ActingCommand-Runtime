@@ -10539,6 +10539,17 @@ pub(crate) fn table_check_limits(
     }
 }
 
+/// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.3): where a dump goes that the state root does
+/// not take, `%LOCALAPPDATA%\ActingCommand\ledger-dumps`; none without the variable. Workflow #285 R1:
+/// the reclaim plan looks there too.
+pub(crate) fn ledger_dump_fallback_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|local| {
+        PathBuf::from(local)
+            .join("ActingCommand")
+            .join("ledger-dumps")
+    })
+}
+
 /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1-§9.3, §15): the writer's failure
 /// plan from the `ledger_observer` section in effect: its write policy, its dump file in the
 /// state root and in `%LOCALAPPDATA%\ActingCommand\ledger-dumps` when the variable is set, and
@@ -10571,11 +10582,7 @@ fn ledger_failure_plan(
             RuntimeErrorCode::LedgerFailure,
         )
     })?;
-    let fallback_dir = std::env::var_os("LOCALAPPDATA").map(|local| {
-        PathBuf::from(local)
-            .join("ActingCommand")
-            .join("ledger-dumps")
-    });
+    let fallback_dir = ledger_dump_fallback_dir();
     let mut plan = actingcommand_ledger::LedgerFailurePlan::new(
         policy,
         &state_root,

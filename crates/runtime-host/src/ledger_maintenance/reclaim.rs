@@ -10,11 +10,15 @@
 //! - **A copy** taken of a running Runtime's root says in its writer record that the writer is at work,
 //!   and has no owner of its own. `ledger-copy.json` marks it: only then that record is not asked, no
 //!   owner journal is written, and the frames' names come from a list made with the copy.
+//!
+//! A frame folder that is not there, or was not listed, looks like an empty one, and what is kept for
+//! its frames would go. So a plan that is given no frame of a folder is refused unless the request
+//! says itself that there is none ([`admit_frames`]).
 
 use super::{LedgerMaintenanceFailure, Result, failure, finish, hold};
 use crate::RuntimeClock;
 use crate::codes::{HostCode, HostLocation};
-use crate::host::CONTAINED_SETTLEMENT_FACT_KEY;
+use crate::host::{CONTAINED_SETTLEMENT_FACT_KEY, ledger_dump_fallback_dir};
 use crate::storage_preview::{PRESET_PROFILES, RetentionProfile};
 use actingcommand_contract::outcome::{IoOp, Outcome};
 use actingcommand_contract::{
@@ -28,7 +32,7 @@ use actingcommand_ledger::{
     LedgerReportOrder, LedgerReportReader, LedgerReportWalk, PersistedEvent,
 };
 use actingcommand_runtime_database::{
-    DATABASE_FILE, MaintenanceFile, MaintenanceLimits, require_disjoint,
+    DATABASE_FILE, MaintenanceFile, MaintenanceLimits, digest, require_disjoint,
     resolve_maintenance_destination,
 };
 use actingcommand_runtime_state::RuntimeStateStore;
@@ -76,9 +80,20 @@ pub struct LedgerReclaimPlanRequest {
     /// The names of the files of a copy's frame folders; a stopped root's are listed.
     #[serde(default)]
     files_list: Option<PathBuf>,
+    /// The frame folders that hold no frame, each named only where that is so.
+    #[serde(default)]
+    no_frames_in: Vec<FrameFolder>,
     /// How long the command is silent at most.
     #[serde(default)]
     progress_interval_ms: Option<u64>,
+}
+
+/// The two frame folders of a state root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FrameFolder {
+    Artifacts,
+    Kept,
 }
 
 impl LedgerReclaimPlanRequest {
@@ -108,6 +123,23 @@ impl LedgerReclaimPlanRequest {
         };
         if named != wanted {
             return Err(refused("/profile"));
+        }
+        // What is told in more detail is never kept longer than what it is a detail of.
+        for (earlier, later, field) in [
+            (
+                request.evidence_before_unix_ms,
+                request.steps_before_unix_ms,
+                "/evidence_before_unix_ms",
+            ),
+            (
+                request.steps_before_unix_ms,
+                request.observations_before_unix_ms,
+                "/steps_before_unix_ms",
+            ),
+        ] {
+            if earlier > later {
+                return Err(refused(field));
+            }
         }
         if !(MIN_PROGRESS_INTERVAL_MS..=MAX_PROGRESS_INTERVAL_MS)
             .contains(&request.progress_interval_ms())
@@ -146,15 +178,9 @@ impl LedgerReclaimPlanRequest {
         ) else {
             return Err(refused("/profile"));
         };
-        // What is told in more detail is never kept longer than what it is a detail of.
-        for (earlier, later, field) in [
-            (evidence, steps, "/evidence_before_unix_ms"),
-            (steps, observations, "/steps_before_unix_ms"),
-            (observations, now, "/observations_before_unix_ms"),
-        ] {
-            if earlier > later {
-                return Err(refused(field));
-            }
+        // The latest of the three ([`Self::read`]).
+        if observations > now {
+            return Err(refused("/observations_before_unix_ms"));
         }
         Ok(LedgerReclaimCutoffs {
             observations_before_unix_ms: observations,
@@ -198,6 +224,18 @@ struct CopyRecord {
     /// The database file and its write-ahead log with their digests. The digests are for whoever checks
     /// the copy whole; here only the lengths are compared.
     files: Vec<MaintenanceFile>,
+    /// The list of the frame folders' files made with the copy, where whoever copied says which it
+    /// is: no other one is taken then.
+    #[serde(default)]
+    files_list: Option<ListRecord>,
+}
+
+/// A list of files as the mark of a copy names it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListRecord {
+    byte_count: u64,
+    sha256: String,
 }
 
 /// `look` is asked before the plan begins and while it is made; the first `true` stops it, and then
@@ -228,7 +266,7 @@ pub(crate) fn run(
             },
         );
     };
-    let files = listed_files(request.files_list.as_deref())?;
+    let files = listed_files(request.files_list.as_deref(), copy.files_list.as_ref())?;
     let out_dir = empty_out_dir(root, &request.out_dir)?;
     let maintenance = LedgerMaintenance::acquire_copy(root, limits, limits.deadline()?)?;
     let result = plan(&maintenance, request, files, Some(&copy), &out_dir, look);
@@ -243,6 +281,8 @@ fn plan(
     out_dir: &Path,
     look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
 ) -> Result<LedgerReclaimPlanReceipt> {
+    admit_frames(&request.no_frames_in, &files)?;
+    let dump_waits = maintenance.dump_waits(ledger_dump_fallback_dir().as_deref())?;
     let database = maintenance.open_for_reclaim()?;
     let settlement_row = format!("runtime_facts/runtime/{CONTAINED_SETTLEMENT_FACT_KEY}");
     let now = Instant::now();
@@ -266,6 +306,7 @@ fn plan(
             contained_settlement: contained_settlement(&reader, &settlement_row)?,
             planning_checkpoint: state.load_planning_checkpoint()?,
             fact_snapshot: newest_fact_snapshot(&reader)?,
+            dump_waits,
         },
         projection_sequences: state.projection_ledger_sequences()?,
         files,
@@ -355,11 +396,36 @@ fn newest_fact_snapshot(reader: &LedgerReportReader) -> Result<Option<u64>> {
         .and_then(|set| set.first().map(|(sequence, _)| *sequence)))
 }
 
-/// The files the list of a copy names.
-fn listed_files(list: Option<&Path>) -> Result<LedgerReclaimFiles> {
+/// Whether the plan was given what the request says of the two frame folders: frames of each, or that
+/// it holds none. Of a folder that is not there, or was not listed, it is given none, and only the
+/// request tells that from one that is empty.
+fn admit_frames(no_frames_in: &[FrameFolder], files: &LedgerReclaimFiles) -> Result<()> {
+    let counts = files.counts();
+    for (folder, name, frames) in [
+        (FrameFolder::Artifacts, "artifacts", counts.live_frames),
+        (FrameFolder::Kept, "kept", counts.kept_frames),
+    ] {
+        if no_frames_in.contains(&folder) != (frames == 0) {
+            let mut refused = refused("/no_frames_in");
+            refused
+                .cause
+                .push_str(&format!(": the plan is given {frames} frames of {name}"));
+            return Err(refused);
+        }
+    }
+    Ok(())
+}
+
+/// The files the list of a copy names; of a copy whose mark says which list it is, that one alone.
+fn listed_files(list: Option<&Path>, said: Option<&ListRecord>) -> Result<LedgerReclaimFiles> {
     const FIELD: &str = "/files_list";
     let bytes = read_bounded(list.ok_or_else(|| refused(FIELD))?, MAX_LIST_BYTES)
         .map_err(|error| refused_io(FIELD, IoOp::Read, &error))?;
+    if said
+        .is_some_and(|said| said.byte_count != bytes.len() as u64 || said.sha256 != digest(&bytes))
+    {
+        return Err(copy_refused(FIELD));
+    }
     let list = String::from_utf8(bytes).map_err(|_| refused(FIELD))?;
     LedgerReclaimFiles::of_list(&list).map_err(|line| {
         let mut refused = refused(FIELD);

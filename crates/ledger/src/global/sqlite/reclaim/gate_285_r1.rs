@@ -4,13 +4,18 @@
 // a reclaim plan.
 // - K1 to K11: for each rule, records it keeps, and for each of them one that differs in nothing but
 //   what the rule looks at, and goes: without the rule the first would go as well.
-// - A start line with one of its places unknown lets nothing go.
-// - A run whose effect, dispatch or intent is open, or that pressed something and was cut, is kept
-//   whole.
+// - A start line with one of its places unknown, or with a dump that waits for the next start, lets
+//   nothing go.
+// - A run whose effect, dispatch or intent is open, or that had begun a step and was cut, is kept
+//   whole, and the plan says how many runs each of the four keeps. A press is ended by a later record
+//   of its own step alone: a completion of another step does not stand for it, and more presses than
+//   completions do not keep a run whose steps all ended.
 // - A failed task's terminal goes at no cutoff, at Warning as below it.
 // - The look-backs: a run's records count from its end, the evidence's cutoff holds for warnings and
-//   for the steps of a run that did not succeed, and a cutoff itself is not before it.
-// - What cannot be judged stays and is counted by its cause.
+//   for the steps of a run that did not succeed, and a cutoff itself is not before it. A record with an
+//   old time after a newer one has not outlived any.
+// - What cannot be judged stays and is counted by its cause; but a missing link row that hides what a
+//   run began refuses the plan.
 // - The three files are the same bytes every time, and a folder that holds one is refused.
 // - Whoever asks can stop it, before it begins and in the middle.
 // - Every statement passes the plan rule (`plan_check`).
@@ -24,7 +29,10 @@ use super::super::plan_check::check_plan;
 use super::judge::STATEMENTS;
 use super::*;
 use crate::PersistedEvent;
-use crate::global::{LedgerMaintenance, Sha256SecretFingerprinter, SyntheticAppender};
+use crate::global::{
+    LEDGER_DUMP_FILE_NAME, LedgerMaintenance, Sha256SecretFingerprinter, SyntheticAppender,
+    fallback_dump_path,
+};
 use actingcommand_contract::{
     AuditInput, CapacityPurpose, CapacityState, CapacityThresholds, CapacityVolumeSample,
     CommandPayloadDraft, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
@@ -49,6 +57,10 @@ const NOW_MS: u64 = AT_MS + 200 * DAY_MS;
 // A step and an observation that no rule is about.
 const STEP: &str = "task.step_finished";
 const LOOK: &str = "recognition.completed";
+// A step's start, its press and the completion of its effect; its end is `STEP`.
+const STARTED: &str = "task.step_started";
+const PRESS: &str = "task.effect_intent";
+const DONE: &str = "task.effect_completed";
 const CAPTURE: &str = "capture.completed";
 const INSTANCE: &str = "instance_000000000000000000000000000000b1";
 const OTHER_INSTANCE: &str = "instance_000000000000000000000000000000b2";
@@ -168,6 +180,16 @@ impl Book {
                 encode(sequence)
             ));
         }
+        sequence
+    }
+
+    /// An old record of type `kind` of the step of `run` whose action is `action`.
+    fn of_step(&mut self, kind: &str, run: &str, action: &str) -> u64 {
+        let sequence = self.row(kind, Some(run));
+        self.sql.push(format!(
+            "UPDATE ledger_links SET action_id='{action}' WHERE sequence={}",
+            encode(sequence)
+        ));
         sequence
     }
 
@@ -342,7 +364,7 @@ impl Book {
             .expect("set the fixture's columns");
         Fixture {
             database: self.database,
-            _root: self.root,
+            root: self.root,
             line,
             inputs: LedgerReclaimInputs {
                 cutoffs: LedgerReclaimCutoffs {
@@ -354,6 +376,7 @@ impl Book {
                     contained_settlement: Some(line),
                     planning_checkpoint: Some(line),
                     fact_snapshot: Some(line),
+                    dump_waits: false,
                 },
                 projection_sequences: BTreeSet::new(),
                 files: LedgerReclaimFiles::default(),
@@ -367,7 +390,7 @@ impl Book {
 /// A closed ledger and what its plan is made with.
 struct Fixture {
     database: Arc<RuntimeDatabase>,
-    _root: TempDir,
+    root: TempDir,
     line: u64,
     inputs: LedgerReclaimInputs,
 }
@@ -422,6 +445,7 @@ fn r1_k1_what_the_next_start_reads_back_to_stays() {
             contained_settlement: at(0),
             planning_checkpoint: at(1),
             fact_snapshot: at(2),
+            dump_waits: false,
         };
         fixture.keeps(LedgerReclaimRule::AfterStartLine, &[stays], &[goes]);
     }
@@ -472,6 +496,11 @@ fn r1_a_start_line_that_is_not_known_lets_nothing_go() {
             fact_snapshot: None,
             ..known
         },
+        // All known, but a dump waits for the next start.
+        LedgerReclaimStarts {
+            dump_waits: true,
+            ..known
+        },
     ] {
         fixture.inputs.starts = starts;
         nothing_goes(&fixture, 2);
@@ -499,6 +528,36 @@ fn r1_a_start_line_that_is_not_known_lets_nothing_go() {
 }
 
 #[test]
+fn r1_a_dump_that_waits_is_looked_for_where_a_start_imports_one_from() {
+    let fixture = Book::new().finish();
+    let root = fixture.root.path();
+    let fallback = tempfile::tempdir().expect("the fallback folder");
+    let limits = MaintenanceLimits::default();
+    // The root taken for a stopped one, and taken for a copy of another.
+    let waits = || {
+        let deadline = limits.deadline().expect("deadline");
+        let stopped = LedgerMaintenance::acquire(root, false, limits, deadline)
+            .expect("the root of a closed writer");
+        let of_stopped = stopped.dump_waits(Some(fallback.path()));
+        stopped.close().expect("give the root back");
+        let copy = LedgerMaintenance::acquire_copy(root, limits, deadline).expect("a copy's root");
+        let of_copy = copy.dump_waits(Some(fallback.path()));
+        copy.close().expect("give the copy back");
+        [of_stopped, of_copy].map(|waits| waits.expect("its places can be looked at"))
+    };
+    assert_eq!(waits(), [false, false]);
+    // In the fallback folder a dump is named by the path of the root it is of, which is not the copy's.
+    let named_by_root = fallback_dump_path(
+        fallback.path(),
+        &root.canonicalize().expect("the root's path"),
+    );
+    std::fs::write(named_by_root, "").expect("a dump in the fallback folder");
+    assert_eq!(waits(), [true, false]);
+    std::fs::write(root.join(LEDGER_DUMP_FILE_NAME), "").expect("a dump in the root");
+    assert_eq!(waits(), [true, true]);
+}
+
+#[test]
 fn r1_k2_k3_what_the_index_and_the_projection_name_stays() {
     let mut book = Book::new();
     let (goes, stays) = (book.row(STEP, None), book.row(STEP, None));
@@ -513,19 +572,43 @@ fn r1_k2_k3_what_the_index_and_the_projection_name_stays() {
     fixture.keeps(LedgerReclaimRule::NamedByProjection, &[stays], &[goes]);
 }
 
-/// The records `begun` of `run`, and after them its step and its observation.
+/// How many runs each cause of an unfinished run keeps records of, and how many records.
+fn unfinished(plan: &LedgerReclaimPlan) -> Vec<(LedgerReclaimUnfinished, u64, u64)> {
+    plan.unfinished
+        .iter()
+        .map(|of_cause| (of_cause.cause, of_cause.runs, of_cause.kept.records))
+        .collect()
+}
+
+/// The records `begun` of one step of `run`, and after them the end of a step of another action and an
+/// observation.
 fn run(book: &mut Book, run: &str, begun: &[&str]) -> (Vec<u64>, [u64; 2]) {
-    let begun = begun.iter().map(|kind| book.row(kind, Some(run))).collect();
-    (
-        begun,
-        [book.row(STEP, Some(run)), book.row(LOOK, Some(run))],
-    )
+    let begun = begun
+        .iter()
+        .map(|kind| book.of_step(kind, run, &format!("{run}_press")))
+        .collect();
+    let end = book.of_step(STEP, run, &format!("{run}_other"));
+    (begun, [end, book.row(LOOK, Some(run))])
+}
+
+/// The records of `run`, each of the step named beside it, and an observation; of those the ones that
+/// may go: the starts and the ends of the steps, and the observation.
+fn steps(book: &mut Book, run: &str, records: &[(&str, &str)]) -> Vec<u64> {
+    let mut may_go = Vec::new();
+    for (kind, step) in records {
+        let sequence = book.of_step(kind, run, &format!("{run}_{step}"));
+        if [STARTED, STEP].contains(kind) {
+            may_go.push(sequence);
+        }
+    }
+    may_go.push(book.row(LOOK, Some(run)));
+    may_go
 }
 
 #[test]
 fn r1_k4_a_run_that_did_not_finish_what_it_began_stays_whole() {
     let mut book = Book::new();
-    let effect = ["task.effect_intent", "task.effect_completed"];
+    let effect = [PRESS, DONE];
 
     // An effect without its completion.
     let (_, open_effect) = run(&mut book, "run_effect", &effect[..1]);
@@ -564,7 +647,8 @@ fn r1_k4_a_run_that_did_not_finish_what_it_began_stays_whole() {
     let (_, gone) = run(&mut book, "run_gone", &[]);
     book.start(AT_MS);
 
-    book.finish().keeps(
+    let fixture = book.finish();
+    fixture.keeps(
         LedgerReclaimRule::UnfinishedRun,
         &[
             open_effect,
@@ -576,6 +660,128 @@ fn r1_k4_a_run_that_did_not_finish_what_it_began_stays_whole() {
         ]
         .concat(),
         &[whole, stopped, idle, gone].concat(),
+    );
+    // The plan and the owner's page say how many runs each of the four keeps.
+    let plan = fixture.plan();
+    assert_eq!(
+        unfinished(&plan),
+        [
+            (LedgerReclaimUnfinished::OpenEffect, 1, 2),
+            (LedgerReclaimUnfinished::OpenDispatch, 1, 2),
+            (LedgerReclaimUnfinished::OpenIntent, 1, 2),
+            (LedgerReclaimUnfinished::Cut, 3, 6),
+        ]
+    );
+    let out = tempfile::tempdir().expect("an empty folder");
+    plan.write(out.path()).expect("the three files");
+    let page = std::fs::read_to_string(out.path().join("plan.md")).expect("the owner's page");
+    assert!(page.contains("做到一半被切断 3 次（6 条）"), "{page}");
+}
+
+#[test]
+fn r1_k4_a_press_is_ended_by_a_later_record_of_its_own_step_alone() {
+    let mut book = Book::new();
+    // The run restarted the application, a completion nobody announced, and then pressed something
+    // whose input failed: as many presses as completions, and the press has no end.
+    let restarted = steps(
+        &mut book,
+        "run_restarted",
+        &[
+            (STARTED, "restart"),
+            (DONE, "restart"),
+            (STEP, "restart"),
+            (STARTED, "tap"),
+            (PRESS, "tap"),
+        ],
+    );
+    book.ends("run_restarted", "failed", Some("capture_failed"));
+    // Two presses of one step, each to be completed before the next: the second was not.
+    let pressed_again = steps(
+        &mut book,
+        "run_pressed_again",
+        &[
+            (STARTED, "tap"),
+            (PRESS, "tap"),
+            (DONE, "tap"),
+            (PRESS, "tap"),
+        ],
+    );
+    book.ends("run_pressed_again", "failed", Some("capture_failed"));
+
+    // A list scrolled three times: no completion follows, and the step ended.
+    let scrolled = steps(
+        &mut book,
+        "run_scrolled",
+        &[
+            (STARTED, "scroll"),
+            (PRESS, "scroll"),
+            (PRESS, "scroll"),
+            (PRESS, "scroll"),
+            (STEP, "scroll"),
+            (STARTED, "tap"),
+            (PRESS, "tap"),
+            (DONE, "tap"),
+            (STEP, "tap"),
+        ],
+    );
+    book.ends("run_scrolled", "completed", None);
+    // Three things chosen with one completion; the run failed after it, before the step's end.
+    let chosen = steps(
+        &mut book,
+        "run_chosen",
+        &[
+            (STARTED, "choose"),
+            (PRESS, "choose"),
+            (PRESS, "choose"),
+            (PRESS, "choose"),
+            (DONE, "choose"),
+        ],
+    );
+    book.ends("run_chosen", "failed", Some("capture_failed"));
+
+    let fixture = book.finish();
+    fixture.keeps(
+        LedgerReclaimRule::UnfinishedRun,
+        &[restarted, pressed_again].concat(),
+        &[scrolled, chosen].concat(),
+    );
+    assert_eq!(
+        unfinished(&fixture.plan()),
+        [(LedgerReclaimUnfinished::OpenEffect, 2, 6)]
+    );
+}
+
+#[test]
+fn r1_k4_a_run_cut_in_a_step_that_announced_no_press_stays_whole() {
+    let mut book = Book::new();
+    // A program of somebody else's was at work when the Runtime ended: no press is announced for it,
+    // and no completion is written. The run has no terminal, or the one the next start wrote.
+    let lost = steps(&mut book, "run_lost", &[(STARTED, "program")]);
+    let cut = steps(&mut book, "run_cut", &[(STARTED, "program")]);
+    book.ends("run_cut", "cancelled", Some(CUT));
+
+    // The same step in a run that could say itself how it ended.
+    let failed = steps(&mut book, "run_failed", &[(STARTED, "program")]);
+    book.ends("run_failed", "failed", Some("capture_failed"));
+    let stopped = steps(&mut book, "run_stopped", &[(STARTED, "program")]);
+    book.ends("run_stopped", "cancelled", Some(CANCELLED));
+    let done = steps(
+        &mut book,
+        "run_done",
+        &[(STARTED, "program"), (DONE, "program"), (STEP, "program")],
+    );
+    book.ends("run_done", "completed", None);
+    book.start(AT_MS);
+
+    let fixture = book.finish();
+    fixture.keeps(
+        LedgerReclaimRule::UnfinishedRun,
+        &[lost, cut].concat(),
+        &[failed, stopped, done].concat(),
+    );
+    assert_eq!(
+        unfinished(&fixture.plan()),
+        [(LedgerReclaimUnfinished::Cut, 2, 4)]
     );
 }
 
@@ -733,22 +939,37 @@ fn r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay() {
         book.published("fixture_listed"),
     );
     book.names(with_file, 3);
-    // From the first record after the steps' cutoff on no fact goes, whatever its own time.
-    book.neutral(NOW_MS - DAY_MS);
-    let after = book.published("fixture_late");
-    let after_too = book.published("fixture_late");
     let mut fixture = book.finish();
     fixture.inputs.files.live_documents = BTreeSet::from([artifact(3)]);
     fixture.keeps(
         LedgerReclaimRule::Fact,
-        &[counter[1], dropped[1], with_file, latest, after, after_too],
+        &[counter[1], dropped[1], with_file, latest],
         &[counter[0], dropped[0]],
     );
-    assert_eq!(fixture.plan().fact_watermark, after - 2);
-
     // Without its file the older one of the two goes too.
     fixture.inputs.files.live_documents.clear();
     assert!(fixture.plan().removes(with_file));
+
+    // From the first record after the steps' cutoff on no fact goes, whatever its own time; and the
+    // latest one before it stays although a later one replaced it.
+    let mut book = Book::new();
+    let before = [(); 2].map(|()| book.published("fixture_late"));
+    book.neutral(NOW_MS - DAY_MS);
+    let after = [(); 2].map(|()| book.published("fixture_late"));
+    let plan = book.finish().plan();
+    assert_eq!(plan.fact_watermark, before[1]);
+    assert!(plan.removes(before[0]), "{plan:?}");
+    for fact in [before[1], after[0], after[1]] {
+        assert!(!plan.removes(fact), "{fact}: {plan:?}");
+    }
+    assert_eq!(
+        kept(&plan),
+        BTreeMap::from([
+            (LedgerReclaimRule::Fact, 1),
+            (LedgerReclaimRule::TimeOutOfOrder, 2),
+        ]),
+        "{plan:?}"
+    );
 }
 
 #[test]
@@ -843,21 +1064,18 @@ fn r1_a_failed_tasks_terminal_goes_at_no_cutoff() {
 
 #[test]
 fn r1_a_record_goes_by_the_end_of_its_run_and_by_how_it_ended() {
+    // The records are in the order of their times, as a clock that is never set back writes them.
     let mut book = Book::new();
     let (mut stays, mut goes) = (Vec::new(), Vec::new());
-    // Old records of a run that ended ten days ago: an observation's seven days are over, a step's
-    // thirty are not.
+    // Old records of a run that ends ten days ago (below): an observation's seven days are over, a
+    // step's thirty are not.
     stays.push(book.row(STEP, Some("run_recent")));
     goes.push(book.row(LOOK, Some("run_recent")));
-    let end = book.ends("run_recent", "completed", None);
-    book.at(end, NOW_MS - 10 * DAY_MS);
-    // A record written after the end of its run counts from its own time.
+    // A run that ended long ago, and one without an end, which counts from the next start: that was
+    // just now.
     book.ends("run_ended", "completed", None);
-    let late = book.row(STEP, Some("run_ended"));
-    book.at(late, NOW_MS - DAY_MS);
-    stays.push(late);
-    // A run without an end counts from the next start, which was just now.
-    stays.push(book.row(STEP, Some("run_lost")));
+    let lost = book.row(STEP, Some("run_lost"));
+    stays.push(lost);
     // Sixty days old: over for a step, not for evidence.
     for (run, kind, severity, over) in [
         (None, STEP, "info", true),
@@ -878,14 +1096,58 @@ fn r1_a_record_goes_by_the_end_of_its_run_and_by_how_it_ended() {
         book.at(end, NOW_MS - 60 * DAY_MS);
     }
     // The cutoff itself is not before it.
-    let (at, before) = (book.row(STEP, None), book.row(STEP, None));
-    book.at(at, NOW_MS - 30 * DAY_MS);
+    let (before, at) = (book.row(STEP, None), book.row(STEP, None));
     book.at(before, NOW_MS - 30 * DAY_MS - 1);
-    stays.push(at);
+    book.at(at, NOW_MS - 30 * DAY_MS);
     goes.push(before);
+    stays.push(at);
+    let end = book.ends("run_recent", "completed", None);
+    book.at(end, NOW_MS - 10 * DAY_MS);
+    // A record written after the end of its run counts from its own time.
+    let late = book.row(STEP, Some("run_ended"));
+    book.at(late, NOW_MS - DAY_MS);
+    stays.push(late);
 
-    book.finish()
-        .keeps(LedgerReclaimRule::WithinLookBack, &stays, &goes);
+    let fixture = book.finish();
+    fixture.keeps(LedgerReclaimRule::WithinLookBack, &stays, &goes);
+    assert_eq!(
+        fixture.plan().cutoff_lines,
+        LedgerReclaimLines {
+            observations_before_sequence: late,
+            steps_before_sequence: at,
+            // The first of the sixty days old ones.
+            evidence_before_sequence: lost + 1,
+        }
+    );
+}
+
+#[test]
+fn r1_an_old_time_after_a_newer_record_has_outlived_no_look_back() {
+    let mut book = Book::new();
+    let goes = [book.row(STEP, None), book.row(STEP, Some("run_old"))];
+    book.ends("run_old", "completed", None);
+    // Written before the clock was set back, as the ones above; but of a run that ends after that, and
+    // of one without an end, whose next start comes after it.
+    let mut stays = vec![
+        book.row(STEP, Some("run_over")),
+        book.row(LOOK, Some("run_lost")),
+    ];
+    // One record with the right time, and from here on the clock names an old one again.
+    let newer = book.neutral(NOW_MS - DAY_MS);
+    book.ends("run_over", "completed", None);
+    book.start(AT_MS);
+    stays.extend([STEP, LOOK].map(|kind| book.row(kind, None)));
+
+    let fixture = book.finish();
+    fixture.keeps(LedgerReclaimRule::TimeOutOfOrder, &stays, &goes);
+    assert_eq!(
+        fixture.plan().cutoff_lines,
+        LedgerReclaimLines {
+            observations_before_sequence: newer,
+            steps_before_sequence: newer,
+            evidence_before_sequence: newer,
+        }
+    );
 }
 
 #[test]
@@ -941,6 +1203,27 @@ fn r1_what_cannot_be_judged_stays_and_is_counted() {
         ]
     );
     assert_eq!(plan.undecided.records, 4);
+}
+
+#[test]
+fn r1_a_missing_link_row_that_hides_what_a_run_began_refuses_the_plan() {
+    for kind in [PRESS, "policy.dispatch_admitted", "task.failed", STARTED] {
+        let mut book = Book::new();
+        book.row(STEP, Some("run_fixture"));
+        let hidden = book.row(kind, Some("run_fixture"));
+        book.sql.push(format!(
+            "DELETE FROM ledger_links WHERE sequence={}",
+            encode(hidden)
+        ));
+        let fixture = book.finish();
+        let refused = super::plan(&fixture.database, &fixture.inputs, |_| false)
+            .expect_err("nothing tells whose record it was");
+        assert_eq!(
+            (refused.code(), refused.operation()),
+            ("ledger_index_mismatch", "verify_sqlite_relations"),
+            "{kind}"
+        );
+    }
 }
 
 #[test]
@@ -1045,6 +1328,7 @@ fn r1_a_list_of_files_is_read_by_their_folders_and_names() {
             live_documents: BTreeSet::from([artifact(2)]),
             kept_frames: BTreeSet::from([artifact(3)]),
             unrecognized: 2,
+            listed: 5,
         })
     );
     // A path of another folder, or none: the list is not one of these two folders.

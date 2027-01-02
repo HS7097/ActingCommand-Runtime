@@ -24,8 +24,9 @@ mod plan;
 
 pub use plan::{
     LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimBits, LedgerReclaimClass,
-    LedgerReclaimFileCounts, LedgerReclaimKept, LedgerReclaimKind, LedgerReclaimPlan,
-    LedgerReclaimRule, LedgerReclaimStartLine, LedgerReclaimUndecided, LedgerReclaimUnjudged,
+    LedgerReclaimFileCounts, LedgerReclaimKept, LedgerReclaimKind, LedgerReclaimLines,
+    LedgerReclaimPlan, LedgerReclaimRule, LedgerReclaimStartLine, LedgerReclaimUndecided,
+    LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
 };
 
 use super::sql_error;
@@ -50,7 +51,8 @@ const STEPS_PER_LOOK: i32 = 10_000;
 const LIVE_DIRECTORY: &str = "artifacts";
 
 /// The times before which a record has outlived its look-back. A run's records count from when it was
-/// settled, any other from its own time.
+/// settled, any other from its own time. Nothing promises that the ledger's times only rise, so a
+/// record also has to stand before the first one of that time or a later one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LedgerReclaimCutoffs {
     /// Single frames, repeated observations and performance samples.
@@ -68,6 +70,8 @@ pub struct LedgerReclaimStarts {
     pub contained_settlement: Option<u64>,
     pub planning_checkpoint: Option<u64>,
     pub fact_snapshot: Option<u64>,
+    /// A dump of records the ledger never took waits for the next start.
+    pub dump_waits: bool,
 }
 
 /// A stretch of the ledger a person wants kept: of one instance, or of every one. A record that names
@@ -87,10 +91,12 @@ pub struct LedgerReclaimFiles {
     live_documents: BTreeSet<ArtifactId>,
     kept_frames: BTreeSet<ArtifactId>,
     unrecognized: u64,
+    listed: u64,
 }
 
 impl LedgerReclaimFiles {
-    /// The names in the live store and in the kept folders of `root`; no file is opened.
+    /// The names in the live store and in the kept folders of `root`; no file is opened. A folder that
+    /// is not there gives none: whoever asks has to tell that from an empty one ([`Self::counts`]).
     pub fn of_root(root: &Path) -> GlobalLedgerResult<Self> {
         let live = list_live_objects(root, true).map_err(|error| {
             GlobalLedgerError::io(LedgerCode::LedgerIo.code(), PLAN.location(), &error)
@@ -112,11 +118,10 @@ impl LedgerReclaimFiles {
                 .filter_map(|file| object(&file.object_file, ".png")),
         );
         let recognized = files.live_frames.len() + files.live_documents.len();
-        files.unrecognized = live
-            .size
-            .files
-            .saturating_add(live.size.unread_files)
-            .saturating_sub(recognized as u64);
+        let met = live.size.files.saturating_add(live.size.unread_files);
+        files.unrecognized = met.saturating_sub(recognized as u64);
+        let kept = kept.iter().map(|leaf| leaf.files.len() as u64).sum::<u64>();
+        files.listed = met.saturating_add(kept);
         Ok(files)
     }
 
@@ -130,6 +135,7 @@ impl LedgerReclaimFiles {
             if line.is_empty() {
                 continue;
             }
+            files.listed += 1;
             let parts = line.split(['/', '\\']).collect::<Vec<_>>();
             let [folder, .., name] = parts.as_slice() else {
                 return Err(at + 1);
@@ -165,8 +171,10 @@ impl LedgerReclaimFiles {
         Ok(files)
     }
 
-    fn counts(&self) -> LedgerReclaimFileCounts {
+    /// How many there are, as the plan says it.
+    pub fn counts(&self) -> LedgerReclaimFileCounts {
         LedgerReclaimFileCounts {
+            listed: self.listed,
             live_frames: self.live_frames.len() as u64,
             live_documents: self.live_documents.len() as u64,
             kept_frames: self.kept_frames.len() as u64,

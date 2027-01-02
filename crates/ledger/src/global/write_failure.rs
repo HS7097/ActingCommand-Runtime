@@ -440,6 +440,24 @@ pub fn fallback_dump_path(fallback_dir: &Path, state_root: &Path) -> PathBuf {
     fallback_dir.join(format!("ledger-dump-{}.jsonl", &digest[..16]))
 }
 
+/// Whether a dump is at either of the two places a start imports one from. A place whose presence
+/// cannot be read is an error (`ledger_io` of `import_ledger_dump`), never an absent dump.
+pub(super) fn dump_at(dump_path: &Path, fallback: Option<&Path>) -> GlobalLedgerResult<bool> {
+    for path in [Some(dump_path), fallback].into_iter().flatten() {
+        let present = path.try_exists().map_err(|error| {
+            GlobalLedgerError::io(
+                LedgerCode::LedgerIo.code(),
+                LedgerLocation::ImportLedgerDump.location(),
+                &error,
+            )
+        })?;
+        if present {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Why the write path stopped (§9.1 reports, §9.2 step 2).
 #[derive(Debug, Clone)]
 pub(crate) struct WriteStop {
@@ -571,25 +589,7 @@ impl WriteFailureState {
     /// presence cannot be read fails as the import's own read of it would: `ledger_io` of
     /// `import_ledger_dump`.
     pub(crate) fn dump_present(&self) -> GlobalLedgerResult<bool> {
-        for path in [
-            Some(&self.plan.dump_path),
-            self.plan.fallback_dump_path.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let present = path.try_exists().map_err(|error| {
-                GlobalLedgerError::io(
-                    LedgerCode::LedgerIo.code(),
-                    LedgerLocation::ImportLedgerDump.location(),
-                    &error,
-                )
-            })?;
-            if present {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        dump_at(&self.plan.dump_path, self.plan.fallback_dump_path())
     }
 
     fn watch(&self) -> MutexGuard<'_, Watch> {

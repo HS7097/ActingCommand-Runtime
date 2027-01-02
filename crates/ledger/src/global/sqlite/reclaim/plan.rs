@@ -85,6 +85,9 @@ impl LedgerReclaimClass {
 pub enum LedgerReclaimRule {
     /// Its look-back has not passed, or has not begun: its run is not settled.
     WithinLookBack,
+    /// By the time it names its look-back has passed, but a record within it stands before it, or
+    /// before the end of its run: a clock was set back in between, or had been ahead.
+    TimeOutOfOrder,
     /// It is at or after the start line.
     AfterStartLine,
     /// The index table names it.
@@ -115,6 +118,7 @@ impl LedgerReclaimRule {
     const fn words(self) -> &'static str {
         match self {
             Self::WithinLookBack => "还没到期",
+            Self::TimeOutOfOrder => "时间和先后对不上",
             Self::AfterStartLine => "起点线以后",
             Self::NamedByIndex => "索引点名",
             Self::NamedByProjection => "业务状态点名",
@@ -126,6 +130,34 @@ impl LedgerReclaimRule {
             Self::Fact => "每个键最后一条和点名文件的",
             Self::Held => "特意标的",
             Self::FirstEntry => "没准入就断的任务",
+        }
+    }
+}
+
+/// Why a run did not finish what it began. It counts once, under the first of these that holds, in
+/// this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerReclaimUnfinished {
+    /// A press of a step without an end: no later record completes the effect of its step or
+    /// finishes the step.
+    OpenEffect,
+    /// A dispatch was admitted and not completed.
+    OpenDispatch,
+    /// The index table still holds an intent of it open.
+    OpenIntent,
+    /// It had begun a step when its Runtime ended: it has no terminal, or the one a start writes.
+    Cut,
+}
+
+impl LedgerReclaimUnfinished {
+    /// The words of the owner's page.
+    const fn words(self) -> &'static str {
+        match self {
+            Self::OpenEffect => "点了没等到结果",
+            Self::OpenDispatch => "派发没记完",
+            Self::OpenIntent => "意图还开着",
+            Self::Cut => "做到一半被切断",
         }
     }
 }
@@ -163,6 +195,14 @@ pub struct LedgerReclaimKept {
     pub kept: LedgerReclaimAmount,
 }
 
+/// The runs [`LedgerReclaimRule::UnfinishedRun`] keeps records of for one cause, and those records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LedgerReclaimUnfinishedRuns {
+    pub cause: LedgerReclaimUnfinished,
+    pub runs: u64,
+    pub kept: LedgerReclaimAmount,
+}
+
 /// What stays of one class because it could not be judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LedgerReclaimUnjudged {
@@ -171,9 +211,20 @@ pub struct LedgerReclaimUnjudged {
     pub kept: LedgerReclaimAmount,
 }
 
+/// The cutoffs by the ledger's order: of each, the sequence of the first record of that time or a
+/// later one, one past the head where there is none. From it on nothing has outlived that look-back,
+/// whatever time it names. In a ledger whose clock was never set back these are the cutoffs themselves;
+/// a record of a clock that ran ahead pulls them towards the ledger's beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LedgerReclaimLines {
+    pub observations_before_sequence: u64,
+    pub steps_before_sequence: u64,
+    pub evidence_before_sequence: u64,
+}
+
 /// The start line: every record from `sequence` on stays, because the next start still reads back to
-/// it. `sequence` is the least of the four; it is 1, and nothing goes, where one of them is not known
-/// or the frame index does not cover every record.
+/// it. `sequence` is the least of the four; it is 1, and nothing goes, where one of them is not known,
+/// the frame index does not cover every record or a dump waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LedgerReclaimStartLine {
     pub sequence: u64,
@@ -187,11 +238,16 @@ pub struct LedgerReclaimStartLine {
     pub fact_snapshot: Option<u64>,
     /// Whether the frame index tells every record that names a frame.
     pub frame_index_whole: bool,
+    /// Whether a dump of records the ledger never took waits for the next start, which alone tells
+    /// whose they are and how far back it reads for them.
+    pub dump_waits: bool,
 }
 
 /// The names the plan was given of the stored files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LedgerReclaimFileCounts {
+    /// All of them, whatever they name.
+    pub listed: u64,
     pub live_frames: u64,
     pub live_documents: u64,
     pub kept_frames: u64,
@@ -217,6 +273,7 @@ pub struct LedgerReclaimPlan {
     /// The time of the newest record.
     pub head_unix_ms: Option<u64>,
     pub cutoffs: LedgerReclaimCutoffs,
+    pub cutoff_lines: LedgerReclaimLines,
     pub start_line: LedgerReclaimStartLine,
     /// The last record before the steps' cutoff, as the ledger's order has it: no later fact goes.
     pub fact_watermark: u64,
@@ -227,6 +284,7 @@ pub struct LedgerReclaimPlan {
     pub undecided: LedgerReclaimAmount,
     pub kinds: Vec<LedgerReclaimKind>,
     pub kept: Vec<LedgerReclaimKept>,
+    pub unfinished: Vec<LedgerReclaimUnfinishedRuns>,
     pub unjudged: Vec<LedgerReclaimUnjudged>,
     pub bits: LedgerReclaimBits,
     #[serde(skip)]
@@ -288,8 +346,11 @@ impl LedgerReclaimPlan {
             page,
             "# 账本回收清单\n\n\
              只是清单，什么都没删。数的是每条记录的正文，不含它占的索引。\n\n\
+             账本最新一条记录的时间：{}。按档位出的清单，期限从它往回算；它要是比今天还晚，就是时钟走错过，先别点头。\n\n\
              截止：{} 以前的逐帧资料，{} 以前的逐步经过；没成功的任务的逐步经过和警告以上的，{} 以前。\n\n\
              | 资料 | 一共 | 这次清掉 | 留下 | 留下的原因 |\n|---|---|---|---|---|\n",
+            self.head_unix_ms
+                .map_or_else(|| "一条都没有".to_owned(), local_time),
             local_time(self.cutoffs.observations_before_unix_ms),
             local_time(self.cutoffs.steps_before_unix_ms),
             local_time(self.cutoffs.evidence_before_unix_ms),
@@ -332,6 +393,21 @@ impl LedgerReclaimPlan {
             amount(other),
             amount(self.undecided),
         );
+        if !self.unfinished.is_empty() {
+            let causes = self
+                .unfinished
+                .iter()
+                .map(|of_cause| {
+                    format!(
+                        "{} {} 次（{} 条）",
+                        of_cause.cause.words(),
+                        grouped(of_cause.runs),
+                        grouped(of_cause.kept.records)
+                    )
+                })
+                .collect::<Vec<_>>();
+            let _ = write!(page, "没收尾的任务整次留着：{}。\n\n", causes.join("；"));
+        }
         if self.holds.is_empty() {
             page.push_str("特意标了留的：没有。\n");
         } else {
@@ -348,7 +424,8 @@ impl LedgerReclaimPlan {
         }
         let _ = write!(
             page,
-            "\n还在的图：{} 张，留存的图：{} 张，别的文件：{} 个，认不出名字的：{} 个。\n\n",
+            "\n名单里一共 {} 个文件。还在的图：{} 张，留存的图：{} 张，别的文件：{} 个，认不出名字的：{} 个。\n\n",
+            grouped(self.stored_files.listed),
             grouped(self.stored_files.live_frames),
             grouped(self.stored_files.kept_frames),
             grouped(self.stored_files.live_documents),
@@ -356,7 +433,7 @@ impl LedgerReclaimPlan {
         );
         if self.start_line.sequence <= 1 {
             page.push_str(
-                "**这次一条都不清**：下次启动要从哪一条读起，没有全取到（`plan.json` 的 `start_line`）。\n\n",
+                "**这次一条都不清**：下次启动要从哪一条读起，没有全取到，或者还有没并进账本的转储（`plan.json` 的 `start_line`）。\n\n",
             );
         } else {
             let _ = write!(

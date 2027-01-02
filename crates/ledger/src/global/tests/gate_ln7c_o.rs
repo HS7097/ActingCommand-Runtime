@@ -46,6 +46,8 @@
 //   bounded and keeps the owner state of the read of every owner record.
 // - O9: so do the opens after three starts in turn that ended before their start record, and after
 //   each of the next three starts.
+// Workflow #285 R1: on every root whose bounded open is compared with the full read (O1, O3 to O6, O8,
+// O9) a reclaim plan finds the first record of the same owners (`compared`).
 // #394: O8 and O9 also check the actual closes: one or several first records alone must not hide
 // the last published owner, nor a partial close an interrupted start was resuming.
 //
@@ -61,10 +63,13 @@ use crate::global::retention::{
     OwnerState, full_owner_read_takes_for_test, read_every_owner_record_for_test,
     take_opened_owner_state_for_test,
 };
+use crate::global::sqlite::reclaim;
 use crate::global::{
     FrameQueryAction, FrameQueryOutcome, FrameQuerySettings, FrameRetentionSwitches, GlobalLedger,
-    LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerOwnerReadLine, LedgerWritePolicy,
-    LiveFrameAnswer, OwnerReadFull, Sha256SecretFingerprinter, SyntheticAppender,
+    LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerOwnerReadLine,
+    LedgerReclaimAnswer, LedgerReclaimCutoffs, LedgerReclaimFiles, LedgerReclaimInputs,
+    LedgerReclaimStarts, LedgerWritePolicy, LiveFrameAnswer, OwnerReadFull,
+    Sha256SecretFingerprinter, SyntheticAppender,
 };
 use crate::owner_journal::RuntimeOwnerJournal;
 use crate::{LedgerReadCounter, PersistedEvent};
@@ -542,7 +547,9 @@ fn opened(root: &Root, every: bool) -> (OwnerState, bool) {
     state
 }
 
-// The bounded open's owner state of `root`, after checking that it equals the full read's.
+// The bounded open's owner state of `root`, after checking that it equals the full read's, and that a
+// reclaim plan, which finds the owners a start still settles without a writer, draws its line at the
+// first record of the same ones.
 fn compared(name: &str, root: &Root) -> (OwnerState, bool) {
     let (reference, fell_back) = opened(root, true);
     assert!(
@@ -554,7 +561,42 @@ fn compared(name: &str, root: &Root) -> (OwnerState, bool) {
         bounded.0, reference,
         "{name}: the bounded read keeps the owner state of the read of every owner record"
     );
+    assert!(
+        reference.next_closes.is_subset(&reference.retained),
+        "{name}: the owners below are all of them"
+    );
+    assert_eq!(
+        planned_owner_line(root),
+        reference
+            .owners
+            .values()
+            .flat_map(|facts| &facts.epochs)
+            .map(|(first, _)| *first)
+            .min(),
+        "{name}: a reclaim plan keeps the records of the same owners"
+    );
     bounded
+}
+
+// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): the first record
+// of the owners the next start still settles, as a reclaim plan of `root` finds it.
+fn planned_owner_line(root: &Root) -> Option<u64> {
+    let inputs = LedgerReclaimInputs {
+        cutoffs: LedgerReclaimCutoffs {
+            observations_before_unix_ms: 0,
+            steps_before_unix_ms: 0,
+            evidence_before_unix_ms: 0,
+        },
+        starts: LedgerReclaimStarts::default(),
+        projection_sequences: BTreeSet::new(),
+        files: LedgerReclaimFiles::default(),
+        holds: Vec::new(),
+        cut_run: LedgerCode::LedgerIo.code(),
+    };
+    match reclaim::plan(&root.database, &inputs, |_| false).expect("a plan of the root") {
+        LedgerReclaimAnswer::Planned(plan) => plan.start_line.owner_epochs,
+        LedgerReclaimAnswer::Stopped => panic!("nobody stopped it"),
+    }
 }
 
 #[test]
