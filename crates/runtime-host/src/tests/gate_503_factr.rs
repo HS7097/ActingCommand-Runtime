@@ -805,7 +805,7 @@ fn factr_d_a_start_a_replay_and_the_history_rebuild_the_live_store_after_reclama
         .collect::<Vec<_>>();
     assert!(positions.len() >= 7, "{}", positions.len());
     for (position, records) in positions {
-        let history = InstanceFactStore::active_records_at(&store.ledger, *position)
+        let history = InstanceFactStore::active_records_at(&store.ledger, &store.state, *position)
             .expect("the history at the position");
         assert_eq!(&history, records, "at {position}");
     }
@@ -939,8 +939,9 @@ fn factr_e_a_made_up_reclamation_is_refused_by_the_state_the_store_the_history_a
             .ledger
             .append(draft)
             .expect("the made-up record, without its tombstone");
-        let refused = InstanceFactStore::active_records_at(&store.ledger, store.head())
-            .expect_err("the history refuses it");
+        let refused =
+            InstanceFactStore::active_records_at(&store.ledger, &store.state, store.head())
+                .expect_err("the history refuses it");
         assert!(refused.is_fatal(), "{what}: {refused:?}");
         assert_eq!(refused.code(), SOURCE_MISMATCH, "{what}: {refused:?}");
         let Err(refused) =

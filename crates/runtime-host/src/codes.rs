@@ -1002,6 +1002,9 @@ actingcommand_contract::outcome_codes! {
         FactGeneratedInvalidationMismatch => "fact_generated_invalidation_mismatch": error / none,
         FactGeneratedInvalidationMissing => "fact_generated_invalidation_missing": error / none,
         FactHistoryReadFailed => "fact_history_read_failed": error / none,
+        /// Error (Workflow #285 R3). The records that tell the facts at an earlier position were
+        /// reclaimed; only what asked is refused (key `ledger_sequence`, a position to ask from).
+        FactHistoryReclaimed => "fact_history_reclaimed": error / none,
         FactInputScopeCapacityExceeded => "fact_input_scope_capacity_exceeded": error / none,
         FactInputScopeMissing => "fact_input_scope_missing": error / none,
         FactInvalidationScopeUnbound => "fact_invalidation_scope_unbound": error / none,

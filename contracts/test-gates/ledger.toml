@@ -1542,6 +1542,15 @@ tests = [
 ]
 incident = []
 
+# Workflow #285 R3, the ledger's half (0.12.206; contracts/ledger-observer.md section 11.12): beside its writer a ledger says from which position on its facts can be told, nothing of one of format 2, the position its state names of one of format 3, 0 while it names none, and a state without its row is a failed read that is not fatal (a); and on which side of a position a record lies, a stored one by its sequence in both formats, a reclaimed one where only one side has reclaimed records, across segments too, unknown where both have some or where a row that cannot be trusted reaches to both, and a failed read, sequence_discontinuity and not fatal, where neither has any, for the record was lost (b)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r3::r3_a_a_ledger_says_from_which_position_on_its_facts_can_be_told",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r3::r3_b_a_record_lies_on_the_side_its_sequence_or_the_reclaimed_ones_tell",
+]
+incident = ["#285 R3"]
+
 # Workflow #285, ledger holds, the ledger's half (0.12.206; contracts/ledger-store.md, "Ledger holds", "A time's sequences"): the sequence a time stands at is found by halving, in a number of single reads that grows with the digits of the ledger's length only, and a span found so, widened, holds every record of its time although neighbouring times step back (a); the same on a formal root through the ledger's own call, before its first record and after its last (b); a run's first and last record and the application its records name are found by the run alone, and a run without records is none (c); each statement of these reads passes the plan rule: no scan, no time index (d)
 [[gate]]
 coverage = "Y"
