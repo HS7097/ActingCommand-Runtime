@@ -1057,11 +1057,18 @@ ends at its next holding check. The rungs:
   failure, when the admitted actions need ADB, is `recovery_ladder_adb_not_ready`; admission
   refusals keep the loader's code; failures are recorded as `runtime.failed` with category
   `recovery_ladder`. Workflow #437 LADDER-FRONT (since 0.12.205): on a member of a device group of
-  several every run of the package, a rerun after a hold too, first renews the key to
-  `hold.claim_ttl_ms` and reads what is in front once, as a switch does; with the member's own
-  application not in front (on an iOS handset, no answer included) the package is not run, the rung
-  is recorded `skipped` with the outcome `recovery_rung_skipped_not_in_front` and no skip reason, and
-  the climb goes on, without a probe or a hold, to the next rung
+  several the package runs only with the member's own application in front. Unless the ladder knows
+  it there under the lease it holds, it first renews the key to `hold.claim_ttl_ms` and reads what
+  is in front once, as a switch does. It knows it from such a read, and from an application restart
+  rung whose startup package ended busy, which stopped the others and started it; the lease stays
+  the ladder's through its rungs' runs and holds (each run hands the key straight back to the
+  continuation), so a rerun after a busy end or after the settle gate's hold reads nothing again,
+  and a ladder that got the device anew does. With the member's own application not in front (on an
+  iOS handset, no answer included) the package is not run, the rung is recorded `skipped` with the
+  outcome `recovery_rung_skipped_not_in_front` and no skip reason, and the climb goes on, without a
+  probe or a hold, to the next rung; with none left it ends `exhausted`, caused by that outcome. A
+  read that fails fails the rung with its own code. A pause, a tool's hold or a shutdown that came
+  while the read was made starts nothing: the ladder makes its holding check again right after it
   ([device-group.md](device-group.md), "Where the switch runs").
 - `application_restart`: the assigned application is restarted (Workflow #369-2). The checks
   the startup package's run makes come first: a known unavailable capture or input channel its
@@ -1619,7 +1626,7 @@ own causation id. Phases (`kind`, snake_case, unknown fields refused):
 | `recovery_instance_stopped` | `stop { sequence, event_id }` (confirmed Stop command terminal) | info |
 | `recovery_environment_ready` | `stop`, `start`, `preparation` (actual event references in increasing sequence order) | info |
 | `recovery_rung_finished` | `rung`, `rung_result: "recovered" \| "environment_ready" \| "failed" \| "skipped"`, `run_id?`, `outcome?` (why a rung failed or was skipped; a skip is `recovery_rung_skipped_<reason>`, info; a busy end is `failed` with the busy run's `run_id` and `recovery_rung_busy_outcome`, info, #411 B37; a return-home failure on a changing screen is `failed` with `recovery_rung_screen_changing`, info, caused by the run's code, once per changing verdict, #411 A35); `environment?`. One rung may have several records in one ladder: the return-home rung's, once per run after a busy hold and once per changing verdict of the settle gate | its outcome's category when it has one; otherwise info |
-| `recovery_ladder_finished` | `ladder_result: "recovered" \| "environment_ready" \| "exhausted" \| "planned"`, `rungs_tried` (distinct rungs executed, not skipped; at most 3; 0 for `planned`, above 0 for `recovered` and `environment_ready`), `outcome?` (exactly when `exhausted`: `recovery_ladder_exhausted`, caused by the last failed rung's outcome, `recovery_ladder_interrupted`, caused by the holding interruption, or `recovery_ladder_hold_exhausted`, caused by the last busy rung's outcome, #411 B37, or by the last `recovery_rung_screen_changing`, #411 A35); `planned` only on a drill's record (Workflow #390 DRILL-1) | success and `planned` info; `exhausted` error (`recovery_ladder_exhausted`) or warning (`recovery_ladder_interrupted`, `recovery_ladder_hold_exhausted`) |
+| `recovery_ladder_finished` | `ladder_result: "recovered" \| "environment_ready" \| "exhausted" \| "planned"`, `rungs_tried` (distinct rungs executed, not skipped; at most 3; 0 for `planned`, above 0 for `recovered` and `environment_ready`), `outcome?` (exactly when `exhausted`: `recovery_ladder_exhausted`, caused by the outcome of the last rung that failed or, since 0.12.205, was skipped with `recovery_rung_skipped_not_in_front` (no cause when every rung was skipped for another reason), `recovery_ladder_interrupted`, caused by the holding interruption, or `recovery_ladder_hold_exhausted`, caused by the last busy rung's outcome, #411 B37, or by the last `recovery_rung_screen_changing`, #411 A35); `planned` only on a drill's record (Workflow #390 DRILL-1) | success and `planned` info; `exhausted` error (`recovery_ladder_exhausted`) or warning (`recovery_ladder_interrupted`, `recovery_ladder_hold_exhausted`) |
 | `recovery_ladder_suppressed` | `reason: "cooldown" \| "already_running" \| "preparation_superseded" \| "admission_denied" \| "blackout"` (`blackout`: a trigger inside a blackout, `until_unix_ms` its end; written from SR-4a on, read from v0.12.0 on, [scheduling-blackout.md](scheduling-blackout.md)), `until_unix_ms`, `rule?` (the trigger item that matched; absent for a fence's ladder) | admission denial warning; otherwise info |
 
 Ledger revision 3 (Workflow #378 A3): a phase's severity is its `outcome`'s category, else

@@ -611,8 +611,8 @@ actingcommand_contract::outcome_codes! {
         // #411 A35 (A35-S2) end
         /// Info (Workflow #437 LADDER-FRONT, since 0.12.205). A ladder skipped the return-home rung
         /// of a member of a device group of several: the member's own application was not in front
-        /// of the device right before its package (another application, the home screen, or no
-        /// answer of an iOS handset), so the package was not run and nothing was pressed (the
+        /// of the device when it was read before its package (another application, the home screen,
+        /// or no answer of an iOS handset), so the package was not run and nothing was pressed (the
         /// rung's `recovery_rung_finished` outcome, `skipped`; the cause of a climb's
         /// `recovery_ladder_exhausted` when no rung ran after it).
         RecoveryRungSkippedNotInFront => "recovery_rung_skipped_not_in_front": info / none,

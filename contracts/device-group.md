@@ -670,8 +670,15 @@ on which the entry is switched off.
   application of the member that held the device before it in front, and that one may show a page the
   package knows (another server's client of the same game). With the member's own application not in
   front the rung is skipped ([emulator-control.md](emulator-control.md), "Rungs") and nothing is
-  stopped or pressed; the application restart rung then switches. A read that fails fails the rung
-  with its own code, and the application restart rung's own read decides there. Since 0.12.205 the
+  stopped or pressed; the climb's next rung, the application restart, then switches, and a climb
+  with no such rung left ends `exhausted` on the skip. A read that fails fails the rung
+  with its own code, and the application restart rung's own read decides there. It is asked once
+  under one lease: what the ladder knows in front (by that read, or because its application restart
+  rung stopped the others and its startup package then ended busy on a page of its own) stays in
+  front for as long as it holds the device, since no other member is given the device meanwhile, so
+  the package's rerun after a hold asks nothing (`HostKey::own_front`, `host/host_claims.rs`); a
+  ladder that lost the device and got it anew asks again. Whether a person opened another
+  application by hand during such a hold is not looked for. Since 0.12.205 the
   application restart rung also renews the key again between its stop of the others and its own.
 - Never inside a run. A package's own `application` effect restarts the member's application,
   which is in front already.

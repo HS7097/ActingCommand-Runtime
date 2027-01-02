@@ -815,6 +815,7 @@ impl HostShared {
             request: original.clone(),
             token,
             connection_id,
+            own_front: None,
         })
     }
 

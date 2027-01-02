@@ -2378,8 +2378,8 @@ impl RuntimeHost {
         Ok(shared.switch_applies(instance))
     }
 
-    /// Workflow #437 LADDER-FRONT: the look the ladder's return-home rung takes before each run of
-    /// its package, on the key `token` (`HostShared::own_application_in_front`).
+    /// Workflow #437 LADDER-FRONT: the look the ladder's return-home rung takes before a run of its
+    /// package, on the key `token` (`HostShared::own_application_in_front`).
     pub(crate) fn own_application_in_front_for_test(
         &self,
         token: &LeaseToken,

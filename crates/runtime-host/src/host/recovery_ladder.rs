@@ -58,9 +58,10 @@
 //!
 //! Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs"): on a
 //! member of a device group of several the return-home package runs only with the member's own
-//! application in front, read right before every run of it (`return_home_kept_back`): a ladder that
-//! waited for its key gets it with another member's application there, whose pages the package may
-//! know. Otherwise the rung is skipped and the application restart, which switches, recovers it.
+//! application in front, read before it unless known there under the lease the ladder holds
+//! (`return_home_kept_back`): a ladder that waited for its key gets it with another member's
+//! application there, whose pages the package may know. Otherwise the rung is skipped and the
+//! application restart, which switches, recovers it.
 //!
 //! One ladder per instance per cool-down window: a trigger while a ladder holds or waits for
 //! the instance (read from the scheduler) is suppressed or queued behind it (B3); one inside the
@@ -3066,7 +3067,8 @@ impl HostShared {
         // Review L6 (#666): the holding interruption that ended the last rung that ran, if one
         // did; a rung that ran and failed on its own clears it.
         let mut last_interruption = None;
-        // The outcome of the last rung that ran and failed: what an exhausted climb ends on.
+        // The outcome of the last rung that ran and failed, or whose application was not in front
+        // (Workflow #437 LADDER-FRONT): what an exhausted climb ends on.
         let mut last_failure = None;
         // #411 B37 (A35-S1, design §2.2, §4.3): the climb's busy hold. A hold runs the climb's
         // own return-home rung again, while the climb has a return-home package it can run.
@@ -3449,8 +3451,9 @@ impl HostShared {
                 },
             );
         }
-        // Ledger revision 3: the exhausted climb's outcome (category error) carries the last
-        // failed rung's outcome as its cause; none when every rung was skipped.
+        // Ledger revision 3: the exhausted climb's outcome (category error) carries as its cause the
+        // outcome of the last rung that failed or (Workflow #437 LADDER-FRONT) was skipped because
+        // the application was not in front; none when every rung was skipped for another reason.
         let exhausted = Outcome::new(HostCode::RecoveryLadderExhausted);
         self.append_recovery_ladder_fact(
             pending,
@@ -3515,7 +3518,9 @@ impl HostShared {
     /// makes just before a step that would act on the game where no check came right before it:
     /// the application rung's first step that stops something (fix round 1, item 3: on a member of
     /// a device group of several the stop of the other members, else the stop of the assigned
-    /// application), and each rung's startup package run (before its `startup_package_scheduled`).
+    /// application), each rung's startup package run (before its `startup_package_scheduled`), and
+    /// (Workflow #437 LADDER-FRONT, 0.12.205) the return-home package's run after the read of what
+    /// is in front (`return_home_kept_back`).
     /// An interruption ends the rung as an interrupted Stop or Start of the emulator rung ends it:
     /// `RungAttempt::Failed` with the interruption's reason and no run, which the climb records as
     /// the rung failed with `recovery_ladder_interrupted` and then ends at its next holding check
@@ -4312,21 +4317,30 @@ impl HostShared {
     /// Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs"):
     /// why the return-home package is not run now on a member of a device group of several: no input
     /// is held to the application in front, so the package would press wherever it knows the page it
-    /// sees, in another member's application too. The key is renewed first to what the ladder's claim
-    /// is granted (`hold.claim_ttl_ms`), since after a hold no more than the margin is left of it,
-    /// less than one read may take; then what is in front is read once, as a switch reads it
-    /// (`own_application_in_front`). `None` with the member's own application in front, and, with
-    /// nothing renewed or read, for an instance that is no such member. Another application, the home
-    /// screen or no answer of an iOS handset skips the rung
-    /// (`recovery_rung_skipped_not_in_front`), and the climb goes on to the application restart, which
-    /// stops the member in front itself. A read that fails fails the rung with its own code
-    /// (`application_foreground_unknown`, or the fence's), and a refused renewal with the refusal's.
+    /// sees, in another member's application too. What is in front is read once, as a switch reads it
+    /// (`own_application_in_front`), unless the ladder knows its own application there under the lease
+    /// it holds (`HostKey::own_front_known`): from an earlier read, or from the application restart
+    /// rung, which stopped the others and started it. No other member gets the device before the
+    /// ladder lets it go, so a rerun after a hold asks nothing again, and one answer an iOS handset
+    /// fails to give does not restart an application the ladder waits for. Before the read the key
+    /// is renewed to what the ladder's claim is granted (`hold.claim_ttl_ms`), since after a hold no
+    /// more than the margin is left of it, less than one read may take.
+    ///
+    /// `None` with the member's own application in front, and, with nothing renewed or read, where it
+    /// is known there and for an instance that is no such member. After a read the holding check is
+    /// made again (`rung_step_interrupted`): a read may take longer than any step before it, and a
+    /// pause, a takeover or a shutdown that came meanwhile starts nothing. Another application, the
+    /// home screen or no answer of an iOS handset skips the rung
+    /// (`recovery_rung_skipped_not_in_front`), and the climb goes on to the next rung: the application
+    /// restart, which stops the member in front itself, or, with none left, its end. A read that fails
+    /// fails the rung with its own code (`application_foreground_unknown`, or the fence's), and a
+    /// refused renewal with the refusal's.
     fn return_home_kept_back(
         &self,
         pending: &PendingRecoveryLadder,
         key: &mut HostKey,
     ) -> RuntimeHostResult<Option<RungAttempt>> {
-        if !self.switch_applies(pending.instance_id) {
+        if !self.switch_applies(pending.instance_id) || key.own_front_known() {
             return Ok(None);
         }
         if let Some(failed) = self.ladder_step_renewal(key, pending.claim_ttl_ms())? {
@@ -4335,7 +4349,10 @@ impl HostShared {
         let in_front =
             self.own_application_in_front(pending.links.clone(), &key.token, key.connection_id)?;
         Ok(match in_front {
-            Ok(true) => None,
+            Ok(true) => {
+                key.set_own_front(true);
+                self.rung_step_interrupted(pending, key, false)?
+            }
             Ok(false) => Some(RungAttempt::SkippedBy {
                 outcome: Outcome::new(HostCode::RecoveryRungSkippedNotInFront),
             }),
@@ -4348,8 +4365,8 @@ impl HostShared {
 
     /// R1: the failed run's bound recovery package (or the configured return-home package,
     /// Workflow #336 L2d) as a standalone contained task under the ladder's causation id. Workflow
-    /// #437 LADDER-FRONT: every run of it, a rerun after a hold too, comes after
-    /// [`Self::return_home_kept_back`].
+    /// #437 LADDER-FRONT: every run of it, a rerun after a hold too, asks
+    /// [`Self::return_home_kept_back`] first.
     fn recovery_return_home(
         &self,
         pending: &PendingRecoveryLadder,
@@ -4482,6 +4499,13 @@ impl HostShared {
             Ok(Some(failed)) => Ok(failed),
             Err(error) => Err(error),
         };
+        // Workflow #437 LADDER-FRONT: a startup run that reached a page of its package with the
+        // others stopped has the member's application in front, as after a switch before a run, so
+        // the return-home rerun after its busy end reads nothing. After any other end it is not
+        // known there.
+        if switches {
+            key.set_own_front(matches!(attempt, Ok(RungAttempt::Busy { .. })));
+        }
         // Workflow #437 ORD-1c fix round 1 (`contracts/device-group.md`, "The member in front"): a
         // rung that fails after it stopped the others leaves the device with none in front. Fix
         // round 2: so does one that ends with a Runtime-level failure after the stop, forgotten
@@ -5363,7 +5387,7 @@ impl HostShared {
         continuation: LadderContinuation,
     ) -> RuntimeHostResult<()> {
         if let Some(token) = continuation.grant.wait(Duration::ZERO)? {
-            key.token = token;
+            key.continue_under(token);
             return Ok(());
         }
         let cancelled = self.cancel_host_claim(
@@ -5372,7 +5396,7 @@ impl HostShared {
             key.connection_id,
         )?;
         if !cancelled && let Some(token) = continuation.grant.wait(Duration::ZERO)? {
-            key.token = token;
+            key.continue_under(token);
         }
         Ok(())
     }

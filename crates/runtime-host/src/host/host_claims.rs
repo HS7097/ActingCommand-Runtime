@@ -127,6 +127,34 @@ pub(super) struct HostKey {
     pub(super) request: RuntimeRequest,
     pub(super) token: LeaseToken,
     pub(super) connection_id: ConnectionId,
+    /// Workflow #437 LADDER-FRONT (`contracts/device-group.md`, "Where the switch runs"): the lease
+    /// of this hold under which a ladder knows its member's own application to be in front of the
+    /// device ([`Self::own_front_known`]); `None` until it does, and for every other holder.
+    pub(super) own_front: Option<LeaseId>,
+}
+
+impl HostKey {
+    /// Whether the member's own application is known to be in front under the lease the key holds
+    /// now: nobody else has held the device since, so nothing of the Runtime's put another
+    /// application there.
+    pub(super) fn own_front_known(&self) -> bool {
+        self.own_front == Some(self.token.lease_id())
+    }
+
+    /// The member's own application is in front (`known`), or not known to be any more.
+    pub(super) fn set_own_front(&mut self, known: bool) {
+        self.own_front = known.then(|| self.token.lease_id());
+    }
+
+    /// The hold goes on under `token`, the grant of the holder's own continuation: a run on the key
+    /// ended the lease before it, and the continuation waits ahead of every other claim on the
+    /// device and behind no gate, so nobody held the device between the two and what is known to be
+    /// in front stays known. Any other way the key comes by another lease, it is not.
+    pub(super) fn continue_under(&mut self, token: LeaseToken) {
+        let known = self.own_front_known();
+        self.token = token;
+        self.set_own_front(known);
+    }
 }
 
 // The channel moves each job once, by value; boxing the host claim's payload as well gains
@@ -893,6 +921,7 @@ impl HostShared {
                             request,
                             token,
                             connection_id,
+                            own_front: None,
                         },
                     )
                     .map_err(RequestFailure::poison_without_terminal)?;
