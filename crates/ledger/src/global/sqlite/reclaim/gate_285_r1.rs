@@ -19,6 +19,9 @@
 // - The three files are the same bytes every time, and a folder that holds one is refused.
 // - Whoever asks can stop it, before it begins and in the middle.
 // - Every statement passes the plan rule (`plan_check`).
+// - Of R4: the marks of the Runtime hold a run, or a stretch by its records or by its time, and a plan
+//   is read back as it was written; old times after a gap as long as the look-back have outlived none;
+//   a run whose every press without an end was made is kept too, and counted apart.
 //
 // Real formal SQLite roots. Their records are neutral ones written at their sequences
 // (`SyntheticAppender`); the columns the plan reads are then set by hand, since it authenticates only
@@ -38,14 +41,18 @@ use actingcommand_contract::{
     CommandPayloadDraft, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
     EventPayloadDraft, EventSeverity, EventSource, EventType, FactContent,
     FactInvalidationEventData, FactPayloadDraft, FactRecord, FactScope, FactValue,
-    IdentifierIssuer, OriginModule, OwnerEpoch, PerformanceCapacitySample, PerformanceContext,
-    PerformancePayloadDraft, PerformanceSummaryEventData, RuntimeLifecyclePhase,
-    RuntimePayloadDraft,
+    IdentifierIssuer, InstanceId, OriginModule, OwnerEpoch, PerformanceCapacitySample,
+    PerformanceContext, PerformancePayloadDraft, PerformanceSummaryEventData,
+    RuntimeLifecyclePhase, RuntimePayloadDraft,
 };
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, digest};
 use actingcommand_runtime_state::RuntimeStateStore;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
+
+// Workflow #285 R4: the database written anew from such a ledger, and its comparison with it.
+#[path = "gate_285_r4.rs"]
+mod gate_285_r4;
 
 const STATE_KEY: &[u8] = b"gate-285-r1-fixture";
 const OWNER: &str = "gate-285-r1-fixture";
@@ -339,22 +346,33 @@ impl Book {
 
     /// The ledger, after the records of its last start: the start line is that start's first record.
     fn finish(mut self) -> Fixture {
+        let line = self.starts_again();
+        self.laid(line)
+    }
+
+    /// The records of a last start; the first of them.
+    fn starts_again(&mut self) -> u64 {
         let owner = self.owner();
         let line = self.observed(owner, NOW_MS);
         self.start(NOW_MS);
         self.neutral(NOW_MS);
-        self.laid(line)
+        line
     }
 
-    /// The ledger as it is, with every other place of the start line at `line`.
-    fn laid(self, line: u64) -> Fixture {
+    fn append(&self) {
         SyntheticAppender::open(&self.database)
             .expect("the root's appender")
             .append(&self.events)
             .expect("the fixture's records");
-        // What the neutral records themselves left in the two indexes is not what the test is about.
+    }
+
+    /// The ledger as it is, with every other place of the start line at `line`.
+    fn laid(self, line: u64) -> Fixture {
+        self.append();
+        // What the neutral records themselves left in the two indexes is not what the test is about; and
+        // the usage tally counted them as what they were, so this is the ledger of a build that has none.
         let sql = format!(
-            "DELETE FROM ledger_index; DELETE FROM ledger_run_facts; {}",
+            "DELETE FROM ledger_index; DELETE FROM ledger_run_facts; DELETE FROM ledger_usage_tally; DELETE FROM ledger_usage_segments; {}",
             self.sql.join("; ")
         );
         self.database
@@ -362,6 +380,11 @@ impl Book {
             .expect("the shared connection")
             .execute_batch(&sql)
             .expect("set the fixture's columns");
+        self.closed(line)
+    }
+
+    /// The ledger that was written, and what its plan is made with.
+    fn closed(self, line: u64) -> Fixture {
         Fixture {
             database: self.database,
             root: self.root,
@@ -941,10 +964,12 @@ fn r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay() {
     book.names(with_file, 3);
     let mut fixture = book.finish();
     fixture.inputs.files.live_documents = BTreeSet::from([artifact(3)]);
+    // Since R4 the publication of the key that was dropped stays beside its invalidation: each key
+    // keeps the latest of both kinds, for the later of the two alone does not tell which one holds.
     fixture.keeps(
         LedgerReclaimRule::Fact,
-        &[counter[1], dropped[1], with_file, latest],
-        &[counter[0], dropped[0]],
+        &[counter[1], dropped[0], dropped[1], with_file, latest],
+        &[counter[0]],
     );
     // Without its file the older one of the two goes too.
     fixture.inputs.files.live_documents.clear();
@@ -973,6 +998,75 @@ fn r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay() {
 }
 
 #[test]
+fn r4_k9_a_publication_stays_before_the_late_invalidation_of_an_older_one() {
+    let mut book = Book::new();
+    let key = "fixture_overtaken";
+    // An older pair of the key, and then: a reading, what invalidates it, the reading that replaced it,
+    // and only after that one the record that the first is invalid.
+    let (older, older_dropped) = (book.published(key), book.invalidated(key));
+    let first = book.published(key);
+    book.neutral(AT_MS);
+    let (holds, first_dropped) = (book.published(key), book.invalidated(key));
+    // Another key has only the one kind, so it keeps one.
+    let other = [(); 2].map(|()| book.published("fixture_other"));
+    let mut fixture = book.finish();
+    fixture.keeps(
+        LedgerReclaimRule::Fact,
+        &[holds, first_dropped, other[1]],
+        &[older, older_dropped, first, other[0]],
+    );
+
+    // A tombstone of the State names the older invalidation: it stays whatever came after it.
+    fixture.inputs.projection_sequences = BTreeSet::from([older_dropped]);
+    let plan = fixture.plan();
+    assert!(!plan.removes(older_dropped), "{plan:?}");
+    assert_eq!(
+        kept(&plan),
+        BTreeMap::from([
+            (LedgerReclaimRule::NamedByProjection, 1),
+            (LedgerReclaimRule::Fact, 3),
+        ]),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn r4_k9_of_several_of_each_kind_the_last_publication_and_the_last_invalidation_stay() {
+    let mut book = Book::new();
+    // One key whose last publication is followed by several invalidations, and one whose last
+    // invalidation is followed by several publications.
+    let (dropped, set) = ("fixture_dropped", "fixture_set");
+    let of_dropped = [
+        book.published(dropped),
+        book.invalidated(dropped),
+        book.published(dropped),
+        book.published(dropped),
+        book.invalidated(dropped),
+        book.invalidated(dropped),
+    ];
+    let of_set = [
+        book.published(set),
+        book.invalidated(set),
+        book.invalidated(set),
+        book.published(set),
+        book.published(set),
+    ];
+    book.finish().keeps(
+        LedgerReclaimRule::Fact,
+        &[of_dropped[3], of_dropped[5], of_set[2], of_set[4]],
+        &[
+            of_dropped[0],
+            of_dropped[1],
+            of_dropped[2],
+            of_dropped[4],
+            of_set[0],
+            of_set[1],
+            of_set[3],
+        ],
+    );
+}
+
+#[test]
 fn r1_k10_what_a_hold_covers_stays_with_its_run() {
     let mut book = Book::new();
     let held = [STEP, LOOK].map(|kind| book.row(kind, Some("run_held")));
@@ -981,11 +1075,16 @@ fn r1_k10_what_a_hold_covers_stays_with_its_run() {
     book.ends("run_other", "completed", None);
     let free = [book.row(STEP, None), book.row(STEP, None)];
     let mut fixture = book.finish();
-    let hold = |instance_id, from_sequence, through_sequence| LedgerReclaimHold {
-        name: "fixture".to_owned(),
-        instance_id,
-        from_sequence,
-        through_sequence,
+    let hold = |instance_id, from_sequence, to_sequence| LedgerReclaimHold {
+        name: Some("fixture".to_owned()),
+        held: LedgerHeld::Range {
+            instance_id,
+            from_sequence,
+            to_sequence,
+            // No time at all: by its records alone.
+            from_unix_ms: 1,
+            to_unix_ms: 0,
+        },
     };
     // One record of the run is enough to keep it whole.
     fixture.inputs.holds = vec![hold(None, held[0], held[0]), hold(None, free[0], free[0])];
@@ -1002,6 +1101,79 @@ fn r1_k10_what_a_hold_covers_stays_with_its_run() {
         LedgerReclaimRule::Held,
         &[free[0]],
         &[held[0], held[1], other, free[1]],
+    );
+}
+
+#[test]
+fn r4_what_a_mark_of_the_runtime_holds_stays() {
+    const HELD: &str = "run_000000000000000000000000000000c1";
+    const TIMED: &str = "run_000000000000000000000000000000c2";
+    const OTHER: &str = "run_000000000000000000000000000000c3";
+    let mut book = Book::new();
+    let rows = [HELD, TIMED, OTHER].map(|run| {
+        let rows = [STEP, LOOK].map(|kind| book.row(kind, Some(run)));
+        book.ends(run, "completed", None);
+        rows
+    });
+    let [held, timed, other] = rows;
+    let free = [book.row(STEP, None), book.row(STEP, None)];
+    // One record of the second run, and one of no run, are of the hour that is held.
+    for row in [timed[1], free[0]] {
+        book.at(row, AT_MS + 7_200_000);
+    }
+    // Later than that hour, so that nothing stands after the latest time.
+    book.at(free[1], AT_MS + 10_800_000);
+    let mut fixture = book.finish();
+    let run = LedgerReclaimHold {
+        name: Some("fixture-run".to_owned()),
+        held: LedgerHeld::Run {
+            run_id: identifier(HELD).expect("a run id"),
+        },
+    };
+    fixture.inputs.holds = vec![run.clone()];
+    fixture.keeps(
+        LedgerReclaimRule::Held,
+        &held,
+        &[timed[0], timed[1], other[0], other[1], free[0], free[1]],
+    );
+    // By its time alone: of a mark that does not read whole, whose records are not told.
+    let hour = |instance_id| LedgerReclaimHold {
+        name: None,
+        held: LedgerHeld::Range {
+            instance_id,
+            from_sequence: 1,
+            to_sequence: 0,
+            from_unix_ms: AT_MS + 3_600_000,
+            to_unix_ms: AT_MS + 7_200_000,
+        },
+    };
+    fixture.inputs.holds = vec![run.clone(), hour(None)];
+    fixture.keeps(
+        LedgerReclaimRule::Held,
+        &[held[0], held[1], timed[0], timed[1], free[0]],
+        &[other[0], other[1], free[1]],
+    );
+    // Of another application only what names none.
+    fixture.inputs.holds = vec![hour(Some(instance(OTHER_INSTANCE)))];
+    fixture.keeps(
+        LedgerReclaimRule::Held,
+        &free[..1],
+        &[
+            held[0], held[1], timed[0], timed[1], other[0], other[1], free[1],
+        ],
+    );
+
+    // The owner's page names both, and the plan is read back with them.
+    fixture.inputs.holds = vec![run, hour(None)];
+    let plan = fixture.plan();
+    let out = tempfile::tempdir().expect("an empty folder");
+    let plan_sha256 = plan.write(out.path()).expect("the three files");
+    let page = std::fs::read_to_string(out.path().join("plan.md")).expect("the owner's page");
+    assert!(page.contains("- fixture-run：一次任务"), "{page}");
+    assert!(page.contains("- 读不全的一处，按能读出的留：从 "), "{page}");
+    assert_eq!(
+        LedgerReclaimPlan::read(out.path()).expect("the plan read back"),
+        (plan_sha256, plan)
     );
 }
 
@@ -1147,6 +1319,90 @@ fn r1_an_old_time_after_a_newer_record_has_outlived_no_look_back() {
             steps_before_sequence: newer,
             evidence_before_sequence: newer,
         }
+    );
+}
+
+#[test]
+fn r4_old_times_after_a_gap_as_long_as_the_look_back_have_outlived_none() {
+    // The machine was off for longer than the two shorter look-backs, and came up with its clock reset:
+    // the stretch it then wrote names a time of long ago, and no record within those look-backs stands
+    // before it.
+    let mut book = Book::new();
+    let goes = [book.row(STEP, None), book.row(LOOK, None)];
+    let last = book.neutral(NOW_MS - 31 * DAY_MS);
+    let stretch = [STEP, LOOK].map(|kind| book.row(kind, None));
+    for row in stretch {
+        book.at(row, AT_MS + DAY_MS);
+    }
+    let fixture = book.finish();
+    fixture.keeps(LedgerReclaimRule::TimeOutOfOrder, &stretch, &goes);
+    assert_eq!(
+        fixture.plan().cutoff_lines,
+        LedgerReclaimLines {
+            observations_before_sequence: last + 1,
+            steps_before_sequence: last + 1,
+            evidence_before_sequence: last,
+        }
+    );
+}
+
+#[test]
+fn r4_a_run_whose_every_open_press_was_made_is_kept_and_counted_apart() {
+    const INPUT: &str = "input.committed";
+    let mut book = Book::new();
+    // A list scrolled to its end without the thing looked for: each press was made, and the run ends
+    // without the end of its step.
+    let looked_through = steps(
+        &mut book,
+        "run_looked_through",
+        &[
+            (STARTED, "scroll"),
+            (PRESS, "scroll"),
+            (INPUT, "first_input"),
+            (PRESS, "scroll"),
+            (INPUT, "second_input"),
+        ],
+    );
+    book.ends("run_looked_through", "failed", Some("capture_failed"));
+    // The same, but of the last press nothing says that it was made.
+    let in_doubt = steps(
+        &mut book,
+        "run_in_doubt",
+        &[
+            (STARTED, "scroll"),
+            (PRESS, "scroll"),
+            (INPUT, "first_input"),
+            (PRESS, "scroll"),
+        ],
+    );
+    book.ends("run_in_doubt", "failed", Some("capture_failed"));
+    // An input after the press of another step says nothing of the first one's.
+    let of_another = steps(
+        &mut book,
+        "run_of_another",
+        &[
+            (STARTED, "tap"),
+            (PRESS, "tap"),
+            (STARTED, "other"),
+            (PRESS, "other"),
+            (INPUT, "other_input"),
+            (DONE, "other"),
+        ],
+    );
+    book.ends("run_of_another", "failed", Some("capture_failed"));
+    let free = book.row(STEP, None);
+    let fixture = book.finish();
+    fixture.keeps(
+        LedgerReclaimRule::UnfinishedRun,
+        &[looked_through, in_doubt, of_another].concat(),
+        &[free],
+    );
+    assert_eq!(
+        unfinished(&fixture.plan()),
+        [
+            (LedgerReclaimUnfinished::OpenEffect, 2, 5),
+            (LedgerReclaimUnfinished::MadeEffect, 1, 2),
+        ]
     );
 }
 

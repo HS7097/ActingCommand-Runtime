@@ -3,7 +3,8 @@
 use super::*;
 use actingcommand_host_metrics::console_interrupt;
 use actingcommand_runtime_host::{
-    LedgerMaintenanceOperation, LedgerMaintenanceRequest, LedgerReclaimPlanRequest,
+    LedgerMaintenanceFailure, LedgerMaintenanceOperation, LedgerMaintenanceRequest,
+    LedgerReclaimBuildRequest, LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimPlanRequest,
     LedgerReclaimProgress, LedgerStructureProgress, RuntimeHostConfig,
 };
 
@@ -23,6 +24,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         Some("usage") => return usage(&arguments[2..]),
         Some("archive-plan") => return archive_plan(&arguments[2..]),
         Some("reclaim-plan") => return reclaim_plan(&arguments[2..]),
+        Some("reclaim-build") => return reclaim_build(&arguments[2..]),
         Some("dry-run") => LedgerMaintenanceOperation::DryRun,
         Some("import") => LedgerMaintenanceOperation::Import,
         Some("verify") => LedgerMaintenanceOperation::Verify,
@@ -219,6 +221,44 @@ fn archive_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError
 /// the plan is made by is all in the request file. It has no time limit: it says on stderr how far it
 /// is, and the first Ctrl+C stops it.
 fn reclaim_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let (config, request) = reclaim_files(options)?;
+    let request = LedgerReclaimPlanRequest::read(request).map_err(reclaim_refused)?;
+    let config = load_config(config, false)?;
+    let look = reclaim_look("reclaim-plan", request.progress_interval_ms());
+    let receipt =
+        RuntimeHost::ledger_reclaim_plan(config, &request, look).map_err(reclaim_refused)?;
+    completed(&receipt)
+}
+
+/// Workflow #285 R4: a new database beside the root's without the records of an approved plan, or with
+/// the request's `compare` the two compared once more. Its options, its lines on stderr and Ctrl+C are
+/// those of `reclaim-plan`.
+fn reclaim_build(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let (config, request) = reclaim_files(options)?;
+    let request = LedgerReclaimBuildRequest::read(request).map_err(reclaim_refused)?;
+    let config = load_config(config, false)?;
+    let look = reclaim_look("reclaim-build", request.progress_interval_ms());
+    let judged = |judged: &LedgerReclaimJudged| write_stderr(&judged_line(judged));
+    let receipt = RuntimeHost::ledger_reclaim_build(config, &request, look, judged)
+        .map_err(reclaim_refused)?;
+    completed(&receipt)
+}
+
+/// What of the plan goes now, said once, before the new database is begun: whoever sees that it is
+/// little need not wait for the end to know it.
+pub(super) fn judged_line(judged: &LedgerReclaimJudged) -> String {
+    format!(
+        "INFO actingd: ledger-maintenance reclaim-build judged the ledger as it is now: {}\n",
+        judged.words()
+    )
+}
+
+fn reclaim_refused(error: LedgerMaintenanceFailure) -> ActingdError {
+    ActingdError::maintenance(error).with_report("activated", false.into())
+}
+
+/// The configuration and the request file of a reclaim command: `--config` and `--request`, each once.
+fn reclaim_files(options: &[std::ffi::OsString]) -> Result<(&Path, &Path), ActingdError> {
     let invalid = || ActingdError::config(ActingdCode::MaintenanceOptionInvalid);
     let (pairs, remaining) = options.as_chunks::<2>();
     if pairs.len() != 2 || !remaining.is_empty() {
@@ -237,43 +277,51 @@ fn reclaim_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError
         }
         *slot = Some(value);
     }
-    let (Some(config), Some(request)) = (config, request) else {
-        return Err(invalid());
-    };
-    let refused = |error| ActingdError::maintenance(error).with_report("activated", false.into());
-    let request = LedgerReclaimPlanRequest::read(request).map_err(refused)?;
-    let config = load_config(config, false)?;
+    match (config, request) {
+        (Some(config), Some(request)) => Ok((config, request)),
+        _ => Err(invalid()),
+    }
+}
+
+/// Says on stderr how far `command` is, and stops it at the first Ctrl+C.
+fn reclaim_look(
+    command: &'static str,
+    interval_ms: u64,
+) -> impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static {
     if let Err(error) = console_interrupt::catch() {
         write_stderr(&format!(
-            "{}; Ctrl+C ends this plan without an answer\n",
+            "{}; Ctrl+C ends this command without an answer\n",
             developer_line(&error, None).trim_end()
         ));
     }
     let started = Instant::now();
-    let mut lines = ReclaimLines::every(request.progress_interval_ms());
-    let look = move |progress: LedgerReclaimProgress| {
+    let mut lines = ReclaimLines::of(command, interval_ms);
+    move |progress| {
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if let Some(line) = lines.due(elapsed_ms, progress) {
             write_stderr(&line);
         }
         console_interrupt::requested()
-    };
-    let receipt = RuntimeHost::ledger_reclaim_plan(config, &request, look).map_err(refused)?;
-    completed(&receipt)
+    }
 }
 
-/// When `reclaim-plan` says how far it is, and the line: the first at once, each other one at least
-/// the request's interval after the one before.
+/// When a reclaim command says how far it is, and the line: the first at once, each other one at least
+/// the request's interval after the one before. The check of the new file's structure runs beside the
+/// comparison and is counted apart, so that neither hides the other.
 pub(super) struct ReclaimLines {
+    command: &'static str,
     interval_ms: u64,
     next_ms: u64,
+    next_of_structure_ms: u64,
 }
 
 impl ReclaimLines {
-    pub(super) const fn every(interval_ms: u64) -> Self {
+    pub(super) const fn of(command: &'static str, interval_ms: u64) -> Self {
         Self {
+            command,
             interval_ms,
             next_ms: 0,
+            next_of_structure_ms: 0,
         }
     }
 
@@ -282,12 +330,18 @@ impl ReclaimLines {
         elapsed_ms: u64,
         progress: LedgerReclaimProgress,
     ) -> Option<String> {
-        if elapsed_ms < self.next_ms {
+        let next_ms = if progress.pass == LedgerReclaimPass::Structure {
+            &mut self.next_of_structure_ms
+        } else {
+            &mut self.next_ms
+        };
+        if elapsed_ms < *next_ms {
             return None;
         }
-        self.next_ms = elapsed_ms.saturating_add(self.interval_ms);
+        *next_ms = elapsed_ms.saturating_add(self.interval_ms);
         Some(format!(
-            "INFO actingd: ledger-maintenance reclaim-plan is running, no answer yet: elapsed_ms={elapsed_ms} pass={} sequence={} head_sequence={}\n",
+            "INFO actingd: ledger-maintenance {} is running, no answer yet: elapsed_ms={elapsed_ms} pass={} sequence={} head_sequence={}\n",
+            self.command,
             progress.pass.as_str(),
             progress.sequence,
             progress.head_sequence

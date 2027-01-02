@@ -1040,6 +1040,7 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.scrub_table_check_memory_resume_milli` (0.12.205) | integer `1000..=2000` (thousandths of the yield line) | `1250` | no |
 | `ledger_observer.scrub_table_check_estimate_window_ms` (0.12.205) | milliseconds `0` (no estimate) or `60000..=86400000` | `0` | no |
 | `ledger_observer.scrub_table_check_deferrals_warn` (0.12.205) | integer `2..=100` | `3` | no |
+| `ledger_observer.start_read_log_path` (0.12.206) | an absolute path | none: no row, and nothing is written | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1193,6 +1194,12 @@ same, within the log's limit as ever.
 All are read when the ledger opens (not settable); a value outside its range is
 `config_value_invalid` (`out_of_range`), and so are a greatest yield line below the least and a window
 between 0 and a minute (`section_check`).
+
+0.12.206 (Workflow #285 R4, `actingd-config` revision 87;
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
+`start_read_log_path` is for the rehearsal of a reclaim on a copy of a state root, never for a Runtime at
+work: the file in which the Runtime says which ledger records it read. Without it, the default, nothing
+is kept and nothing written. A path that is not absolute is `config_value_invalid` (`section_check`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each

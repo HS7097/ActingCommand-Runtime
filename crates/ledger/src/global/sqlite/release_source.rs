@@ -176,6 +176,7 @@ pub fn verify_release_source_reference(
         ));
     }
     require_release_payload(event.payload())?;
+    database.note_read_row(event.sequence());
     Ok(VerifiedReleaseLedgerSource {
         reference: reference.clone(),
         event,
@@ -307,6 +308,7 @@ fn authenticate_source_row(
     };
     let (event, projected) = verify_source_row(database, row, predecessor.hash(row)?)?;
     verify_source_indexes(connection, &projected)?;
+    database.note_read_row(event.sequence());
     Ok((event, projected))
 }
 

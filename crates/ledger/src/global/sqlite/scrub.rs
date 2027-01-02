@@ -846,6 +846,7 @@ fn chunk(
     let check_run_facts = cursor.run_facts && shared.run_facts.is_some();
     let mut facts: Vec<DerivedFact> = Vec::new();
     let mut reader = RowReader::new(database, connection, None);
+    reader.noted = false;
     reader.last = cursor.last.take();
     let read = reader.read_chunks(
         &[],

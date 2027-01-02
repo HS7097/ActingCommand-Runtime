@@ -14,6 +14,11 @@
 //! A frame folder that is not there, or was not listed, looks like an empty one, and what is kept for
 //! its frames would go. So a plan that is given no frame of a folder is refused unless the request
 //! says itself that there is none ([`admit_frames`]).
+//!
+//! What a person marked to be kept (the Runtime's fact `host.ledger_holds`) is read from the database
+//! itself; the request may name an exported list beside it, for a copy older than a mark.
+
+pub(crate) mod build;
 
 use super::{LedgerMaintenanceFailure, Result, failure, finish, hold};
 use crate::RuntimeClock;
@@ -22,22 +27,22 @@ use crate::host::{CONTAINED_SETTLEMENT_FACT_KEY, ledger_dump_fallback_dir};
 use crate::storage_preview::{PRESET_PROFILES, RetentionProfile};
 use actingcommand_contract::outcome::{IoOp, Outcome};
 use actingcommand_contract::{
-    EventPayload, EventType, FactValue, RuntimeFactSnapshot, RuntimePayload,
-    newest_complete_runtime_fact_snapshot_set,
+    EventPayload, EventType, FactValue, LEDGER_HOLDS_FACT_KEY, LedgerHolds, LedgerHoldsFile,
+    RuntimeFactSnapshot, RuntimePayload, newest_complete_runtime_fact_snapshot_set,
 };
 use actingcommand_ledger::{
     DEFAULT_REPORT_CHECK_VM_STEPS, LedgerIndexRole, LedgerLocation, LedgerMaintenance,
     LedgerReclaimAmount, LedgerReclaimAnswer, LedgerReclaimCutoffs, LedgerReclaimFiles,
-    LedgerReclaimInputs, LedgerReclaimProgress, LedgerReclaimStarts, LedgerReportEnd,
-    LedgerReportOrder, LedgerReportReader, LedgerReportWalk, PersistedEvent,
+    LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimProgress, LedgerReclaimStarts,
+    LedgerReportEnd, LedgerReportOrder, LedgerReportReader, LedgerReportWalk, PersistedEvent,
 };
 use actingcommand_runtime_database::{
-    DATABASE_FILE, MaintenanceFile, MaintenanceLimits, digest, require_disjoint,
+    DATABASE_FILE, MaintenanceFile, MaintenanceLimits, RuntimeDatabase, digest, require_disjoint,
     resolve_maintenance_destination,
 };
 use actingcommand_runtime_state::RuntimeStateStore;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -49,8 +54,9 @@ const REQUEST_SCHEMA: &str = "actingcommand.ledger-reclaim-plan-request.v1";
 /// The mark of a copy, directly below its root, and its schema.
 const COPY_RECORD_FILE: &str = "ledger-copy.json";
 const COPY_RECORD_SCHEMA: &str = "actingcommand.ledger-copy.v1";
-/// The longest request or mark that is read, and the longest list of files.
+/// The longest request or mark that is read, the longest list of holds and the longest list of files.
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
+const MAX_HOLDS_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_LIST_BYTES: u64 = 1024 * 1024 * 1024;
 /// `progress_interval_ms` of a request that names none, and the least and the most it may name.
 const DEFAULT_PROGRESS_INTERVAL_MS: u64 = 30_000;
@@ -83,6 +89,9 @@ pub struct LedgerReclaimPlanRequest {
     /// The frame folders that hold no frame, each named only where that is so.
     #[serde(default)]
     no_frames_in: Vec<FrameFolder>,
+    /// An exported list of holds, kept beside those the database has.
+    #[serde(default)]
+    holds_file: Option<PathBuf>,
     /// How long the command is silent at most.
     #[serde(default)]
     progress_interval_ms: Option<u64>,
@@ -100,13 +109,7 @@ impl LedgerReclaimPlanRequest {
     /// The request file at `path`. Everything that can be told wrong without the ledger is refused here
     /// (`maintenance_arguments_invalid` with the member as `field`).
     pub fn read(path: &Path) -> std::result::Result<Self, LedgerMaintenanceFailure> {
-        let bytes = read_bounded(path, MAX_RECORD_BYTES)
-            .map_err(|error| refused_io("", IoOp::Read, &error))?;
-        let request: Self = serde_json::from_slice(&bytes).map_err(|error| {
-            let mut refused = refused("");
-            refused.cause.push_str(&format!(": {error}"));
-            refused
-        })?;
+        let request: Self = read_json(path, MAX_RECORD_BYTES, "")?;
         if request.schema != REQUEST_SCHEMA {
             return Err(refused("/schema"));
         }
@@ -141,11 +144,7 @@ impl LedgerReclaimPlanRequest {
                 return Err(refused(field));
             }
         }
-        if !(MIN_PROGRESS_INTERVAL_MS..=MAX_PROGRESS_INTERVAL_MS)
-            .contains(&request.progress_interval_ms())
-        {
-            return Err(refused("/progress_interval_ms"));
-        }
+        admit_interval(request.progress_interval_ms())?;
         Ok(request)
     }
 
@@ -224,10 +223,9 @@ struct CopyRecord {
     /// The database file and its write-ahead log with their digests. The digests are for whoever checks
     /// the copy whole; here only the lengths are compared.
     files: Vec<MaintenanceFile>,
-    /// The list of the frame folders' files made with the copy, where whoever copied says which it
-    /// is: no other one is taken then.
-    #[serde(default)]
-    files_list: Option<ListRecord>,
+    /// The list of the frame folders' files made with the copy: no other one is taken. What a frame
+    /// that is in no list keeps would go, so a copy does not say what it is without it.
+    files_list: ListRecord,
 }
 
 /// A list of files as the mark of a copy names it.
@@ -248,12 +246,38 @@ pub(crate) fn run(
     request: &LedgerReclaimPlanRequest,
     look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
 ) -> Result<LedgerReclaimPlanReceipt> {
+    with_root(
+        (root, installation_root, salt, clock),
+        request.files_list.as_deref(),
+        || empty_out_dir(root, &request.out_dir),
+        |given| plan(given, request, look),
+    )
+}
+
+/// What a command is given of the root it works on, which is held meanwhile.
+struct Given<'a> {
+    maintenance: &'a LedgerMaintenance,
+    files: LedgerReclaimFiles,
+    /// The mark of a copy; none for a stopped root.
+    copy: Option<&'a CopyRecord>,
+    /// The folder of the answer.
+    out_dir: PathBuf,
+}
+
+/// Holds the root as what it is, a stopped one or a marked copy, for the whole of `work`. `out_dir` is
+/// asked before anything is taken.
+fn with_root<T>(
+    (root, installation_root, salt, clock): (&Path, Option<&Path>, &[u8], Arc<dyn RuntimeClock>),
+    files_list: Option<&Path>,
+    out_dir: impl FnOnce() -> Result<PathBuf>,
+    work: impl FnOnce(Given<'_>) -> Result<T>,
+) -> Result<T> {
     let limits = MaintenanceLimits::default();
     let Some(copy) = read_copy_record(root)? else {
-        if request.files_list.is_some() {
+        if files_list.is_some() {
             return Err(refused("/files_list"));
         }
-        let out_dir = empty_out_dir(root, &request.out_dir)?;
+        let out_dir = out_dir()?;
         return hold(
             root,
             installation_root,
@@ -261,79 +285,123 @@ pub(crate) fn run(
             clock,
             limits,
             |_, maintenance, _| {
-                let files = LedgerReclaimFiles::of_root(root)?;
-                plan(maintenance, request, files, None, &out_dir, look)
+                work(Given {
+                    maintenance,
+                    files: LedgerReclaimFiles::of_root(root)?,
+                    copy: None,
+                    out_dir,
+                })
             },
         );
     };
-    let files = listed_files(request.files_list.as_deref(), copy.files_list.as_ref())?;
-    let out_dir = empty_out_dir(root, &request.out_dir)?;
+    let files = listed_files(files_list, &copy.files_list)?;
+    let out_dir = out_dir()?;
     let maintenance = LedgerMaintenance::acquire_copy(root, limits, limits.deadline()?)?;
-    let result = plan(&maintenance, request, files, Some(&copy), &out_dir, look);
+    let result = work(Given {
+        maintenance: &maintenance,
+        files,
+        copy: Some(&copy),
+        out_dir,
+    });
     finish(result, maintenance.close().map_err(Into::into))
 }
 
 fn plan(
-    maintenance: &LedgerMaintenance,
+    given: Given<'_>,
     request: &LedgerReclaimPlanRequest,
-    files: LedgerReclaimFiles,
-    copy: Option<&CopyRecord>,
-    out_dir: &Path,
     look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
 ) -> Result<LedgerReclaimPlanReceipt> {
-    admit_frames(&request.no_frames_in, &files)?;
-    let dump_waits = maintenance.dump_waits(ledger_dump_fallback_dir().as_deref())?;
-    let database = maintenance.open_for_reclaim()?;
-    let settlement_row = format!("runtime_facts/runtime/{CONTAINED_SETTLEMENT_FACT_KEY}");
-    let now = Instant::now();
-    let reader = LedgerReportReader::open(
-        Arc::clone(&database),
-        &[(LedgerIndexRole::State, settlement_row.as_str())],
-        now.checked_add(NO_DEADLINE).unwrap_or(now),
-        DEFAULT_REPORT_CHECK_VM_STEPS,
-    )?
-    .ok_or_else(interrupted)?;
-    if copy
-        .and_then(|copy| copy.source_head_sequence)
-        .is_some_and(|head| head != reader.head_sequence())
-    {
-        return Err(copy_refused("/source_head_sequence"));
-    }
-    let state = RuntimeStateStore::reading_rows(Arc::clone(&database));
+    admit_frames(&request.no_frames_in, &given.files)?;
+    let marked = exported_holds(request.holds_file.as_deref())?;
+    let dump_waits = dump_waits(given.maintenance)?;
+    let database = given.maintenance.open_for_reclaim()?;
+    let known = known(&database, dump_waits)?;
+    admit_head(given.copy, &known)?;
     let inputs = LedgerReclaimInputs {
-        cutoffs: request.cutoffs(reader.head_time_unix_ms())?,
-        starts: LedgerReclaimStarts {
-            contained_settlement: contained_settlement(&reader, &settlement_row)?,
-            planning_checkpoint: state.load_planning_checkpoint()?,
-            fact_snapshot: newest_fact_snapshot(&reader)?,
-            dump_waits,
-        },
-        projection_sequences: state.projection_ledger_sequences()?,
-        files,
-        // A later slice reads the marks of what is to be kept.
-        holds: Vec::new(),
+        cutoffs: request.cutoffs(known.head_unix_ms)?,
+        starts: known.starts,
+        projection_sequences: known.projection_sequences,
+        files: given.files,
+        holds: held(known.holds, marked),
         cut_run: HostCode::ContainedTaskRecoveredAfterRestart.code(),
     };
-    let LedgerReclaimAnswer::Planned(plan) = maintenance.reclaim_plan(&database, &inputs, look)?
+    let LedgerReclaimAnswer::Planned(plan) =
+        given.maintenance.reclaim_plan(&database, &inputs, look)?
     else {
-        return Err(interrupted());
+        return Err(interrupted(
+            LedgerLocation::LedgerReclaimPlan,
+            "the plan did not reach its end and none of its files was written",
+        ));
     };
     Ok(LedgerReclaimPlanReceipt {
         status: "reclaim-plan-sqlite",
         activated: false,
-        plan_sha256: plan.write(out_dir)?,
+        plan_sha256: plan.write(&given.out_dir)?,
         head_sequence: plan.head_sequence,
         start_line_sequence: plan.start_line.sequence,
         total: plan.total,
         remove: plan.remove,
         undecided: plan.undecided,
-        copied_at_unix_ms: copy.map(|copy| copy.copied_at_unix_ms),
+        copied_at_unix_ms: given.copy.map(|copy| copy.copied_at_unix_ms),
     })
 }
 
-/// The start that last settled the direct runs of earlier starts, as the fact at `row` of the index
-/// table names it: the next start reads the runs from there on.
-fn contained_settlement(reader: &LedgerReportReader, row: &str) -> Result<Option<u64>> {
+/// Whether a dump an earlier Runtime left waits for the next start of this root.
+fn dump_waits(maintenance: &LedgerMaintenance) -> Result<bool> {
+    Ok(maintenance.dump_waits(ledger_dump_fallback_dir().as_deref())?)
+}
+
+/// What the Runtime's own state in a database says of its ledger.
+struct Known {
+    head_sequence: u64,
+    /// The time of the newest record.
+    head_unix_ms: Option<u64>,
+    starts: LedgerReclaimStarts,
+    projection_sequences: BTreeSet<u64>,
+    /// What people marked to be kept.
+    holds: Vec<LedgerReclaimHold>,
+}
+
+fn known(database: &Arc<RuntimeDatabase>, dump_waits: bool) -> Result<Known> {
+    let row = |key: &str| format!("runtime_facts/runtime/{key}");
+    let (settlement, holds) = (
+        row(CONTAINED_SETTLEMENT_FACT_KEY),
+        row(LEDGER_HOLDS_FACT_KEY),
+    );
+    let now = Instant::now();
+    let reader = LedgerReportReader::open(
+        Arc::clone(database),
+        &[
+            (LedgerIndexRole::State, settlement.as_str()),
+            (LedgerIndexRole::State, holds.as_str()),
+        ],
+        now.checked_add(NO_DEADLINE).unwrap_or(now),
+        DEFAULT_REPORT_CHECK_VM_STEPS,
+    )?
+    .ok_or_else(unread)?;
+    let state = RuntimeStateStore::reading_rows(Arc::clone(database));
+    // The start that last settled the direct runs of earlier starts: the next one reads the runs from
+    // there on.
+    let contained_settlement = match runtime_fact(&reader, &settlement)? {
+        Some(FactValue::Integer(start)) => u64::try_from(start).ok(),
+        _ => None,
+    };
+    Ok(Known {
+        head_sequence: reader.head_sequence(),
+        head_unix_ms: reader.head_time_unix_ms(),
+        starts: LedgerReclaimStarts {
+            contained_settlement,
+            planning_checkpoint: state.load_planning_checkpoint()?,
+            fact_snapshot: newest_fact_snapshot(&reader)?,
+            dump_waits,
+        },
+        projection_sequences: state.projection_ledger_sequences()?,
+        holds: marks(runtime_fact(&reader, &holds)?)?,
+    })
+}
+
+/// The value of the Runtime's fact at `row` of the index table; none where it has none.
+fn runtime_fact(reader: &LedgerReportReader, row: &str) -> Result<Option<FactValue>> {
     let read = reader.index_records(LedgerIndexRole::State, row)?;
     Ok(read
         .rows
@@ -341,13 +409,87 @@ fn contained_settlement(reader: &LedgerReportReader, row: &str) -> Result<Option
         .find(|record| record.key == row)
         .and_then(|record| match record.event.payload() {
             EventPayload::Runtime(RuntimePayload::FactRecorded(recorded)) => {
-                match &recorded.record().value {
-                    FactValue::Integer(start) => u64::try_from(*start).ok(),
-                    _ => None,
-                }
+                Some(recorded.record().value.clone())
             }
             _ => None,
         }))
+}
+
+/// The holds as the Runtime's fact has them. A row that does not read whole holds as far as it reads,
+/// as it does for the frame cleaner; one that says neither a run nor a range cannot be kept to, and
+/// then nothing is let go before a person looked at it.
+fn marks(stored: Option<FactValue>) -> Result<Vec<LedgerReclaimHold>> {
+    let unread = || {
+        let mut refused = refused("/holds_file");
+        refused.cause.push_str(
+            ": a mark in the ledger says neither a run nor a range; release it, or make it again",
+        );
+        refused
+    };
+    let read = match stored {
+        None => return Ok(Vec::new()),
+        Some(FactValue::RecordList(rows)) => LedgerHolds::of_rows(&rows),
+        Some(_) => return Err(unread()),
+    };
+    let mut holds = read
+        .holds
+        .into_iter()
+        .map(|hold| LedgerReclaimHold {
+            name: Some(hold.name),
+            held: hold.held,
+        })
+        .collect::<Vec<_>>();
+    for held in read.unread {
+        holds.push(LedgerReclaimHold {
+            name: None,
+            held: held.ok_or_else(unread)?,
+        });
+    }
+    Ok(holds)
+}
+
+/// The holds of an exported list, each as the Runtime held it when it was written.
+fn exported_holds(file: Option<&Path>) -> Result<Vec<LedgerReclaimHold>> {
+    const FIELD: &str = "/holds_file";
+    let Some(file) = file else {
+        return Ok(Vec::new());
+    };
+    let exported: LedgerHoldsFile = read_json(file, MAX_HOLDS_BYTES, FIELD)?;
+    exported.validate().map_err(|error| {
+        let mut refused = refused(FIELD);
+        refused.cause.push_str(&format!(": {error}"));
+        refused
+    })?;
+    Ok(exported
+        .holds
+        .into_iter()
+        .map(|hold| LedgerReclaimHold {
+            name: Some(hold.name),
+            held: hold.held,
+        })
+        .collect())
+}
+
+/// The holds of the database, and those of the list it has not.
+fn held(stored: Vec<LedgerReclaimHold>, listed: Vec<LedgerReclaimHold>) -> Vec<LedgerReclaimHold> {
+    let mut holds = stored;
+    for hold in listed {
+        if !holds.contains(&hold) {
+            holds.push(hold);
+        }
+    }
+    holds
+}
+
+/// The copy ends where its mark says that its source did.
+fn admit_head(copy: Option<&CopyRecord>, known: &Known) -> Result<()> {
+    if copy
+        .and_then(|copy| copy.source_head_sequence)
+        .is_some_and(|head| head != known.head_sequence)
+    {
+        return Err(copy_refused("/source_head_sequence"));
+    }
+    Ok(())
 }
 
 /// The first part of the newest complete image of the Runtime's facts, found as a start finds it.
@@ -370,7 +512,7 @@ fn newest_fact_snapshot(reader: &LedgerReportReader) -> Result<Option<u64>> {
                 },
             )?;
             if end == LedgerReportEnd::DeadlinePassed {
-                return Err(interrupted());
+                return Err(unread());
             }
             through = newest
                 .back()
@@ -416,14 +558,12 @@ fn admit_frames(no_frames_in: &[FrameFolder], files: &LedgerReclaimFiles) -> Res
     Ok(())
 }
 
-/// The files the list of a copy names; of a copy whose mark says which list it is, that one alone.
-fn listed_files(list: Option<&Path>, said: Option<&ListRecord>) -> Result<LedgerReclaimFiles> {
+/// The files the list of a copy names, which has to be the one its mark says was made with it.
+fn listed_files(list: Option<&Path>, said: &ListRecord) -> Result<LedgerReclaimFiles> {
     const FIELD: &str = "/files_list";
     let bytes = read_bounded(list.ok_or_else(|| refused(FIELD))?, MAX_LIST_BYTES)
         .map_err(|error| refused_io(FIELD, IoOp::Read, &error))?;
-    if said
-        .is_some_and(|said| said.byte_count != bytes.len() as u64 || said.sha256 != digest(&bytes))
-    {
+    if said.byte_count != bytes.len() as u64 || said.sha256 != digest(&bytes) {
         return Err(copy_refused(FIELD));
     }
     let list = String::from_utf8(bytes).map_err(|_| refused(FIELD))?;
@@ -517,6 +657,29 @@ fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A file of the request as JSON, the member `field` of it; the empty one is the request itself.
+fn read_json<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    limit: u64,
+    field: &'static str,
+) -> Result<T> {
+    let bytes = read_bounded(path, limit).map_err(|error| refused_io(field, IoOp::Read, &error))?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        let mut refused = refused(field);
+        refused.cause.push_str(&format!(": {error}"));
+        refused
+    })
+}
+
+/// How long a command is silent at most is within what may be asked for.
+fn admit_interval(progress_interval_ms: u64) -> Result<()> {
+    if (MIN_PROGRESS_INTERVAL_MS..=MAX_PROGRESS_INTERVAL_MS).contains(&progress_interval_ms) {
+        Ok(())
+    } else {
+        Err(refused("/progress_interval_ms"))
+    }
+}
+
 /// A request that cannot be carried out, for its member `field`; the empty one is the file itself.
 fn refused(field: &'static str) -> LedgerMaintenanceFailure {
     let mut refused = failure(
@@ -524,9 +687,7 @@ fn refused(field: &'static str) -> LedgerMaintenanceFailure {
         HostLocation::ValidateLedgerMaintenance,
     );
     refused.outcome = refused.outcome.field(field);
-    refused
-        .cause
-        .push_str(&format!("; reclaim-plan request {field}"));
+    refused.cause.push_str(&format!("; the request's {field}"));
     refused
 }
 
@@ -554,13 +715,17 @@ fn copy_refused(field: &'static str) -> LedgerMaintenanceFailure {
     refused
 }
 
-fn interrupted() -> LedgerMaintenanceFailure {
-    let mut refused = failure(
-        HostCode::MaintenanceCheckInterrupted,
+/// The work of `operation` was stopped, and `left` is how it left things.
+fn interrupted(operation: LedgerLocation, left: &str) -> LedgerMaintenanceFailure {
+    let mut refused = failure(HostCode::MaintenanceCheckInterrupted, operation);
+    refused.cause.push_str(&format!("; {left}"));
+    refused
+}
+
+/// What the Runtime's own state says could not be read to its end.
+fn unread() -> LedgerMaintenanceFailure {
+    interrupted(
         LedgerLocation::LedgerReclaimPlan,
-    );
-    refused
-        .cause
-        .push_str("; the plan did not reach its end and none of its files was written");
-    refused
+        "what the Runtime's own state says was not read to its end",
+    )
 }

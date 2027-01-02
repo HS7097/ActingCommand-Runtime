@@ -95,10 +95,11 @@ pub use release_source::*;
 const FORMAL_FORMAT_VERSION: i64 = 2;
 /// Workflow #285 R2 (`contracts/ledger-observer.md` §11.12): format 2 with the four tables of the
 /// reclaimed records beside the ledger's own (`reclaimed`); a ledger has the number and the tables,
-/// or neither. This build reads such a ledger and makes none, and no other code does, so the
-/// anchor's revision is not raised for it: no older reader can meet one. It is raised at the latest in
-/// the version that can put a ledger of this format in the place of a Runtime's own, which may be a
-/// later one than the first that writes such a file. Once one is in use an older build refuses it
+/// or neither. This build reads such a ledger, and only `ledger-maintenance reclaim-build` writes one
+/// (Workflow #285 R4), into a folder beside the state root and without the key, where no Runtime can
+/// open it; so the anchor's revision is not raised for it: no older reader can meet one. It is raised
+/// at the latest in the version that can put a ledger of this format in the place of a Runtime's own,
+/// which is a later one than the first that writes such a file. Once one is in use an older build refuses it
 /// (`ledger_schema_incomplete`), and the installer, which compares the revisions and never looks at a
 /// ledger's format, keeps that build out by the revision alone.
 const RECLAIMED_FORMAT_VERSION: i64 = 3;
@@ -267,6 +268,7 @@ fn verify_transaction_row(
             return Err(failure(LedgerCode::LedgerRecordMismatch.code(), OPERATION));
         }
     }
+    database.note_read_row(event.sequence());
     Ok(projected.hash)
 }
 
@@ -2127,18 +2129,7 @@ impl DurableStorage for SqliteStorage {
         let connection = self
             .database
             .connection(LedgerLocation::ReadSqliteSnapshot.location())?;
-        let mut parameters = vec![
-            SqlValue::Integer(encode(from)),
-            SqlValue::Integer(encode(through)),
-        ];
-        for event_type in [
-            EventType::ArtifactPinRecorded,
-            EventType::ArtifactPinReleased,
-            EventType::ArtifactEvictionIntent,
-            EventType::ArtifactEvictionOutcome,
-        ] {
-            parameters.push(SqlValue::Text(views::key(event_type)?));
-        }
+        let parameters = scope_extent_values((from, through))?;
         read_rows_bound(&connection, SCOPE_EXTENTS, &parameters, None, &mut 0, false)?
             .into_iter()
             .map(scope_extent)
@@ -4466,6 +4457,9 @@ struct RowReader<'a> {
     last: Option<(u64, String)>,
     /// Workflow #285 R2: what tells a reclaimed record from a lost one.
     reclaimed: Reclaimed<'a>,
+    /// Workflow #285 R4: whether what it reads is something a Runtime needs, which the log of the
+    /// rows read counts; the background check's readers read every row there is and say no.
+    noted: bool,
 }
 
 impl<'a> RowReader<'a> {
@@ -4478,6 +4472,7 @@ impl<'a> RowReader<'a> {
             ids: BTreeSet::new(),
             last: None,
             reclaimed: Reclaimed::of(database, connection),
+            noted: true,
         }
     }
 
@@ -4573,6 +4568,9 @@ impl<'a> RowReader<'a> {
             ));
         }
         check_read_budget(self.budget, self.bytes, count)?;
+        if self.noted {
+            self.database.note_read_row(sequence);
+        }
         self.last = Some((sequence, projected.hash));
         Ok((event, projected.links, projected.artifacts))
     }
@@ -5522,6 +5520,23 @@ fn link_texts(rows: Vec<SqlRow>) -> GlobalLedgerResult<Vec<String>> {
 /// and event id and its last row's sequence, in the order of their first rows.
 const SCOPE_EXTENTS: &str = "SELECT g.instance_id, g.run_id, g.lease_id, g.request_id, g.correlation_id, g.first_sequence, f.event_id, g.last_sequence FROM (SELECT l.instance_id AS instance_id, l.run_id AS run_id, l.lease_id AS lease_id, CASE WHEN l.run_id IS NULL THEN l.request_id END AS request_id, CASE WHEN l.run_id IS NULL THEN l.correlation_id END AS correlation_id, MIN(e.sequence) AS first_sequence, MAX(e.sequence) AS last_sequence FROM ledger_events e JOIN ledger_links l ON l.sequence=e.sequence WHERE e.sequence>=?1 AND e.sequence<=?2 AND l.instance_id IS NOT NULL AND (l.run_id IS NOT NULL OR (l.request_id IS NOT NULL AND l.correlation_id IS NOT NULL)) AND e.event_type NOT IN (?3,?4,?5,?6) GROUP BY l.instance_id, l.run_id, l.lease_id, CASE WHEN l.run_id IS NULL THEN l.request_id END, CASE WHEN l.run_id IS NULL THEN l.correlation_id END) g JOIN ledger_events f ON f.sequence=g.first_sequence ORDER BY g.first_sequence";
 
+/// What `SCOPE_EXTENTS` is asked with for the records `from..=through`.
+fn scope_extent_values((from, through): (u64, u64)) -> GlobalLedgerResult<Vec<SqlValue>> {
+    let mut parameters = vec![
+        SqlValue::Integer(encode(from)),
+        SqlValue::Integer(encode(through)),
+    ];
+    for event_type in [
+        EventType::ArtifactPinRecorded,
+        EventType::ArtifactPinReleased,
+        EventType::ArtifactEvictionIntent,
+        EventType::ArtifactEvictionOutcome,
+    ] {
+        parameters.push(SqlValue::Text(views::key(event_type)?));
+    }
+    Ok(parameters)
+}
+
 /// LN-7: one row of `SCOPE_EXTENTS`.
 fn scope_extent(row: SqlRow) -> GlobalLedgerResult<ScopeExtent> {
     let invalid = || {
@@ -6202,6 +6217,19 @@ fn project_stored_record(
     project_stored_bytes(database, stored, bytes, previous)
 }
 
+/// The keyed tag of a record's row: over its bytes, their hash and the hash of the record before it.
+fn record_tag(
+    database: &RuntimeDatabase,
+    bytes: &[u8],
+    hash: &str,
+    previous: Option<&str>,
+) -> String {
+    database.integrity_tag(
+        "ledger-event-v1",
+        &[bytes, hash.as_bytes(), previous.unwrap_or("").as_bytes()],
+    )
+}
+
 /// Verification side: hash and tag over the bytes as stored, index columns from the
 /// decoded record. The record is not re-serialized, so an additive `serde(default)` field
 /// leaves an existing row verifiable.
@@ -6219,10 +6247,7 @@ fn project_stored_bytes(
         )
     })?;
     let hash = format!("sha256:{:x}", Sha256::digest(&bytes));
-    let tag = database.integrity_tag(
-        "ledger-event-v1",
-        &[&bytes, hash.as_bytes(), previous.unwrap_or("").as_bytes()],
-    );
+    let tag = record_tag(database, &bytes, &hash, previous);
     let sequence = SqlValue::Integer(encode(stored.sequence()));
     let row = vec![
         sequence.clone(),

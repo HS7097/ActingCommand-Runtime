@@ -3,8 +3,9 @@
 //! Workflow #285 R2 (`contracts/ledger-observer.md` §11.12): the reclaimed records of a ledger. A
 //! record whose look-back is over may one day be taken out of the ledger. Its sequence then stays
 //! recorded as reclaimed, one bit of `ledger_reclaimed`, and a ledger with such records is one of
-//! format 3 (`RECLAIMED_FORMAT_VERSION`), which has that table and the three beside it. No code
-//! makes such a ledger yet: this build reads one, and every ledger it creates is of format 2.
+//! format 3 (`RECLAIMED_FORMAT_VERSION`), which has that table and the three beside it. Only
+//! `ledger-maintenance reclaim-build` makes such a ledger (Workflow #285 R4), in a folder beside the
+//! state root, where no Runtime runs on it; every ledger a Runtime creates is of format 2.
 //!
 //! - **A sequence without its row** is one of two things to a reader that wants every sequence:
 //!   recorded here, and the read goes on; or not recorded, and it is the damage it always was, with
@@ -48,9 +49,10 @@ use std::collections::BTreeMap;
 ///   tally counts them.
 /// - `ledger_reclaimed_runs`: by run and class of its records, how far their reclaiming is.
 /// - `ledger_reclaim_state`: what the reclaiming goes by; `generation` counts the changes, and
-///   `facts_before_sequence` is the last sequence whose fact records may have been reclaimed, all but
-///   the latest of each key (Workflow #285 R3, `point_read::facts_kept_from`): NULL when none was.
-#[cfg(any(test, feature = "test-hooks"))]
+///   `facts_before_sequence` is the last sequence whose fact records may have been reclaimed
+///   (Workflow #285 R3, `point_read::facts_kept_from`; NULL when none was): the plan's fact watermark
+///   itself, as `contracts/ledger-observer.md` §11.12 says it. Of the facts through it the last
+///   publication of each key and its last invalidation stay, and none after it goes.
 const SCHEMA: &str = "CREATE TABLE ledger_reclaimed (
     segment INTEGER PRIMARY KEY CHECK (segment >= 0),
     bits BLOB NOT NULL,
@@ -89,6 +91,14 @@ CREATE TABLE ledger_reclaim_state (
     source_head_sequence INTEGER,
     source_head_sha256 TEXT
 ) STRICT;";
+
+/// Their names.
+pub(super) const TABLES: [&str; 4] = [
+    "ledger_reclaimed",
+    "ledger_reclaimed_counts",
+    "ledger_reclaimed_runs",
+    "ledger_reclaim_state",
+];
 
 /// The bytes of a segment's bits.
 const SEGMENT_BYTES: usize = (SEGMENT_RECORDS / 8) as usize;
@@ -167,6 +177,83 @@ fn integrity_tag(
             &at_unix_ms.to_be_bytes(),
         ],
     )
+}
+
+/// The four tables of format 3, empty, in the caller's transaction (Workflow #285 R4). Whoever makes
+/// them writes the format's number too.
+pub(super) fn create(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(SCHEMA)
+}
+
+/// Writes the rows of `ledger_reclaimed` for `removed`, one bit for each sequence of the ledger as a
+/// plan's bits have them: a segment none of whose sequences is set has no row (Workflow #285 R4).
+pub(super) fn write_bits(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    removed: &[u8],
+    (rule_version, at_unix_ms): (u64, u64),
+) -> rusqlite::Result<()> {
+    let mut insert = connection.prepare(
+        "INSERT INTO ledger_reclaimed (segment,bits,records,rule_version,at_unix_ms,integrity_tag) VALUES (?1,?2,?3,?4,?5,?6)",
+    )?;
+    for (segment, set) in (0_u64..).zip(removed.chunks(SEGMENT_BYTES)) {
+        let records = count_set(set);
+        if records == 0 {
+            continue;
+        }
+        let mut bits = set.to_vec();
+        bits.resize(SEGMENT_BYTES, 0);
+        let meta = (records, rule_version, at_unix_ms);
+        let tag = integrity_tag(database, segment, &bits, meta);
+        insert.execute(rusqlite::params![
+            segment as i64,
+            bits,
+            records as i64,
+            rule_version as i64,
+            encode(at_unix_ms),
+            tag
+        ])?;
+    }
+    Ok(())
+}
+
+/// Every reclaimed sequence through `head`, in the same shape (Workflow #285 R4). A row that cannot be
+/// trusted is `ledger_index_mismatch`, and so is a bit past the head.
+pub(super) fn read_bits(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    head: u64,
+) -> GlobalLedgerResult<Vec<u8>> {
+    let overflow = || mismatch(format!("head_sequence={head}"));
+    let mut all = vec![0_u8; usize::try_from(head.div_ceil(8)).map_err(|_| overflow())?];
+    for row in read_rows_bound(connection, READ_SEGMENTS, &[], None, &mut 0, false)? {
+        let segment = segment_number(&row)?;
+        let bits = match Stored::of(database, segment, row) {
+            Stored::Bits { bits, .. } => bits,
+            Stored::Nothing => continue,
+            Stored::Unreadable(check) => {
+                return Err(mismatch(format!("segment={segment} check={check}")));
+            }
+        };
+        let from = usize::try_from(segment)
+            .ok()
+            .and_then(|segment| segment.checked_mul(SEGMENT_BYTES))
+            .ok_or_else(overflow)?;
+        for (at, byte) in bits.into_iter().enumerate().filter(|(_, byte)| *byte != 0) {
+            match all.get_mut(from.saturating_add(at)) {
+                Some(slot) => *slot = byte,
+                None => return Err(overflow()),
+            }
+        }
+    }
+    let past_the_head = head % 8 != 0
+        && all
+            .last()
+            .is_some_and(|byte| u64::from(byte.leading_zeros()) < 8 - head % 8);
+    if past_the_head {
+        return Err(overflow());
+    }
+    Ok(all)
 }
 
 /// How many of `bits` are set.

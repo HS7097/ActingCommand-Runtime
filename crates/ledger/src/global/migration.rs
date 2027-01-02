@@ -159,14 +159,18 @@ pub struct LedgerArchiveSegment {
     pub records: Vec<Vec<u8>>,
 }
 
-// Workflow #285 R1: what a reclaim would let go of a stopped ledger or of a marked copy of one.
+// Workflow #285 R1: what a reclaim would let go of a stopped ledger or of a marked copy of one; R4: the
+// database written anew without it, and its comparison with the one it was made from.
 pub use super::sqlite::reclaim::{
-    LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimAnswer, LedgerReclaimBits,
-    LedgerReclaimClass, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
-    LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimKept, LedgerReclaimKind,
-    LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress,
-    LedgerReclaimRule, LedgerReclaimStartLine, LedgerReclaimStarts, LedgerReclaimUndecided,
-    LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
+    LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimAnswer, LedgerReclaimApproval,
+    LedgerReclaimBits, LedgerReclaimBuildInputs, LedgerReclaimBuilt, LedgerReclaimCheck,
+    LedgerReclaimCheckResult, LedgerReclaimClass, LedgerReclaimCompareInputs,
+    LedgerReclaimComparison, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
+    LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimJudged, LedgerReclaimKept,
+    LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan,
+    LedgerReclaimProgress, LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimStartLine,
+    LedgerReclaimStarts, LedgerReclaimStep, LedgerReclaimUndecided, LedgerReclaimUnfinished,
+    LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, LedgerReclaimWatch,
 };
 
 /// No journal writes occur until this same held file is moved into the final writer.
@@ -177,7 +181,7 @@ pub struct LedgerMaintenance {
     limits: MaintenanceLimits,
     deadline: Instant,
     /// Workflow #285 R1: the root is a copy taken of a running Runtime's, whose writer record says
-    /// that its writer is at work: nobody is. Only the reclaim plan reads such a root.
+    /// that its writer is at work: nobody is. Only the reclaim's commands read such a root.
     copied: bool,
 }
 
@@ -296,6 +300,37 @@ impl LedgerMaintenance {
     ) -> GlobalLedgerResult<LedgerReclaimAnswer> {
         self.require_root(database.root())?;
         sqlite::reclaim::plan(database, inputs, look)
+    }
+
+    /// Workflow #285 R4 (`contracts/ledger-maintenance.md`, "A database without the reclaimed
+    /// records"): writes a new database from `database`, which [`Self::open_for_reclaim`] opened,
+    /// without the records both the approved plan and a judgment made now let go. `database` is only
+    /// read. `judged` is told what that comes to before a file is made; where it is too little of the
+    /// plan, none is (`ledger_reclaim_shortfall`). No time limit; `None`: `watch` stopped it, and what is
+    /// in the folder is no database. What it returns is none to use before [`Self::reclaim_compare`]
+    /// passed it.
+    pub fn reclaim_build(
+        &self,
+        database: &RuntimeDatabase,
+        inputs: &LedgerReclaimBuildInputs,
+        watch: &Arc<LedgerReclaimWatch>,
+        judged: impl FnOnce(&LedgerReclaimJudged),
+    ) -> GlobalLedgerResult<Option<LedgerReclaimBuilt>> {
+        self.require_root(database.root())?;
+        sqlite::reclaim::build(database, inputs, watch, judged)
+    }
+
+    /// Workflow #285 R4: holds `built`, a database [`Self::reclaim_build`] wrote, against the `database`
+    /// it was made from. Both are only read. `None`: `watch` stopped it.
+    pub fn reclaim_compare(
+        &self,
+        database: &Arc<RuntimeDatabase>,
+        built: &Arc<RuntimeDatabase>,
+        inputs: LedgerReclaimCompareInputs<'_>,
+        watch: &Arc<LedgerReclaimWatch>,
+    ) -> GlobalLedgerResult<Option<LedgerReclaimComparison>> {
+        self.require_root(database.root())?;
+        sqlite::reclaim::compare(database, built, inputs, watch)
     }
 
     /// Freezes a Segment root as an import source. Workflow #375 R5a: it reads no artifact

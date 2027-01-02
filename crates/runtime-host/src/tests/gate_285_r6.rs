@@ -170,7 +170,7 @@ impl Bed {
 }
 
 /// A connection of the Lab's command line.
-fn lab(host: &RuntimeHost) -> TestClient {
+pub(super) fn lab(host: &RuntimeHost) -> TestClient {
     let mut client = TestClient::connect(host);
     let bind = client.request(RuntimeOperation::BindChannel {
         channel: RuntimeChannel::Lab,
@@ -196,12 +196,12 @@ fn ask(client: &mut TestClient, operation: RuntimeOperation) -> RuntimeReceipt {
     client.send(&request)
 }
 
-fn change(client: &mut TestClient, action: LedgerHoldAction) -> RuntimeReceipt {
+pub(super) fn change(client: &mut TestClient, action: LedgerHoldAction) -> RuntimeReceipt {
     ask(client, RuntimeOperation::LedgerHold { action })
 }
 
 #[track_caller]
-fn changed(receipt: &RuntimeReceipt) -> LedgerHoldChange {
+pub(super) fn changed(receipt: &RuntimeReceipt) -> LedgerHoldChange {
     assert_eq!(
         receipt.state(),
         RuntimeReceiptState::Completed,

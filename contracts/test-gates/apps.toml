@@ -246,6 +246,14 @@ tests = [
 ]
 incident = ["#285 R1"]
 
+# `actingd ledger-maintenance reclaim-build` (Workflow #285 R4, since 0.12.206; contracts/ledger-maintenance.md, "A database without the reclaimed records"): it takes the same two files as reclaim-plan; on a real closed root, by a plan of it, its report is reclaim-build-sqlite with qualified true and activated false and names the database build.json names, with compare reclaim-compare-sqlite; the report of a refusal names the member and says nothing of a qualified database; its lines on stderr name the command
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_285_reclaim_plan::r4_a1_reclaim_build_takes_the_same_two_files_and_reports_the_new_database",
+]
+incident = ["#285 R4"]
+
 # request-shutdown --wait waits for the exact owner epoch's close and its process's exit; another epoch's close never counts, and past its time it is shutdown_wait_timeout with the last state seen (Workflow #382 A-1 G11, injected poller and clock). Workflow #434 LAB-7: the wait is lab-ops' `shutdown_wait`, which the Lab's `shutdown --wait` runs; its three tests moved there from actingctl
 [[gate]]
 key = "18"

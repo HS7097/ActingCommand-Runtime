@@ -10138,9 +10138,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan request, whose refused member is field (empty: the request file itself). No file of a plan was written. Most of a request is refused before the state root is touched; no_frames_in and an observations_before_unix_ms later than the newest record are refused once the root is held, so that a stopped root's owner journal then has the open and close records of the pass, and the latter after the ledger's head was read.",
-      "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, the root did not support frame queries, or the archive-plan range was empty, reversed or longer than 4096 records. For reclaim-plan: the request cannot be read or holds an unknown member, it names both a profile and cutoffs or neither, the cutoffs are out of order or later than the ledger's newest record, out_dir is not an empty folder, files_list is missing for a copy, given for a stopped root or no list of files, or no_frames_in does not name a frame folder the plan is given no frame of, or names one it is given frames of.",
-      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records. For reclaim-plan correct the member field names and run it again with an empty out_dir. Name a folder in no_frames_in only after looking that it holds no frame: a folder that is missing and a list that is not whole look the same to the plan, which then lets go what the frames would keep."
+      "description": "Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan or reclaim-build request, whose refused member is field (empty: the request file itself). No file of a plan and no new database was written. Most of a request is refused before the state root is touched; no_frames_in, holds_file, temp_dir, an observations_before_unix_ms later than the newest record and, with compare, out_dir are refused once the root is held, so that a stopped root's owner journal then has the open and close records of the pass. A cause, when there is one, says more: for plan_dir it is ledger_reclaim_plan_mismatch.",
+      "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, the root did not support frame queries, or the archive-plan range was empty, reversed or longer than 4096 records. For reclaim-plan: the request cannot be read or holds an unknown member, it names both a profile and cutoffs or neither, the cutoffs are out of order or later than the ledger's newest record, out_dir is not an empty folder, files_list is missing for a copy, given for a stopped root or no list of files, no_frames_in does not name a frame folder the command is given no frame of, or names one it is given frames of, or holds_file is no exported list of holds. holds_file is refused too when a mark in the ledger itself says neither a run nor a range. For reclaim-build also: plan_dir holds no whole plan of this build's rules, plan_sha256 is another plan's, start_read_log names no record, a number is outside what the contract lets it be, or with compare out_dir holds neither a build.json that is whole and fits the database beside it nor, without one, a written.json.",
+      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records. For reclaim-plan and reclaim-build correct the member field names and run it again with an empty out_dir. Name a folder in no_frames_in only after looking that it holds no frame: a folder that is missing and a list that is not whole look the same to the command, which then lets go what the frames would keep. A folder that compare refuses holds no database to use: build again into an empty one."
     },
     "maintenance_check_interrupted": {
       "category": "error",
@@ -10158,9 +10158,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.195",
-      "description": "actingd ledger-maintenance verify --structure, or since 0.12.206 reclaim-plan, was stopped before it reached its end. The structure check then says nothing about the file: neither that it is sound nor that it is damaged. Damage SQLite had already listed when the check was stopped is state_database_corrupt instead; but what it finds while it walks the pages it lists only at the end of that walk, so an interrupt during the walk loses it. A stopped reclaim-plan wrote none of its files.",
+      "description": "actingd ledger-maintenance verify --structure, or since 0.12.206 reclaim-plan or reclaim-build, was stopped before it reached its end. The structure check then says nothing about the file: neither that it is sound nor that it is damaged. Damage SQLite had already listed when the check was stopped is state_database_corrupt instead; but what it finds while it walks the pages it lists only at the end of that walk, so an interrupt during the walk loses it. A stopped reclaim-plan wrote none of its files. A stopped reclaim-build wrote no build.json, and without it whatever its folder holds is no database to use; a written.json there says only that the writing had come to its end.",
       "common_causes": "Ctrl+C or Ctrl+Break in the console the command ran in.",
-      "handling": "The database was only read, and the state root is given back, so a Runtime can start on it. When you need the answer, run the command again with time to finish: it starts from the beginning, has no time limit, and its lines on stderr say how far it is. Do not take this for a sign of a sound file."
+      "handling": "The state root's database was only read, and the state root is given back, so a Runtime can start on it. When you need the answer, run the command again with time to finish: it starts from the beginning, has no time limit, and its lines on stderr say how far it is. reclaim-build needs an empty folder for it; where the folder has a written.json, the same request with compare only makes the comparison again, which qualifies nothing. Do not take this for a sign of a sound file."
     },
     "maintenance_evidence_capacity_exceeded": {
       "category": "error",
@@ -11111,9 +11111,29 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The file ledger-copy.json marks a state root as a copy taken of a running Runtime's, and it cannot be read as such a mark or does not match the root beside it: field names the member (empty: the file itself). No file of a plan was written. Only source_head_sequence is compared after the ledger's head was read; everything else is refused before the ledger is opened.",
-      "common_causes": "The copy was not finished, the mark has another schema or an unknown member, a file of the state database is longer or shorter than the mark says or is not in it, the request names another list of files than the mark, or the ledger's newest record is another than the mark names.",
+      "description": "The file ledger-copy.json marks a state root as a copy taken of a running Runtime's, and it cannot be read as such a mark or does not match the root beside it: field names the member (empty: the file itself). No file of a plan and no new database was written. Only source_head_sequence is compared after the ledger's head was read; everything else is refused before the ledger is opened.",
+      "common_causes": "The copy was not finished, the mark has another schema or an unknown member or does not say which list of the frames' files was made with the copy (files_list), a file of the state database is longer or shorter than the mark says or is not in it, the request names another list of files than the mark, or the ledger's newest record is another than the mark names.",
       "handling": "Take the copy again with the program that made it and let it write the mark last. Do not write or correct ledger-copy.json by hand, and never put one into a state root a Runtime uses: a root without it is taken for a stopped one."
+    },
+    "ledger_start_reads_write_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The file that ledger_observer.start_read_log_path names, in which a Runtime says which ledger records it read, could not be written; the cause is the system's error. At the end of a start it fails that start, at the end of a close it is that close's failure. The ledger is untouched by it. A Runtime without the key never writes the file and never has this failure.",
+      "common_causes": "The folder of the path does not exist, the disk is full, or the file is read-only or held open by another program.",
+      "handling": "The key is for the rehearsal of a reclaim on a copy of a state root. Name a file in a folder that exists and can be written, and start again: without the file the rehearsal has shown nothing. In the configuration of a Runtime at work, take the key out."
     },
     "ledger_open_slow": {
       "category": "warning",
@@ -32189,7 +32209,23 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Reading the mark ledger-copy.json of a copied state root and comparing it with the database files beside it, before ledger-maintenance reclaim-plan reads the copy without asking whether its writer closed."
+      "description": "Reading the mark ledger-copy.json of a copied state root and comparing it with the database files beside it, before ledger-maintenance reclaim-plan or reclaim-build reads the copy without asking whether its writer closed."
+    },
+    "write_ledger_reclaim_build": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Writing one of the two files of ledger-maintenance reclaim-build beside a new database: written.json once the database was written to its end, before it is compared, and build.json once it passed every check, the last thing that is written of it. Without a whole build.json the folder holds no database to use."
+    },
+    "write_ledger_start_reads": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Writing which ledger records a Runtime read to the file ledger_observer.start_read_log_path names: at the end of its start, before a client can find it, and again after its ledger closed."
     },
     "read_instance_queue_order": {
       "owner": "runtime-host",

@@ -21,8 +21,10 @@ use super::plan::{
     LedgerReclaimStartLine, LedgerReclaimUndecided, LedgerReclaimUnfinished,
     LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, RULE_VERSION,
 };
-use super::{LedgerReclaimCutoffs, LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimPass};
-use super::{PLAN, Watch};
+use super::{
+    LedgerReclaimCutoffs, LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimPass,
+    LedgerReclaimStarts, PLAN, Watch, identifier,
+};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::StoredEventRecord;
 use crate::global::history::{DEFAULT_HISTORY_PAGE_ROWS, HistorySelection};
@@ -34,6 +36,7 @@ use crate::global::{
 use actingcommand_contract::outcome::Code;
 use actingcommand_contract::{
     ArtifactId, EventPayload, EventQuery, EventSeverity, EventSource, EventType, FactPayload,
+    InstanceId, LedgerHeld, RunId,
 };
 use actingcommand_runtime_database::{RuntimeDatabase, digest};
 use rusqlite::types::ValueRef;
@@ -44,10 +47,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 const RUN_SPANS: &str = "SELECT run_id,MIN(sequence),MAX(sequence) FROM ledger_links INDEXED BY ledger_links_run WHERE run_id>'' GROUP BY run_id";
 /// The records of a type that belong to a run: the type index and the link row's key.
 const RUN_RECORDS: &str = "SELECT e.sequence,l.run_id FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?2 AND e.sequence<=?3 AND l.run_id IS NOT NULL ORDER BY e.sequence";
-/// The presses of the runs' steps and what ends one, in the ledger's order, each with its run and the
-/// action of its step: a press was announced (0), its effect completed or its step finished (1). Each
-/// part is in order by the type index, so they are merged and nothing is sorted.
-const STEP_EFFECTS: &str = "SELECT e.sequence,l.run_id,l.action_id,0 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?4 AND e.sequence<=?5 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,1 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?2 AND e.sequence>?4 AND e.sequence<=?5 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,1 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?3 AND e.sequence>?4 AND e.sequence<=?5 AND l.run_id IS NOT NULL ORDER BY 1";
+/// The presses of the runs' steps and what becomes of one, in the ledger's order, each with its run and
+/// the action of its step: a press was announced (0), its effect completed or its step finished (1), an
+/// input of the run was made (2, whose own action is another one). Each part is in order by the type
+/// index, so they are merged and nothing is sorted.
+const STEP_EFFECTS: &str = "SELECT e.sequence,l.run_id,l.action_id,0 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?5 AND e.sequence<=?6 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,1 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?2 AND e.sequence>?5 AND e.sequence<=?6 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,1 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?3 AND e.sequence>?5 AND e.sequence<=?6 AND l.run_id IS NOT NULL UNION ALL SELECT e.sequence,l.run_id,l.action_id,2 FROM ledger_events e INDEXED BY ledger_view_index_type_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?4 AND e.sequence>?5 AND e.sequence<=?6 AND l.run_id IS NOT NULL ORDER BY 1";
 /// The records of a type with their runs and times.
 const TIMED_RECORDS: &str = "SELECT e.sequence,l.run_id,e.timestamp_unix_ms FROM ledger_events e INDEXED BY ledger_view_index_type_v1 LEFT JOIN ledger_links l ON l.sequence=e.sequence WHERE e.event_type=?1 AND e.sequence>?2 AND e.sequence<=?3 ORDER BY e.sequence";
 /// The records of a type with their bytes.
@@ -64,13 +68,18 @@ const FRAME_RECORDS: &str =
 const NAMING_RECORDS: &str =
     "SELECT sequence FROM ledger_frame_refs WHERE target_kind=?1 AND target_id=?2";
 const TIME_OF: &str = "SELECT timestamp_unix_ms FROM ledger_events WHERE sequence=?1";
+/// Of the records before a place and a time, the one of the latest time, the last of them where several
+/// name it: by the time index from its end.
+const LATEST_BEFORE: &str = "SELECT sequence FROM ledger_events INDEXED BY ledger_view_index_time_v1 WHERE timestamp_unix_ms<?1 AND sequence<?2 ORDER BY timestamp_unix_ms DESC,sequence DESC LIMIT 1";
+/// The runs of the records of a stretch of time, by the time index.
+const RUNS_OF_TIME: &str = "SELECT l.run_id FROM ledger_events e INDEXED BY ledger_view_index_time_v1 CROSS JOIN ledger_links l ON l.sequence=e.sequence WHERE e.timestamp_unix_ms>=?1 AND e.timestamp_unix_ms<=?2 AND l.run_id IS NOT NULL";
 /// Every record in the ledger's order, with its link row, by both tables' keys. The length of a BLOB is
 /// in its row's header: no record is read.
-const WALK: &str = "SELECT e.sequence,e.event_type,e.severity,e.origin_source,e.timestamp_unix_ms,length(e.canonical_record),l.sequence,l.instance_id,l.run_id FROM ledger_events e NOT INDEXED LEFT JOIN ledger_links l ON l.sequence=e.sequence WHERE e.sequence>?1 AND e.sequence<=?2 ORDER BY e.sequence";
+pub(super) const WALK: &str = "SELECT e.sequence,e.event_type,e.severity,e.origin_source,e.timestamp_unix_ms,length(e.canonical_record),l.sequence,l.instance_id,l.run_id FROM ledger_events e NOT INDEXED LEFT JOIN ledger_links l ON l.sequence=e.sequence WHERE e.sequence>?1 AND e.sequence<=?2 ORDER BY e.sequence";
 
 /// Tests: every statement of the plan, for the plan check; [`INDEX_NAMES`] reads its table whole.
 #[cfg(test)]
-pub(super) const STATEMENTS: [&str; 12] = [
+pub(super) const STATEMENTS: [&str; 14] = [
     RUN_SPANS,
     RUN_RECORDS,
     STEP_EFFECTS,
@@ -82,14 +91,17 @@ pub(super) const STATEMENTS: [&str; 12] = [
     ARTIFACT_RECORDS,
     FRAME_RECORDS,
     NAMING_RECORDS,
+    LATEST_BEFORE,
+    RUNS_OF_TIME,
     WALK,
 ];
 
 /// One bit for each sequence from 1 through the head, as `plan.bits` has them.
-struct Bits(Vec<u8>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Bits(pub(super) Vec<u8>);
 
 impl Bits {
-    fn through(head: u64) -> GlobalLedgerResult<Self> {
+    pub(super) fn through(head: u64) -> GlobalLedgerResult<Self> {
         usize::try_from(head.div_ceil(8))
             .map(|bytes| Self(vec![0; bytes]))
             .map_err(|_| {
@@ -107,7 +119,7 @@ impl Bits {
     }
 
     /// A sequence past the head names no record of this plan.
-    fn set(&mut self, sequence: u64) {
+    pub(super) fn set(&mut self, sequence: u64) {
         if let Some((byte, bit)) = Self::place(sequence)
             && let Some(byte) = self.0.get_mut(byte)
         {
@@ -115,10 +127,42 @@ impl Bits {
         }
     }
 
-    fn has(&self, sequence: u64) -> bool {
+    pub(super) fn has(&self, sequence: u64) -> bool {
         Self::place(sequence)
             .and_then(|(byte, bit)| Some(self.0.get(byte)? & bit != 0))
             .unwrap_or(false)
+    }
+
+    /// How many are set.
+    pub(super) fn count(&self) -> u64 {
+        self.0.iter().map(|byte| u64::from(byte.count_ones())).sum()
+    }
+
+    /// Those of these that are set in `other` too, which may be shorter.
+    pub(super) fn and(mut self, other: &[u8]) -> Self {
+        for (at, byte) in self.0.iter_mut().enumerate() {
+            *byte &= other.get(at).copied().unwrap_or(0);
+        }
+        self
+    }
+
+    /// The first that is set.
+    pub(super) fn first(&self) -> Option<u64> {
+        let at = self.0.iter().position(|byte| *byte != 0)?;
+        let bit = u64::from(self.0[at].trailing_zeros());
+        Some(at as u64 * 8 + bit + 1)
+    }
+
+    /// Each that is set, in order.
+    pub(super) fn each(&self) -> impl Iterator<Item = u64> + '_ {
+        (0_u64..)
+            .zip(self.0.iter().copied())
+            .filter(|(_, byte)| *byte != 0)
+            .flat_map(|(at, byte)| {
+                (0_u64..8)
+                    .filter(move |bit| byte & (1_u8 << *bit) != 0)
+                    .map(move |bit| at * 8 + bit + 1)
+            })
     }
 }
 
@@ -126,18 +170,28 @@ impl Bits {
 #[derive(Clone, Copy)]
 struct Expiry {
     before_unix_ms: u64,
-    /// The first record of that time or a later one. Nothing in the ledger promises that its times
-    /// only rise: a clock that was set back writes old times after newer records. So none from this
-    /// one on has outlived the look-back, whatever time it names.
+    /// The record after the latest one that has outlived the look-back. Nothing in the ledger promises
+    /// that its times only rise: a clock that was set back writes old times after newer records. So
+    /// none from the first record of that time or a later one on has outlived it, whatever time it
+    /// names; and none after the latest time before that record either, for it was written after a
+    /// record whose clock was ahead of its own: a machine that was off for longer than the look-back and
+    /// came up with its clock reset leaves no record within the look-back before such a stretch.
     before_sequence: u64,
 }
 
 impl Expiry {
     fn of(ledger: &Ledger<'_>, before_unix_ms: u64) -> GlobalLedgerResult<Self> {
-        let first_after = time_start(ledger.connection, before_unix_ms)?;
+        let first_after = time_start(ledger.connection, before_unix_ms)?
+            .unwrap_or_else(|| ledger.head.saturating_add(1));
+        let mut latest = None;
+        let values = [before_unix_ms, first_after].map(|value| SqlValue::Integer(encode(value)));
+        ledger.each(LATEST_BEFORE, &values, |row| {
+            latest = Some(ordered(row, 0)?);
+            Ok(())
+        })?;
         Ok(Self {
             before_unix_ms,
-            before_sequence: first_after.unwrap_or_else(|| ledger.head.saturating_add(1)),
+            before_sequence: latest.map_or(first_after, |latest: u64| latest.saturating_add(1)),
         })
     }
 }
@@ -200,6 +254,7 @@ struct Terminal {
 /// What the first pass knows of a run.
 #[derive(Default)]
 struct Run {
+    first_sequence: u64,
     last_sequence: u64,
     requested: bool,
     dispatches_admitted: u64,
@@ -207,8 +262,11 @@ struct Run {
     /// It began a step: what the step does is announced (a press) or is not (starting the
     /// application, a program of somebody else's).
     began: bool,
-    /// The actions of its steps whose latest press has no end yet.
-    open_effects: BTreeSet<String>,
+    /// The actions of its steps whose latest press has no end yet, each with whether the run recorded
+    /// an input after that press and before its next one.
+    open_effects: BTreeMap<String, bool>,
+    /// The action of its latest press.
+    latest_press: Option<String>,
     /// The index table still holds one of its intents open.
     open_intent: bool,
     terminal: Option<Terminal>,
@@ -246,8 +304,12 @@ impl Run {
     /// only where every input of the step was made. How many there are of each tells nothing: starting
     /// the application completes an effect nobody announced, and a list is scrolled, or several things
     /// are chosen, by more presses than are completed.
+    ///
+    /// A list that was scrolled and never showed what the step looked for ends the run without the end
+    /// of the step, though every press of it was made, which the run's own input records say. Such a
+    /// run stays whole as well, and is counted apart from one whose press may not have been made.
     fn unfinished(&self) -> Option<LedgerReclaimUnfinished> {
-        if !self.open_effects.is_empty() {
+        if self.open_effects.values().any(|made| !made) {
             Some(LedgerReclaimUnfinished::OpenEffect)
         } else if self.dispatches_admitted > self.dispatches_completed {
             Some(LedgerReclaimUnfinished::OpenDispatch)
@@ -255,6 +317,8 @@ impl Run {
             Some(LedgerReclaimUnfinished::OpenIntent)
         } else if self.began && self.terminal.is_none_or(|terminal| terminal.cut) {
             Some(LedgerReclaimUnfinished::Cut)
+        } else if !self.open_effects.is_empty() {
+            Some(LedgerReclaimUnfinished::MadeEffect)
         } else {
             None
         }
@@ -375,7 +439,7 @@ fn unreadable() -> GlobalLedgerError {
 }
 
 /// A sequence or a time, as the ledger's tables store them.
-fn ordered(row: &Row<'_>, column: usize) -> GlobalLedgerResult<u64> {
+pub(super) fn ordered(row: &Row<'_>, column: usize) -> GlobalLedgerResult<u64> {
     match row.get_ref(column).map_err(sql_failed)? {
         ValueRef::Integer(value) => Ok(decode(value)),
         _ => Err(unreadable()),
@@ -383,14 +447,14 @@ fn ordered(row: &Row<'_>, column: usize) -> GlobalLedgerResult<u64> {
 }
 
 /// A plain count of bytes.
-fn count(row: &Row<'_>, column: usize) -> GlobalLedgerResult<u64> {
+pub(super) fn count(row: &Row<'_>, column: usize) -> GlobalLedgerResult<u64> {
     match row.get_ref(column).map_err(sql_failed)? {
         ValueRef::Integer(value) => u64::try_from(value).map_err(|_| unreadable()),
         _ => Err(unreadable()),
     }
 }
 
-fn text<'r>(row: &'r Row<'_>, column: usize) -> GlobalLedgerResult<Option<&'r str>> {
+pub(super) fn text<'r>(row: &'r Row<'_>, column: usize) -> GlobalLedgerResult<Option<&'r str>> {
     match row.get_ref(column).map_err(sql_failed)? {
         ValueRef::Null => Ok(None),
         ValueRef::Text(bytes) => std::str::from_utf8(bytes)
@@ -443,7 +507,7 @@ pub(super) fn judge(
     };
     let expiries = Expiries::of(&ledger, inputs.cutoffs)?;
     let starts = starts(&ledger)?;
-    let start_line = start_line(database, &ledger, inputs, &starts)?;
+    let start_line = start_line(database, &ledger, &inputs.starts, &starts)?;
     let mut named = Named::before(head, expiries.steps)?;
     let mut runs = runs(&ledger, inputs, &starts, &mut named)?;
     watch.enter(LedgerReclaimPass::Named);
@@ -506,11 +570,28 @@ fn starts(ledger: &Ledger<'_>) -> GlobalLedgerResult<Vec<(u64, u64)>> {
     Ok(starts)
 }
 
+/// The start line of the ledger `connection` reads, whose head is `head`, alone: how far back the next
+/// start would read in it.
+pub(super) fn start_line_of(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    head: u64,
+    known: &LedgerReclaimStarts,
+    watch: &Watch,
+) -> GlobalLedgerResult<LedgerReclaimStartLine> {
+    let ledger = Ledger {
+        connection,
+        head,
+        watch,
+    };
+    start_line(database, &ledger, known, &starts(&ledger)?)
+}
+
 /// The start line, and what it is the least of.
 fn start_line(
     database: &RuntimeDatabase,
     ledger: &Ledger<'_>,
-    inputs: &LedgerReclaimInputs,
+    known: &LedgerReclaimStarts,
     starts: &[(u64, u64)],
 ) -> GlobalLedgerResult<LedgerReclaimStartLine> {
     let sequences = starts
@@ -541,11 +622,11 @@ fn start_line(
     );
     let named = [
         owner_epochs,
-        inputs.starts.contained_settlement,
-        inputs.starts.planning_checkpoint,
-        inputs.starts.fact_snapshot,
+        known.contained_settlement,
+        known.planning_checkpoint,
+        known.fact_snapshot,
     ];
-    let dump_waits = inputs.starts.dump_waits;
+    let dump_waits = known.dump_waits;
     let sequence = named
         .into_iter()
         .collect::<Option<Vec<_>>>()
@@ -579,38 +660,17 @@ fn runs(
 ) -> GlobalLedgerResult<Runs> {
     ledger.watch.enter(LedgerReclaimPass::Runs);
     let mut runs = Runs::default();
-    let mut held = Vec::new();
     ledger.each(RUN_SPANS, &[], |row| {
         let id = text(row, 0)?.ok_or_else(unreadable)?;
-        let (first, last) = (ordered(row, 1)?, ordered(row, 2)?);
-        if inputs
-            .holds
-            .iter()
-            .any(|hold| hold.from_sequence <= last && first <= hold.through_sequence)
-        {
-            held.push((id.to_owned(), first, last));
-        }
-        runs.0.insert(
-            id.to_owned(),
-            Run {
-                last_sequence: last,
-                ..Run::default()
-            },
-        );
+        let run = Run {
+            first_sequence: ordered(row, 1)?,
+            last_sequence: ordered(row, 2)?,
+            ..Run::default()
+        };
+        runs.0.insert(id.to_owned(), run);
         Ok(())
     })?;
-    for (id, first, last) in held {
-        ledger.watch.go_on()?;
-        let mut instance = None;
-        ledger.each(INSTANCE_OF_RUN, &[SqlValue::Text(id.clone())], |row| {
-            instance = text(row, 0)?.map(str::to_owned);
-            Ok(())
-        })?;
-        let covered = covers(&inputs.holds, (first, last), instance.as_deref())?;
-        if let Some(run) = runs.named(Some(&id)) {
-            run.held = covered;
-        }
-    }
+    hold_runs(ledger, &inputs.holds, &mut runs)?;
 
     ledger.of_runs(EventType::TaskRequested, &mut runs, |run, _| {
         run.requested = true;
@@ -700,14 +760,16 @@ fn runs(
     Ok(runs)
 }
 
-/// The presses the runs' steps began, and which of them have an end ([`Run::unfinished`]). A press
-/// without an action cannot be found again: it stays open.
+/// The presses the runs' steps began, which of them have an end, and after which of the others the run
+/// recorded an input ([`Run::unfinished`]). A press without an action cannot be found again: it stays
+/// open.
 fn effects(ledger: &Ledger<'_>, runs: &mut Runs) -> GlobalLedgerResult<()> {
     let mut values = Vec::new();
     for event_type in [
         EventType::TaskEffectIntent,
         EventType::TaskEffectCompleted,
         EventType::TaskStepFinished,
+        EventType::InputCommitted,
     ] {
         values.push(SqlValue::Text(views::key(event_type)?));
     }
@@ -718,12 +780,27 @@ fn effects(ledger: &Ledger<'_>, runs: &mut Runs) -> GlobalLedgerResult<()> {
             return Ok(());
         };
         let action = text(row, 2)?;
-        if count(row, 3)? == 0 {
-            run.began = true;
-            run.open_effects
-                .insert(action.unwrap_or_default().to_owned());
-        } else if let Some(action) = action {
-            run.open_effects.remove(action);
+        match count(row, 3)? {
+            0 => {
+                let action = action.unwrap_or_default().to_owned();
+                run.began = true;
+                run.open_effects.insert(action.clone(), false);
+                run.latest_press = Some(action);
+            }
+            1 => {
+                if let Some(action) = action {
+                    run.open_effects.remove(action);
+                }
+            }
+            _ => {
+                if let Some(made) = run
+                    .latest_press
+                    .as_ref()
+                    .and_then(|press| run.open_effects.get_mut(press))
+                {
+                    *made = true;
+                }
+            }
         }
         Ok(())
     })
@@ -747,24 +824,63 @@ fn indexed_terminals(ledger: &Ledger<'_>, cut_run: Code) -> GlobalLedgerResult<H
     Ok(terminals)
 }
 
-/// Whether a hold covers a record of `instance` in the stretch `first..=last`.
-fn covers(
+/// The runs the holds keep whole: the one a hold names; and of a range's application, each that lies
+/// over a part of it or has a record of its time, whatever the place of that record.
+fn hold_runs(
+    ledger: &Ledger<'_>,
     holds: &[LedgerReclaimHold],
-    (first, last): (u64, u64),
-    instance: Option<&str>,
-) -> GlobalLedgerResult<bool> {
-    for hold in holds
-        .iter()
-        .filter(|hold| hold.from_sequence <= last && first <= hold.through_sequence)
-    {
-        let (Some(held), Some(instance)) = (hold.instance_id, instance) else {
-            return Ok(true);
+    runs: &mut Runs,
+) -> GlobalLedgerResult<()> {
+    for hold in holds {
+        ledger.watch.go_on()?;
+        let (from_sequence, to_sequence, times) = match &hold.held {
+            LedgerHeld::Run { run_id } => {
+                if let Some(run) = runs.named(Some(&views::key(run_id)?)) {
+                    run.held = true;
+                }
+                continue;
+            }
+            LedgerHeld::Range {
+                from_sequence,
+                to_sequence,
+                from_unix_ms,
+                to_unix_ms,
+                ..
+            } => (*from_sequence, *to_sequence, [*from_unix_ms, *to_unix_ms]),
         };
-        if views::key(held)? == instance {
-            return Ok(true);
+        let mut touched = runs
+            .0
+            .iter()
+            .filter(|(_, run)| {
+                run.first_sequence <= to_sequence && from_sequence <= run.last_sequence
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<HashSet<_>>();
+        let times = times.map(|at| SqlValue::Integer(encode(at)));
+        ledger.each(RUNS_OF_TIME, &times, |row| {
+            if let Some(id) = text(row, 0)?
+                && !touched.contains(id)
+            {
+                touched.insert(id.to_owned());
+            }
+            Ok(())
+        })?;
+        for id in touched {
+            ledger.watch.go_on()?;
+            let mut instance = None;
+            ledger.each(INSTANCE_OF_RUN, &[SqlValue::Text(id.clone())], |row| {
+                instance = text(row, 0)?.and_then(identifier::<InstanceId>);
+                Ok(())
+            })?;
+            // Of the range only its application is asked here.
+            if hold.held.covers(None, None, instance.as_ref(), None)
+                && let Some(run) = runs.named(Some(&id))
+            {
+                run.held = true;
+            }
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 /// The second pass: the records the State projection, the stored files, the facts and the starts name.
@@ -801,9 +917,13 @@ fn name_records(
         )?;
     }
 
-    // The facts through the watermark: the latest of each key, whichever of the two it is.
-    let mut latest = HashMap::<String, u64>::new();
+    // The facts through the watermark: of each key the latest publication, and beside it the latest
+    // invalidation. The later of the two alone is not enough: a publication is written after it took
+    // effect, and another thread may write what invalidates the reading before it in between, so that
+    // the invalidation of an old reading can stand after the reading that holds. An older invalidation
+    // that a tombstone of the State names stays as well, as every record the projection names does.
     for event_type in [EventType::FactPublished, EventType::FactInvalidated] {
+        let mut latest = HashMap::<String, u64>::new();
         ledger.of_type(
             STORED_RECORDS,
             event_type,
@@ -813,16 +933,14 @@ fn name_records(
                 if keys.is_empty() {
                     named.unreadable.set(sequence);
                 }
-                for key in keys {
-                    let known = latest.entry(key).or_insert(sequence);
-                    *known = (*known).max(sequence);
-                }
+                // In the ledger's order: the last one read of a key is its latest.
+                latest.extend(keys.into_iter().map(|key| (key, sequence)));
                 Ok(())
             },
         )?;
-    }
-    for sequence in latest.into_values() {
-        named.facts.set(sequence);
+        for sequence in latest.into_values() {
+            named.facts.set(sequence);
+        }
     }
 
     // The summary that names another owner than the one before it: the first of each start among them.
@@ -1060,9 +1178,7 @@ impl Judge<'_> {
             Rule::LastNamed
         } else if record.fact && (sequence > named.fact_watermark || named.facts.has(sequence)) {
             Rule::Fact
-        } else if of_run(|run| run.held)
-            || covers(self.holds, (sequence, sequence), record.instance)?
-        {
+        } else if of_run(|run| run.held) || self.holds(record) {
             Rule::Held
         } else if named.first_entries.has(sequence) {
             Rule::FirstEntry
@@ -1072,6 +1188,23 @@ impl Judge<'_> {
             return Ok(Fate::Goes);
         };
         Ok(Fate::Stays(rule))
+    }
+
+    /// Whether a hold covers a record on its own.
+    fn holds(&self, record: &Record<'_>) -> bool {
+        if self.holds.is_empty() {
+            return false;
+        }
+        let instance = record.instance.and_then(identifier::<InstanceId>);
+        let run = record.run.and_then(identifier::<RunId>);
+        self.holds.iter().any(|hold| {
+            hold.held.covers(
+                Some(record.sequence),
+                Some(record.at_unix_ms),
+                instance.as_ref(),
+                run.as_ref(),
+            )
+        })
     }
 
     /// The third pass: every record once, in the ledger's order, and none missing.
@@ -1222,7 +1355,7 @@ impl Judged {
 }
 
 /// The stored texts of the severities, each with whether it is Warning or above.
-fn severities() -> GlobalLedgerResult<Vec<(String, bool)>> {
+pub(super) fn severities() -> GlobalLedgerResult<Vec<(String, bool)>> {
     let high = views::severities(Some(EventSeverity::Warning), None)?;
     views::severities(None, None)?
         .into_iter()
