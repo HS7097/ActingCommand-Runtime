@@ -214,6 +214,9 @@ records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trig
   the key is known to be the newer one.
 - A record still active at the position is looked up by its State tombstone when it lists a type that
   can be reclaimed. Had its trigger come by then, and only the `fact.invalidated` later, it is dropped.
+  That is told by the trigger where it is there, by two publications between the position and the
+  `fact.invalidated` (a publication first writes what was dropped before it, so the trigger came after
+  them), or by the reclaimed sequences lying on one side of the position alone.
 - A position whose facts cannot be told is refused `fact_history_reclaimed`, which names in
   `ledger_sequence` a position to ask from: one before `facts_before_sequence`, and one where the
   trigger of such a record is gone and nothing says on which side of the position it lay. Only what

@@ -102,29 +102,55 @@ fn ln2_a_the_tagged_load_equals_the_replay_on_the_synthetic_ledger() {
 
 // A ledger with a State store and a live fact store that follows it as the host's does: the
 // fixture appends records and persists only the pending invalidations a scenario names.
-struct Fixture {
+pub(super) struct Fixture {
     _root: TempDir,
-    database: Arc<RuntimeDatabase>,
-    state: Arc<RuntimeStateStore>,
-    ledger: GlobalLedger,
-    live: InstanceFactStore,
+    pub(super) database: Arc<RuntimeDatabase>,
+    pub(super) state: Arc<RuntimeStateStore>,
+    pub(super) ledger: GlobalLedger,
+    pub(super) live: InstanceFactStore,
     issuer: IdentifierIssuer,
     fingerprinter: Sha256SecretFingerprinter,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = TempDir::new().expect("tempdir");
         let database = Arc::new(
             RuntimeStateStore::open_database(root.path(), b"0123456789abcdef").expect("database"),
         );
-        let state =
-            Arc::new(RuntimeStateStore::from_database(Arc::clone(&database)).expect("state store"));
         let ledger = GlobalLedger::open_sqlite_candidate(
             GlobalLedgerConfig::new(root.path(), "ln2-fixture"),
             Arc::clone(&database),
         )
         .expect("ledger");
+        Self::over(root, database, ledger)
+    }
+
+    // One over the ledger of a formal root, which alone can be without reclaimed records
+    // (`gate_285_r3`).
+    pub(super) fn formal() -> Self {
+        let root = TempDir::new().expect("the state root");
+        super::lean_scale::formal_root(root.path());
+        let database = Arc::new(
+            RuntimeStateStore::open_database(root.path(), super::lean_scale::SALT)
+                .expect("the State database"),
+        );
+        let limits = MaintenanceLimits::default();
+        let ledger = LedgerMaintenance::acquire(
+            root.path(),
+            false,
+            limits,
+            limits.deadline().expect("deadline"),
+        )
+        .expect("the maintenance owner")
+        .open_writer(Arc::clone(&database), super::lean_scale::OWNER.into())
+        .expect("the writer");
+        Self::over(root, database, ledger)
+    }
+
+    fn over(root: TempDir, database: Arc<RuntimeDatabase>, ledger: GlobalLedger) -> Self {
+        let state =
+            Arc::new(RuntimeStateStore::from_database(Arc::clone(&database)).expect("state store"));
         let live = InstanceFactStore::recover(&ledger, Arc::clone(&state)).expect("the live store");
         Self {
             _root: root,
@@ -138,7 +164,7 @@ impl Fixture {
         }
     }
 
-    fn instance(&self) -> IssuedInstanceId {
+    pub(super) fn instance(&self) -> IssuedInstanceId {
         self.issuer.mint_instance_id().expect("instance id")
     }
 
@@ -176,7 +202,7 @@ impl Fixture {
 
     // One observation of `keys` in the scope of `alias`, observed at `observed_ms`.
     #[allow(clippy::too_many_arguments)]
-    fn publish(
+    pub(super) fn publish(
         &self,
         at_ms: u64,
         alias: &str,
@@ -225,7 +251,12 @@ impl Fixture {
         )
     }
 
-    fn input(&self, at_ms: u64, instance: IssuedInstanceId, failed: bool) -> PersistedEvent {
+    pub(super) fn input(
+        &self,
+        at_ms: u64,
+        instance: IssuedInstanceId,
+        failed: bool,
+    ) -> PersistedEvent {
         let links = EventLinksDraft::default()
             .with_instance_id(instance)
             .with_action_id(self.issuer.mint_action_id().expect("action id"));
@@ -258,7 +289,7 @@ impl Fixture {
         )
     }
 
-    fn takeover(&self, at_ms: u64) -> PersistedEvent {
+    pub(super) fn takeover(&self, at_ms: u64) -> PersistedEvent {
         self.append(
             at_ms,
             EventSeverity::Info,
@@ -268,7 +299,7 @@ impl Fixture {
         )
     }
 
-    fn step_finished(&self, at_ms: u64, instance: IssuedInstanceId) -> PersistedEvent {
+    pub(super) fn step_finished(&self, at_ms: u64, instance: IssuedInstanceId) -> PersistedEvent {
         self.append(
             at_ms,
             EventSeverity::Info,
@@ -292,7 +323,7 @@ impl Fixture {
     // The live store follows the ledger; of the pending invalidations it derived, only those of
     // `keys` are written, each with its State tombstone in one transaction, as the host writes
     // them (`synchronize_fact_store_under_gate`).
-    fn persist_pending(&mut self, at_ms: u64, keys: &[&str]) {
+    pub(super) fn persist_pending(&mut self, at_ms: u64, keys: &[&str]) {
         self.live.synchronize(&self.ledger).expect("synchronize");
         for pending in self.live.pending_invalidations() {
             if !keys.contains(&pending.data.key.as_str()) {
@@ -320,7 +351,14 @@ impl Fixture {
     }
 
     // An adjustment of `key` (Workflow #384 D2-S3): its `fact.invalidated` names the step.
-    fn invalidate_adjusted(&mut self, at_ms: u64, alias: &str, key: &str, base: u64, step: u64) {
+    pub(super) fn invalidate_adjusted(
+        &mut self,
+        at_ms: u64,
+        alias: &str,
+        key: &str,
+        base: u64,
+        step: u64,
+    ) {
         self.live.synchronize(&self.ledger).expect("synchronize");
         let (data, work) = self
             .live

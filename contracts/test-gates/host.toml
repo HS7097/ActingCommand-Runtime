@@ -2761,6 +2761,18 @@ tests = [
 ]
 incident = ["#285 R2"]
 
+# The facts at an earlier ledger position (#285 R3, since 0.12.206; contracts/instance-fact-store.md, "History without some records"), on ledgers written as the host writes them: with every record there, a candidate's and a formal ledger tell at every position what a replay of every record tells, read from the fact records, the inputs and the listed types alone (a); with the triggers reclaimed every position tells the same, the ones between a trigger and its fact.invalidated too, and so does a start's load (b); with publications and triggers reclaimed through a position, only the latest fact record of each key kept, every position from it on tells the same, a key whose fact.invalidated has lost its publication having no reading, and an earlier one is refused fact_history_reclaimed, not fatal, with that position (c); with reclaimed records on both sides of a position it is told where two later publications place the trigger and refused where nothing does (d); a Runtime whose ledger is without a trigger starts, projects its policy inputs around it as before, denies an earlier position in both projections and goes on (e)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_a_a_ledger_with_every_record_tells_what_a_replay_of_them_all_tells",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_b_a_fact_ends_where_its_reclaimed_trigger_ended_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_c_from_the_kept_position_on_the_facts_are_told_without_the_records_before_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_d_a_position_nothing_tells_the_side_of_a_reclaimed_trigger_for_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_e_a_runtime_starts_without_a_trigger_and_denies_only_what_it_cannot_tell",
+]
+incident = ["#285 R3"]
+
 # `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
 [[gate]]
 coverage = "Y"

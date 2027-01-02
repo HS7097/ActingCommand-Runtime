@@ -567,6 +567,41 @@ fn may_be_reclaimed(event_type: EventType) -> bool {
     )
 }
 
+/// Workflow #285 R3: on which side of `position` the trigger lies that `tombstone` names, whose record
+/// was published at `published` and is active at `position` by all that was read.
+fn trigger_side(
+    ledger: &GlobalLedger,
+    published: u64,
+    tombstone: &InvalidationTombstone,
+    position: u64,
+) -> RuntimeHostResult<LedgerRecordSide> {
+    // Before a publication is appended, in the same hold of the fact write gate, the store follows the
+    // ledger through the one before it and writes what a trigger there dropped. So with two of them
+    // between `position` and this `fact.invalidated`, the trigger came after the first.
+    let later = LedgerPages::new(
+        ledger,
+        EventQuery {
+            event_type: Some(EventType::FactPublished),
+            ..EventQuery::default()
+        },
+        position,
+        tombstone.sequence.saturating_sub(1),
+        2,
+    )
+    .next_page()
+    .map_err(|error| fact_history_read_error(&error))?;
+    if later.is_some_and(|publications| publications.len() == 2) {
+        return Ok(LedgerRecordSide::After);
+    }
+    ledger
+        .record_side(
+            &tombstone.data.invalidated_by_event_id,
+            (published, tombstone.sequence),
+            position,
+        )
+        .map_err(|error| reclaimed_read_error(&error))
+}
+
 /// Workflow #285 R3: the records the facts at `position` are made of, in ledger order: the fact
 /// records, the input results, and the records of every type a published fact lists in
 /// `invalidate_on`, from the first that lists it on. No other record changes a fact. LN-5 (#422,
@@ -747,7 +782,9 @@ impl HistoricalFactProjection {
             EventPayload::Fact(FactPayload::Invalidated(payload)) => {
                 let data = payload.invalidation();
                 if let Some(kept_from) = self.kept_from {
-                    return self.take_invalidation(data, event.sequence() > kept_from);
+                    // At 0 no publication is gone, so one that is missing proves nothing either.
+                    let after_kept_from = kept_from > 0 && event.sequence() > kept_from;
+                    return self.take_invalidation(data, after_kept_from);
                 }
                 let identity = (
                     (data.scope.clone(), data.key.clone()),
@@ -925,14 +962,7 @@ impl HistoricalFactProjection {
             if !record.invalidate_on.contains(&trigger) || !may_be_reclaimed(trigger) {
                 continue;
             }
-            match ledger
-                .record_side(
-                    &tombstone.data.invalidated_by_event_id,
-                    (*published, tombstone.sequence),
-                    position,
-                )
-                .map_err(|error| reclaimed_read_error(&error))?
-            {
+            match trigger_side(ledger, *published, &tombstone, position)? {
                 LedgerRecordSide::Through => dropped.push(identity.clone()),
                 LedgerRecordSide::After => {}
                 LedgerRecordSide::Unknown => {
