@@ -952,14 +952,19 @@ pub struct InputBridgeDispatch {
 
 /// Workflow #515 ACIPB-T1A: the session's `capabilities`: the screen in logical pixels, its width
 /// and height, its rotation, 0 to 3, and the most contacts. Nothing else of the answer is read
-/// (not the touch device's name, its descriptor or its raw ranges). Workflow #515 FREE-TOUCH: the
-/// screen a gesture's points are checked against before its press.
+/// (not the touch device's name, its descriptor or its raw ranges) but, since 0.12.206, its
+/// display. Workflow #515 FREE-TOUCH: the screen a gesture's points are checked against before its
+/// press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputBridgeCapabilities {
     pub width: u32,
     pub height: u32,
     pub rotation: u8,
     pub max_pointers: u32,
+    /// Since 0.12.206: the display the session's touches land on, by Android's number of it
+    /// (`display_id`). `None` when the answer names none, or none the Runtime reads: no answer is
+    /// refused for it, and only a press on a named screen asks for it.
+    pub display_id: Option<u32>,
 }
 
 /// S1a: what a session's answer to one of a gesture's requests says: done as the samples show
@@ -1076,7 +1081,7 @@ pub fn read_inputbridge_phone_time(line: &[u8], request: &InputBridgeRequest) ->
 
 /// ACIPB-T1A: the answer `line` to the session's `capabilities` sent under `id`: its `id`, then
 /// its failure or its success: a positive `width` and `height`, `rotation` 0 to 3 and
-/// `max_pointers`.
+/// `max_pointers`; and its `display_id`, when it has one that can be read.
 pub fn read_inputbridge_capabilities_answer(
     line: &[u8],
     id: &InputBridgeRequestId,
@@ -1087,6 +1092,7 @@ pub fn read_inputbridge_capabilities_answer(
             height: dimension(object, "height")?,
             rotation: rotation(object)?,
             max_pointers: whole_u32(object, "max_pointers")?,
+            display_id: whole_u32(object, "display_id").ok(),
         })
     })
 }

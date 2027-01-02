@@ -8830,14 +8830,17 @@ incident = ["live view S6", "#513 emulator renumbered"]
 # lease is as it was and the phone was given nothing; the run over, the window has the device (h28).
 # With half of the grant left a refresh writes no renewal, with less a poll and the view's renewal
 # write none and a refresh and a gesture one each, of the same lease; a gesture on a used picture
-# none; a lease time after the last act the grant ends; under another client's lease the window is
-# refused, that lease as it was (h29). Refreshes alone, one every 4 seconds, renew the grant until
+# none; a hold time after the last act the grant ends; under another client's lease the window is
+# refused, that lease as it was (h29). Refreshes alone, one every 6 seconds, renew the grant until
 # five minutes from it; the next one answers its picture and leaves the deadline as it is, and the
-# grant ends there; under the next grant a gesture after 20 seconds starts the five minutes anew, so
+# grant ends there; under the next grant a gesture after 24 seconds starts the five minutes anew, so
 # the refreshes renew it past five minutes from that grant and stop five minutes from the gesture
 # (h30). A refresh and a gesture whose renewal the scheduler refuses, the lease gone, are
 # live_view_control_lost: the control over, the device free, no capture and no input record (h31).
 # Before this h27 to h29 fail; without the bound on refreshes h30 does. h31 covers what was there.
+# Since 0.12.206 the file holds live_view.control.hold_ms 10000 where the tests' scheduler gives
+# 5000: each end and each renewal above is the window's own time, the grant out of the queue in h28
+# too, and the other client's lease in h29 stays the scheduler's.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -8863,6 +8866,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h8_a_gesture_that_pressed_nothing_and_a_phone_not_read_keep_the_control",
 ]
 incident = ["#535 iPhone window"]
+
+# gate_live_view_s6::control_settings and gate_535_ios_window, 0.12.206 (host): what a window that took the device over goes by is the configuration's (live_view.control.*, actingd-config 84; contracts/live-view.md, "Window control"; no new code, no change of a request, an answer or a record), on the same hosts and the manual clock. With the shipped defaults and the scheduler's own defaults nothing changed: the grant ends 120000 ms after the takeover, whose records are the lease's request, admission, intent and grant and the command's validation and no renewal, one validation more for a poll; with half of it left a refresh renews nothing and its picture is current for 3000 ms; pressed on at 2999 with less than half left, one renewal of three records and the end 120000 ms from then; at 3000 stale (k1). The four set by an instruction in one request: a window opened before has the device for its file's time and its picture for 3000 ms, before and after another window's takeover; one opened after has it for the 40000 ms set, its picture is stale at the 1000 ms set, a refresh with less than half left and refreshes_alone_ms 0 renews nothing and a gesture does (k2). On an iPhone ios_picture_max_age_ms 20000 lets a gesture's command start 16999 ms after the capture and not at 17000, and 4000, the least, at 999 and not at 1000, picture_max_age_ms 500 changing neither; too old, no gesture starts and the control stays (h9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::control_settings::s6_k1_by_default_a_window_has_the_device_as_long_as_it_had_and_records_what_it_did",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::control_settings::s6_k2_a_window_goes_by_the_settings_it_opened_with_for_each_takeover",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h9_the_configured_age_less_what_a_gesture_may_take_is_the_time_to_press",
+]
+incident = ["live view window control"]
 
 # gate_live_view_s6::lab_control (host): the Lab's probe of a device window's control (0.12.205; contracts/lab-two-entries.md §9.3, "A probe of a window's control"), the row's own code connected over TCP as the command line connects to a real host with a fake phone or emulator, what reached the device counted: one call presses it once, at the pixel given, on the frame its own refresh took, one intent and one commit in the ledger under the frame and action ids the answer names, the device free again and a person's earlier pause as it was; a point outside is refused live_view_control_point_outside and presses nothing more (l1); a phone another window holds (live_view_control_busy) or a task has (waited for as long as the row may) is not pressed, the other's claim stands and nothing of the row stays queued, and once it is free the same call presses it once; under a pause with a deadline the row is refused live_view_control_unavailable, nothing pressed, the pause as it was (l2); on a discovered emulator whose name check for the window's video is held the row asks for nothing, and once the window is live both its refreshes pass the Runtime's own check of the target and capture from the emulator, where a row that took over at once is refused before any capture; the fake's frames are no paired session's, so the Runtime calls both stale: no third refresh, no press, the emulator free again (l3)
 [[gate]]
@@ -9621,3 +9634,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_goes_by_adbs_last_answer_for_a_status_that_contradicts_itself",
 ]
 incident = ["01-01 an emulator that came up after the vendor tool's launch time-out stood without work"]
+
+# Since 0.12.206 (contracts/device-binding.md, "A press on a named screen"; its device and kernel halves are exec.toml's row of the same incident): the device registry's input, which wraps every real backend, hands the screen read and the press on a named screen to the input it wraps, the press with its action, its screen and its window's check (h1); a refused press comes back with the part that differs, the screen as read and its mark as a refusal that holds nothing, on input_tap, and a failed read on input_screen, no such refusal (h2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::provider::gate_screen_press::screen_press_h1_the_registry_input_hands_the_read_and_the_press_on",
+    "actingcommand-runtime-host::lib::provider::gate_screen_press::screen_press_h2_a_refusal_keeps_what_was_read_through_the_registry_input",
+]
+incident = ["live view press by screen"]

@@ -172,6 +172,79 @@ fn per_acquire_ttl_is_bounded_exact_and_overflow_closed() {
     );
 }
 
+// Since 0.12.206: a queue request may name the TTL of its own lease (a console's window does).
+#[test]
+fn a_queue_request_is_granted_its_own_ttl_at_once_and_from_the_queue() {
+    let issuer = ids();
+    let instance_id = instance(&issuer);
+    let mut scheduler = SeedScheduler::new(epoch(&issuer), config(), [], 0).expect("scheduler");
+    let heartbeat_ms = scheduler.config().maximum_client_heartbeat_interval_ms;
+    let longest_ms = ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS + heartbeat_ms;
+    let asked = |number| {
+        queued_request(
+            request(&issuer),
+            instance_id,
+            holder(&issuer).1,
+            connection(number),
+            LeasePriority::Normal,
+            400,
+        )
+    };
+
+    // Held to the bounds of every lease a caller sizes; refused, nothing waits.
+    for outside in [heartbeat_ms, longest_ms + 1] {
+        assert_eq!(
+            scheduler
+                .request_queued(asked(1).with_lease_ttl_ms(outside), 10)
+                .expect_err("no lease of this length"),
+            SchedulerError::InvalidConfig,
+            "{outside}"
+        );
+    }
+    assert_eq!(scheduler.queued_count(instance_id), 0);
+
+    // At once on a free instance.
+    let QueueAdmissionDecision::Lease(prepared) = scheduler
+        .request_queued(asked(1).with_lease_ttl_ms(700), 10)
+        .expect("a free instance")
+        .into_decision()
+    else {
+        panic!("granted at once");
+    };
+    let mut held = scheduler.commit_acquire(prepared, 10).expect("the grant");
+    assert_eq!(held.expires_at_monotonic_ms(), 10 + 700);
+
+    // Behind it, one with a TTL of its own and one without: each is handed the instance for its own.
+    for request in [asked(2).with_lease_ttl_ms(longest_ms), asked(3)] {
+        assert!(matches!(
+            scheduler
+                .request_queued(request, 20)
+                .expect("it waits")
+                .into_decision(),
+            QueueAdmissionDecision::Queued(_)
+        ));
+    }
+    let configured_ms = scheduler.config().lease_ttl_ms;
+    for (giver, now, ttl_ms) in [(1, 30, longest_ms), (2, 40, configured_ms)] {
+        let TransferPreparation::Ready(prepared) = scheduler
+            .prepare_transfer(
+                &held,
+                connection(giver),
+                LeaseTransferReason::ExplicitRelease,
+                Some(request(&issuer)),
+                now,
+            )
+            .expect("the release")
+        else {
+            panic!("handed to the next one");
+        };
+        held = scheduler
+            .commit_transfer(prepared, now)
+            .expect("the hand-over");
+        assert_eq!(held.expires_at_monotonic_ms(), now + ttl_ms);
+    }
+}
+
 #[test]
 fn invalid_cooldown_relation_is_fatal() {
     let error = SchedulerConfig {

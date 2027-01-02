@@ -826,6 +826,8 @@ pub struct QueueLeaseRequest {
     pub connection_id: ConnectionId,
     pub priority: LeasePriority,
     pub timeout_ms: u64,
+    /// The TTL of this request's own lease, however it is granted; `None`: the configured one.
+    pub lease_ttl_ms: Option<u64>,
 }
 
 impl QueueLeaseRequest {
@@ -844,7 +846,15 @@ impl QueueLeaseRequest {
             connection_id,
             priority,
             timeout_ms,
+            lease_ttl_ms: None,
         }
+    }
+
+    /// The request with a lease of `lease_ttl_ms` instead of the configured TTL, bounded as
+    /// [`SeedScheduler::prepare_acquire_with_ttl`]'s is.
+    pub const fn with_lease_ttl_ms(mut self, lease_ttl_ms: u64) -> Self {
+        self.lease_ttl_ms = Some(lease_ttl_ms);
+        self
     }
 }
 
@@ -1597,7 +1607,8 @@ impl SeedScheduler {
     /// `immediate_allowed` (the caller holds the instance's admission) and no eligible entry
     /// waits; otherwise the request queues behind the entries ahead of it. Workflow #437 MAPP-1:
     /// in its member's device's one queue, where it asks no preemption of a holder that serves
-    /// another member.
+    /// another member. A request with a TTL of its own is granted that one, at once or from the
+    /// queue, whoever hands the device on.
     pub fn request_queued_gated(
         &mut self,
         request: QueueLeaseRequest,
@@ -1612,10 +1623,18 @@ impl SeedScheduler {
             connection_id,
             priority,
             timeout_ms,
+            lease_ttl_ms,
         } = request;
         if timeout_ms == 0 || timeout_ms > self.config.maximum_queue_timeout_ms {
             return Err(SchedulerError::QueueTimeoutInvalid);
         }
+        let lease_ttl_ms = match lease_ttl_ms {
+            Some(own) => {
+                self.validate_claim_ttl(own)?;
+                own
+            }
+            None => self.config.lease_ttl_ms,
+        };
         self.refuse_retired(instance_id)?;
         if let Some(decision) =
             self.replay_queue_request(request_id, instance_id, holder_id, connection_id, priority)?
@@ -1655,7 +1674,6 @@ impl SeedScheduler {
                 && !entry_ahead
                 && !gate.gate_of(instance_id).holds(ClaimKind::ClientLease)
             {
-                let lease_ttl_ms = self.config.lease_ttl_ms;
                 let preparation = self.prepare_acquire_with_policy(
                     request_id,
                     instance_id,
@@ -1678,7 +1696,6 @@ impl SeedScheduler {
         let deadline_monotonic_ms = now_monotonic_ms
             .checked_add(timeout_ms)
             .ok_or(SchedulerError::ExpiryOverflow)?;
-        let lease_ttl_ms = self.config.lease_ttl_ms;
         let queued = self.insert_queue_entry(QueueEntry {
             request_id,
             instance_id,

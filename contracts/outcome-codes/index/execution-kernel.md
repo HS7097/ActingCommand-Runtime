@@ -145,7 +145,7 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 | `execution_kernel_state_poisoned` | error | none | 0.12.0 | active | settled | written | The kernel could not read its session registry because a thread had panicked while holding its lock. |
 | `execution_resource_close_incomplete` | error | none | 0.12.0 | active | settled | written | The kernel could not confirm that something it had opened was closed: an instance's session at the Runtime's shutdown, or an application's last live-view… |
 | `execution_session_close_in_progress` | error | none | 0.12.0 | active | settled | written | The kernel met a close of the same instance's session that had not finished, so it refused the work or, at its own close, reported the instance unconfirmed. |
-| `execution_session_close_pending` | error | none | 0.12.0 | active | settled | written | The session is holding resources for its owner's cleanup after a failure and cannot serve this frame or geometry request. |
+| `execution_session_close_pending` | error | none | 0.12.0 | active | pending | written | The session is holding resources for its owner's cleanup after a failure and cannot serve this frame or geometry request. |
 | `execution_session_closed` | error | none | 0.12.0 | active | settled | written | The selected execution session was closed or had no command sender for this operation. |
 | `execution_session_generation_exhausted` | error | none | 0.12.0 | active | settled | written | The kernel could not open a new session because its 64-bit session counter was at its maximum. |
 | `execution_session_panicked` | error | none | 0.12.0 | active | settled | written | An execution session worker panicked. |

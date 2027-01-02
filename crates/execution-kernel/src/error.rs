@@ -160,6 +160,9 @@ pub struct ExecutionFailureContext {
     /// Workflow #463 KB-1 fix round 1 (R2): the backend refused the input before it sent
     /// anything, because it does not perform it (the primary device failure's).
     input_unsupported: bool,
+    /// Since 0.12.206: in what the screen read just before a press was not the one the press was
+    /// for, when that refused it (the primary device failure's).
+    input_screen_change: Option<actingcommand_device::InputScreenChange>,
     /// Workflow #479 F-2: the provider refused the operation before anything was opened, because
     /// this build has no backend for it on the instance's device system (the primary device
     /// failure's).
@@ -235,6 +238,14 @@ impl ExecutionFailureContext {
     /// perform it (`DeviceError::input_unsupported`): nothing was performed.
     pub const fn input_unsupported(&self) -> bool {
         self.input_unsupported
+    }
+
+    /// Since 0.12.206: in what the screen was not the one the press this failure refused was for
+    /// (`ExecutionKernel::input_on_screen`), with the screen as it was read, when that refused it
+    /// (`DeviceError::input_screen_change`): nothing was pressed, and [`Self::input_unsupported`]
+    /// answers true beside it.
+    pub const fn input_screen_change(&self) -> Option<actingcommand_device::InputScreenChange> {
+        self.input_screen_change
     }
 
     /// #402 HS-3: why the paired Nemu open this failure ended found no application index, when
@@ -604,6 +615,7 @@ impl ExecutionKernelError {
                 input_check_stop: error.input_check_stop(),
                 nemu_app_index_problem: error.nemu_app_index_problem(),
                 input_unsupported: error.input_unsupported(),
+                input_screen_change: error.input_screen_change(),
                 device_system_unsupported: error.device_system_unsupported(),
                 ios_capture: error.ios_capture_failure(),
                 frame_refused: error.frame_refused(),
