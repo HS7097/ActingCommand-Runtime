@@ -2110,34 +2110,56 @@ take the request any more, so `op resume` and `undo` always have an end to reach
     `applied: true`. It may have been in effect for days. `undo` is `change_applied`.
   - **A removal that was sent** and not refused stays as well, as the ordinary removal does: a Runtime
     that takes an instance out drops its pause, and the file from before would bring the application
-    back without the pause a person set. So does one refused, or never sent, once another owner has
-    answered since. `undo` is `change_applied`.
+    back without the pause a person set. `undo` is `change_applied`.
+  - **A change another Runtime was started on since**, its file in place, stays too, sent or not and
+    whatever was answered: that Runtime read the file and may have used it for days. `undo` is
+    `change_applied`. The owner journal of the state root says it ([owner-journal.md](owner-journal.md)):
+    an owner after the last record of the one that was asked. `ledger verify` and `state-root claim` open
+    and close an epoch there as well, without a Runtime. So an owner that wrote nothing but its opening and
+    its close counts only when a start's log (`actingd-*.log`, in the root and its `watchdog` folder) was
+    written meanwhile. A start that failed after it took the state root counts, and so does every owner of a
+    journal begun anew since. When the journal or the logs cannot be read none counts, and the answer and
+    the operation's journal say why (`lookup_failed`).
   - **Anything else** goes back to the file from before, from whichever step, by `op resume` and by
     `undo`: a file in place is no proof that the change took effect. `op resume` ends refused,
     `binding_not_submitted` or the Runtime's refusal where either is certain, else
     `runtime_not_running`.
-- **Another change put its own binding file there** (a direct `devices bind` or `devices unbind`) while
-  a conditional binding was unfinished. Its file is neither version, or the one from before beside a
-  recorded success. With no Runtime, and with one that uses that file once nothing of the request can be
-  on its way, the operation ends refused `bindings_changed` (`path`), by `op resume` and by `undo`:
-  that file stays, and nothing is moved. A configuration another hand changed is not overwritten
-  either, and an addition or removal then stays interrupted.
+- **Another change put its own file there** while the operation was unfinished: a binding file (a direct
+  `devices bind` or `devices unbind`), or the configuration of an addition or removal. Its file is neither
+  version; with no Runtime also the one from before, beside a recorded success or a sent removal. With no
+  Runtime, and with another owner that uses that file, the operation ends refused, `bindings_changed` or
+  `config_base_changed` (`path`), by `op resume` and by `undo`: that file stays, and nothing is moved. So
+  does a binding while the owner it went to uses that file, once nothing of the request can be on its way.
+  That change usually holds this one as well (a direct bind rewrites one row of the file as it is), so the
+  answer does not say whether this one is in effect: `applied`, and a binding's `changed`, are null, and
+  the `note` says so; compare before asking for it anew. Of a sent removal the note adds that the
+  application's pause may be gone. A conditional binding whose configuration another hand changed stays
+  interrupted until the configuration is back as it was.
 
-While the owner it went to answers, `op resume` of an addition or removal with a recorded success no
-longer waits for the other applications' pauses to be as they were when the apply was sent.
+An undo that began and did not finish goes on by `op resume`. Where the change turns out to be in effect
+since, because a Runtime was started by hand on the file still in place, `op resume` ends the operation
+with the change in effect, and the undo's record goes.
+
+**While the owner it went to answers**, `op resume` of an addition or removal with a recorded success no
+longer waits for the other applications' pauses to be as they were when the apply was sent, and neither
+does the return of one refused or never sent. A recorded success still does not end while what that owner
+uses no longer compares with it: a setting changed since, or the pause of the new instance lifted.
+`op resume` then answers `way_out {steps, note}`: `restart`, which goes on beside the operation with its
+file (below), then `op resume`, which ends it under the new owner.
 
 The answers say `settled_by`: `in_use`, `answered` (the recorded success), `kept` (the removal nobody
-answered), `returned` or `superseded`, and say in `note` what nobody could compare any more.
-`next.up` names the start of an addition or removal that stays. An operation that had ended and was
-not retired yet keeps its recorded end.
+answered), `later_start` (another Runtime was started on the file since), `returned` or `superseded`, and
+say in `note` what nobody could compare any more. `next.up` names the start of an addition or removal
+that stays. An operation that had ended and was not retired yet keeps its recorded end.
 
 **A start goes on** beside two states of these changes, their files all in place. The watchdog starts
 a Runtime beside one that owes only its answer and beside one whose success is recorded, and names the
 operation (`unsettled_operation`, [runtime-watchdog.md](runtime-watchdog.md)); `op resume` then settles
 it as above. The Lab's `restart` goes on beside a recorded success alone and names it the same way.
 `up` ends such a one first, as `op resume` does, and names it (`settled_operation` `{operation_id,
-applied, settled_by, outcome}`). For one that owes its answer, `restart`, `up` and every other installer
-command refuse as for any unfinished operation: with no Runtime, `op resume` first, then `up`.
+applied, settled_by, outcome}`, also where another change overtook it). For one that owes its answer,
+`restart`, `up` and every other installer command refuse as for any unfinished operation: with no
+Runtime, `op resume` first, then `up`.
 
 ## Conditional handset group binding
 
