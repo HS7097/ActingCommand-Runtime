@@ -374,6 +374,10 @@ mod gate_285_s12;
 #[cfg(test)]
 mod gate_live_view_s6;
 
+// Window control's times and its pictures' ages: the `live_view.control` keys.
+#[cfg(test)]
+mod gate_live_view_control;
+
 // Workflow #526 A1: the value `return_home` of `idle.action`.
 #[cfg(test)]
 mod gate_526_a1;
