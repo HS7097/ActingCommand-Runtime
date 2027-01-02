@@ -1336,6 +1336,9 @@ mod gate_522_book_b4b1;
 // Workflow #522 BOOK-B4b-2: a key that regenerates is booked with what came back, never above what it
 // holds, and a match in a range wider than a change does not prove it.
 mod gate_522_book_b4b2;
+// Workflow #515: a reading that is what the book expected is told too, with the switch off as on, in a
+// record that holds no number; a drift is told as before.
+mod gate_515_book_match;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

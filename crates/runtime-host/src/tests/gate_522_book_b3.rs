@@ -5,7 +5,7 @@
 // publishes, compared with the row in force on the record it replaced.
 //
 // - The plan (`crate::resource_booking`): a key no pool regenerates reads exactly its row's value
-//   (a match records nothing and leaves the row to B2; above and below each drift by how far, the
+//   (a match writes nothing and leaves the row to B2; above and below each drift by how far, the
 //   row ended `drift` on the reading so no row opens on it, and the next reading opens one); a run
 //   that books and reads the key expects its changes confirmed by the reading's frame and books the
 //   later ones on the row the reading opens; a row resting on an adjustment's write is compared with
@@ -26,6 +26,7 @@
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock.
 
+use super::gate_515_book_match::matches;
 use super::gate_522_book_b2::{
     KEY_A, KEY_B, KEY_C, NOW_MS, SCHEDULED_GAME, SCHEDULED_SERVER, START_MS, base, book_of,
     event_text, in_force, key_a_catalog, plan, policy_package, policy_reading, run, spent, stopped,
@@ -1254,7 +1255,7 @@ fn book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a
 
     let (receipt, _) = bench.run(&both, 40);
     assert!(succeeded(&receipt), "{receipt:?}");
-    assert!(bench.drifts(None).is_empty(), "a match tells nothing");
+    assert!(bench.drifts(None).is_empty(), "a match is no drift");
     let first = bench.row();
     assert_eq!(first.state, ResourceBookState::InForce);
     assert_eq!(
@@ -1390,9 +1391,11 @@ fn book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a
 // `resource.neutral_a` regenerates 1 every six minutes up to 120. Booked 40 as of a quarter of an
 // hour after its base (up to three periods regenerated then, which the book never adds), read a
 // second after: within 40 to 45 (40, three periods and one more before as_of, one period rounded up
-// after it), so 43 tells nothing (an exact rule would have drifted) and a row opens on it (48 with
-// the run's gain). A second on, past the end of that run, read 60 where 48 to 51 is expected (one
-// period rounded up between its base and as_of, one more, one after as_of): drifts by 9 above it.
+// after it), so 43 is no drift (an exact rule would have drifted) and a row opens on it (48 with
+// the run's gain). Workflow #515: it is told as a match all the same, one `resource_book_matched` under
+// the run with `match_exact` false, the range and the reading in it under no name. A second on, past the
+// end of that run, read 60 where 48 to 51 is expected (one period rounded up between its base and as_of,
+// one more, one after as_of): drifts by 9 above it, and is no match.
 #[test]
 fn book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_force() {
     let bench = ReadBench::new(&key_a_catalog());
@@ -1422,9 +1425,23 @@ fn book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_forc
     );
     bench.at(as_of + 1_000);
 
-    let (receipt, _) = bench.run(&both, 43);
+    let (receipt, correlation_id) = bench.run(&both, 43);
     assert!(succeeded(&receipt), "{receipt:?}");
     assert!(bench.drifts(None).is_empty(), "43 lies within 40 to 45");
+    let matched = matches(&bench, Some(correlation_id));
+    let [record] = matched.as_slice() else {
+        panic!("one match under the run: {matched:?}");
+    };
+    assert_eq!(
+        Value::Object(record.values().clone()),
+        json!({
+            "alias": POLICY_INSTANCE_ALIAS,
+            "fact_key": KEY_A,
+            "first_run_id": "run-0",
+            "match_exact": false,
+            "operation": "write_run_resource_book",
+        })
+    );
     let row = bench.row();
     assert_eq!(
         (row.state, row.base_value, row.value, row.runs),
@@ -1442,6 +1459,7 @@ fn book_b3_e2_a_regenerating_key_reads_within_its_range_from_the_catalog_in_forc
             .collect::<Vec<_>>(),
         vec![Some(json!(9))]
     );
+    assert_eq!(matches(&bench, None).len(), 1, "60 is no match");
     assert!(warnings_of(&bench.host, UNWRITTEN).is_empty());
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
