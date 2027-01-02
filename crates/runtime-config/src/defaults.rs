@@ -128,7 +128,8 @@ pub struct DefaultsFile {
     #[serde(default)]
     pub artifact_store: Option<ArtifactStoreFile>,
     /// #285 S12: a reading every half hour, a warning below 32 GiB and below thirty days, said
-    /// again once a day.
+    /// again once a day; since 0.12.206: ledger holds taken 4 096 records wider at each end, 256 of them
+    /// at most.
     #[serde(default)]
     pub storage: Option<StorageFile>,
     /// Since 0.12.195: adb's own server port, 5037; since 0.12.197: a gate before another port refuses

@@ -504,7 +504,8 @@
         "host.state_root_installation",
         "host.start_pause_applied",
         "host.realtime_holds",
-        "host.storage"
+        "host.storage",
+        "host.ledger_holds"
       ],
       "reobserve_prefixes": [
         "device.",
@@ -733,6 +734,10 @@
     "sample_interval_ms": 1800000,
     "free_warn_bytes": 34359738368,
     "days_left_warn": 30,
-    "warn_repeat_ms": 86400000
+    "warn_repeat_ms": 86400000,
+    "ledger_holds": {
+      "widen_records": 4096,
+      "max_holds": 256
+    }
   }
 }

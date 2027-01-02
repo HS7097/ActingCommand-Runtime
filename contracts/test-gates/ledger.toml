@@ -1486,3 +1486,14 @@ tests = [
     "actingcommand-ledger-stress::gate::summary::a_line_its_process_did_not_end_is_counted_and_any_other_is_refused",
 ]
 incident = []
+
+# Workflow #285, ledger holds, the ledger's half (0.12.206; contracts/ledger-store.md, "Ledger holds", "A time's sequences"): the sequence a time stands at is found by halving, in a number of single reads that grows with the digits of the ledger's length only, and a span found so, widened, holds every record of its time although neighbouring times step back (a); the same on a formal root through the ledger's own call, before its first record and after its last (b); a run's first and last record and the application its records name are found by the run alone, and a run without records is none (c); each statement of these reads passes the plan rule: no scan, no time index (d)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r6::r6_a_the_halving_reads_few_records_and_its_span_holds_times_that_step_back",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r6::r6_b_a_time_on_a_formal_root_is_found_by_as_few_reads_and_its_span_holds",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r6::r6_c_a_runs_first_and_last_record_and_its_application_are_found_by_its_run",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r6::r6_d_every_statement_of_the_point_reads_passes_the_plan_rule",
+]
+incident = ["#285"]

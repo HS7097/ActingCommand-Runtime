@@ -35,7 +35,7 @@ const DEVICE: DeviceBounds = DeviceBounds {
 };
 
 // §15 `tag.workbench_patterns`.
-const WORKBENCH_PATTERNS: [&str; 18] = [
+const WORKBENCH_PATTERNS: [&str; 19] = [
     "task.*.last_duration_ms",
     "task.*.last_outcome",
     "task.*.failure_streak",
@@ -57,6 +57,8 @@ const WORKBENCH_PATTERNS: [&str; 18] = [
     "host.realtime_holds",
     // #285 S12: how much is stored.
     "host.storage",
+    // #285: what a person marked to be left where it is.
+    "host.ledger_holds",
 ];
 // §15 `tag.reobserve_prefixes`.
 const REOBSERVE_PREFIXES: [&str; 10] = [

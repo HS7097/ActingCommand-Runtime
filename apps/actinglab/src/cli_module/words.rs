@@ -82,10 +82,12 @@ use serde_json::{Map, Value};
 /// row `layout boxes` (slice `522-C`), since the offline trial of an unknown screen its row
 /// `unknown-screen probe` (slice `UNKNOWN-SCREEN-S4`), its row `color probe` (slice
 /// `COLOR-PROBE`), and since Workflow #526 standby its rows `standby`, `standby set`, `standby
-/// clear`, `standby here set`, `standby here clear` and `standby packages` (slice `526-STANDBY`).
+/// clear`, `standby here set`, `standby here clear` and `standby packages` (slice `526-STANDBY`), and
+/// since Workflow #285 its rows `ledger hold list`, `ledger hold add`, `ledger hold release`, `ledger
+/// hold export` and `ledger hold import` (slice `LEDGER-HOLD`).
 /// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
 /// [`rescue_served`]); a reserved row comes with the slice that opens it.
-pub(crate) const BUILT_SLICES: [&str; 33] = [
+pub(crate) const BUILT_SLICES: [&str; 34] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -106,6 +108,7 @@ pub(crate) const BUILT_SLICES: [&str; 33] = [
     "LAB-1",
     "LAB-1b",
     "LAB-2",
+    "LEDGER-HOLD",
     "LIVE-VIEW-PROBE",
     "PACK-BUILD",
     "PACK-TRIAL",

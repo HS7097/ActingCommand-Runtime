@@ -360,10 +360,12 @@ pub(super) struct ActingdConfigFile {
     #[serde(default)]
     artifact_store: Option<actingcommand_runtime_config::artifact_store::ArtifactStoreFile>,
     /// #285 S12: how often the Runtime reads how much it stores, and the two lines it warns at
-    /// (`storage.*`), each member optional; the defaults file holds every default.
+    /// (`storage.*`), and since 0.12.206 what its ledger holds go by (`storage.ledger_holds.*`), each
+    /// member optional; the defaults file holds every default.
     // Interface anchor `actingd-config` revision 82 (contracts/component-interfaces.md): a Runtime
     // before it refuses a file that names the section, because the file denies unknown members; a
-    // file that does not name it keeps its revision.
+    // file that does not name it keeps its revision. Revision 85: the same for its member
+    // `ledger_holds`, which the section denies before it.
     #[serde(default)]
     storage: Option<Box<actingcommand_runtime_config::StorageFile>>,
     /// IDLE-1 (Alice's ruling 41): what the Runtime does with an instance that has no task soon

@@ -33,7 +33,7 @@ use crate::scheduling::{
     PackAdmissionConfig, RandomDelay, RemedyConfig, SchedulingConfig, TaskHeldConfig,
 };
 use crate::startup_discovery::StartupDiscoveryConfig;
-use crate::storage::StorageConfig;
+use crate::storage::{StorageConfig, StorageLedgerHolds};
 use crate::store_foreground::StoreForegroundConfig;
 use crate::table::{
     DefaultSource, INSTANCE_SECTION, KeyName, KeyRange, KeyRow, find_row, instance_key, rows,
@@ -948,6 +948,12 @@ impl EffectiveConfig {
         StorageConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// Workflow #285: `storage.ledger_holds.*` in effect; the host reads them at each `LedgerHold` and
+    /// `LedgerHoldView`.
+    pub fn storage_ledger_holds(&self) -> Result<StorageLedgerHolds, ConfigFailure> {
+        StorageLedgerHolds::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// ACT-1, ACT-2 (register §1.250): the section's `execution.action_gap` keys in effect,
     /// checked whole.
     pub fn action_gap_section(&self) -> Result<ActionGapConfig, ConfigFailure> {
@@ -1576,6 +1582,7 @@ impl EffectiveConfig {
         }
         if sections.contains(crate::storage::SECTION) {
             self.storage()?;
+            self.storage_ledger_holds()?;
         }
         if sections.contains(idle::SECTION) {
             self.idle_section()?;

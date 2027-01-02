@@ -106,6 +106,11 @@ pub const ADB_GATE_FACT_KEY: &str = "provider.adb_gate";
 /// (`contracts/runtime-fact-store.md`). Tagged, so a start goes on from it. One name for its writer, the
 /// runtime host, and its reader, the Lab's `status`.
 pub const STORAGE_FACT_KEY: &str = "host.storage";
+/// Since 0.12.206 (#285): key of the Runtime-scoped fact that holds what a person marked to be left
+/// where it is, one row a hold ([`crate::LedgerHold::to_row`]; `contracts/runtime-fact-store.md`).
+/// Tagged, so a start goes on from it and an offline reader finds it. One name for its writer, the
+/// runtime host, and its readers.
+pub const LEDGER_HOLDS_FACT_KEY: &str = "host.ledger_holds";
 /// Key families accepted for runtime facts. None of them overlaps the
 /// instance-fact families validated by `crate::fact`.
 pub const RUNTIME_FACT_FAMILIES: [&str; 9] = [

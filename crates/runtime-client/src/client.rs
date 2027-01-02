@@ -2882,6 +2882,50 @@ impl RuntimeClient {
         }
     }
 
+    /// Makes one ledger hold, lets one go or takes in exported ones, as `action` says (`LedgerHold`,
+    /// Workflow #285, `runtime-client` 56). Returns the holds made, let go or taken in and how many
+    /// there are now. The Runtime's refusals (`ledger_hold_name_taken`, `ledger_hold_unknown`,
+    /// `ledger_hold_limit_reached`, `ledger_hold_run_unknown`, `ledger_hold_range_unrecorded`,
+    /// `instance_unknown`) come with their code, nothing written. Send it only to a Runtime whose
+    /// manifest declares `runtime-client` 56 or later: one that does not know the request drops the
+    /// connection, which this call reports as `runtime_operation_unsupported`.
+    pub fn ledger_hold(
+        &self,
+        action: actingcommand_contract::LedgerHoldAction,
+    ) -> RuntimeClientResult<actingcommand_contract::LedgerHoldChange> {
+        use actingcommand_contract::LedgerHoldAction as Action;
+        const OPERATION: Location = ContractLocation::LedgerHold.location();
+        let named = match &action {
+            Action::Add { name, .. } | Action::Release { name } => vec![name.clone()],
+            Action::Import { holds } => holds.iter().map(|hold| hold.name.clone()).collect(),
+        };
+        match self.send_or_dropped(OPERATION, RuntimeOperation::LedgerHold { action })? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::LedgerHoldChanged { change }
+                    if change.holds.iter().all(|hold| named.contains(&hold.name)) =>
+                {
+                    Ok(change)
+                }
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
+    /// Every ledger hold, with the alias its application has now (`LedgerHoldView`, Workflow #285,
+    /// `runtime-client` 56), recording nothing. Send it only to a Runtime whose manifest declares that
+    /// revision or later, as [`Self::ledger_hold`].
+    pub fn ledger_holds(&self) -> RuntimeClientResult<actingcommand_contract::LedgerHoldView> {
+        const OPERATION: Location = ContractLocation::LedgerHoldView.location();
+        match self.send_or_dropped(OPERATION, RuntimeOperation::LedgerHoldView)? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::LedgerHoldsRead { view } => Ok(view),
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

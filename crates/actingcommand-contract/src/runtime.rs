@@ -291,7 +291,10 @@ pub use standby::*;
 // Revision 55 (53 and 54 are other slices'): the request member `StartReport.with_timings` and the
 // answer member `timings` (`start_report.rs`), which only a request that asks for the start's
 // timings sends and gets. Earlier requests and their answers keep their bytes: [18, 55].
-// Revision 57 (56 is another slice's): the actions `take_over_video`, `press` and `presence` of a
+// Revision 56 (Workflow #285, since 0.12.206): the request kinds `LedgerHold` and `LedgerHoldView` with
+// their results `LedgerHoldChanged` and `LedgerHoldsRead` (`ledger_hold.rs`), which no client of 55
+// sends. Earlier requests and their answers keep their bytes: [18, 56].
+// Revision 57 (since 0.12.206): the actions `take_over_video`, `press` and `presence` of a
 // LiveViewControl and the answers `pressed` and `present` (`live_view_control.rs`), which only a
 // console that asks to act on a window's live video sends and gets. Earlier requests and their
 // answers keep their bytes: [18, 57].
@@ -5322,6 +5325,17 @@ pub enum RuntimeOperation {
         decision_id: Option<String>,
         reason: TaskPauseLiftReason,
     },
+    // Workflow #285 (since 0.12.206; `runtime-client` 56; `ledger_hold.rs`): two requests no client of
+    // revision 55 sends.
+    /// Makes one ledger hold, lets one go, or takes in exported ones (`LedgerHold`): what a hold
+    /// covers is left where it is by everything that removes by age. A general instruction; on the UI
+    /// list.
+    LedgerHold {
+        action: crate::LedgerHoldAction,
+    },
+    /// Reads every ledger hold (`LedgerHoldView`): a general read from memory that records nothing;
+    /// on the UI list.
+    LedgerHoldView,
 }
 
 impl RuntimeOperation {
@@ -5487,7 +5501,17 @@ impl RuntimeOperation {
             | Self::DiscoverInstances
             | Self::PollQueuedLease { .. }
             | Self::CancelQueuedLease { .. }
-            | Self::CancelContainedTask { .. } => Ok(()),
+            | Self::CancelContainedTask { .. }
+            | Self::LedgerHoldView => Ok(()),
+            // Workflow #285: the alias a new range names and the action's own shape (names, the two
+            // times, an import's holds; `invalid_arguments`). The names in use, the run and the clock
+            // only the Runtime knows.
+            Self::LedgerHold { action } => {
+                if let Some(instance_alias) = action.instance_alias() {
+                    validate_instance_alias(instance_alias)?;
+                }
+                action.validate()
+            }
             Self::QueryEvents { query, page, .. } => {
                 query.validate().map_err(|_| {
                     RuntimeContractError::new(RuntimeContractCode::InvalidEventQueryBounds)
@@ -6114,6 +6138,8 @@ impl fmt::Debug for RuntimeOperation {
             Self::LiveViewStatus { .. } => "RuntimeOperation::LiveViewStatus(<view>)",
             Self::LiveViewControl { .. } => "RuntimeOperation::LiveViewControl(<redacted>)",
             Self::LiftTaskPause { .. } => "RuntimeOperation::LiftTaskPause(<redacted>)",
+            Self::LedgerHold { .. } => "RuntimeOperation::LedgerHold(<redacted>)",
+            Self::LedgerHoldView => "RuntimeOperation::LedgerHoldView",
         })
     }
 }
@@ -7161,6 +7187,14 @@ pub enum RuntimeResult {
     /// A pause lifted by hand (`runtime-client` 36): `LiftTaskPause`: the pause lifted.
     TaskPauseLifted {
         lifted: TaskPauseLift,
+    },
+    /// Workflow #285 (`runtime-client` 56): `LedgerHold`: the holds made, let go or taken in.
+    LedgerHoldChanged {
+        change: crate::LedgerHoldChange,
+    },
+    /// Workflow #285 (`runtime-client` 56): `LedgerHoldView`: every ledger hold.
+    LedgerHoldsRead {
+        view: crate::LedgerHoldView,
     },
 }
 

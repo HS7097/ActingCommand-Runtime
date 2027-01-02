@@ -2703,7 +2703,9 @@ production run spent 95% of its diagnostic writing on a decision per write
 
 Since 0.12.205: how often the Runtime reads how much it stores and how long the disk lasts, and the two
 lines under which it warns ([capacity-admission.md](capacity-admission.md), "How much is stored and how
-long the disk lasts"). The lines only warn; what refuses new work is `capacity_thresholds`.
+long the disk lasts"). The lines only warn; what refuses new work is `capacity_thresholds`. Since 0.12.206
+(`actingd-config` revision 85) two more, `ledger_holds.*`: what a person's marks of a run or a time go by
+([ledger-store.md](ledger-store.md), "Ledger holds").
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
@@ -2711,14 +2713,18 @@ long the disk lasts"). The lines only warn; what refuses new work is `capacity_t
 | `storage.free_warn_bytes` | integer `0..=1125899906842624`, the free space of the state root's volume below which the Runtime warns; 0 is off | `34359738368` (32 GiB) | yes |
 | `storage.days_left_warn` | integer `0..=3650`, the days that space lasts at the last day's growth below which the Runtime warns; 0 is off | `30` | yes |
 | `storage.warn_repeat_ms` | milliseconds `3600000..=2592000000`, how long a warning that still holds goes unsaid | `86400000` | yes |
+| `storage.ledger_holds.widen_records` | integer `0..=1000000`, how many of the ledger's records more than its two times say a ledger hold of a time takes at each end; 0 takes that time's own records alone, and a record whose time stepped back then lies in the hold by its time only | `4096` | yes |
+| `storage.ledger_holds.max_holds` | integer `1..=256`, how many ledger holds there may be; 256 is what the one fact that has them carries | `256` | yes |
 
 - **When it takes effect.** The host reads the section on its performance loop and judges each reading by
-  the values in effect then, so a changed line speaks at the next reading.
+  the values in effect then, so a changed line speaks at the next reading. It reads `ledger_holds.*` at each
+  request about the holds: a changed `widen_records` is the next hold's and changes none there is, and a
+  `max_holds` below how many there are lets none of them go and takes no new one until there is room.
 - **Refusal.** A value of another type is `config_value_invalid` (`wrong_type`), one outside its range
   `out_of_range`, each naming the key, at start, in `check-config` and in `ConfigureSettings`.
-- `actingd-config` revision 82 ([component-interfaces.md](component-interfaces.md)) adds the section; a
-  file that does not name it keeps its revision. The rows are reported in `config.parameters.storage`, and
-  the keys are `hidden` in the console's tiers.
+- `actingd-config` revision 82 ([component-interfaces.md](component-interfaces.md)) adds the section, and
+  revision 85 its member `ledger_holds`; a file that does not name them keeps its revision. The rows are
+  reported in `config.parameters.storage`, and the keys are `hidden` in the console's tiers.
 
 ## The `host` section (RB-2)
 

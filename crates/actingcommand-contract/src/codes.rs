@@ -234,6 +234,10 @@ crate::outcome_codes! {
         LiveViewControlCompleted => "request_live_view_control_completed": success / none,
         // A pause lifted by hand (since 0.12.183; `runtime-client` 36).
         LiftTaskPauseCompleted => "request_lift_task_pause_completed": success / none,
+        // Workflow #285 (since 0.12.206; `runtime-client` 56): a ledger hold made, let go or taken in,
+        // and the holds read.
+        LedgerHoldCompleted => "request_ledger_hold_completed": success / none,
+        LedgerHoldViewCompleted => "request_ledger_hold_view_completed": success / none,
     }
 }
 
@@ -1524,6 +1528,12 @@ crate::outcome_locations! {
         /// A pause lifted by hand (since 0.12.183; `runtime-client` 36): a `LiftTaskPause`, as the
         /// client's request, the host's handling of it and the Lab's row name it.
         TaskPauseLift => "task_pause_lift",
+        /// Workflow #285 (since 0.12.206; `runtime-client` 56): a `LedgerHold`, as the client's
+        /// request, the host's handling of it and the Lab's rows name it.
+        LedgerHold => "ledger_hold",
+        /// Workflow #285 (since 0.12.206; `runtime-client` 56): a `LedgerHoldView`, the read of every
+        /// hold.
+        LedgerHoldView => "ledger_hold_view",
         WriteStateDocument => "write_state_document",
         InstanceDiscoveryUnsupported => "instance_discovery_unsupported",
         ApplicationForegroundUnsupported => "application_foreground_unsupported",

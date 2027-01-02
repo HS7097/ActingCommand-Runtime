@@ -1113,6 +1113,13 @@ impl HostShared {
                 decision_id,
                 reason,
             } => self.lift_task_pause(instance_alias, task_id, decision_id.as_deref(), *reason),
+            // Workflow #285 (`runtime-client` 56; `ledger_holds.rs`): what is to be left where it is,
+            // marked, let go or taken in, written as the fact `host.ledger_holds`; and every hold read
+            // from memory, recording nothing.
+            RuntimeOperation::LedgerHold { action } => {
+                self.ledger_hold(validated, action, connection_id)
+            }
+            RuntimeOperation::LedgerHoldView => self.ledger_hold_view(),
         }
     }
 }

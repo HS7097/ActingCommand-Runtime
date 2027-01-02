@@ -3663,6 +3663,14 @@
         "measure_max": "required"
       },
       "description": "What the captures of a capture_timing_summarized measured of their own parts, one record per measure that at least one frame gave: how many frames gave it (count), and its least, median, 95th percentile and greatest value (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
+    },
+    "hold_range_problem": {
+      "type": "vocab:hold_range_problem",
+      "description": "What the ledger does not have of the time a ledger hold is to keep, on ledger_hold_range_unrecorded (contracts/ledger-store.md \"Ledger holds\", since 0.12.206)."
+    },
+    "head_sequence": {
+      "type": "integer",
+      "description": "The sequence of the ledger's last record when the outcome arose, beside ledger_sequence, the one that lies after it (contracts/ledger-store.md \"Ledger holds\", since 0.12.206)."
     }
   },
   "vocabularies": {
@@ -14490,6 +14498,28 @@
         },
         "child_cpu_us": {
           "description": "The CPU time, kernel and user, of the acib children one capture started, together (acib_screen_capture). The system counts it in steps of some 16 ms, and a process it starts beside a child, such as a console's host, is not in it."
+        }
+      }
+    },
+    "hold_range_problem": {
+      "description": "What the ledger does not have of the time a ledger hold is to keep (contracts/ledger-store.md \"Ledger holds\", since 0.12.206). Nothing was written, whichever it is.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "HoldRangeProblem"
+      },
+      "tokens": {
+        "not_over": {
+          "description": "The time ends later than the Runtime's clock (at_unix_ms, its end). Give an end that is not later than now; what is still to come is held once it is over."
+        },
+        "before_first_record": {
+          "description": "The time ends before the ledger's first record (at_unix_ms, its end): the ledger was begun later, and has nothing of it."
+        },
+        "no_record": {
+          "description": "The ledger goes on over the time and has no record in it, from at_unix_ms, its start, to its end: the Runtime did not run then, or recorded nothing for that long. Give a longer time, or hold the run that lay around it by its run_id."
+        },
+        "after_head": {
+          "description": "An exported time begins (ledger_sequence, its first sequence) after the ledger's last record (head_sequence). The file is another ledger's export, or this ledger was put back to an earlier state since."
         }
       }
     }
