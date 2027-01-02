@@ -18,6 +18,12 @@
 //! scheduler grants the window's request for the hold time, at once or from the queue, so that the
 //! first `held` writes no renewal of its own.
 //!
+//! Since 0.12.206 there are two kinds of it, told apart by the action that began it
+//! ([`Control::on_video`]), and neither takes the other's actions: one acts on pictures it asks for
+//! (`refresh`, `input`), for which the window's video stops, the other on the video itself (`press`,
+//! `presence`; `live_video.rs`), which goes on. They share all that is about having the device: the
+//! queue, the lease, its renewal, its checks and its return.
+//!
 //! Only the owning connection changes the claim. A writer ending a view, or a binding
 //! change, revokes permission with one atomic store. The connection notices even while
 //! idle, after any in-flight input has settled. Its disconnect path already cleans both
@@ -25,11 +31,13 @@
 //! while entering the scheduler, the ledger, the view or a device.
 
 use super::live_input::ControlFrame;
+use super::live_video::WindowScreen;
 use super::live_view::unix_ms_at;
 use super::*;
 use crate::codes::LiveViewCode;
 use actingcommand_contract::{
     HolderId, IssuedCausationId, LeasePriority, LiveViewControlAction, LiveViewControlAnswer,
+    LiveViewControlCapabilities,
 };
 use actingcommand_runtime_config::LiveViewControlSettings;
 use actingcommand_scheduler::ActiveLease;
@@ -69,7 +77,7 @@ fn private_failure(mut failure: RequestFailure) -> RequestFailure {
     failure
 }
 
-fn completed(answer: LiveViewControlAnswer) -> OperationSuccess {
+pub(super) fn completed(answer: LiveViewControlAnswer) -> OperationSuccess {
     OperationSuccess {
         state: RuntimeReceiptState::Completed,
         terminal: None,
@@ -98,8 +106,11 @@ pub(super) struct Control {
     deadline: AtomicU64,
     held: AtomicBool,
     /// When the window took the device, then when its last gesture on a current picture came, on the
-    /// Runtime's monotonic clock: `refreshes_alone_ms` counts from here. Set before `held`.
+    /// Runtime's monotonic clock: `refreshes_alone_ms` and `presence_alone_ms` count from here. Set
+    /// before `held`.
     gesture_at: AtomicU64,
+    /// Of a control on the window's video, and of no other: the device's screen, once it was read.
+    video: Option<Mutex<Option<WindowScreen>>>,
     target_confirmed: AtomicBool,
     /// The connection an iPhone was plugged in under at this takeover's first look at it.
     cable: OnceLock<u32>,
@@ -171,6 +182,34 @@ impl Control {
 
     pub(super) const fn settings(&self) -> &LiveViewControlSettings {
         &self.settings
+    }
+
+    pub(super) const fn device(&self) -> InstanceId {
+        self.device
+    }
+
+    /// Whether the window acts on its live video itself.
+    const fn on_video(&self) -> bool {
+        self.video.is_some()
+    }
+
+    pub(super) fn screen(&self) -> RuntimeHostResult<Option<WindowScreen>> {
+        match &self.video {
+            Some(screen) => Ok(lock(screen, CONTROL)?.clone()),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) fn set_screen(&self, now: Option<WindowScreen>) -> RuntimeHostResult<()> {
+        if let Some(screen) = &self.video {
+            *lock(screen, CONTROL)? = now;
+        }
+        Ok(())
+    }
+
+    /// The first use of the device is over.
+    pub(super) fn confirm_target(&self) {
+        self.target_confirmed.store(true, Ordering::Release);
     }
 
     pub(super) fn set_view_expiry(&self, expires_at_unix_ms: u64) {
@@ -389,9 +428,11 @@ impl HostShared {
                     .issuer()
                     .mint_causation_id()
                     .map_err(|_| runtime_identifier_error())?;
+                let on_video = matches!(action, LiveViewControlAction::TakeOverVideo {});
+                let window = (alias, view_id, on_video);
                 (
                     links.with_causation_id(cause),
-                    self.take_window_control(request, connection, alias, view_id, cause),
+                    self.take_window_control(request, connection, window, cause),
                 )
             }
             Some(id) => {
@@ -511,8 +552,7 @@ impl HostShared {
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         connection: ConnectionId,
-        alias: &str,
-        view_id: u64,
+        (alias, view_id, on_video): (&str, u64, bool),
         cause: IssuedCausationId,
     ) -> Result<OperationSuccess, RequestFailure> {
         let (instance, expires) = self
@@ -520,7 +560,7 @@ impl HostShared {
             .ok_or_else(|| control_refusal(LiveViewCode::ControlUnavailable))?;
         let settings = self.window_control_settings(connection, view_id)?;
         self.require_physical_instance_id(instance)?;
-        self.live_input_capabilities(alias)?;
+        self.window_capabilities(alias, on_video)?;
         let device = self.device_key(instance);
         let holder = *self
             .events
@@ -559,6 +599,7 @@ impl HostShared {
             deadline: AtomicU64::new(0),
             held: AtomicBool::new(false),
             gesture_at: AtomicU64::new(0),
+            video: on_video.then(Mutex::default),
             target_confirmed: AtomicBool::new(false),
             cable: OnceLock::new(),
             peer: Mutex::default(),
@@ -598,7 +639,7 @@ impl HostShared {
                 _ => return Err(receipt_error().into()),
             };
             control.deadline.store(deadline, Ordering::Release);
-            self.window_claim_answer(&control)
+            self.window_claim_answer(request, &control)
         })();
         match result {
             Ok(answer) => Ok(answer),
@@ -715,7 +756,52 @@ impl HostShared {
             .any(|run| members.contains(&run.instance_id)))
     }
 
-    fn window_claim_answer(&self, control: &Control) -> Result<OperationSuccess, RequestFailure> {
+    fn window_capabilities(
+        &self,
+        alias: &str,
+        on_video: bool,
+    ) -> Result<LiveViewControlCapabilities, RequestFailure> {
+        if on_video {
+            self.live_video_capabilities(alias)
+        } else {
+            self.live_input_capabilities(alias)
+        }
+    }
+
+    /// The window of `control`, which has the device, goes over to it. Pictures take the place of its
+    /// video, whose own control leaves it as it is and needs the device's screen first. `false`: that
+    /// could not be read just now, and the window comes back for it.
+    fn ready_control_window(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        control: &Control,
+        token: &LeaseToken,
+    ) -> Result<bool, RequestFailure> {
+        if !control.on_video() {
+            self.hold_control_window(control.connection, control.view_id, control.id)?;
+            return Ok(true);
+        }
+        // A control that has the device reads the screen again on a press, and not on a poll.
+        if !control.held.load(Ordering::Acquire) {
+            self.require_business_capacity(request.event_links(
+                Some(control.instance),
+                Some(token.lease_id()),
+                None,
+            ))?;
+            if self.read_window_screen(request, control, token)?.is_none() {
+                return Ok(false);
+            }
+        }
+        // Its frames are kept from here on, the one that stands in the window first.
+        self.watch_control_window(control.connection, control.view_id, control.id)?;
+        Ok(true)
+    }
+
+    fn window_claim_answer(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        control: &Control,
+    ) -> Result<OperationSuccess, RequestFailure> {
         self.control_site(control)?;
         let deadline = match control.claim(self)? {
             Claim::Ended(reason) => return Err(control_refusal(reason)),
@@ -723,8 +809,11 @@ impl HostShared {
             Claim::Granted(token) => {
                 let deadline = token.expires_at_monotonic_ms();
                 if self.control_settled(control.instance)? {
-                    let capabilities = self.live_input_capabilities(&control.alias)?;
-                    self.hold_control_window(control.connection, control.view_id, control.id)?;
+                    let capabilities =
+                        self.window_capabilities(&control.alias, control.on_video())?;
+                    if !self.ready_control_window(request, control, &token)? {
+                        return self.waiting_answer(control, deadline);
+                    }
                     self.check_live_control(control, &token)?;
                     if !control.held.load(Ordering::Acquire) {
                         // Here and not as the device is given back: a lease that ran out and a
@@ -747,6 +836,14 @@ impl HostShared {
                 deadline
             }
         };
+        self.waiting_answer(control, deadline)
+    }
+
+    fn waiting_answer(
+        &self,
+        control: &Control,
+        deadline: u64,
+    ) -> Result<OperationSuccess, RequestFailure> {
         Ok(completed(LiveViewControlAnswer::Waiting {
             view_id: control.view_id,
             control_id: control.id,
@@ -799,8 +896,17 @@ impl HostShared {
         }
         if matches!(action, LiveViewControlAction::Poll { .. }) {
             return self
-                .window_claim_answer(control)
+                .window_claim_answer(request, control)
                 .map_err(|failure| self.fail_window_control(control, failure));
+        }
+        // An action of the other kind of control is none of this one, and changes nothing of it.
+        if control.on_video()
+            != matches!(
+                action,
+                LiveViewControlAction::Press { .. } | LiveViewControlAction::Presence { .. }
+            )
+        {
+            return Err(invalid());
         }
         // Even a failed refresh, stale input or out-of-bounds gesture consumes
         // the former basis. No input can fall back to it.
@@ -862,6 +968,42 @@ impl HostShared {
                     control,
                 )
             }
+            LiveViewControlAction::Press {
+                frame_seq,
+                geometry_seq,
+                gesture,
+                ..
+            } => {
+                let numbers = (frame_seq, geometry_seq);
+                match self.aim_window_press(request, control, &token, numbers, gesture) {
+                    Ok(aimed) => {
+                        control
+                            .gesture_at
+                            .store(self.monotonic_ms()?, Ordering::Release);
+                        token = self.renew_window_lease(control, token)?;
+                        self.send_window_press(request, control, &token, aimed)
+                    }
+                    Err(refused) => Err(refused),
+                }
+            }
+            LiveViewControlAction::Presence { .. } => {
+                // Somebody is at the window and does not press. That keeps the device for a time of
+                // its own, counted from the last press, and no longer.
+                let until = token.expires_at_monotonic_ms();
+                let alone_ms = self
+                    .monotonic_ms()?
+                    .saturating_sub(control.gesture_at.load(Ordering::Acquire));
+                if alone_ms < control.settings.presence_alone_ms {
+                    token = self.renew_window_lease(control, token)?;
+                }
+                let deadline = token.expires_at_monotonic_ms();
+                Ok(completed(LiveViewControlAnswer::Present {
+                    view_id: control.view_id,
+                    control_id: control.id,
+                    expires_at_unix_ms: unix_ms_at(deadline, self.runtime_clock_sample()?),
+                    renewed: deadline != until,
+                }))
+            }
             _ => return Err(invalid()),
         };
         match result {
@@ -887,7 +1029,8 @@ impl HostShared {
         }
     }
 
-    /// A person's refresh, within `refreshes_alone_ms`, or gesture keeps the grant: the same lease,
+    /// A person's refresh, within `refreshes_alone_ms`, presence, within `presence_alone_ms`, or
+    /// gesture keeps the grant: the same lease,
     /// renewed to the window's hold time from now once less than half of it is left, so that one
     /// act after another writes no record each. The renewal replaces the token, so it comes before the
     /// operation uses one; the control has no other step under way then ([`Control::enter`]). Only
@@ -1035,6 +1178,10 @@ impl HostShared {
         drop(prior);
         let released = self.release_window_claim(control);
         self.detach_control(control.connection, control.view_id, control.id);
+        if control.on_video() {
+            // No press is under way any more: this is the only step of the control.
+            self.end_press_pictures(control.device)?;
+        }
         let mut controls = lock(&self.live_controls, CONTROL)?;
         if let Some(reason) = remember.filter(|_| released.is_ok()) {
             control.ended.set(reason).map_err(|_| invalid())?;
@@ -1121,15 +1268,23 @@ impl HostShared {
 
     /// The connection's normal end already cleans all its queue entries, then all
     /// its tokens, including any grant that won the race. Never release those twice.
+    /// What its presses still have to be pictured of is taken now.
     pub(super) fn forget_live_controls(&self, connection: ConnectionId) -> RuntimeHostResult<()> {
+        let mut pressed = Vec::new();
         lock(&self.live_controls, CONTROL)?.retain(|_, control| {
             if control.connection == connection {
                 control.revoke();
+                if control.on_video() {
+                    pressed.push(control.device);
+                }
                 false
             } else {
                 true
             }
         });
+        for device in pressed {
+            self.end_press_pictures(device)?;
+        }
         Ok(())
     }
 }
@@ -1164,7 +1319,9 @@ impl ControlWatch {
         let RuntimeOperation::LiveViewControl {
             instance_alias,
             view_id,
-            action: LiveViewControlAction::Input { control_id, .. },
+            action:
+                LiveViewControlAction::Input { control_id, .. }
+                | LiveViewControlAction::Press { control_id, .. },
         } = request.operation()
         else {
             return submit();

@@ -987,6 +987,12 @@ impl ExecutionKernel {
         self.provider.acipb_idle_timeout(instance_alias)
     }
 
+    /// Since 0.12.206: how much of its command's time the instance's Nemu input keeps for the final
+    /// lift; read on the provider directly, from memory.
+    pub fn nemu_lift_reserve(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        self.provider.nemu_lift_reserve(instance_alias)
+    }
+
     pub fn observe_monitor(
         &self,
         instance_alias: &str,

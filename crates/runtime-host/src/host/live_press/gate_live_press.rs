@@ -199,13 +199,13 @@ impl Window {
 
     /// The number of the frame whose picture answers for `frame`.
     fn pictured(&self, frame: u64) -> Option<u64> {
-        self.frames.picture(frame).map(|(number, _)| number)
+        self.frames.picture(frame).map(|picture| picture.frame_seq)
     }
 
     fn picture(&self, frame: u64) -> Weak<LiveStreamPicture> {
-        let (number, picture) = self.frames.picture(frame).expect("the frame's picture");
-        assert_eq!(number, frame);
-        Arc::downgrade(&picture)
+        let pressed = self.frames.picture(frame).expect("the frame's picture");
+        assert_eq!(pressed.frame_seq, frame);
+        Arc::downgrade(&pressed.picture)
     }
 }
 
