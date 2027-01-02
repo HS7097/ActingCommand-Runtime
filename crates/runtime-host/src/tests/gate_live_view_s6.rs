@@ -142,7 +142,7 @@ use serde_json::{Value, json};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 // Since 0.12.205: the Lab's probe of a window's control, on this gate's phone (s6_l1, s6_l2) and on its
-// paired emulator (s6_l3).
+// paired emulator (s6_l3); since 0.12.206 on the window's live video too (s6_l4, s6_l5).
 mod lab_control;
 // Since 0.12.206: a control that acts on a window's video, and the frames the window keeps for a press
 // (s6_p1, s6_p2), and that control's own takeover, presses and presence (s6_v1 and on).

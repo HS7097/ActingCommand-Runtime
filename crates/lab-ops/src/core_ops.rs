@@ -896,6 +896,9 @@ fn live_view_probe_line(
 /// (`live_view_probe::control::served`), each before the Runtime is reached. Then the row's steps on
 /// a connection of its own (`live_view_probe::control::control`): its answer beside
 /// `lab_operation_completed`, a failure with what the row did beside its outcome.
+///
+/// Since 0.12.206 `on_video` taps on the window's live video instead ([`live_view_video_asked`]), and
+/// what says only how that is done is refused without it (`conflicting`), never ignored.
 fn live_view_control_line(
     params: Params<'_>,
     place: &Place,
@@ -904,6 +907,34 @@ fn live_view_control_line(
 ) -> Result<Exit, Exit> {
     use live_view_probe::control;
 
+    if switch(params, "on_video") {
+        let asked = live_view_video_asked(params)?;
+        let selector = required_text(params, "instance")?;
+        control::video::served(place.root.as_deref())
+            .map_err(live_view_probe::Failure::into_exit)?;
+        let client = own_connection(state_root, connection)?;
+        let clock = live_view_probe::MonotonicClock::default();
+        return Ok(
+            match control::video::control(&client, selector, asked, &clock) {
+                Ok(answer) => {
+                    cli_line::success(answer, &Outcome::new(ActingctlCode::LabOperationCompleted))
+                }
+                Err(failure) => failure.into_exit(),
+            },
+        );
+    }
+    let of_the_video = [
+        "inset_percent",
+        "pause_ms",
+        "live_seconds",
+        "records_seconds",
+    ]
+    .into_iter()
+    .find(|name| params.contains_key(name))
+    .or_else(|| switch(params, "corners").then_some("corners"));
+    if let Some(name) = of_the_video {
+        return Err(usage(&flag_name(name), ArgumentProblem::Conflicting));
+    }
     let asked = control::Asked {
         x: coordinate(params, "x")?,
         y: coordinate(params, "y")?,
@@ -923,6 +954,68 @@ fn live_view_control_line(
             cli_line::success(answer, &Outcome::new(ActingctlCode::LabOperationCompleted))
         }
         Err(failure) => failure.into_exit(),
+    })
+}
+
+/// Since 0.12.206: what `live-view control --on-video` is asked: the one point, a pixel of the
+/// window's picture, which the caller must give unless they ask for the `corners`, and the point given
+/// with them is `conflicting`; the corners' `inset_percent`, `conflicting` without them; and the row's
+/// times, each its own default ([`live_view_probe::control::video::Settings`]) when absent and
+/// `out_of_range` past its bound.
+fn live_view_video_asked(
+    params: Params<'_>,
+) -> Result<live_view_probe::control::video::Asked, Exit> {
+    use live_view_probe::control::{DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, video};
+
+    let corners = switch(params, "corners");
+    let taps = if corners {
+        if let Some(point) = ["x", "y"]
+            .into_iter()
+            .find(|name| params.contains_key(name))
+        {
+            return Err(usage(&format!("<{point}>"), ArgumentProblem::Conflicting));
+        }
+        video::Taps::Corners
+    } else {
+        if params.contains_key("inset_percent") {
+            return Err(usage("--inset-percent", ArgumentProblem::Conflicting));
+        }
+        video::Taps::At {
+            x: coordinate(params, "x")?,
+            y: coordinate(params, "y")?,
+        }
+    };
+    let wait = (0, MAX_WAIT_SECONDS);
+    let default = video::Settings::default();
+    Ok(video::Asked {
+        taps,
+        wait_seconds: within(params, "wait_seconds", wait, DEFAULT_WAIT_SECONDS)?,
+        settings: video::Settings {
+            live_seconds: within(
+                params,
+                "live_seconds",
+                (1, video::MAX_LIVE_SECONDS),
+                default.live_seconds,
+            )?,
+            pause_ms: within(
+                params,
+                "pause_ms",
+                (0, video::MAX_PAUSE_MS),
+                default.pause_ms,
+            )?,
+            inset_percent: within(
+                params,
+                "inset_percent",
+                (0, video::MAX_INSET_PERCENT),
+                default.inset_percent,
+            )?,
+            records_seconds: within(
+                params,
+                "records_seconds",
+                (0, video::MAX_RECORDS_SECONDS),
+                default.records_seconds,
+            )?,
+        },
     })
 }
 

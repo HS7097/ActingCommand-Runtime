@@ -269,7 +269,7 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `PoolView` | read | on the list since POOL-VIEW (`runtime-client` 23; the coordinator's rulings P1 to P8), its first reader the console's resource bar: one application's pools as the Runtime reads them at the request, each reading or why there is none, its capacity, its regeneration rule and the names its game root gives it, recording nothing and storing nothing; asked with `with_book` (Workflow #522 BOOK-B5-1, `runtime-client` 39), also what the application's resource book says beside each reading; the Lab's row `pools` sends it too ([runtime-interface.md](runtime-interface.md), "The pools of an application") |
 | `QueryRuns` | read | on the list since Workflow #468 S5 (0.12.181; the coordinator's ruling of 12-20): one page of a window's runs read by the run index, recording nothing ([global-ledger-query.md](global-ledger-query.md), "QueryRuns by the run index"). The operations `runs`, `diagnose` and `report export` send it, and each stays whole on this entry, as `MonitorStatus` keeps `status` whole; Workflow #468 S4b, which added the kind, left it off the list only because no operation sent it then |
 | `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device ([live-view.md](live-view.md)); served since S2 (0.12.182), and since S5 (0.12.194) a view's open and its end are recorded, nothing else; since 0.12.183 the Lab's debugging row `live-view probe` sends them on the `lab` entry (section 9.3, "A live view probe"), and since 0.12.205 `live-view control` all but the status (there, "A probe of a window's control") |
-| `LiveViewControl` | write | `runtime-client` 48: an explicit takeover on the connection that opened the [video window](live-view.md), a poll, refresh, one gesture or release. Since 0.12.205 the Lab's debugging row `live-view control` sends it on the `lab` entry, one tap at the caller's point (section 9.3, "A probe of a window's control"); no other row does. The actions of control on the live video (`runtime-client` 57) no row sends. The host keeps the lease. |
+| `LiveViewControl` | write | `runtime-client` 48: an explicit takeover on the connection that opened the [video window](live-view.md), a poll, refresh, one gesture or release. Since 0.12.205 the Lab's debugging row `live-view control` sends it on the `lab` entry, one tap at the caller's point (section 9.3, "A probe of a window's control"); no other row does. Since 0.12.206 the same row with `--on-video` sends the actions of control on the live video (`runtime-client` 57) instead, at the caller's point or at the corners (there, "On the live video"). The host keeps the lease. |
 | `LiftTaskPause` | write | on the list since a pause lifted by hand (0.12.183; `runtime-client` 36; the coordinator's rulings of 12-20 on lifting a pause by hand, item 11), before the console sends it: a person's lift of the pause that holds a task on an application, with a closed word of why ([policy-suspension.md](policy-suspension.md), "A lift by hand"); the Lab's row `task lift` sends it too (section 9.3) |
 | `LedgerHold` | write | on the list since Workflow #285 (0.12.206; `runtime-client` 56), before the console sends it: a ledger hold made, let go or taken in ([ledger-store.md](ledger-store.md), "Ledger holds"); the Lab's rows `ledger hold add`, `release` and `import` send it (section 9.3) |
 | `LedgerHoldView` | read | on the list since Workflow #285 (0.12.206; `runtime-client` 56), before the console reads it: every ledger hold, from memory, recording nothing; the Lab's rows `ledger hold list` and `export` send it |
@@ -1903,9 +1903,10 @@ Since 0.12.205. One debugging row, `live-view control <instance> <x> <y> [--wait
 does in a console's device window ([live-view.md](live-view.md), "Window control"). It opens the
 window, takes control, refreshes, taps once and hands the device back.
 
-- **The point is the caller's.** `x` and `y` are required, in the device's pixels as `frame` shows
-  them. The row looks at no picture and chooses no point; it answers the picture's pixel it sent and
-  the device's pixel the Runtime presses for it. A point outside the device is the Runtime's to refuse
+- **The point is the caller's.** `x` and `y` have no default, and without them the row is refused
+  (`required`) before the Runtime is reached. They are the device's pixels as `frame` shows them. The
+  row looks at no picture and chooses no point; it answers the picture's pixel it sent and the device's
+  pixel the Runtime presses for it. A point outside the device is the Runtime's to refuse
   (`live_view_control_point_outside`).
 - **The tap lands on what is in front.** No application is checked or brought forward: `instance`
   names the device, and the tap goes to whatever is in front on it at that moment, as `tap`'s does.
@@ -1940,6 +1941,60 @@ window, takes control, refreshes, taps once and hands the device back.
   `frame`, `press`, `taps_sent`, `handed_back` and the close's counts (the operation table's
   `output`). Success, `lab_operation_completed`, is a tap the Runtime committed and a window it
   closed. Only a Runtime whose install root's manifest declares `runtime-client` 48 is asked.
+
+##### On the live video
+
+Since 0.12.206, `live-view control <instance> <x> <y> --on-video`, or `<instance> --on-video --corners`
+(`on_video`, `corners`), is the same row by control on the window's live video
+([live-view.md](live-view.md), "Control on the live video";
+`crates/lab-ops/src/live_view_probe/control/video.rs`). It shows, where no console runs, whether a tap on
+the video lands where the picture shows it. Without the switch the row sends and answers what it did.
+All that is said above of work that has the device, of pauses, of `wait_seconds` and of the application
+in front holds here too. Only a Runtime whose manifest declares `runtime-client` 57 is asked.
+
+- **The console's own way.** One `take_over_video`, then a `press` with a tap on the frame the window
+  shows at that moment, and `presence` while the row pauses, as the contract asks it: only when less than
+  half of the hold is left, and not after one that renewed nothing until the next tap. The Runtime
+  judges, maps, presses and records each tap as it does a person's. A `take_over_video` that is refused
+  (an iPhone's window, an application on another display, another touch) ends the row with the Runtime's
+  code; `take_over` is not tried instead.
+- **The point is the picture's.** With the switch `x` and `y` are pixels of the window's picture, not of
+  the device: that is what a `press` takes, and the row converts nothing, so that the Runtime's mapping
+  is what is seen. `live-view probe --window` answers the picture's size (`sizes`), and each tap names
+  the one it was made on (`frame`).
+- **The corners** are five taps one after another: top left, top right, bottom right, bottom left, then
+  the centre, each worked out on the picture shown at that moment, the corners `inset_percent` of its
+  width and height inside. Nobody gets them unasked, and **all five press the device**: ask for them only
+  on a screen where a tap at each does nothing.
+- **The times are parameters**, each refused without the switch: `pause_ms` after each tap, the last one
+  too (0 to 60 000, 2000 by default); `live_seconds` for the window to show its video (1 to 120, 20);
+  `records_seconds` for the pictures to be stored once the device is back (0 to 60, 10). The inset is 0
+  to 49, 10 by default.
+- **The first tap that is not made is the last.** None is sent again or another way, and the spots left
+  are not tapped. The row ends with the Runtime's code; `outcome` of that tap has its values too, the
+  word that says which part among them. After a tap the Runtime denied, one `poll` reads how long the
+  hold still is (`expires_at_unix_ms`, `renewed`; `hold_unread` where it is over).
+- **While the video is gone** a console sends no press. This row does, on the frame that stands on the
+  surface, so that the Runtime's refusal can be seen; `window` says what the window showed.
+- **The hand-back is the close**, whatever came. One that the Runtime did not confirm fails the row, or
+  stands beside the code there was as its `cleanup`, and is said aloud in the line for people. A row that
+  is ended from outside (Ctrl+C) sends nothing more: its connection closes, and the Runtime returns the
+  device by itself.
+- **Each tap's answer** is made of three things. What was sent: the frame's numbers, its size and
+  `orientation`, and `image`, the pixel. What came back: `state`, `answered_ms` from the press to its
+  receipt, the hold's end and whether the tap moved it. And what the Runtime recorded of it under the
+  tap's own request, read from the ledger once the device is back: `made_on`, with the device's pixel
+  (`press_points`), the sizes of picture, video and screen, `video_lag_ms` (how much later than the
+  fastest ones the frame came) and `frame_age_ms` (how long it had been there), and the two pictures,
+  `before` and `after`, each with the reference `material` takes, or why there is none. On a screen where
+  nothing moved there is none after the tap, as `unchanged` says. `made_on.on_pictures` is the tapped
+  pixel on both stored pictures, which are the video's own, larger than the window's.
+- **What no answer tells.** Which of the two ways up or sideways the device is turned: the video shows
+  them alike, and so does `orientation`. Whether what lies under the point did anything, beyond what the
+  picture after it shows. Whether the device's own screen shows what the video does.
+- Success, `lab_operation_completed`, is every tap asked for committed, the window closed and the ledger
+  read. Taps that were made and whose records could not be read fail the row with the read's code, the
+  answer beside it: read them by their requests, do not tap again.
 
 #### Comparing handset bindings
 

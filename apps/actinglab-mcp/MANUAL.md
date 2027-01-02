@@ -543,6 +543,15 @@ naming this file.
   `unknown` both mean that the tap may have been pressed. Whenever `taps_sent` is 1 and `press.state`
   is not `denied`, whatever the call's own outcome, never call again before you have read its records
   (`ac_events` with `request` the `press.request_id`): a second call is a second tap.
+- `on_video` true (since 0.12.206) has `ac_live_view_control` tap on the window's live video, as a
+  console does, and answer for each of `taps` what it was made on and where the Runtime took it
+  (`made_on`: the device's pixel, the sizes, `video_lag_ms`, `frame_age_ms`) with the pictures `before`
+  and `after` it, whose `ref` `ac_material` shows; `made_on.on_pictures` is the tapped pixel on them. `x`
+  and `y` are then **the window's picture's pixels**, not the device's (`ac_live_view_probe` with
+  `window` answers that picture's size in `sizes`). `corners` true, in place of the point, taps the four
+  corners (`inset_percent` inside, 10 by default) and the centre: **five taps**, for a screen where each
+  does nothing. `pause_ms`, `live_seconds` and `records_seconds` are its times. The first tap that is not
+  made is the last one, and a refusal says which part it was in that tap's `outcome`.
 
 ## 7 What is listed and what is refused
 
