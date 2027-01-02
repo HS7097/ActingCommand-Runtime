@@ -2365,6 +2365,34 @@ impl RuntimeHost {
         shared.switches_before_run(instance)
     }
 
+    /// Workflow #437 LADDER-FRONT: whether `alias` is a member of a device group of several the
+    /// switch applies to (`HostShared::switch_applies`), which the ladder's return-home rung asks
+    /// before it renews or reads anything.
+    pub(crate) fn switch_applies_for_test(&self, alias: &str) -> RuntimeHostResult<bool> {
+        let location = crate::codes::test_spellings::TestLocation::SwitchEntriesForTest;
+        let shared = self.shared_ref(location)?;
+        let instance = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(shared.switch_applies(instance))
+    }
+
+    /// Workflow #437 LADDER-FRONT: the look the ladder's return-home rung takes before each run of
+    /// its package, on the key `token` (`HostShared::own_application_in_front`).
+    pub(crate) fn own_application_in_front_for_test(
+        &self,
+        token: &LeaseToken,
+        connection_id: ConnectionId,
+    ) -> RuntimeHostResult<Result<bool, RuntimeHostError>> {
+        let location = crate::codes::test_spellings::TestLocation::SwitchEntriesForTest;
+        self.shared_ref(location)?.own_application_in_front(
+            EventLinksDraft::default(),
+            token,
+            connection_id,
+        )
+    }
+
     /// The time `token` has left on the Runtime clock while the scheduler still takes it, whole
     /// (expiry included), as the device's key on `connection_id`; `None` once it does not.
     pub(crate) fn key_remaining_ms_for_test(

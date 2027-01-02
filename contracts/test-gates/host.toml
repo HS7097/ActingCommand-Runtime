@@ -9274,3 +9274,22 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator",
 ]
 incident = ["12-28 an emulator known by its number alone"]
+
+# #437 LADDER-FRONT (0.12.205; contracts/device-group.md, "Where the switch runs"; contracts/emulator-control.md, "Rungs", return_home): A, B and D one device group, C alone beside it, on a manual Runtime clock, each ladder a person's device drill but the last. (1) B, whose screens A's return-home package knows, in front: nothing is pressed, the rung is skipped with recovery_rung_skipped_not_in_front, B is stopped and A restarted; with A in front the same package presses once. (2) C's ladder reads no front and its records are those of a host with the switch off, one by one, from rung 1 and from rung 2; an iOS handset alone is no such member. (3) A's ladder granted after B, on a moving screen no package knows: no frame and no run before B's stop, nothing waited for, the claim behind it goes on. (4) No member named in front, or the home screen: every other member stopped once. (5) A front that cannot be read: both rungs fail, no frame, input or command, the device let go. (6) A in front: one read per run, twice in a row, no command. (7) The three reruns after a hold are kept back with B in front by then. (8) The key is renewed before a slow read after a hold. (9) The restart renews its key between B's stop and A's own. (10) Without a restart rung the ladder ends exhausted on the rung kept back. (11) A resource fence's ladder on a member skips the rung by its plan and reads no front for it. (g3_h4) On the iOS group only in_front, of either shape, lets the package run; left behind and no answer do not.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_1_nothing_is_pressed_in_another_members_application_whose_pages_match",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_2_an_instance_alone_on_its_device_reads_nothing_and_climbs_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_3_a_ladder_behind_another_member_neither_runs_nor_waits_on_its_screen",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_4_with_no_member_named_in_front_every_other_one_is_stopped_once",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_5_a_front_that_cannot_be_read_sends_nothing_and_lets_the_device_go",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_6_with_its_own_application_in_front_the_rung_runs_after_one_read",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_7_a_rerun_after_a_hold_is_kept_back_too",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_8_the_key_is_renewed_before_a_slow_read_after_a_hold",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_9_the_restart_renews_the_key_between_the_others_stop_and_its_own",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_10_without_a_restart_rung_the_ladder_ends_on_the_rung_kept_back",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_11_a_fences_ladder_on_a_member_skips_the_rung_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_479_g3::g3_h4_the_ladders_look_before_its_return_home_package_takes_only_in_front_for_it",
+]
+incident = ["#437 LADDER-FRONT"]

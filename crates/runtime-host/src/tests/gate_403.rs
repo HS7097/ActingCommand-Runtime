@@ -29,8 +29,9 @@ fn unconfirmed_application_failure() -> DeviceError {
         .with_resource_summary(DeviceResourceQuiescence::Unconfirmed, 1)
 }
 
-/// An input whose adb command ends without confirming that its child is gone.
-fn unconfirmed_input_failure() -> DeviceError {
+/// An input whose adb command ends without confirming that its child is gone. LADDER-FRONT: shared
+/// with `gate_ladder_front` (`pub(super)`).
+pub(super) fn unconfirmed_input_failure() -> DeviceError {
     DeviceError::fatal("synthetic input command left its child unconfirmed")
         .with_resource_summary(DeviceResourceQuiescence::Unconfirmed, 1)
 }

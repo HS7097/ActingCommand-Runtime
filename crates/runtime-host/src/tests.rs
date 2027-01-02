@@ -518,6 +518,10 @@ mod gate_437_ag1;
 // of a device group of several that its self-check made unavailable counts only that member's own
 // claims: another member's trip neither puts it off nor starts its interval again.
 mod gate_437_group_probe;
+// Workflow #437 LADDER-FRONT (0.12.205): on a member of a device group of several the recovery
+// ladder's return-home package runs only with the member's own application in front; otherwise the
+// rung is skipped and the application restart, which switches, recovers the member.
+mod gate_ladder_front;
 // Workflow #463 U1 (0.12.60; register §1.372): a linear step on a screen its package never
 // recorded ends with its own code, names its frame and pauses only its own pair, at once.
 mod gate_463_u1;

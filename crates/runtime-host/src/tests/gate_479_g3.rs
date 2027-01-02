@@ -19,6 +19,9 @@
 // - g3_h3: B's launch when `acib front` cannot tell stops every other member, as the switch does
 //   when an Android device reports no member's package in front; with B in front of the other
 //   shape, a second read of the portrait shape tells it, and nothing is stopped.
+// - g3_h4 (Workflow #437 LADDER-FRONT, 0.12.205): the look the recovery ladder takes before its
+//   return-home package runs on a member: only `in_front`, of either shape, is its own application;
+//   left behind and no answer are not, and no failure either. It asks nothing else of the phone.
 
 use super::gate_369_s6c::send;
 use super::gate_479_f3a::{SALT, answer, bound_ios, picture, probed};
@@ -484,6 +487,61 @@ fn g3_h3_a_read_that_tells_nothing_stops_every_other_member_and_either_shape_is_
             format!("front {APP_B} portrait"),
             format!("launch {APP_B}"),
         ],
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// Workflow #437 LADDER-FRONT (`contracts/device-group.md`, "Where the switch runs"): a handset that
+/// answers that A is left behind, or cannot tell, has A's application not in front, and so its
+/// ladder's return-home package is kept back, as a switch would stop the others; A in front, in
+/// either shape, lets it run. Each look is `acib front` of A's bundle and nothing more. (A drill is
+/// refused on a handset of this system, so the climb itself is `gate_ladder_front`'s, whose fake
+/// names no application in front, as both answers read here.)
+#[test]
+fn g3_h4_the_ladders_look_before_its_return_home_package_takes_only_in_front_for_it() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, phone) = group(
+        &root,
+        vec![
+            (SUSPENDED, true),
+            (UNHEARD, false),
+            (OTHER_SHAPE, true),
+            (IN_FRONT_PORTRAIT, true),
+            (IN_FRONT, true),
+        ],
+    );
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let leased = send(
+        &host,
+        RuntimeOperation::acquire_lease(A, ids.mint_holder_id().expect("holder")),
+        4940,
+    );
+    let Some(RuntimeResult::LeaseGranted { token }) = leased.result() else {
+        panic!("A's lease: {leased:?}");
+    };
+    let connection = ConnectionId::new(4940).expect("connection");
+    for (answer, in_front) in [
+        ("left behind", false),
+        ("no answer", false),
+        ("in front of the other shape", true),
+        ("in front", true),
+    ] {
+        let look = host
+            .own_application_in_front_for_test(token, connection)
+            .expect("no Runtime failure")
+            .expect("no failed read");
+        assert_eq!(look, in_front, "{answer}");
+    }
+    assert_eq!(
+        phone.steps(),
+        [
+            format!("front {APP_A} landscape"),
+            format!("front {APP_A} landscape"),
+            format!("front {APP_A} landscape"),
+            format!("front {APP_A} portrait"),
+            format!("front {APP_A} landscape"),
+        ]
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
