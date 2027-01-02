@@ -814,7 +814,7 @@ enum Judged<'p> {
 /// its warnings so far.
 struct JudgedPairs<'p> {
     rows: Vec<(&'p Pair, Judged<'p>, Vec<String>)>,
-    /// Whether every paused pair was told from every other.
+    /// Whether every pair that may be paused was judged, so that `suspended` and `lifted` are whole.
     pauses_read: bool,
     /// Whether every pair that may repeat is among them.
     repeats_read: bool,
