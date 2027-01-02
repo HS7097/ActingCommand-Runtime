@@ -13,11 +13,26 @@
 //! preserved file may be kept or removed.
 //!
 //! Some types are in a profile's class by decision although a few of their records must outlast any
-//! look-back. Whatever removes records one day has to hold those back one by one: the terminal of each
-//! scheduled pair's latest completed run (`task.completed`; a start is refused without it), the latest
-//! `fact.published` or `fact.invalidated` of each key, the newest complete set of
-//! `runtime.fact_snapshot` (a start rebuilds the fact table from it), and every record of a run that is
-//! not settled, whose look-back has not begun.
+//! look-back. Whatever removes records one day has to hold these back one by one, whatever their
+//! severity:
+//!
+//! - `task.completed` of scheduled runs: the terminal of each pair's latest completed run, and for a
+//!   task that declares a remedy those of all successful runs among the pair's latest 64 admitted ones
+//!   (`REMEDY_JOURNAL_MAX_RUNS`). A start reads them and is refused without one of them, also when the
+//!   task came to declare its remedy only after those runs.
+//! - `task.completed`, `task.cancelled` and `task.failed` of direct runs: all since the start that last
+//!   settled such runs (the Runtime's fact `host.contained_settlement`). The next start takes a run
+//!   whose terminal is gone for one that was cut, and records a cancellation that never was.
+//! - `perf.summary`: the first of each start. It is the first record that names the new owner, so the
+//!   ledger reads from it where the owner before it ended; where a sealed end then reads otherwise, the
+//!   start is refused.
+//! - `capture.completed`: the last of each pair's latest failed run. The pair's next failure is compared
+//!   with the frame it names; without it the two count as the same problem.
+//! - `fact.published` and `fact.invalidated`: the latest of each key, without which a start is refused;
+//!   and a `fact.published` for as long as a frame or file it names is stored: the frame cleaner keeps
+//!   the frame of a resource reading longer than an ordinary one because of it.
+//! - `runtime.fact_snapshot`: the newest complete set; a start rebuilds the fact table from it.
+//! - Every record of a run that is not settled, whose look-back has not begun.
 
 use crate::EventType;
 
@@ -62,11 +77,9 @@ const fn class_of_type(event_type: EventType) -> RetentionClass {
         | EventType::TaskTerminalRejected
         | EventType::CaptureSummaryCommitted
         | EventType::ProviderStartupObserved
-        // What a person, a client or the Lab asked for.
+        // What a person asked for and what the Lab's tools did. The records of the Lab's, a client's
+        // and the command line's requests are read again: they are in the last group.
         | EventType::UiAction
-        | EventType::ClientAction
-        | EventType::CliCommand
-        | EventType::LabRequest
         | EventType::ArtifactExportCompleted
         | EventType::ArtifactExportFailed
         | EventType::ResourceAuthoringStarted
@@ -95,8 +108,13 @@ const fn class_of_type(event_type: EventType) -> RetentionClass {
         | EventType::MonitorRecoveryAdmitted
         | EventType::MonitorRecoveryDeferred
         | EventType::PolicyFactRefreshTransition
+        // No Runtime writes it yet and no start reads it. The change that writes it has to put the
+        // latest record of each of its keys (`not_run/<alias>/<task>`, `not_run_stream/<alias>`) on
+        // the list at the head of this file.
         | EventType::PolicyNotRunChanged
-        // By decision: the readings of an instance's resources.
+        // By decision. Not only the readings of an instance's resources: a priority offset a person
+        // set is a fact too and has no expiry, so the latest of each key is always held back (the
+        // list at the head of this file).
         | EventType::FactPublished
         | EventType::FactInvalidated => RetentionClass::Steps,
 
@@ -184,6 +202,16 @@ const fn class_of_type(event_type: EventType) -> RetentionClass {
         | EventType::ApplicationIntent
         | EventType::ApplicationCompleted
         | EventType::ApplicationFailed
+        // Read by the frame cleaner, which knows a run as the Lab's by it and then keeps the run's
+        // diagnostic files at any age: the `command.received` written with it names the Runtime as
+        // its source.
+        | EventType::LabRequest
+        // Read by its own request when that comes again, which is recorded once more without it; and
+        // by the frame cleaner, as the confirmation that a frame or a run was looked at.
+        | EventType::ClientAction
+        // Read by a safe reset that comes again: by it or by `lab.request` the reset knows its own
+        // first attempt, and is refused as another's request without either.
+        | EventType::CliCommand
         // Of a run's terminal only these two: its result is the run's summary.
         | EventType::TaskTerminalIntent
         | EventType::TaskTerminalCommitFailed

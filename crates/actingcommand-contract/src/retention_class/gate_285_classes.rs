@@ -67,6 +67,10 @@ fn m285_what_no_profile_decides_alone_is_in_no_profiles_class() {
         EventType::LeaseGranted,
         EventType::LeaseReleased,
         EventType::ApplicationIntent,
+        // By these are known a run of the Lab, a client's repeated action and a repeated safe reset.
+        EventType::LabRequest,
+        EventType::ClientAction,
+        EventType::CliCommand,
         EventType::TaskTerminalIntent,
         // A dump's import, gaps and recovery boundaries.
         EventType::LedgerDumpImported,
@@ -110,7 +114,7 @@ fn m285_the_types_the_design_names_are_in_its_classes() {
         (EventType::TaskStepStarted, RetentionClass::Steps),
         (EventType::TaskStepFinished, RetentionClass::Steps),
         (EventType::MonitorRecoveryAdmitted, RetentionClass::Steps),
-        // The coordinator's: the readings are steps, the whole fact table is an observation.
+        // The coordinator's: the single facts are steps, the whole fact table is an observation.
         (EventType::FactPublished, RetentionClass::Steps),
         (EventType::FactInvalidated, RetentionClass::Steps),
         (EventType::RuntimeFactSnapshot, RetentionClass::Observations),
