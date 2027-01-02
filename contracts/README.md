@@ -212,7 +212,7 @@ input has none, and a picture recorded behind its intent is no picture of it. On
 the time the video's picture was made, which can be much older. When the intent names a frame of which
 the ledger has neither a picture nor a failure, the Runtime was killed meanwhile: whether the picture
 was stored is then not known. A press that has no picture after it says why in a record of its own
-(`live_view_press_after_absent`); `after_capture` is then `not_produced`, with that record as its
+(`live_view_after_picture_absent`); `after_capture` is then `not_produced`, with that record as its
 source, and no gap.
 
 Relations outside a bounded page are `outside_window_or_missing`, and the

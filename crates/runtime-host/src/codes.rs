@@ -5243,12 +5243,15 @@ actingcommand_contract::outcome_codes! {
         /// a press on the live video whose session another work closed under it.
         ControlBusy => "live_view_control_busy": error / none,
         /// The device group cannot be controlled now or the window cannot publish its frame. Of a
-        /// gesture also that it is longer than the time the window or the hold has left: that one
-        /// alone leaves the control where it is.
+        /// control on the live video always that the window has not got the device or has it no more;
+        /// of one on pictures also that a gesture is longer than the time the window or the hold has
+        /// left, and that one alone leaves the control where it is.
         ControlUnavailable => "live_view_control_unavailable": error / none,
         /// The queue or lease deadline has passed, even if the view itself was renewed.
         ControlExpired => "live_view_control_expired": error / none,
-        /// The scheduler no longer grants this window exclusive control of the device group.
+        /// This window has exclusive control of the device group no more: the scheduler grants it no
+        /// longer or, of a control on pictures alone, the Runtime ended it because just before the
+        /// finger no more time was left of the window or the hold than the gesture takes.
         ControlLost => "live_view_control_lost": error / none,
         /// No current, unused capture of this input session matches the frame and geometry.
         ControlFrameStale => "live_view_control_frame_stale": error / none,
@@ -5263,9 +5266,10 @@ actingcommand_contract::outcome_codes! {
         /// another screen than the device's is now (`live_view_geometry_part`). Denied; nothing was
         /// pressed and the control stays.
         ControlGeometryChanged => "live_view_control_geometry_changed": error / none,
-        /// Error (since 0.12.206). A press on a window's live video was made on a frame too old to
-        /// press on (`live_view_late_cause`): by how much is `elapsed_ms`, or the gesture's length,
-        /// and the setting it passes `limit_ms`. Denied; nothing was pressed and the control stays.
+        /// Error (since 0.12.206). A press on a window's live video came too late to be made
+        /// (`live_view_late_cause`): on a frame too old to press on, `elapsed_ms` being by how much, or
+        /// as a gesture of `elapsed_ms` too long for a screen that has changed since; the setting it
+        /// passes is `limit_ms`. Denied; nothing was pressed and the control stays.
         ControlVideoLate => "live_view_control_video_late": error / none,
         /// Error (since 0.12.206). A press on a window's live video found no video to press on
         /// (`live_view_video_problem`). Denied; nothing was pressed and the control stays.
@@ -5274,11 +5278,23 @@ actingcommand_contract::outcome_codes! {
         /// one, which the video shows. Denied: a takeover on the video is not granted, a press leaves
         /// the control where it is.
         ControlOtherDisplay => "live_view_control_other_display": error / none,
-        /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is longer than
-        /// the device's touch can make one, `limit_ms`. Denied before any intent or, where an
-        /// emulator's command turns out too short for it on the way, just before the finger, its input
-        /// then recorded as not performed; the control stays either way.
+        /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is not shorter
+        /// than the device's touch can make one, `limit_ms`. Denied before any intent, and neither the
+        /// window nor the hold is renewed for it; the control stays.
         ControlGestureTooLong => "live_view_control_gesture_too_long": error / none,
+        /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is not shorter
+        /// than the window can be kept for it, `limit_ms`: a view's longest lease less
+        /// `live_view.control.press_margin_ms`. Denied before any intent, and neither the window nor
+        /// the hold is renewed for it; the control stays.
+        ControlGestureOutlastsWindow => "live_view_control_gesture_outlasts_window": error / none,
+        /// Error (since 0.12.206). A press on a window's live video took longer on its way to the
+        /// finger than there was to spare. Of the window or the hold, which were made to last for its
+        /// gesture of `required_ms` and `live_view.control.press_margin_ms` more, or of an emulator's
+        /// command, which has to last for its lift too, no more than `remaining_ms` was left for it.
+        /// The gesture is none too long, and made again it has all of that time anew. Denied before
+        /// the intent or, its input recorded as not performed, behind it or just before the finger,
+        /// where alone the command is looked at; nothing was pressed and the control stays.
+        ControlTimeRanOut => "live_view_control_time_ran_out": error / none,
         /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
         /// open, or its controller's refresh or gesture was not carried out and the control given
         /// back: the Runtime looked at the phone first and it was not as it has to be
@@ -5329,10 +5345,10 @@ actingcommand_contract::outcome_codes! {
         /// why is `live_view_picture_absence`. The press stands as its own records say. What refused
         /// the picture, where something did, is its `caused_by` link. A `device_state_observed`
         /// record under the press's request and action.
-        PressAfterAbsent => "live_view_press_after_absent": info / none,
+        AfterPictureAbsent => "live_view_after_picture_absent": info / none,
         /// Error (since 0.12.206). The system did not start the thread that stores the pictures of
         /// presses. Only what a picture that was not stored for it names: the outcome of its
-        /// `capture.failed`, or the cause of `live_view_press_after_absent`.
+        /// `capture.failed`, or the cause of `live_view_after_picture_absent`.
         PictureThreadSpawnFailed => "live_view_picture_thread_spawn_failed": error / none,
     }
 }

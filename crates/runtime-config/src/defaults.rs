@@ -120,8 +120,8 @@ pub struct DefaultsFile {
     /// (`[]`), its rates, its next try and its linger; since 0.12.206: what a window that takes the
     /// device over goes by, two minutes, five of refreshes alone, and pictures of three seconds, an
     /// iPhone's of ten; and on the live video itself five minutes of presence alone, three seconds
-    /// behind the device at most, three seconds of frames kept and a picture 0.4 seconds after a
-    /// press.
+    /// behind the device at most, three seconds of frames kept, a picture 0.4 seconds after a press
+    /// and a window kept five seconds longer than its gesture.
     #[serde(default)]
     pub live_view: Option<LiveViewFile>,
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.

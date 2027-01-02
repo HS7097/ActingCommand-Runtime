@@ -8,8 +8,8 @@
 //! the Runtime manages for the views; and (since 0.12.206; `contracts/live-view.md`, "Window
 //! control") how long a window that took the device over keeps it, how old a picture a person may
 //! act on and, for control on the live video itself, how far behind the video may be, which of its
-//! frames are kept and how the pictures of a press are stored. Every bound of a view is one of these
-//! thirty keys; the code writes none.
+//! frames are kept, how the pictures of a press are stored and how much longer than its gesture a press
+//! keeps its window. Every bound of a view is one of these thirty-one keys; the code writes none.
 //!
 //! - `max_streams` (`1..=16`, default 2): the views open at once, whatever their connection or
 //!   device; an open past it is refused (`live_view_streams_exhausted`).
@@ -69,6 +69,10 @@
 //!   stored, of all the windows of the Runtime together.
 //! - `control.picture_stop_within_ms` (`0..=`[`MAX_CONTROL_PICTURE_STOP_WITHIN_MS`], default 5000): how
 //!   long the Runtime's stop goes on storing them; what is left then is recorded as not stored.
+//! - `control.press_margin_ms` (`3000..=10000`, default 5000; `actingd-config` 88): how much longer than
+//!   its gesture a press keeps its window's lease at least, for what comes before the finger (a phone's
+//!   touch opened again among it) and for the answer, before which nothing on the connection can renew
+//!   it. The longest lease less this is what a gesture has to stay under.
 //!
 //! The list refuses, each `config_value_invalid` naming the key: a value that is no list or an entry
 //! that is no string, `wrong_type`; too many entries or one that is no alias, `out_of_range`; an
@@ -148,6 +152,8 @@ pub const CONTROL_PICTURE_AFTER_MS: &str = "live_view.control.picture_after_ms";
 pub const CONTROL_PICTURE_QUEUE_MAX: &str = "live_view.control.picture_queue_max";
 /// How long the Runtime's stop goes on storing them.
 pub const CONTROL_PICTURE_STOP_WITHIN_MS: &str = "live_view.control.picture_stop_within_ms";
+/// How much longer than its gesture a press keeps its window's lease at least.
+pub const CONTROL_PRESS_MARGIN_MS: &str = "live_view.control.press_margin_ms";
 /// The bounds of `control.video_lag_window_ms`. A stream keeps what came in its last hour and no more,
 /// which the host holds this under as it is compiled; over much less than ten seconds every picture is
 /// the fastest of its time. Schema.
@@ -238,6 +244,13 @@ const PICTURE_STOP_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: MAX_CONTROL_PICTURE_STOP_WITHIN_MS as i64,
 };
+/// At its least it still holds what a phone's touch takes to be opened again on the way, some 1.6
+/// seconds, and the rest beside that. At its most a gesture may still be twenty seconds long: a view's
+/// longest lease is thirty.
+const PRESS_MARGIN_RANGE: KeyRange = KeyRange::Integer {
+    min: 3_000,
+    max: 10_000,
+};
 
 /// The `fps_by_level` member of the section, as the files write it: each member may be left out
 /// and none is unknown.
@@ -285,7 +298,7 @@ pub struct LiveViewDisplayStreamFile {
 // Interface anchor `actingd-config` revision 84 (contracts/component-interfaces.md): a Runtime before
 // it refuses a file that names the member, because the section denies unknown members; a file that
 // does not name it keeps its revision. Revision 86: the same for its members from `presence_alone_ms`
-// on.
+// on; revision 88: for `press_margin_ms`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveViewControlFile {
@@ -321,6 +334,8 @@ pub struct LiveViewControlFile {
     picture_queue_max: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     picture_stop_within_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    press_margin_ms: Option<Value>,
 }
 
 /// The section as the configuration file and the defaults file write it: every member may be
@@ -438,6 +453,7 @@ pub(crate) static ROWS: &[KeyRow] = &[
         PICTURE_QUEUE_RANGE,
     ),
     control_row(CONTROL_PICTURE_STOP_WITHIN_MS, PICTURE_STOP_RANGE),
+    control_row(CONTROL_PRESS_MARGIN_MS, PRESS_MARGIN_RANGE),
 ];
 
 /// The frames a second a view is given at each performance level.
@@ -542,6 +558,8 @@ pub struct LiveViewControlSettings {
     pub picture_queue_max: u32,
     /// `picture_stop_within_ms` (`0..=9000`).
     pub picture_stop_within_ms: u64,
+    /// `press_margin_ms` (`3000..=10000`).
+    pub press_margin_ms: u64,
 }
 
 impl LiveViewControlSettings {
@@ -564,6 +582,7 @@ impl LiveViewControlSettings {
             picture_after_ms: ms(CONTROL_PICTURE_AFTER_MS, PICTURE_AFTER_RANGE)?,
             picture_queue_max: integer(value, CONTROL_PICTURE_QUEUE_MAX, PICTURE_QUEUE_RANGE)?,
             picture_stop_within_ms: ms(CONTROL_PICTURE_STOP_WITHIN_MS, PICTURE_STOP_RANGE)?,
+            press_margin_ms: ms(CONTROL_PRESS_MARGIN_MS, PRESS_MARGIN_RANGE)?,
         })
     }
 

@@ -12,12 +12,16 @@
 //! and a screen that turned is read again through it and nothing else is asked.
 //!
 //! **A press** ([`HostShared::aim_window_press`], [`HostShared::send_window_press`]) is refused for
-//! all that can be known beforehand without an intent and without a picture taken. Its intent names
-//! the picture of the frame. Behind it comes one record of what was pressed on and where that is on
-//! the device, then the picture is handed over, whatever becomes of the press. The
-//! last look ([`VideoPress::land`]) is the input backend's own, on the device's thread: the lease and
-//! the connection as for every window, then whether the frame is too old or of another geometry by
-//! now, and in the backend the screen once more.
+//! all that can be known beforehand without an intent and without a picture taken. Nothing on its
+//! connection can renew the window before it is answered, so the press keeps the window for itself
+//! ([`HostShared::keep_control_window`]); a gesture that no lease of a window lasts for is one of those
+//! refused beforehand. Its intent names the picture of the frame. Behind it comes one record of what was
+//! pressed on and where that is on the device, then the picture is handed over, whatever becomes of the
+//! press. The last look ([`VideoPress::land`]) is the input backend's own, on the device's thread: the
+//! lease and the connection as for every window, then whether the frame is too old or of another
+//! geometry by now, and in the backend the screen once more. Where the way there took longer than the
+//! margin the window was kept with, or than an emulator's command had to spare, the gesture does not fit
+//! into what is left: each look on that way refuses it with one code ([`time_ran_out`]).
 //!
 //! **A refusal leaves the window the device**, and the next press goes by what this one found: a
 //! screen read anew replaces the known one whole, its size and its rotation, and one that could only
@@ -27,7 +31,7 @@
 //! which the window shows: the sizes alone are compared then, and the press goes by the screen as it is.
 
 use super::live_control::{Control, completed, control_refusal};
-use super::live_input::{LiveBasis, LiveInput, gesture_fits};
+use super::live_input::{LiveBasis, LiveInput};
 use super::live_picture::{BoundPicture, PressLinks, PressPictureSettings};
 use super::live_press::{Fresh, LateCause, Placed, PointRefusal, PressFrames, VideoRefusal};
 use super::live_view::unix_ms_at;
@@ -41,19 +45,21 @@ use crate::error::spelled;
 use actingcommand_contract::outcome::Record;
 use actingcommand_contract::{
     LiveViewControlAnswer, LiveViewGesture, LiveViewPressPicture, LiveViewPressUnpictured,
+    MAX_LIVE_VIEW_TTL_MS,
 };
 use actingcommand_device::{
     InputBridgeGesture, InputCheckStop, InputScreen, InputScreenPart, InputScreenState, LiveStream,
     TouchBackendName, acipb_hold_limit,
 };
 use actingcommand_execution_kernel::{CaptureGeometrySessionRef, ExecutionKernelCode};
+use actingcommand_runtime_config::LiveViewControlSettings;
 use std::sync::PoisonError;
 
 const CONTROL: ContractLocation = ContractLocation::LiveViewControl;
 
 /// Tests: `live_view.control.*` as the shipped defaults file says.
 #[cfg(test)]
-pub(super) fn shipped_control_settings() -> actingcommand_runtime_config::LiveViewControlSettings {
+pub(super) fn shipped_control_settings() -> LiveViewControlSettings {
     actingcommand_runtime_config::EffectiveConfig::default()
         .live_view()
         .expect("the shipped live_view section")
@@ -81,6 +87,26 @@ pub(super) struct AimedPress {
     action: InputAction,
     points: Vec<PressPoint>,
     gesture_ms: u64,
+}
+
+impl AimedPress {
+    /// How long the finger stays on the device. An emulator's tap is as long as its own setting says,
+    /// and its worker asks about that.
+    fn contact(&self) -> Option<Duration> {
+        match self.action {
+            InputAction::Tap { x, y } if self.on.touch == TouchBackendName::Acipb => {
+                Some(InputBridgeGesture::Tap { at: (x, y) }.planned().0)
+            }
+            InputAction::Tap { .. } => None,
+            _ => Some(Duration::from_millis(self.gesture_ms)),
+        }
+    }
+}
+
+/// How much longer than its gesture a press keeps its window: for all that comes before the finger,
+/// and for the answer, before which the console cannot renew the window itself.
+fn press_margin(settings: &LiveViewControlSettings) -> Duration {
+    Duration::from_millis(settings.press_margin_ms)
 }
 
 /// A press on its way to the device.
@@ -111,10 +137,11 @@ struct Found {
 #[derive(Clone, Copy)]
 enum Stop {
     Video(VideoRefusal),
-    /// The gesture is longer than its command has time for.
-    TooLong {
+    /// The gesture takes as long as the window, its hold or an emulator's command has left for it, or
+    /// longer.
+    OutOfTime {
         required: Duration,
-        limit: Duration,
+        remaining: Duration,
     },
 }
 
@@ -132,7 +159,7 @@ fn refused(with: LiveViewCode) -> RuntimeHostError {
     RuntimeHostError::request(with, CONTROL, RuntimeErrorCode::InvalidRequest)
 }
 
-fn denied(error: RuntimeHostError) -> RequestFailure {
+pub(super) fn denied(error: RuntimeHostError) -> RequestFailure {
     RequestFailure::request(error, RuntimeReceiptState::Denied, None)
 }
 
@@ -153,6 +180,21 @@ fn geometry_changed(part: LiveViewGeometryPart) -> RuntimeHostError {
 fn too_long(required: Duration, limit: Duration) -> RuntimeHostError {
     refused(LiveViewCode::ControlGestureTooLong)
         .with_outcome_values(|outcome| outcome.required_ms(required).limit_ms(limit))
+}
+
+/// A gesture of `required`, which has to stay under `limit` for a window to last for it, however it is
+/// kept. The window keeps the device.
+fn outlasts_window(required: Duration, limit: Duration) -> RuntimeHostError {
+    refused(LiveViewCode::ControlGestureOutlastsWindow)
+        .with_outcome_values(|outcome| outcome.required_ms(required).limit_ms(limit))
+}
+
+/// A gesture of `required`, which its window was kept for, met `remaining` of the window, of the hold or
+/// of an emulator's command on its way to the finger. It is none too long: made again, it has all of that
+/// time again. The window keeps the device.
+pub(super) fn time_ran_out(required: Duration, remaining: Duration) -> RuntimeHostError {
+    refused(LiveViewCode::ControlTimeRanOut)
+        .with_outcome_values(|outcome| outcome.required_ms(required).remaining_ms(remaining))
 }
 
 fn video_refused(refusal: VideoRefusal) -> RuntimeHostError {
@@ -229,6 +271,8 @@ impl VideoPress {
         host: &HostShared,
         links: EventLinksDraft,
     ) -> RuntimeHostResult<()> {
+        #[cfg(test)]
+        run_press_hook(&host.written_press_hook_for_test)?;
         let recorded = host
             .append_lifecycle_observed(
                 RuntimeLifecyclePhase::DeviceStateObserved {
@@ -254,7 +298,9 @@ impl VideoPress {
 
     /// The last look before the finger comes down, on the device's thread: whether the frame may
     /// still be pressed on, and whether the command of an emulator, which has `left` of its time,
-    /// lasts for the whole gesture and its lift (`planned`, once its backend has the plan). An emulator
+    /// lasts for the whole gesture and its lift (`planned`, once its backend has the plan). Where it does
+    /// not, the way here took the time: a hold or a drag that the whole command is too short for was not
+    /// aimed. Only a tap's own length, an emulator's setting, nobody compared with it before. An emulator
     /// says its screen before it waits for its vendor's gate and not again, so a picture of another
     /// geometry that came meanwhile is all there is to tell that it turned.
     pub(super) fn land(
@@ -268,19 +314,31 @@ impl VideoPress {
         let judged = self
             .frames
             .judge_on_stream(self.frame_seq, self.gesture_ms, now_ms);
-        let limit = left.map(|left| left.saturating_sub(self.lift_reserve));
+        let remaining = left.map(|left| left.saturating_sub(self.lift_reserve));
         let mut found = self.found();
         found.stopped = match judged {
             Err(refusal) => Some(Stop::Video(refusal)),
             Ok((fresh, stream)) => {
                 found.newest = Some((stream, fresh.stream_seq));
                 planned
-                    .zip(limit)
-                    .filter(|(required, limit)| required >= limit)
-                    .map(|(required, limit)| Stop::TooLong { required, limit })
+                    .zip(remaining)
+                    .filter(|(required, remaining)| required >= remaining)
+                    .map(|(required, remaining)| Stop::OutOfTime {
+                        required,
+                        remaining,
+                    })
             }
         };
         Ok(found.stopped.is_none())
+    }
+
+    /// The last look found no more than `remaining` of the window or the hold for a gesture of
+    /// `required`, and the finger stays up.
+    pub(super) fn out_of_time(&self, required: Duration, remaining: Duration) {
+        self.found().stopped = Some(Stop::OutOfTime {
+            required,
+            remaining,
+        });
     }
 
     /// A press that confirmedly did not touch the device, in the window's own words. The screen says
@@ -302,9 +360,13 @@ impl VideoPress {
             (Some(InputCheckStop::Deadline), Some(Stop::Video(refusal))) => {
                 return video_refused(refusal);
             }
-            (Some(InputCheckStop::Deadline), Some(Stop::TooLong { required, limit })) => {
-                return too_long(required, limit);
-            }
+            (
+                Some(InputCheckStop::Deadline),
+                Some(Stop::OutOfTime {
+                    required,
+                    remaining,
+                }),
+            ) => return time_ran_out(required, remaining),
             (Some(InputCheckStop::Deadline), None) | (None, _) => {}
         }
         let refusal = if spelled(
@@ -619,10 +681,17 @@ impl HostShared {
                 });
             }
         }
+        let required = Duration::from_millis(gesture_ms);
         if let Some(limit) = self.window_gesture_limit(control, on.touch, gesture)?
-            && Duration::from_millis(gesture_ms) >= limit
+            && required >= limit
         {
-            return Err(denied(too_long(Duration::from_millis(gesture_ms), limit)));
+            return Err(denied(too_long(required, limit)));
+        }
+        // What the touch could make, and the window cannot be kept for.
+        let limit = Duration::from_millis(MAX_LIVE_VIEW_TTL_MS)
+            .saturating_sub(press_margin(control.settings()));
+        if required >= limit {
+            return Err(denied(outlasts_window(required, limit)));
         }
         Ok(AimedPress {
             on,
@@ -665,8 +734,11 @@ impl HostShared {
         })
     }
 
-    /// The press `aimed`, sent as an input of its own under `token`: its picture bound, its intent,
-    /// what it was made on, the finger, and the picture after it expected.
+    /// The press `aimed`, sent as an input of its own under `token`: the window kept for it, its
+    /// picture bound, its intent, what it was made on, the finger, and the picture after it expected.
+    /// The caller saw to the hold first, which then has half a minute left at least, more than any
+    /// gesture that was aimed takes: only the window's lease has to be made to last
+    /// ([`LiveInput::validate`] still asks about both).
     pub(super) fn send_window_press(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -674,6 +746,11 @@ impl HostShared {
         token: &LeaseToken,
         aimed: AimedPress,
     ) -> Result<OperationSuccess, RequestFailure> {
+        let contact = aimed.contact();
+        let lasting = contact
+            .unwrap_or_default()
+            .saturating_add(press_margin(control.settings()));
+        self.keep_control_window(control, lasting)?;
         let AimedPress {
             on,
             frames,
@@ -684,20 +761,12 @@ impl HostShared {
             gesture_ms,
         } = aimed;
         #[cfg(test)]
-        self.run_aimed_press_hook()?;
-        // An emulator's tap is as long as its own setting says, and its worker asks about that.
-        let contact = match action {
-            InputAction::Tap { x, y } if on.touch == TouchBackendName::Acipb => {
-                Some(InputBridgeGesture::Tap { at: (x, y) }.planned().0)
-            }
-            InputAction::Tap { .. } => None,
-            _ => Some(Duration::from_millis(gesture_ms)),
-        };
-        let unavailable = || control_refusal(LiveViewCode::ControlUnavailable);
-        if !gesture_fits(control, token, self.runtime_clock_sample()?, contact) {
-            return Err(unavailable());
-        }
-        let host = self.own_handle.get().cloned().ok_or_else(unavailable)?;
+        run_press_hook(&self.aimed_press_hook_for_test)?;
+        // A host without it opens no window. That code says that the control is over, so it is.
+        let host = self.own_handle.get().cloned().ok_or_else(|| {
+            control.revoke();
+            control_refusal(LiveViewCode::ControlUnavailable)
+        })?;
         let lift_reserve = self
             .execution()?
             .nemu_lift_reserve(control.alias())
@@ -827,17 +896,16 @@ impl HostShared {
     }
 }
 
-/// Tests: what happens once a press was aimed and nothing of it is bound, written or sent yet.
+/// Tests: what happens to a press on its way, once it was aimed and nothing of it is bound, written or
+/// sent yet, or once its intent is written.
 #[cfg(test)]
-impl HostShared {
-    fn run_aimed_press_hook(&self) -> RuntimeHostResult<()> {
-        // The lock is let go before it runs, for it may last.
-        let hook = lock(&self.aimed_press_hook_for_test, CONTROL)?.take();
-        if let Some(hook) = hook {
-            hook();
-        }
-        Ok(())
+fn run_press_hook(hook: &Mutex<Option<Box<dyn FnOnce() + Send>>>) -> RuntimeHostResult<()> {
+    // The lock is let go before it runs, for it may last.
+    let hook = lock(hook, CONTROL)?.take();
+    if let Some(hook) = hook {
+        hook();
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -849,6 +917,17 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<()> {
         let shared = self.shared_ref(CONTROL)?;
         *lock(&shared.aimed_press_hook_for_test, CONTROL)? = Some(hook);
+        Ok(())
+    }
+
+    /// The next press on a window's video runs `hook`, once, when its intent is written and before
+    /// the time it has left is looked at again.
+    pub(crate) fn run_on_next_written_press_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(CONTROL)?;
+        *lock(&shared.written_press_hook_for_test, CONTROL)? = Some(hook);
         Ok(())
     }
 }

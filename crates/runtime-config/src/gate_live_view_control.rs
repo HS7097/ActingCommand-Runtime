@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // What a window that takes the device over goes by (since 0.12.206; `contracts/runtime-config.md`, "The
-// `live_view` section"; `contracts/live-view.md`, "Window control"; `actingd-config` revisions 84 and
-// 86): the sixteen keys `live_view.control.*`: their defaults in the shipped defaults file, of the first
+// `live_view` section"; `contracts/live-view.md`, "Window control"; `actingd-config` revisions 84, 86 and
+// 88): the seventeen keys `live_view.control.*`: their defaults in the shipped defaults file, of the first
 // four the numbers the host had as constants before; their bounds, an iPhone's picture never so young
 // that nothing could be pressed; the hold refused where the scheduler would not take it as a lease, and
 // the frames of the video kept refused where they would be more than a window may keep, in the file and
@@ -14,8 +14,8 @@ use crate::live_view::{
     CONTROL_PICTURE_AFTER_MS, CONTROL_PICTURE_COARSE_STEP_MS, CONTROL_PICTURE_FINE_MS,
     CONTROL_PICTURE_FINE_STEP_MS, CONTROL_PICTURE_KEEP_MS, CONTROL_PICTURE_MAX_AGE_MS,
     CONTROL_PICTURE_QUEUE_MAX, CONTROL_PICTURE_STOP_WITHIN_MS, CONTROL_PRESENCE_ALONE_MS,
-    CONTROL_REFRESHES_ALONE_MS, CONTROL_VIDEO_LAG_WINDOW_MS, CONTROL_VIDEO_MAX_LAG_MS,
-    CONTROL_VIDEO_QUIET_MS,
+    CONTROL_PRESS_MARGIN_MS, CONTROL_REFRESHES_ALONE_MS, CONTROL_VIDEO_LAG_WINDOW_MS,
+    CONTROL_VIDEO_MAX_LAG_MS, CONTROL_VIDEO_QUIET_MS,
 };
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, RuntimeConfigManifest,
@@ -23,7 +23,7 @@ use actingcommand_contract::{
 use serde_json::{Value, json};
 
 /// Each key, its bounds and its default.
-const KEYS: [(&str, i64, i64, i64); 16] = [
+const KEYS: [(&str, i64, i64, i64); 17] = [
     (CONTROL_HOLD_MS, 60_000, 1_800_000, 120_000),
     (CONTROL_REFRESHES_ALONE_MS, 0, 3_600_000, 300_000),
     (CONTROL_PICTURE_MAX_AGE_MS, 500, 30_000, 3_000),
@@ -40,6 +40,7 @@ const KEYS: [(&str, i64, i64, i64); 16] = [
     (CONTROL_PICTURE_AFTER_MS, 0, 5_000, 400),
     (CONTROL_PICTURE_QUEUE_MAX, 1, 32, 8),
     (CONTROL_PICTURE_STOP_WITHIN_MS, 0, 9_000, 5_000),
+    (CONTROL_PRESS_MARGIN_MS, 3_000, 10_000, 5_000),
 ];
 const DEVICE: DeviceBounds = DeviceBounds {
     application_stop_ms: 60_000,
@@ -131,6 +132,7 @@ const SHIPPED: LiveViewControlSettings = LiveViewControlSettings {
     picture_after_ms: 400,
     picture_queue_max: 8,
     picture_stop_within_ms: 5_000,
+    press_margin_ms: 5_000,
 };
 
 #[test]
@@ -236,6 +238,7 @@ fn lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds() {
         picture_after_ms: 0,
         picture_queue_max: 4,
         picture_stop_within_ms: 0,
+        press_margin_ms: 4_000,
     };
     let applied = base
         .apply(
@@ -271,6 +274,7 @@ fn lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds() {
                     CONTROL_PICTURE_STOP_WITHIN_MS,
                     json!(set.picture_stop_within_ms),
                 ),
+                change(CONTROL_PRESS_MARGIN_MS, json!(set.press_margin_ms)),
             ],
             &stamp(),
             &context(HEARTBEAT_MS),
