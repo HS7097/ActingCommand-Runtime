@@ -70,7 +70,7 @@ pub(super) struct ControlFrame {
 }
 
 impl ControlFrame {
-    fn fresh(&self, now: RuntimeClockSample) -> bool {
+    pub(super) fn fresh(&self, now: RuntimeClockSample) -> bool {
         now.monotonic_ms < self.expires_monotonic_ms && now.unix_ms < self.expires_at_unix_ms
     }
 

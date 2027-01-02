@@ -8682,6 +8682,29 @@ tests = [
 ]
 incident = ["live view S6", "#513 emulator renumbered"]
 
+# gate_live_view_s6, 0.12.205 (host): Workflow #535, when a window may control the device and for
+# how long (contracts/live-view.md, "Window control"; no new code, no configuration key, no
+# interface revision), on the same host with a fake ACIPB phone and the manual clock. A hold with a
+# deadline refuses the window as before; beside takeover.running_out it takes the device, refreshes
+# and taps, the pause the same byte for byte; a look at the battle that comes due waits while the
+# window holds the device and comes once it is closed, and the pause whose deadline passes under a
+# second window ends once that one is released (h27). Behind a run the wait is the run's lease end
+# and host_claims.run_end_grace_ms, follows a renewal of it and outlasts the queue's own minute;
+# meanwhile a refresh and a gesture, of an earlier control or of this one, are refused, the run's
+# lease is as it was and the phone was given nothing; the run over, the window has the device (h28).
+# With half of the grant left a refresh writes no renewal, with less a poll and the view's renewal
+# write none and a refresh and a gesture one each, of the same lease; a gesture on a used picture
+# none; a lease time after the last act the grant ends; under another client's lease the window is
+# refused, that lease as it was (h29). Before this each of the three fails.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_controls_the_device_beside_a_battle_that_runs_out_which_goes_on_after_it",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h28_a_window_waits_as_long_as_the_run_ahead_can_keep_the_device_and_sends_nothing_then",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time",
+]
+incident = ["#535 window control"]
+
 # gate_live_first_frame (host): the console's live view, the first frame of a device no session took a frame of since the Runtime started, while a view of it is open (0.12.190; contracts/live-view.md, "Where the frames come from"; no new code, no configuration key, no interface revision), on a real host with a fake device, the Runtime's manual clock and the surface crate's reader (Windows only): a view opened before any frame of the device was taken, then two observations, each in the cap's turn: the first one's frame is on the surface, delivered 1 and dropped 0, and the next one's too, delivered 2 and dropped 0 (h1); the display turned between the two: both on the surface, each in its own size, dropped 0 (h2). That the first frame after a stream stopped, on a device none was taken of, is shown is gate_live_view_s6's h15, which now takes one frame where it took two
 [[gate]]
 coverage = "Y"

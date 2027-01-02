@@ -91,6 +91,31 @@ group. Renew the view separately: its heartbeat and `RenewLiveView` extend neith
 Control never changes existing scheduling pauses, including `instance.added`. A hold awaiting
 handoff, an expiring pause, a fence or a loan on a member can prevent control of the group.
 
+**The two deadlines** (since 0.12.205; the shapes are revision 48's).
+
+- *Waiting behind a run.* The wait lasts as long as the run that holds the device can keep it:
+  to the end of that run's lease and `host_claims.run_end_grace_ms` after it, and a minute at
+  least. It moves on when the run renews its lease or another run queued before follows it, so
+  read it again at each `poll`; it never becomes shorter. It is an upper bound, never an
+  estimate: a run that ends sooner hands the device on at once. The window waits behind runs
+  alone: somebody else's control, a self-check, a reconnect or a recovery is still
+  `live_view_control_busy` at the takeover.
+- *Holding the device.* The grant lasts the lease time (120 seconds) from the last thing a person
+  did: a `refresh`, or a gesture on a current picture, renews it once less than half of it is
+  left. A `poll`, `RenewLiveView` and a gesture refused as stale renew nothing. With nobody at
+  the window the grant ends on time and the next work goes on. Poll for the new deadline.
+  **Send `refresh` only for what a person does** (the one after a gesture included): a console
+  that refreshes on a timer keeps the device for as long as it runs.
+
+**A battle that runs out** (since 0.12.205; [scheduling-pause.md](scheduling-pause.md)). One
+expiring pause does not prevent control: the Runtime's own `takeover.running_out`, under which
+a battle handed over runs out. The pause stays as it is, reason and deadline. The Runtime's looks at
+the battle, and the pause's end should its deadline come, wait while the window holds the
+device and go on once it is handed back. A look under way at the takeover is
+`live_view_control_busy` for a moment: try again. Any other window that hands back in the middle
+of a battle leaves it to the next work, as a normal takeover does: the Runtime does not look at
+what the screen shows then, and its answer cannot say so.
+
 For **Hand back** (交还) or closing the window, disable input first and call
 `RuntimeClient::close_device_window(view_id)` once on the owning connection. It sends one
 `CloseLiveView`, allowing for backend close and transport. Closing withdraws this window's

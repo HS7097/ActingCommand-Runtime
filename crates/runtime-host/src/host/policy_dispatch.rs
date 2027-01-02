@@ -1250,6 +1250,19 @@ impl SchedulingPauseTable {
         self.player_held.contains(instance_alias)
     }
 
+    /// Workflow #535 (`contracts/live-view.md`, "Window control"): whether a device window may
+    /// control the device beside the pause of `instance_alias`, which stays as it is: none, one
+    /// that handed the device back and has no deadline, or the Runtime's own
+    /// `takeover.running_out`, which nobody holds and whose looks and end wait for the window.
+    /// Any other pause with a deadline is somebody's hold.
+    pub(super) fn leaves_device_to_window(&self, instance_alias: &str) -> bool {
+        self.instances.get(instance_alias).is_none_or(|pause| {
+            pause.stage == InstancePauseStage::Released
+                && (self.expiry_of(instance_alias).is_none()
+                    || pause.pause_reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON)
+        })
+    }
+
     /// Whether a pause holds `instance_alias`: its own, in any stage, or the global one. The
     /// recovery ladder's A6 reads only this (R-7a §2.6, row 4d: it tells the two apart nowhere).
     pub(super) fn pauses(&self, instance_alias: &str) -> bool {

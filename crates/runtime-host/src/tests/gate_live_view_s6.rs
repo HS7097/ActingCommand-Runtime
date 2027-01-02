@@ -77,6 +77,15 @@
 //   Between polls a window checks the name and port on each open and before borrowing a stream.
 //   A confirmed stop retires all old windows even if a new process later reuses the port;
 //   an absent name does not hide a conflicting port.
+// Since 0.12.205 (Workflow #535, window control):
+// - s6_h27: a window takes the device beside the pause of a battle that runs out, which stays as it
+//   is: a look that comes due and the pause's deadline wait for the window and come after it. Any
+//   other pause with a deadline refuses the window.
+// - s6_h28: behind a run the window waits to the end of the run's lease and its end grace, and on
+//   when the run renews it. Nothing the window asks meanwhile reaches the device or that lease.
+// - s6_h29: a refresh or a gesture on a current picture renews the grant once less than half of it
+//   is left; a poll, the view's renewal and a stale gesture do not. Unattended it ends on time, and
+//   another client's lease is neither renewed nor pressed under.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -102,10 +111,11 @@ use crate::host::DisplayStreamForTest;
 use actingcommand_contract::outcome::{Category, Location, Outcome};
 use actingcommand_contract::{
     ConfigSettingChange, DeviceLinkState, EmulatorInstanceAction, EmulatorRunningState,
-    InstanceChangeKind, LiveViewControlAction as Control, LiveViewControlAnswer as Answer,
-    LiveViewEdge, LiveViewEnd, LiveViewGesture as Gesture, LiveViewOpened, LiveViewPause,
-    LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry, RequestId, RuntimeChannel,
-    RuntimeConfigManifest,
+    InstanceChangeKind, InstancePauseStage, InstancePauseState, LiveViewControlAction as Control,
+    LiveViewControlAnswer as Answer, LiveViewEdge, LiveViewEnd, LiveViewGesture as Gesture,
+    LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState,
+    LiveViewStatusEntry, RequestId, RuntimeChannel, RuntimeConfigManifest, SchedulingPauseMode,
+    SchedulingPauseReason, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 use actingcommand_device::codes::DeviceStage;
 use actingcommand_device::{
@@ -132,6 +142,8 @@ const RETRY_MS: u64 = 10_000;
 const SHORT_RETRY_MS: u64 = 1_000;
 /// The shipped `linger_ms`.
 const LINGER_MS: u64 = 5_000;
+/// How long a window's grant lasts: the lease time of the tests' scheduler (`config`).
+const GRANT_MS: u64 = 5_000;
 /// Another application, on `ALIAS`'s device or on one of its own.
 const OTHER: &str = "node.b";
 /// The most a wait of the gate lasts, longer than any working keeper needs, and than the Runtime's
@@ -1863,11 +1875,25 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
     assert_eq!(managed.claims(), (None, vec![]));
     managed.host.close().expect("close host");
 
-    // A tap is not instantaneous. In the last two cases admission has enough time, but the
-    // open spends it. The frame and the grant are still current, with just one millisecond left.
+    // A gesture is not instantaneous. It must fit what is left of the window and of the grant,
+    // both as it is asked for and once its touch is open: where the open spends the time, the
+    // frame and the grant are still current, with just one millisecond left. Half of the grant is
+    // left at the refresh, so neither the refresh nor the gesture renews it.
     let plan = InputBridgeGesture::Tap { at: (1, 1) }.planned().0;
     let hold_ms = u64::try_from(plan.as_millis()).expect("tap duration");
-    for (ttl_ms, during_open) in [(30_000, false), (30_000, true), (2_000, true)] {
+    let half = GRANT_MS / 2;
+    let tap = Gesture::Tap { x: 1, y: 1 };
+    let as_long_as_the_grant = Gesture::LongTap {
+        x: 1,
+        y: 1,
+        duration_ms: half,
+    };
+    for (ttl_ms, before_ms, open_ms, gesture) in [
+        (2_000, 2_000 - 1, 0, tap),
+        (2_000, 2_000 - hold_ms - 1, hold_ms, tap),
+        (30_000, half, 0, as_long_as_the_grant),
+        (30_000, half, half - 1, tap),
+    ] {
         let managed = Managed::start_on(4_667, json!({}), true);
         let host = &managed.host;
         host.close_session_for_test(ALIAS)
@@ -1891,20 +1917,18 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
         else {
             unreachable!();
         };
-        let end = expires_at_unix_ms.min(window.expires_at_unix_ms);
-        let through_open = if during_open { hold_ms } else { 0 };
-        let now = managed.clock.sample().expect("time").unix_ms;
-        managed.clock.advance(end - now - through_open - 1);
+        assert_eq!(expires_at_unix_ms, POLICY_NOW_UNIX_MS + GRANT_MS);
+        managed.clock.advance(before_ms);
         let ready = answer(&call(Control::Refresh { control_id }));
-        let input = on_frame(ready, Gesture::Tap { x: 1, y: 1 });
-        if during_open {
+        let input = on_frame(ready, gesture);
+        if open_ms > 0 {
             let denied = thread::scope(|scope| {
                 let (entered, in_open) = mpsc::channel();
                 let (release, go_on) = mpsc::channel();
                 *managed.state.open_hold.lock().expect("hold open") = Some((entered, go_on));
                 let press = scope.spawn(|| call(input));
                 in_open.recv_timeout(GATE_WAIT).expect("inside touch open");
-                managed.clock.advance(through_open);
+                managed.clock.advance(open_ms);
                 release.send(()).expect("finish touch open");
                 press.join().expect("input request")
             });
@@ -2114,7 +2138,6 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
         "live_view_control_invalid",
     );
     let refresh = || answer(&call(Control::Refresh { control_id }));
-    let tap = Gesture::Tap { x: 1, y: 1 };
     let old = on_frame(refresh(), tap);
     let current = on_frame(refresh(), tap);
     assert_refused(&foreign(peer.view_id, current), "live_view_control_invalid");
@@ -3838,4 +3861,366 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         );
         managed.host.close().expect("close host");
     }
+}
+
+/// A tool's hold of `ALIAS` by `reason` that ends at `due_unix_ms`.
+fn hold_until(managed: &Managed, reason: &str, due_unix_ms: u64) -> SchedulingPauseReason {
+    let reason = SchedulingPauseReason::new(reason).expect("a pause reason");
+    let held = send(
+        &managed.host,
+        &managed.ids,
+        connection(4_690),
+        RuntimeOperation::PauseScheduling {
+            scope: instance_scope(ALIAS),
+            pause_reason: reason.clone(),
+            drain_timeout_ms: 5_000,
+            pause_mode: SchedulingPauseMode::QuietOrLift,
+            expires_at_unix_ms: Some(due_unix_ms),
+        },
+    );
+    assert_eq!(held.state(), RuntimeReceiptState::Completed, "{held:?}");
+    reason
+}
+
+/// The pause of `ALIAS` as the status shows it, with its deadline.
+fn pause_shown(managed: &Managed) -> Option<InstancePauseState> {
+    let read = send(
+        &managed.host,
+        &managed.ids,
+        connection(4_691),
+        RuntimeOperation::status(),
+    );
+    let Some(RuntimeResult::Status { status }) = read.result() else {
+        panic!("a status: {read:?}");
+    };
+    status
+        .instances()
+        .iter()
+        .find(|instance| instance.instance_alias() == ALIAS)
+        .and_then(|instance| instance.pause().cloned())
+}
+
+/// The lease of `view_id` renewed on the console's connection.
+fn keep_view(managed: &Managed, view_id: u64) {
+    let renewed = send(
+        &managed.host,
+        &managed.ids,
+        managed.console,
+        RuntimeOperation::RenewLiveView { view_id },
+    );
+    assert_eq!(
+        renewed.state(),
+        RuntimeReceiptState::Completed,
+        "{renewed:?}"
+    );
+}
+
+/// The gestures the fake phone was given, each once per try, without the resets a close or a
+/// preparation sends.
+fn gestures(managed: &Managed) -> Vec<InputAction> {
+    managed
+        .state
+        .input_actions
+        .lock()
+        .expect("the phone's inputs")
+        .iter()
+        .filter(|input| {
+            matches!(
+                input,
+                InputAction::Tap { .. } | InputAction::LongTap { .. } | InputAction::Swipe { .. }
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn s6_h27_a_window_controls_the_device_beside_a_battle_that_runs_out_which_goes_on_after_it() {
+    /// The shipped `scheduling.realtime.look_interval_ms`.
+    const LOOK_MS: u64 = 20_000;
+    /// When the pause ends, a minute and a second from its start.
+    const DUE_MS: u64 = 61_000;
+
+    // Any other pause with a deadline is somebody's hold: refused as before.
+    let managed = Managed::start_on(4_692, json!({}), true);
+    hold_until(&managed, "other.hold", POLICY_NOW_UNIX_MS + DUE_MS);
+    let window = managed.window(managed.console);
+    assert_refused(
+        &managed.command(window.view_id, Control::TakeOver {}),
+        "live_view_control_unavailable",
+    );
+    assert_eq!(managed.claims(), (None, vec![]));
+    managed.host.close().expect("close host");
+
+    // The Runtime's own pause of a battle handed over, and the battle's row the looks go by. No
+    // package is there to judge by, so a look that comes only moves the next one on.
+    let managed = Managed::start_on(4_693, json!({}), true);
+    let host = &managed.host;
+    let reason = hold_until(
+        &managed,
+        TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+        POLICY_NOW_UNIX_MS + DUE_MS,
+    );
+    host.write_realtime_takeover_for_test(ALIAS, &reason, true)
+        .expect("the battle's row");
+    let tick = || host.run_out_look_tick_for_test().expect("a tick");
+    tick();
+    // When the next look is due, and whether one is queued or runs.
+    let looks = || {
+        let (_, _, in_flight) = host
+            .run_out_watch_for_test(ALIAS)
+            .expect("the watch")
+            .expect("a battle that runs out");
+        let next = host.run_out_next_look_for_test(ALIAS).expect("the watch");
+        (next, in_flight)
+    };
+    let looked = |next: u64| {
+        wait_until_or(
+            "the look at the battle",
+            || looks() == (Some(next), false),
+            || format!("{:?}, claims: {:?}", looks(), managed.claims()),
+        );
+    };
+    let before = pause_shown(&managed).expect("the pause");
+    assert_eq!(
+        (
+            before.pause_reason.as_str(),
+            before.stage,
+            before.expires_at_unix_ms
+        ),
+        (
+            TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+            InstancePauseStage::Released,
+            Some(POLICY_NOW_UNIX_MS + DUE_MS)
+        )
+    );
+    assert_eq!(looks(), (Some(LOOK_MS), false));
+    managed.clock.advance(LOOK_MS - 1_000);
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    let control_id = held(&call(Control::TakeOver {}));
+    let frame = answer(&call(Control::Refresh { control_id }));
+    let input = call(on_frame(frame, Gesture::Tap { x: 1, y: 1 }));
+    assert!(
+        matches!(input.result(), Some(RuntimeResult::InputCommitted { .. })),
+        "{input:?}"
+    );
+    assert_eq!(pause_shown(&managed).as_ref(), Some(&before));
+    // A look comes due while the window has the device: it waits, and stays due.
+    managed.clock.advance(1_000);
+    tick();
+    assert_eq!(looks(), (Some(LOOK_MS), false));
+    assert_eq!(managed.claims(), (Some(ClaimKind::ClientLease), vec![]));
+    // Handed back by closing the window, the pause is as it was and the look comes.
+    managed.close(&window);
+    looked(2 * LOOK_MS);
+    assert_eq!(pause_shown(&managed).as_ref(), Some(&before));
+
+    // The pause's own deadline passes under another window: it ends once the device is back.
+    managed.clock.advance(DUE_MS - LOOK_MS - 1_000);
+    looked(DUE_MS - 1_000 + LOOK_MS);
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    let control_id = held(&call(Control::TakeOver {}));
+    managed.clock.advance(1_000);
+    host.pause_expiry_tick_for_test().expect("a tick");
+    assert_eq!(pause_shown(&managed).as_ref(), Some(&before));
+    assert_eq!(held(&call(Control::Poll { control_id })), control_id);
+    assert!(matches!(
+        answer(&call(Control::Release { control_id })),
+        Answer::Released { .. }
+    ));
+    wait_until_or(
+        "the pause to end at its deadline",
+        || pause_shown(&managed).is_none() && managed.claims() == (None, vec![]),
+        || format!("{:?}, {:?}", pause_shown(&managed), managed.claims()),
+    );
+    assert_eq!(gestures(&managed), [InputAction::Tap { x: 1, y: 1 }]);
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h28_a_window_waits_as_long_as_the_run_ahead_can_keep_the_device_and_sends_nothing_then() {
+    /// The shipped `host_claims.run_end_grace_ms`.
+    const RUN_END_GRACE_MS: u64 = 120_000;
+
+    let managed = Managed::start_on(4_694, json!({}), true);
+    let host = &managed.host;
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    // A picture of an earlier control of this window, for the gestures tried below.
+    let earlier = held(&call(Control::TakeOver {}));
+    let frame = answer(&call(Control::Refresh {
+        control_id: earlier,
+    }));
+    let gesture = on_frame(frame, Gesture::Tap { x: 1, y: 1 });
+    assert!(matches!(
+        answer(&call(Control::Release {
+            control_id: earlier
+        })),
+        Answer::Released { .. }
+    ));
+
+    let run = host
+        .request_host_claim_for_test(ALIAS, ClaimKind::DirectTaskRun)
+        .expect("a run");
+    let key = run.granted.as_ref().expect("the run has the device");
+    let waits = |receipt: &RuntimeReceipt| {
+        let Answer::Waiting {
+            control_id,
+            expires_at_unix_ms,
+            ..
+        } = answer(receipt)
+        else {
+            panic!("the window waits behind the run: {receipt:?}");
+        };
+        (control_id, expires_at_unix_ms - POLICY_NOW_UNIX_MS)
+    };
+    let (control_id, until) = waits(&call(Control::TakeOver {}));
+    assert_eq!(until, key.expires_at_monotonic_ms() + RUN_END_GRACE_MS);
+    let later = |ms| {
+        managed.clock.advance(ms);
+        keep_view(&managed, window.view_id);
+    };
+    later(25_000);
+    later(25_000);
+    // The run goes on for longer than its lease said at first, and the wait with it.
+    let renewed = host
+        .renew_host_claim_for_test(&run, key, 120_000)
+        .expect("the run's renewal");
+    let followed = waits(&call(Control::Poll { control_id }));
+    assert_eq!(
+        followed,
+        (
+            control_id,
+            renewed.expires_at_monotonic_ms() + RUN_END_GRACE_MS
+        )
+    );
+    // Well past the minute a client's own request may wait.
+    later(25_000);
+    later(25_000);
+    assert_eq!(waits(&call(Control::Poll { control_id })), followed);
+    assert_eq!(
+        managed.claims(),
+        (Some(ClaimKind::DirectTaskRun), vec![ClaimKind::ClientLease])
+    );
+
+    // The run has the lease: whatever the window names, nothing of it reaches the device.
+    assert_refused(&call(gesture), "live_view_control_invalid");
+    let mut renamed = gesture;
+    if let Control::Input {
+        control_id: named, ..
+    } = &mut renamed
+    {
+        *named = control_id;
+    }
+    assert_refused(&call(renamed), "live_view_control_busy");
+    assert_refused(
+        &call(Control::Refresh { control_id }),
+        "live_view_control_busy",
+    );
+    assert_eq!(
+        host.active_lease_end_for_test(ALIAS).expect("the lease"),
+        Some(renewed.expires_at_monotonic_ms()),
+        "the run's lease is the run's alone"
+    );
+    assert!(gestures(&managed).is_empty());
+
+    host.release_host_claim_for_test(&run, &renewed)
+        .expect("the run ends");
+    assert_eq!(held(&call(Control::Poll { control_id })), control_id);
+    assert_eq!(managed.claims(), (Some(ClaimKind::ClientLease), vec![]));
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time() {
+    let managed = Managed::start_on(4_695, json!({}), true);
+    let host = &managed.host;
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    let end = || host.active_lease_end_for_test(ALIAS).expect("the lease");
+    let leases = |wanted: EventType| {
+        host.query_persisted_events_for_test(EventQuery::default())
+            .expect("the ledger")
+            .iter()
+            .filter(|record| record.event_type() == wanted)
+            .map(|record| record.links().lease_id().copied())
+            .collect::<Vec<_>>()
+    };
+    let control_id = held(&call(Control::TakeOver {}));
+    let granted = *leases(EventType::LeaseGranted).last().expect("the grant");
+    assert!(granted.is_some());
+    let renewals = || {
+        leases(EventType::LeaseRenewed)
+            .into_iter()
+            .filter(|lease| *lease == granted)
+            .count()
+    };
+    let polled = || {
+        let reply = call(Control::Poll { control_id });
+        let Answer::Held {
+            expires_at_unix_ms, ..
+        } = answer(&reply)
+        else {
+            panic!("the window holds the device: {reply:?}");
+        };
+        expires_at_unix_ms - POLICY_NOW_UNIX_MS
+    };
+    let refresh = || answer(&call(Control::Refresh { control_id }));
+    let tap = Gesture::Tap { x: 1, y: 1 };
+
+    // With half of the grant left an act writes no renewal yet.
+    managed.clock.advance(GRANT_MS / 2);
+    refresh();
+    assert_eq!((end(), renewals()), (Some(GRANT_MS), 0));
+    // With less, neither a poll nor the view's own renewal is a person's act. A refresh is.
+    managed.clock.advance(500);
+    assert_eq!(polled(), GRANT_MS);
+    keep_view(&managed, window.view_id);
+    assert_eq!((end(), renewals()), (Some(GRANT_MS), 0));
+    let frame = refresh();
+    assert_eq!((end(), renewals()), (Some(3_000 + GRANT_MS), 1));
+    assert_eq!(polled(), 3_000 + GRANT_MS);
+    // So is a gesture on that picture, which is sent under the renewed grant.
+    managed.clock.advance(2_600);
+    let gesture = on_frame(frame, tap);
+    let input = call(gesture);
+    assert!(
+        matches!(input.result(), Some(RuntimeResult::InputCommitted { .. })),
+        "{input:?}"
+    );
+    assert_eq!((end(), renewals()), (Some(5_600 + GRANT_MS), 2));
+    // One on a picture already used is not: it can act on nothing.
+    managed.clock.advance(2_600);
+    assert_refused(&call(gesture), "live_view_control_frame_stale");
+    assert_eq!((end(), renewals()), (Some(5_600 + GRANT_MS), 2));
+    // Nobody acts any more: a lease time after the last act the device is given back.
+    managed.clock.advance(GRANT_MS - 2_600);
+    assert_refused(
+        &call(Control::Poll { control_id }),
+        "live_view_control_expired",
+    );
+    assert_eq!(managed.claims(), (None, vec![]));
+
+    // Somebody else has the lease now: the window can neither renew it nor press under it.
+    let other = send(
+        host,
+        &managed.ids,
+        connection(4_696),
+        RuntimeOperation::acquire_lease(ALIAS, managed.ids.mint_holder_id().expect("holder")),
+    );
+    assert!(
+        matches!(other.result(), Some(RuntimeResult::LeaseGranted { .. })),
+        "{other:?}"
+    );
+    let theirs = end();
+    managed.clock.advance(GRANT_MS / 2 + 1);
+    for action in [Control::Refresh { control_id }, gesture] {
+        assert_refused(&call(action), "live_view_control_invalid");
+    }
+    assert_refused(&call(Control::TakeOver {}), "live_view_control_busy");
+    assert_eq!((end(), renewals()), (theirs, 2));
+    assert_eq!(gestures(&managed), [InputAction::Tap { x: 1, y: 1 }]);
+    managed.host.close().expect("close host");
 }

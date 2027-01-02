@@ -4,6 +4,13 @@
 //! already holds new policy dispatches back; no scheduling pause is set or resumed.
 //! Its private request and holder are minted here, never supplied by the console.
 //!
+//! Since 0.12.205 (Workflow #535): it waits behind a run as long as that run can keep the
+//! device ([`Control::follow_run`]). The grant lasts the scheduler's lease time from the last
+//! refresh or gesture a person made, the same lease renewed ([`HostShared::renew_window_lease`]);
+//! a poll, the view's own renewal and a gesture on a stale picture renew nothing. It takes the
+//! device beside the Runtime's own pause under which a battle handed over runs out, which stays
+//! as it is.
+//!
 //! Only the owning connection changes the claim. A writer ending a view, or a binding
 //! change, revokes permission with one atomic store. The connection notices even while
 //! idle, after any in-flight input has settled. Its disconnect path already cleans both
@@ -15,8 +22,7 @@ use super::live_view::unix_ms_at;
 use super::*;
 use crate::codes::LiveViewCode;
 use actingcommand_contract::{
-    HolderId, InstancePauseStage, IssuedCausationId, LeasePriority, LiveViewControlAction,
-    LiveViewControlAnswer,
+    HolderId, IssuedCausationId, LeasePriority, LiveViewControlAction, LiveViewControlAnswer,
 };
 use actingcommand_scheduler::ActiveLease;
 use std::io;
@@ -115,6 +121,15 @@ enum Claim {
     Ended(LiveViewCode),
 }
 
+/// Work a window waits behind: a run, which ends by itself. Never someone else's control,
+/// a reconnect, a recovery or a resource close.
+const fn is_run(kind: ClaimKind) -> bool {
+    matches!(
+        kind,
+        ClaimKind::PolicyDispatch | ClaimKind::DirectTaskRun | ClaimKind::StartupPackage
+    )
+}
+
 impl Control {
     pub(super) const fn id(&self) -> RequestId {
         self.id
@@ -210,24 +225,49 @@ impl Control {
         if self.revoked() {
             return Err(invalid());
         }
-        let running = |kind| {
-            matches!(
-                kind,
-                ClaimKind::PolicyDispatch | ClaimKind::DirectTaskRun | ClaimKind::StartupPackage
-            )
-        };
         if scheduler
             .active_lease(self.instance)
-            .is_some_and(|lease| !running(lease.kind()))
+            .is_some_and(|lease| !is_run(lease.kind()))
             || scheduler
                 .queued_on(self.instance)
                 .map_err(|error| RuntimeHostError::scheduler(CONTROL, &error))?
                 .iter()
-                .any(|entry| entry.deadline_monotonic_ms() > now && !running(entry.kind()))
+                .any(|entry| entry.deadline_monotonic_ms() > now && !is_run(entry.kind()))
         {
             return Err(busy());
         }
         Ok(())
+    }
+
+    /// `queued`, this window's entry, kept in the queue as long as the run that holds the device
+    /// can keep it: to the end of its lease and the time a run has to end after its deadline
+    /// (`run_end_grace_ms`), when the sweep takes the device from it at the latest. A run renews
+    /// its lease as it switches applications and as it ends, and one queued before may follow it,
+    /// so every look at the claim asks again. The entry's own wait is the least, and nothing but
+    /// a run moves its deadline. Called under the device's queue-order lock.
+    pub(super) fn follow_run(
+        &self,
+        scheduler: &mut SeedScheduler,
+        queued: QueuedLease,
+        now: u64,
+        run_end_grace_ms: u64,
+    ) -> RuntimeHostResult<QueuedLease> {
+        let Some(until) = scheduler
+            .active_lease(self.instance)
+            .filter(|lease| is_run(lease.kind()))
+            .map(|lease| {
+                lease
+                    .token()
+                    .expires_at_monotonic_ms()
+                    .saturating_add(run_end_grace_ms)
+            })
+            .filter(|until| *until > queued.deadline_monotonic_ms())
+        else {
+            return Ok(queued);
+        };
+        scheduler
+            .extend_queued(queued.request_id(), self.connection, until, now)
+            .map_err(|error| RuntimeHostError::scheduler(CONTROL, &error))
     }
 
     fn owns(&self, lease: &ActiveLease) -> bool {
@@ -238,13 +278,14 @@ impl Control {
     }
 
     fn claim(&self, host: &HostShared) -> RuntimeHostResult<Claim> {
+        let run_end_grace_ms = host.run_end_grace_ms()?;
         // A pump commits the scheduler change before the ledger answers. The
         // device's order lock covers both, including transfer to a waiting claim.
         let order = host
             .queue_order_lock(self.instance)
             .map_err(|failure| *failure.error)?;
         let _order = lock(&order, HostLocation::LockInstanceQueueOrder)?;
-        let scheduler = lock(&host.scheduler, CONTROL)?;
+        let mut scheduler = lock(&host.scheduler, CONTROL)?;
         let now = host.monotonic_ms()?;
         if let Some(lease) = scheduler
             .active_lease(self.instance)
@@ -265,22 +306,29 @@ impl Control {
         if now >= deadline {
             return Ok(Claim::Ended(LiveViewCode::ControlExpired));
         }
-        if !self.held.load(Ordering::Acquire)
-            && scheduler
+        let waiting = if self.held.load(Ordering::Acquire) {
+            None
+        } else {
+            scheduler
                 .queued_on(self.instance)
                 .map_err(|error| RuntimeHostError::scheduler(CONTROL, &error))?
-                .iter()
-                .any(|entry| {
+                .into_iter()
+                .find(|entry| {
                     entry.request_id() == self.queue_id
                         && entry.connection_id() == self.connection
                         && entry.instance_id() == self.instance
                         && entry.holder_id() == self.holder
                         && entry.deadline_monotonic_ms() == deadline
                 })
-        {
-            return Ok(Claim::Waiting(deadline));
-        }
-        Ok(Claim::Ended(LiveViewCode::ControlLost))
+        };
+        let Some(entry) = waiting else {
+            return Ok(Claim::Ended(LiveViewCode::ControlLost));
+        };
+        let deadline = self
+            .follow_run(&mut scheduler, entry, now, run_end_grace_ms)?
+            .deadline_monotonic_ms();
+        self.deadline.store(deadline, Ordering::Release);
+        Ok(Claim::Waiting(deadline))
     }
 }
 
@@ -552,7 +600,8 @@ impl HostShared {
     }
 
     /// This checks the window's pin, not merely a mutable alias. A pre-existing
-    /// released pause has no owner to transfer to this window: leave it untouched.
+    /// released pause has no owner to transfer to this window: leave it untouched. So has the
+    /// Runtime's own of a battle that runs out (`leaves_device_to_window`).
     fn control_site(&self, control: &Control) -> Result<(), RequestFailure> {
         if !self.control_site_available(control)? {
             return Err(control_refusal(LiveViewCode::ControlUnavailable));
@@ -596,11 +645,8 @@ impl HostShared {
             let pauses = lock(&self.scheduling_pause, CONTROL)?;
             for (_, alias) in &members {
                 if pauses.player_holds(alias)
-                    || pauses.expiry_of(alias).is_some()
                     || pauses.awaits_client_reset(alias)
-                    || pauses
-                        .instance_state(alias)
-                        .is_some_and(|pause| pause.stage != InstancePauseStage::Released)
+                    || !pauses.leaves_device_to_window(alias)
                 {
                     return Ok(false);
                 }
@@ -717,7 +763,7 @@ impl HostShared {
         // Even a failed refresh, stale input or out-of-bounds gesture consumes
         // the former basis. No input can fall back to it.
         let prior = lock(&control.frame, CONTROL)?.take();
-        let token = match control.claim(self)? {
+        let mut token = match control.claim(self)? {
             Claim::Granted(token) if control.held.load(Ordering::Acquire) => token,
             Claim::Waiting(_) | Claim::Granted(_) => {
                 self.control_site(control)
@@ -732,6 +778,7 @@ impl HostShared {
             .map_err(|failure| self.fail_window_control(control, failure))?;
         let result = match action {
             LiveViewControlAction::Refresh { .. } => {
+                token = self.renew_window_lease(control, token)?;
                 self.refresh_window_control(request, control, &token)
             }
             LiveViewControlAction::Input {
@@ -741,13 +788,18 @@ impl HostShared {
                 gesture,
                 ..
             } => {
+                // A gesture on a picture no longer usable is refused before the renewal: what
+                // cannot act on the device does not keep it.
+                let now = self.runtime_clock_sample()?;
                 let frame = prior
                     .filter(|frame| {
                         frame.frame_id == frame_id
                             && frame.frame_seq == frame_seq
                             && frame.geometry_seq == geometry_seq
+                            && frame.fresh(now)
                     })
                     .ok_or_else(stale)?;
+                token = self.renew_window_lease(control, token)?;
                 self.send_control_input(
                     request,
                     &token,
@@ -780,6 +832,52 @@ impl HostShared {
             }
             Err(failure) => Err(self.fail_window_control(control, failure)),
         }
+    }
+
+    /// A person's refresh or gesture keeps the grant: the same lease, renewed to the scheduler's
+    /// lease time from now once less than half of it is left, so that one act after another writes
+    /// no record each. The renewal replaces the token, so it comes before the operation uses one;
+    /// the control has no other step under way then ([`Control::enter`]). Only the lease this
+    /// window holds can be renewed. Where the scheduler refuses, the grant has just ended: nothing
+    /// was captured or sent, and the control is given back with its end as the answer.
+    fn renew_window_lease(
+        &self,
+        control: &Arc<Control>,
+        token: LeaseToken,
+    ) -> Result<LeaseToken, RequestFailure> {
+        let lease_ttl_ms = lock(&self.scheduler, CONTROL)?.config().lease_ttl_ms;
+        let left_ms = token
+            .expires_at_monotonic_ms()
+            .saturating_sub(self.monotonic_ms()?);
+        if left_ms >= lease_ttl_ms / 2 {
+            return Ok(token);
+        }
+        let renewal = self.control_request(
+            RuntimeOperation::RenewLease {
+                token: token.clone(),
+            },
+            control.cause,
+        )?;
+        let validated = renewal
+            .validate()
+            .map_err(|_| policy_contract_error(CONTROL))?;
+        let refused =
+            match self.renew_held_lease(&validated, &token, control.connection, lease_ttl_ms) {
+                Ok(renewed) => return Ok(renewed),
+                Err(failure) if failure.poison_runtime => return Err(private_failure(failure)),
+                Err(failure) => failure,
+            };
+        let reason = match control.claim(self)? {
+            Claim::Ended(reason) => reason,
+            Claim::Waiting(_) | Claim::Granted(_) => LiveViewCode::ControlLost,
+        };
+        let ended = RequestFailure::request(
+            RuntimeHostError::request(reason, CONTROL, RuntimeErrorCode::InvalidRequest)
+                .with_caused_by(refused.error.outcome()),
+            RuntimeReceiptState::Denied,
+            None,
+        );
+        Err(self.fail_window_control(control, ended))
     }
 
     /// Called after acquiring admission, before the capture opens any backend.
