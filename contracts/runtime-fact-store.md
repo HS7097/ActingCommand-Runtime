@@ -949,9 +949,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
   not be read; `growth_bytes_per_day` (negative when less is stored) and
   `growth_since_unix_ms`; `days_left`. While a warning holds, since when and when it was last said:
   `free_low_since_unix_ms` and `free_low_said_at_unix_ms`, `days_low_since_unix_ms` and
-  `days_low_said_at_unix_ms`. Every time is a `timestamp_ms`, every other member an `integer`. The Lab's
-  `status` shows this row as its block `storage`, with the time of the reading (`observed_at_unix_ms`) and
-  `archive_bytes` and `migration_peak_bytes`, `null` until a build records them.
+  `days_low_said_at_unix_ms`; and, when the reading was clear of the line, how many in a row were,
+  `free_low_clear_readings` and `days_low_clear_readings`: the third ends the warning. Every time is a
+  `timestamp_ms`, every other member an `integer`. The Lab's `status` shows this row as its block
+  `storage`, with the time of the reading (`observed_at_unix_ms`) and `archive_bytes` and
+  `migration_peak_bytes`, `null` until a build records them.
 
   *Each further row*, fourteen at most, is an earlier reading the growth is measured from: `at_unix_ms`,
   `database_bytes` and, where the materials lay on the same volume and were counted, `materials_bytes`.

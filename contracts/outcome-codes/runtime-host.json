@@ -2862,7 +2862,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.205",
-      "description": "The volume the state root lies on has at least a tenth more free space than the warning line again, or the line was set to 0 (limit_bytes), which ends capacity_free_low. elapsed_ms is how long it was low; free_bytes is absent when the free space is not known. It is one runtime.lifecycle_observed record of severity info and one INFO line of the daemon's log.",
+      "description": "The volume the state root lies on had at least a tenth more free space than the warning line in three readings in a row, or the line was set to 0 (limit_bytes), which ends capacity_free_low. Readings before a stop of the Runtime of more than an hour or so are not in a row with those after it. elapsed_ms is how long capacity_free_low held; free_bytes is absent when the free space is not known. It is one runtime.lifecycle_observed record of severity info and one INFO line of the daemon's log.",
       "common_causes": "Space was freed on the volume, the write-ahead log was removed by a clean stop, or storage.free_warn_bytes was lowered or set to 0.",
       "handling": "Nothing has to be done. When it comes and goes, the free space stands near the line: free more, or set another line."
     },
@@ -2902,7 +2902,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.205",
-      "description": "The free space of the volume the state root lies on lasts for at least a tenth more days than the line again, the ledger's database and the materials no longer grow (days_left is absent then), or the line was set to 0 (days_left_limit), which ends capacity_days_low. elapsed_ms is how long it was so.",
+      "description": "In three readings in a row the free space of the volume the state root lies on lasted for at least half more days than the line, or the ledger's database and the materials no longer grew (days_left is absent then); or the line was set to 0 (days_left_limit). That ends capacity_days_low. Time in which the Runtime stood still is in no growth, so a stop does not bring it about. elapsed_ms is how long capacity_days_low held.",
       "common_causes": "Space was freed, less was recorded than on the days before, or storage.days_left_warn was lowered or set to 0.",
       "handling": "Nothing has to be done."
     },

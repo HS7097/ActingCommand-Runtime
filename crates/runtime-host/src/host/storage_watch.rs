@@ -41,10 +41,21 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 /// The growth is measured over the last day, and while there is no reading that old, over no less
 /// than this: a start's work or one busy hour is no day's growth.
 const LEAST_GROWTH_SPAN_MS: u64 = 6 * 60 * 60 * 1_000;
-/// A reading older than this says nothing of the last day: the Runtime stood still since.
+/// A reading older than this says nothing of the last day: the database was not read since.
 const OLDEST_POINT_MS: u64 = 2 * DAY_MS;
 /// How far apart the readings are that are kept to measure from: at most thirteen of a day.
 const POINT_SPACING_MS: u64 = 2 * 60 * 60 * 1_000;
+/// How much later than it was due a reading may come. Before one that comes later still the Runtime
+/// stood still and stored nothing: that time is in no growth, and the readings before it are in no row
+/// with the ones behind it. At the default interval a stop that passes is a quarter of the shortest
+/// growth span at most, which lifts no number of days from under its line to clear of it.
+const LATE_MS: u64 = 60 * 60 * 1_000;
+/// How many readings in a row have to be clear of a line before its warning is over.
+const CLEAR_READINGS: u64 = 3;
+/// How far over its line a number is clear of it, as the part of the line that is: a tenth for the
+/// free space, and half for the days, because one day's growth is easily half or twice the next one's.
+const FREE_CLEAR_PART: u64 = 10;
+const DAYS_CLEAR_PART: u64 = 2;
 
 /// One row of the fact.
 type Row = BTreeMap<String, FactScalar>;
@@ -56,9 +67,18 @@ const MATERIALS_FILES: &str = "materials_files";
 /// The files whose size the walk could not read; absent when there are none.
 const MATERIALS_UNREAD_FILES: &str = "materials_unread_files";
 const MATERIALS_COUNTED_AT: &str = "materials_counted_at_unix_ms";
-/// The members of the two warnings: since when each holds, and when it was last said.
-const FREE_LOW: [&str; 2] = ["free_low_since_unix_ms", "free_low_said_at_unix_ms"];
-const DAYS_LOW: [&str; 2] = ["days_low_since_unix_ms", "days_low_said_at_unix_ms"];
+/// The members of the two warnings: since when each holds, when it was last said, and how many readings
+/// in a row, up to the last one, were clear of its line; the third is absent when that one was not.
+const FREE_LOW: [&str; 3] = [
+    "free_low_since_unix_ms",
+    "free_low_said_at_unix_ms",
+    "free_low_clear_readings",
+];
+const DAYS_LOW: [&str; 3] = [
+    "days_low_since_unix_ms",
+    "days_low_said_at_unix_ms",
+    "days_low_clear_readings",
+];
 
 /// What the watch holds in memory, none of it a state a restart would miss: when it read last, the
 /// frame cleaner's last sum, and whether the database's failure was said.
@@ -160,15 +180,18 @@ enum Lasts {
 struct Stretch {
     since_unix_ms: u64,
     said_at_unix_ms: u64,
+    /// How many readings in a row, up to the last one, were clear of the line.
+    clear_readings: u64,
 }
 
 /// Where a number stands against its line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Against {
+    /// The line is 0.
+    Off,
     Unknown,
     Low,
-    /// At or above the line and less than a tenth over it: a warning that holds goes on holding, so
-    /// that a number at the line does not say one thing and the other by turns.
+    /// At or above the line and not clear of it: a warning that holds goes on holding.
     Near,
     Clear,
 }
@@ -180,42 +203,49 @@ enum Say {
     Over(u64),
 }
 
-/// A line of 0 is off, which ends its warning.
-fn against(number: Option<u64>, line: u64) -> Against {
+/// A number is clear of its line when it is over it by the line's `clear_part`th part.
+fn against(number: Option<u64>, line: u64, clear_part: u64) -> Against {
     match number {
-        _ if line == 0 => Against::Clear,
+        _ if line == 0 => Against::Off,
         None => Against::Unknown,
         Some(number) if number < line => Against::Low,
-        Some(number) if number < line.saturating_add(line.div_ceil(10)) => Against::Near,
+        Some(number) if number < line.saturating_add(line.div_ceil(clear_part)) => Against::Near,
         Some(_) => Against::Clear,
     }
 }
 
 /// Whether the warning `held` is said now: as it begins, each `repeat_ms` while it lasts, and once
-/// when it is over.
+/// when it is over. It is over when [`CLEAR_READINGS`] in a row were clear of the line, so that a
+/// number that goes up and down at its line does not say one thing and the other by turns, and at once
+/// when the line is off.
 fn judge(held: &mut Option<Stretch>, stands: Against, now: u64, repeat_ms: u64) -> Option<Say> {
-    let before = *held;
-    match (stands, before) {
-        (Against::Low, None) => {
-            *held = Some(Stretch {
-                since_unix_ms: now,
-                said_at_unix_ms: now,
-            });
-            Some(Say::Low(0))
+    let Some(low) = *held else {
+        if stands != Against::Low {
+            return None;
         }
-        (Against::Low, Some(low)) if now.saturating_sub(low.said_at_unix_ms) >= repeat_ms => {
-            *held = Some(Stretch {
-                said_at_unix_ms: now,
-                ..low
-            });
-            Some(Say::Low(now.saturating_sub(low.since_unix_ms)))
-        }
-        (Against::Clear, Some(low)) => {
-            *held = None;
-            Some(Say::Over(now.saturating_sub(low.since_unix_ms)))
-        }
-        _ => None,
+        *held = Some(Stretch {
+            since_unix_ms: now,
+            said_at_unix_ms: now,
+            clear_readings: 0,
+        });
+        return Some(Say::Low(0));
+    };
+    let lasted_ms = now.saturating_sub(low.since_unix_ms);
+    let clear_readings = match stands {
+        Against::Clear => low.clear_readings.saturating_add(1),
+        _ => 0,
+    };
+    if stands == Against::Off || clear_readings >= CLEAR_READINGS {
+        *held = None;
+        return Some(Say::Over(lasted_ms));
     }
+    let again = stands == Against::Low && now.saturating_sub(low.said_at_unix_ms) >= repeat_ms;
+    *held = Some(Stretch {
+        since_unix_ms: low.since_unix_ms,
+        said_at_unix_ms: if again { now } else { low.said_at_unix_ms },
+        clear_readings,
+    });
+    again.then_some(Say::Low(lasted_ms))
 }
 
 /// How fast what lies on the volume grew from the newest of `points` that is a day old, or from the
@@ -259,6 +289,8 @@ fn lasts(free_bytes: Option<u64>, growth: Option<Growth>) -> Lasts {
 /// What the fact keeps from one reading to the next.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Kept {
+    /// When the reading it keeps from was made; `None` before the first.
+    read_at_unix_ms: Option<u64>,
     /// Oldest first.
     points: Vec<Point>,
     free_low: Option<Stretch>,
@@ -288,16 +320,17 @@ fn number(row: &Row, member: &str) -> Option<u64> {
 }
 
 impl Kept {
-    /// What the rows of an earlier reading keep. A member this build does not know is passed over, and
-    /// what is missing is not known.
-    fn of_rows(rows: &[Row]) -> Self {
+    /// What the rows of an earlier reading keep, which was made at `read_at_unix_ms`. A member this
+    /// build does not know is passed over, and what is missing is not known.
+    fn of_rows(rows: &[Row], read_at_unix_ms: u64) -> Self {
         let Some((first, points)) = rows.split_first() else {
             return Self::default();
         };
-        let stretch = |[since, said]: [&str; 2]| {
+        let stretch = |[since, said, clear]: [&str; 3]| {
             Some(Stretch {
                 since_unix_ms: number(first, since)?,
                 said_at_unix_ms: number(first, said)?,
+                clear_readings: number(first, clear).unwrap_or(0),
             })
         };
         let materials = || {
@@ -318,6 +351,7 @@ impl Kept {
             })
         };
         Self {
+            read_at_unix_ms: Some(read_at_unix_ms),
             points: points.iter().filter_map(point).collect(),
             free_low: stretch(FREE_LOW),
             days_low: stretch(DAYS_LOW),
@@ -340,6 +374,21 @@ impl Kept {
             now.checked_sub(point.at_unix_ms)
                 .is_some_and(|age| age <= OLDEST_POINT_MS)
         });
+        // What was before a stop of the Runtime says nothing of how fast it stores, and a number that
+        // was clear of its line before one is not known to have stayed so.
+        let latest = lines.sample_interval_ms.saturating_add(LATE_MS);
+        if self
+            .read_at_unix_ms
+            .is_some_and(|before| now.saturating_sub(before) > latest)
+        {
+            self.points.clear();
+            for held in [&mut self.free_low, &mut self.days_low]
+                .into_iter()
+                .flatten()
+            {
+                held.clear_readings = 0;
+            }
+        }
         let materials = reading.materials.or(self.materials);
         let point = reading.database.map(|database| Point {
             at_unix_ms: now,
@@ -354,7 +403,7 @@ impl Kept {
         let mut say = Vec::new();
         if let Some(free) = judge(
             &mut self.free_low,
-            against(free_bytes, lines.free_warn_bytes),
+            against(free_bytes, lines.free_warn_bytes, FREE_CLEAR_PART),
             now,
             lines.warn_repeat_ms,
         ) {
@@ -367,7 +416,7 @@ impl Kept {
         };
         if let Some(said) = judge(
             &mut self.days_low,
-            against(days, lines.days_left_warn),
+            against(days, lines.days_left_warn, DAYS_CLEAR_PART),
             now,
             lines.warn_repeat_ms,
         ) {
@@ -404,6 +453,13 @@ impl Kept {
         );
         if let Lasts::Days(days) = lasts {
             put("days_left", Some(days));
+        }
+        for (members, held) in [(FREE_LOW, self.free_low), (DAYS_LOW, self.days_low)] {
+            put(
+                members[2],
+                held.map(|low| low.clear_readings)
+                    .filter(|readings| *readings > 0),
+            );
         }
         if let Some(growth) = growth {
             row.insert(
@@ -556,9 +612,12 @@ impl HostShared {
         let stored = lock(&self.runtime_facts, operation())?
             .get(&RuntimeFactScope::Runtime, STORAGE_FACT_KEY)
             .cloned();
-        let kept = match stored.as_ref().map(|record| &record.value) {
+        let before = stored
+            .as_ref()
+            .map(|record| (&record.value, record.observed_at_unix_ms));
+        let kept = match before {
             None => Kept::default(),
-            Some(FactValue::RecordList(rows)) => Kept::of_rows(rows),
+            Some((FactValue::RecordList(rows), read_at)) => Kept::of_rows(rows, read_at),
             // Written by no build there is: said once, and the record below takes its place.
             Some(_) => {
                 self.fatal.report_warning(
@@ -724,32 +783,63 @@ mod tests {
         }
     }
 
-    /// The next reading over the rows of the one before, as the Runtime takes it.
-    fn next(rows: &[Row], reading: Reading) -> Taken {
-        Kept::of_rows(rows).take(reading, &LINES)
+    /// The fact, as the Runtime records it from one reading to the next.
+    #[derive(Clone, Default)]
+    struct Fact {
+        rows: Vec<Row>,
+        observed_at_unix_ms: u64,
     }
 
-    fn says(taken: &Taken) -> Vec<&str> {
-        taken
-            .say
-            .iter()
-            .map(|outcome| outcome.code().as_str())
-            .collect()
-    }
-
-    fn signed(rows: &[Row], member: &str) -> Option<i64> {
-        match rows[0].get(member)? {
-            FactScalar::Integer(number) => Some(*number),
-            other => panic!("{member}: {other:?}"),
+    impl Fact {
+        /// The next reading, over the record of the one before; what it says.
+        fn read(&mut self, reading: Reading) -> Vec<Outcome> {
+            self.read_by(reading, &LINES)
         }
+
+        fn read_by(&mut self, reading: Reading, lines: &StorageConfig) -> Vec<Outcome> {
+            let taken = Kept::of_rows(&self.rows, self.observed_at_unix_ms).take(reading, lines);
+            self.rows = taken.rows;
+            self.observed_at_unix_ms = reading.at_unix_ms.max(self.observed_at_unix_ms + 1);
+            taken.say
+        }
+
+        /// A member of the reading's row.
+        fn number(&self, member: &str) -> Option<u64> {
+            number(&self.rows[0], member)
+        }
+
+        fn growth(&self) -> Option<i64> {
+            match self.rows[0].get("growth_bytes_per_day")? {
+                FactScalar::Integer(number) => Some(*number),
+                other => panic!("the growth: {other:?}"),
+            }
+        }
+    }
+
+    /// What was said: at which step of a test, which code, and its `elapsed_ms`.
+    type Told = Vec<(u64, String, Option<u64>)>;
+
+    fn tell(told: &mut Told, step: u64, say: &[Outcome]) {
+        for outcome in say {
+            told.push((
+                step,
+                outcome.code().as_str().to_owned(),
+                outcome.value("elapsed_ms").and_then(|ms| ms.as_u64()),
+            ));
+        }
+    }
+
+    fn said(step: u64, code: HostCode, elapsed_ms: u64) -> (u64, String, Option<u64>) {
+        (step, code.as_str().to_owned(), Some(elapsed_ms))
     }
 
     // The growth: none before the readings span six hours, then over what there is, then over the last
     // day alone, from readings at least two hours apart that are never more than a day's; with the
-    // materials where they lie on the same volume, and of the database alone where they do not.
+    // materials where they lie on the same volume, and of the database alone where they do not; and from
+    // no reading before a stop of the Runtime.
     #[test]
     fn the_growth_is_the_last_days_and_waits_for_six_hours_of_readings() {
-        let mut rows = Vec::<Row>::new();
+        let mut fact = Fact::default();
         // The database grows by 3 GiB a day and the materials by 1, each hour a part of it.
         let at = |hour: u64| {
             reading(
@@ -760,27 +850,46 @@ mod tests {
             )
         };
         for hour in 0..=60 {
-            let taken = next(&rows, at(hour));
-            rows = taken.rows;
-            assert!(taken.say.is_empty(), "hour {hour}: {:?}", taken.say);
-            let growth = signed(&rows, "growth_bytes_per_day");
+            let say = fact.read(at(hour));
+            assert!(say.is_empty(), "hour {hour}: {say:?}");
             if hour < 6 {
-                assert_eq!(growth, None, "hour {hour}");
-                assert_eq!(number(&rows[0], "days_left"), None, "hour {hour}");
+                assert_eq!(fact.growth(), None, "hour {hour}");
+                assert_eq!(fact.number("days_left"), None, "hour {hour}");
             } else {
                 let day = i64::try_from(4 * GIB).expect("a day's growth");
-                let growth = growth.expect("a growth");
+                let growth = fact.growth().expect("a growth");
                 assert!((day - growth).abs() < 4_096, "hour {hour}: {growth}");
                 assert!(
-                    (99..=100).contains(&number(&rows[0], "days_left").expect("days")),
+                    (99..=100).contains(&fact.number("days_left").expect("days")),
                     "hour {hour}"
                 );
-                let since = number(&rows[0], "growth_since_unix_ms").expect("since when");
+                let since = fact.number("growth_since_unix_ms").expect("since when");
                 let span = T0 + hour * HOUR_MS - since;
                 assert!(span <= 26 * HOUR_MS, "hour {hour}: {span}");
             }
-            assert!(rows.len() <= 15, "hour {hour}: {} rows", rows.len());
+            let rows = fact.rows.len();
+            assert!(rows <= 15, "hour {hour}: {rows} rows");
         }
+
+        // A reading an hour later than it was due still counts from the ones before it. One that comes
+        // later still counts from itself alone: the Runtime stood still, and nobody knows for how much
+        // of that time.
+        let late = |ms: u64| {
+            let mut reading = at(60);
+            reading.at_unix_ms += LINES.sample_interval_ms + ms;
+            reading
+        };
+        let mut in_time = fact.clone();
+        assert!(in_time.read(late(HOUR_MS)).is_empty());
+        assert!(in_time.growth().is_some());
+        assert!(fact.read(late(HOUR_MS + 1)).is_empty());
+        assert_eq!(fact.growth(), None);
+        assert_eq!(fact.number("days_left"), None);
+        assert_eq!(
+            fact.rows.len(),
+            2,
+            "the reading and the one it is counted from next"
+        );
 
         // On another volume the materials take nothing of this one's room.
         let apart = |hour: u64| {
@@ -791,35 +900,22 @@ mod tests {
             });
             reading
         };
-        let first = next(&[], apart(0));
-        let later = next(&first.rows, apart(24));
-        assert_eq!(
-            signed(&later.rows, "growth_bytes_per_day"),
-            i64::try_from(3 * GIB).ok()
-        );
-        assert!(
-            number(&later.rows[0], MATERIALS_BYTES).is_some(),
-            "told all the same"
-        );
-
-        // After two days in which the Runtime stood still, nothing is known of the last one.
-        let after = next(&rows, at(60 + 49));
-        assert_eq!(signed(&after.rows, "growth_bytes_per_day"), None);
-        assert_eq!(
-            after.rows.len(),
-            2,
-            "the reading and the one it counts from"
-        );
+        let mut fact = Fact::default();
+        for hour in 0..=24 {
+            assert!(fact.read(apart(hour)).is_empty(), "hour {hour}");
+        }
+        assert_eq!(fact.growth(), i64::try_from(3 * GIB).ok());
+        assert!(fact.number(MATERIALS_BYTES).is_some(), "told all the same");
     }
 
     // Each line by itself: said as it is crossed, silent for a day, said again with how long it has
-    // held, silent again at the line, over a tenth past it, and nothing more.
+    // held, silent again at the line, over with the third reading in a row that is clear of it, and
+    // nothing more.
     #[test]
     fn a_line_is_said_once_a_day_while_it_holds_and_once_when_it_is_over() {
-        // Free space alone: nothing grows.
-        let free = |hour: u64, free: u64| reading(T0 + hour * HOUR_MS, free, 100 * GIB, 0);
-        let mut rows = Vec::<Row>::new();
-        let mut told = Vec::new();
+        // Free space alone: nothing grows. 33 GiB are a tenth over the line.
+        let mut fact = Fact::default();
+        let mut told = Told::new();
         for (hour, gib) in [
             (0, 31),
             (1, 29),
@@ -829,96 +925,248 @@ mod tests {
             (26, 32),
             (50, 26),
             (51, 33),
-            (52, 31),
+            (52, 34),
+            (53, 33),
+            (54, 31),
         ] {
-            let taken = next(&rows, free(hour, gib * GIB));
-            for outcome in &taken.say {
-                told.push((
-                    hour,
-                    outcome.code().as_str().to_owned(),
-                    outcome.value("elapsed_ms").and_then(|ms| ms.as_u64()),
-                ));
-            }
+            let say = fact.read(reading(T0 + hour * HOUR_MS, gib * GIB, 100 * GIB, 0));
+            tell(&mut told, hour, &say);
             assert_eq!(
-                number(&taken.rows[0], FREE_LOW[0]),
-                (1..51).contains(&hour).then_some(T0 + HOUR_MS),
+                fact.number(FREE_LOW[0]),
+                (1..53).contains(&hour).then_some(T0 + HOUR_MS),
                 "hour {hour}"
             );
-            rows = taken.rows;
+            let clear = match hour {
+                51 => Some(1),
+                52 => Some(2),
+                _ => None,
+            };
+            assert_eq!(fact.number(FREE_LOW[2]), clear, "hour {hour}");
         }
-        let low = HostCode::CapacityFreeLow.as_str().to_owned();
-        let over = HostCode::CapacityFreeRecovered.as_str().to_owned();
         assert_eq!(
             told,
             [
-                (1, low.clone(), Some(0)),
-                (25, low.clone(), Some(24 * HOUR_MS)),
-                (50, low, Some(49 * HOUR_MS)),
-                (51, over, Some(50 * HOUR_MS)),
+                said(1, HostCode::CapacityFreeLow, 0),
+                said(25, HostCode::CapacityFreeLow, 24 * HOUR_MS),
+                said(50, HostCode::CapacityFreeLow, 49 * HOUR_MS),
+                said(53, HostCode::CapacityFreeRecovered, 52 * HOUR_MS),
             ]
         );
 
-        // The days alone: 300 GiB free, and 10 GiB a day is thirty days, 11 is fewer.
-        let grown = |hour: u64, database: u64| reading(T0 + hour * HOUR_MS, 300 * GIB, database, 0);
-        let first = next(&[], grown(0, 100 * GIB));
-        let thirty = next(&first.rows, grown(24, 110 * GIB));
-        assert!(thirty.say.is_empty(), "{:?}", thirty.say);
-        assert_eq!(number(&thirty.rows[0], "days_left"), Some(30));
-        let fewer = next(&thirty.rows, grown(48, 121 * GIB));
-        assert_eq!(says(&fewer), [HostCode::CapacityDaysLow.as_str()]);
-        let outcome = &fewer.say[0];
-        for (key, value) in [
-            ("days_left", 27),
-            ("days_left_limit", 30),
-            ("free_bytes", 300 * GIB),
-            ("growth_bytes_per_day", 11 * GIB),
-            ("elapsed_ms", 0),
-        ] {
-            assert_eq!(
-                outcome.value(key).and_then(|number| number.as_u64()),
-                Some(value),
-                "{key}: {outcome:?}"
-            );
+        // The days alone: 300 GiB free, and 10 GiB a day is thirty days, 11 is fewer. On the third day
+        // nothing more is stored: that is over, and no number of days is made up.
+        let mut fact = Fact::default();
+        let mut told = Told::new();
+        for hour in 0..=74 {
+            let database = match hour {
+                0..=23 => 100,
+                24..=47 => 110,
+                _ => 121,
+            };
+            let say = fact.read(reading(T0 + hour * HOUR_MS, 300 * GIB, database * GIB, 0));
+            tell(&mut told, hour, &say);
+            if hour == 24 {
+                assert_eq!(fact.number("days_left"), Some(30));
+            }
+            if hour == 48 {
+                let outcome = say.first().expect("the warning");
+                for (key, value) in [
+                    ("days_left", 27),
+                    ("days_left_limit", 30),
+                    ("free_bytes", 300 * GIB),
+                    ("growth_bytes_per_day", 11 * GIB),
+                ] {
+                    assert_eq!(
+                        outcome.value(key).and_then(|number| number.as_u64()),
+                        Some(value),
+                        "{key}: {outcome:?}"
+                    );
+                }
+            }
+            if hour == 74 {
+                let outcome = say.first().expect("the end of it");
+                assert_eq!(outcome.value("days_left"), None);
+            }
         }
-        // Nothing more is stored on the next day: that is over, and no number of days is made up.
-        let still = next(&fewer.rows, grown(72, 121 * GIB));
-        assert_eq!(says(&still), [HostCode::CapacityDaysRecovered.as_str()]);
-        assert_eq!(still.say[0].value("days_left"), None);
-        assert_eq!(number(&still.rows[0], "days_left"), None);
-        assert_eq!(number(&still.rows[0], DAYS_LOW[0]), None);
+        assert_eq!(
+            told,
+            [
+                said(48, HostCode::CapacityDaysLow, 0),
+                said(74, HostCode::CapacityDaysRecovered, 26 * HOUR_MS),
+            ]
+        );
+        assert_eq!(fact.number("days_left"), None);
+        assert_eq!(fact.number(DAYS_LOW[0]), None);
     }
 
-    // What is not known starts no warning and ends none; a line of 0 is off and ends its own.
+    // A number that goes up and down at its line is one warning, said again a day later: readings clear
+    // of the line end it only three in a row, and one under the line or near it starts the row anew.
+    #[test]
+    fn a_number_that_comes_and_goes_at_its_line_is_one_warning_a_day() {
+        // The free GiB of six readings half an hour apart, two days round and round: under the line,
+        // twice clear of it, near it, twice clear of it. The free space by itself; then the days, which
+        // are known after six hours, at 10 GiB a day: 28, 46, 50, 40, 46 and 50 of them.
+        for (round, a_day, first, low, over) in [
+            (
+                [29, 34, 40, 32, 33, 36],
+                0,
+                0,
+                HostCode::CapacityFreeLow,
+                HostCode::CapacityFreeRecovered,
+            ),
+            (
+                [285, 465, 500, 405, 465, 500],
+                10,
+                12,
+                HostCode::CapacityDaysLow,
+                HostCode::CapacityDaysRecovered,
+            ),
+        ] {
+            let mut fact = Fact::default();
+            let mut told = Told::new();
+            // At last the free space stays.
+            let free = round.into_iter().cycle().take(96).chain([round[5]; 2]);
+            for (step, gib) in (0_u64..).zip(free) {
+                let say = fact.read(reading(
+                    T0 + step * HOUR_MS / 2,
+                    gib * GIB,
+                    100 * GIB + step * a_day * GIB / 48,
+                    0,
+                ));
+                tell(&mut told, step, &say);
+            }
+            assert_eq!(
+                told,
+                [
+                    said(first, low, 0),
+                    said(first + 48, low, 24 * HOUR_MS),
+                    said(96, over, (96 - first) * HOUR_MS / 2),
+                ]
+            );
+        }
+    }
+
+    // A stop of some hours is in no growth, which the first reading after it does not know and so ends
+    // no warning by; and readings clear of a line before the stop are in no row with those after it.
+    #[test]
+    fn a_stop_of_hours_is_in_no_growth_and_ends_no_warning() {
+        // 300 GiB free and 11 GiB a day are twenty-seven days. From hour 29 to hour 41 nothing is stored,
+        // which taken into the last day would make fifty of them.
+        let mut fact = Fact::default();
+        let mut told = Told::new();
+        for hour in (0..=29).chain(41..=47) {
+            let worked = if hour < 41 { hour } else { hour - 12 };
+            let say = fact.read(reading(
+                T0 + hour * HOUR_MS,
+                300 * GIB,
+                100 * GIB + worked * 11 * GIB / 24,
+                0,
+            ));
+            tell(&mut told, hour, &say);
+            if (41..47).contains(&hour) {
+                assert_eq!(fact.growth(), None, "hour {hour}");
+                assert_eq!(fact.number("days_left"), None, "hour {hour}");
+                let since = fact.number(DAYS_LOW[0]);
+                assert_eq!(since, Some(T0 + 6 * HOUR_MS), "hour {hour}");
+            }
+        }
+        assert_eq!(fact.number("days_left"), Some(27));
+        assert_eq!(
+            told,
+            [
+                said(6, HostCode::CapacityDaysLow, 0),
+                said(47, HostCode::CapacityDaysLow, 41 * HOUR_MS),
+            ]
+        );
+
+        let mut fact = Fact::default();
+        let mut told = Told::new();
+        for (hour, gib) in [(0, 29), (1, 40), (2, 40), (8, 40), (9, 40), (10, 40)] {
+            let say = fact.read(reading(T0 + hour * HOUR_MS, gib * GIB, 100 * GIB, 0));
+            tell(&mut told, hour, &say);
+        }
+        assert_eq!(
+            told,
+            [
+                said(0, HostCode::CapacityFreeLow, 0),
+                said(10, HostCode::CapacityFreeRecovered, 10 * HOUR_MS),
+            ]
+        );
+    }
+
+    // A clock that is set back ends no warning and says none sooner: what lies ahead of it is as old as
+    // the reading that finds it, and the growth is known again after six hours.
+    #[test]
+    fn a_clock_that_is_set_back_ends_no_warning_and_repeats_none_sooner() {
+        let mut fact = Fact::default();
+        let mut told = Told::new();
+        // At hour 12 it is set back to hour 3, and 11 GiB a day are stored all along.
+        for (worked, hour) in (0_u64..).zip((5..=12).chain(3..=27)) {
+            let say = fact.read(reading(
+                T0 + hour * HOUR_MS,
+                300 * GIB,
+                100 * GIB + worked * 11 * GIB / 24,
+                0,
+            ));
+            tell(&mut told, hour, &say);
+            if worked == 8 {
+                assert_eq!(fact.growth(), None);
+                assert_eq!(fact.number(DAYS_LOW[0]), Some(T0 + 3 * HOUR_MS));
+            }
+        }
+        assert_eq!(
+            told,
+            [
+                said(11, HostCode::CapacityDaysLow, 0),
+                said(27, HostCode::CapacityDaysLow, 24 * HOUR_MS),
+            ]
+        );
+    }
+
+    // What is not known starts no warning, ends none and is in no row of readings clear of the line; a
+    // line of 0 is off and ends its own at once.
     #[test]
     fn an_unknown_number_keeps_a_warning_as_it_is_and_a_line_of_zero_ends_it() {
-        let low = next(&[], reading(T0, GIB, 100 * GIB, 0));
-        assert_eq!(says(&low), [HostCode::CapacityFreeLow.as_str()]);
-        let mut unread = reading(T0 + 3 * DAY_MS, GIB, 100 * GIB, 0);
-        unread.volume = None;
-        unread.database = None;
-        unread.materials = None;
-        let unknown = next(&low.rows, unread);
-        assert!(unknown.say.is_empty(), "{:?}", unknown.say);
-        assert_eq!(number(&unknown.rows[0], FREE_LOW[0]), Some(T0));
-        assert_eq!(number(&unknown.rows[0], "free_bytes"), None);
-        assert_eq!(number(&unknown.rows[0], DATABASE_BYTES), None);
+        let mut fact = Fact::default();
+        let mut told = Told::new();
+        tell(&mut told, 0, &fact.read(reading(T0, GIB, 100 * GIB, 0)));
+        let at =
+            |hour: u64, free: u64| reading(T0 + 3 * DAY_MS + hour * HOUR_MS, free, 100 * GIB, 0);
+        let unread = |hour: u64| Reading {
+            volume: None,
+            database: None,
+            materials: None,
+            ..at(hour, GIB)
+        };
+        tell(&mut told, 1, &fact.read(unread(0)));
+        assert_eq!(fact.number(FREE_LOW[0]), Some(T0));
+        assert_eq!(fact.number("free_bytes"), None);
+        assert_eq!(fact.number(DATABASE_BYTES), None);
         assert_eq!(
-            number(&unknown.rows[0], MATERIALS_BYTES),
+            fact.number(MATERIALS_BYTES),
             Some(0),
             "the last sum there was"
         );
-        assert_eq!(number(&unknown.rows[0], MATERIALS_UNREAD_FILES), Some(1));
+        assert_eq!(fact.number(MATERIALS_UNREAD_FILES), Some(1));
+        for reading in [at(1, 40 * GIB), at(2, 40 * GIB), unread(3), at(4, 40 * GIB)] {
+            tell(&mut told, 2, &fact.read(reading));
+        }
+        assert_eq!(fact.number(FREE_LOW[2]), Some(1));
 
-        let off = Kept::of_rows(&unknown.rows).take(
-            reading(T0 + 3 * DAY_MS + HOUR_MS, GIB, 100 * GIB, 0),
-            &StorageConfig {
-                free_warn_bytes: 0,
-                days_left_warn: 0,
-                ..LINES
-            },
+        let off = StorageConfig {
+            free_warn_bytes: 0,
+            days_left_warn: 0,
+            ..LINES
+        };
+        tell(&mut told, 3, &fact.read_by(at(5, GIB), &off));
+        assert_eq!(
+            told,
+            [
+                said(0, HostCode::CapacityFreeLow, 0),
+                said(3, HostCode::CapacityFreeRecovered, 3 * DAY_MS + 5 * HOUR_MS),
+            ]
         );
-        assert_eq!(says(&off), [HostCode::CapacityFreeRecovered.as_str()]);
-        assert_eq!(number(&off.rows[0], FREE_LOW[0]), None);
+        assert_eq!(fact.number(FREE_LOW[0]), None);
     }
 
     // The first reading comes a minute after the start and the next ones an interval apart, whatever

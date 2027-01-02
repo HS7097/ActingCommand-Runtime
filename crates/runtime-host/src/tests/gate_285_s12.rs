@@ -5,13 +5,15 @@
 //!
 //! - h1: the reading is the volume's free space and the real database's own numbers; the free line is
 //!   one warning as it is crossed, one more a day later and not one sooner over a restart, and one info
-//!   when it is over, each a record that is no `runtime.failed` and a line of the daemon's log.
+//!   when three readings in a row were clear of it, each a record that is no `runtime.failed` and a line
+//!   of the daemon's log.
 //! - h2: the days line by a database that grows, with the numbers it was judged by; a database that
 //!   cannot be read is one warning however often it fails, leaves its numbers out and ends nothing.
 //! - h3: the materials are the sum of the frame cleaner's own walk, with the time of that walk: a
-//!   reading walks nothing, and while the cleaner is busy with a store a reading, and who asks for it,
-//!   gets the last sum at once.
+//!   reading walks nothing and needs nothing the cleaner holds. On the performance loop the two take
+//!   turns on one thread, so a long walk makes the next reading late; that is not shown here.
 //! - h4: a warning makes the wake of a rule that names `storage_low`, whatever instances it covers.
+//! - h5: the hours between two starts are in no growth, and the first reading after them ends no warning.
 //!
 //! Each host's Runtime clock is manual, the test says how much space is free and takes each look of the
 //! performance loop itself. Nothing sleeps.
@@ -273,16 +275,23 @@ fn s12_h1_the_free_line_is_said_once_a_day_over_a_restart_and_once_when_it_is_ov
     disk.look(&second, 2 * HOUR_MS, 4 * MIB);
     assert_eq!(recorded(&second.host).len(), 1, "no sooner for the restart");
     disk.look(&second, HOUR_MS / 2 + 24 * HOUR_MS, 4 * MIB);
-    // Over: a tenth past the line, once.
-    disk.look(&second, 25 * HOUR_MS, 8 * MIB);
+    // Over: with the third reading in a row that is clear of the line, once.
+    for (hour, free) in [(25, 8 * MIB), (26, 16 * MIB), (27, 16 * MIB)] {
+        let row = disk.look(&second, hour * HOUR_MS, free);
+        assert_eq!(
+            number(&row, "free_low_since_unix_ms"),
+            Some(T0 + HOUR_MS / 2),
+            "hour {hour}"
+        );
+    }
     assert_eq!(
         recorded(&second.host).len(),
         2,
-        "at the line it still holds"
+        "at the line, and clear of it twice, it still holds"
     );
-    let row = disk.look(&second, 26 * HOUR_MS, 16 * MIB);
+    let row = disk.look(&second, 28 * HOUR_MS, 16 * MIB);
     assert_eq!(number(&row, "free_low_since_unix_ms"), None);
-    disk.look(&second, 27 * HOUR_MS, 16 * MIB);
+    disk.look(&second, 29 * HOUR_MS, 16 * MIB);
     let said = recorded(&second.host);
     assert_eq!(
         said.iter()
@@ -306,7 +315,7 @@ fn s12_h1_the_free_line_is_said_once_a_day_over_a_restart_and_once_when_it_is_ov
             (
                 EventSeverity::Info,
                 HostCode::CapacityFreeRecovered.as_str(),
-                Some(25 * HOUR_MS + HOUR_MS / 2)
+                Some(27 * HOUR_MS + HOUR_MS / 2)
             ),
         ]
     );
@@ -347,7 +356,7 @@ fn s12_h2_the_days_line_is_judged_by_the_growth_and_an_unreadable_database_ends_
         disk.look(&started, hour * HOUR_MS, 96 * GIB)
     };
     // Half a GiB an hour: twelve a day, known once the readings span six hours.
-    for hour in [0, 2, 4] {
+    for hour in 0..6 {
         let row = look(hour, usage(10 * GIB + hour * GIB / 2));
         assert_eq!(number(&row, "growth_bytes_per_day"), None, "hour {hour}");
     }
@@ -400,20 +409,79 @@ fn s12_h2_the_days_line_is_judged_by_the_growth_and_an_unreadable_database_ends_
     );
     assert_eq!(disk.logged().len(), 2);
 
-    // Read again, a day on, with nothing more in it than then: the disk lasts.
-    look(9, usage(13 * GIB));
-    look(33, usage(13 * GIB));
+    // Read again, with nothing more in it than then. What the last day stored falls from three GiB at
+    // hour 24 to one at hour 28: 33 days at hour 25 are not clear of the line, 48, 50 and 96 are.
+    for hour in 9..28 {
+        look(hour, usage(13 * GIB));
+    }
+    assert_eq!(recorded(&started.host).len(), 2, "clear of the line twice");
+    look(28, usage(13 * GIB));
     let said = recorded(&started.host);
     let [_, _, (severity, over)] = said.as_slice() else {
         panic!("one info more: {said:?}");
     };
     assert_eq!(*severity, EventSeverity::Info);
     assert!(over.is(HostCode::CapacityDaysRecovered), "{over:?}");
-    assert_eq!(value(over, "days_left"), None, "nothing grows");
+    assert_eq!(value(over, "days_left"), Some(96));
+    assert_eq!(value(over, "elapsed_ms"), Some(22 * HOUR_MS));
 }
 
 #[test]
-fn s12_h3_the_materials_are_the_cleaners_own_sum_and_no_reading_waits_for_a_walk() {
+fn s12_h5_a_stop_of_hours_is_no_growth_and_the_first_reading_after_it_ends_no_warning() {
+    let disk = Disk::new(0, 30);
+    // Half a GiB for each hour the Runtime worked: twelve a day, and 240 free are twenty days.
+    let look = |started: &Started, hour: u64, worked: u64| {
+        started
+            .host
+            .answer_database_usage_for_test(usage(10 * GIB + worked * GIB / 2))
+            .expect("the database's answer");
+        disk.look(started, hour * HOUR_MS, 240 * GIB)
+    };
+    let first = disk.start(240 * GIB);
+    for hour in 0..=6 {
+        look(&first, hour, hour);
+    }
+    let said = recorded(&first.host);
+    let [(_, low)] = said.as_slice() else {
+        panic!("one warning: {said:?}");
+    };
+    assert!(low.is(HostCode::CapacityDaysLow), "{low:?}");
+    assert_eq!(value(low, "days_left"), Some(20));
+    first.host.close().expect("close the first host");
+
+    // Eighteen hours on, with nothing stored meanwhile. Taken into the last day they would make eighty
+    // days of the twenty; they are in none, so the growth is not known and the warning holds.
+    let second = disk.start(240 * GIB);
+    let row = look(&second, 24, 6);
+    assert_eq!(number(&row, "database_bytes"), Some(13 * GIB));
+    for unknown in [
+        "growth_bytes_per_day",
+        "days_left",
+        "days_low_clear_readings",
+    ] {
+        assert_eq!(number(&row, unknown), None, "{unknown}");
+    }
+    assert_eq!(
+        number(&row, "days_low_since_unix_ms"),
+        Some(T0 + 6 * HOUR_MS)
+    );
+    assert_eq!(recorded(&second.host).len(), 1);
+
+    // Six hours of readings later it is known again: the same warning, a day after it was said.
+    for hour in 25..=30 {
+        look(&second, hour, hour - 18);
+    }
+    let said = recorded(&second.host);
+    let [_, (_, again)] = said.as_slice() else {
+        panic!("said again and never over: {said:?}");
+    };
+    assert!(again.is(HostCode::CapacityDaysLow), "{again:?}");
+    assert_eq!(value(again, "days_left"), Some(20));
+    assert_eq!(value(again, "elapsed_ms"), Some(24 * HOUR_MS));
+}
+
+#[test]
+fn s12_h3_the_materials_are_the_cleaners_own_sum_and_a_reading_walks_nothing() {
     let disk = Disk::new(8 * MIB, 0);
     let started = disk.start(16 * MIB);
     let shard = disk.root.path().join("artifacts").join("aa");
@@ -439,7 +507,8 @@ fn s12_h3_the_materials_are_the_cleaners_own_sum_and_no_reading_waits_for_a_walk
         assert_eq!(number(&row, member), expected, "{member}");
     }
 
-    // More is stored, and the cleaner is busy with it: the last sum with its own time, at once.
+    // More is stored and nobody walked since, and what the cleaner holds is held: the reading needs
+    // nothing of it, and tells the last sum with its own time.
     fs::write(shard.join("third.bin"), [0; 5_000]).expect("a stored file");
     let walking = started
         .host
