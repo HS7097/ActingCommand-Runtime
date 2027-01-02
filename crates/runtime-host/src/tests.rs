@@ -1034,6 +1034,11 @@ mod gate_live_view_s5;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// Since 0.12.206: the two pictures of a press made on a window's live video, two frames of the video
+// stored as evidence: their records and files, one picture for every press on its frame, each way one
+// is not stored, the frame cleaner and the ledger reader (Windows only, as the fake stream's gate).
+#[cfg(windows)]
+mod gate_live_press_pictures;
 // An iPhone's window (0.12.205; `runtime-client` 54): opened without video on a phone seen to
 // stream to nobody, controlled by refreshed pictures and `acib`'s own presses, the phone looked for
 // before each action (Windows only, as the surface).

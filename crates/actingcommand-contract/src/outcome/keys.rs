@@ -1160,6 +1160,9 @@ outcome_keys! {
     // ---- An iPhone's window (since 0.12.205; contracts/live-view.md): what of the phone kept it
     // from opening or its controller's action from being done (`live_view_phone_unready`). ----
     live_view_phone_state: vocab(live_view_phone_state),
+    // ---- The pictures of a press on a window's live video (since 0.12.206): why one was not stored
+    // (`live_view_press_after_absent`). ----
+    live_view_picture_absence: vocab(live_view_picture_absence),
     // ---- The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of
     // 12-20 on the probe, item 12; contracts/lab-two-entries.md §9.3): the step at which the
     // probe could not map or read the surface of the view it opened
