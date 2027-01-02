@@ -87,6 +87,9 @@ pub fn verify_transaction_planning_page(
 }
 
 impl PlanningSignalRecoveryPage {
+    /// Workflow #285 R2: no record may be missing here, a reclaimed one neither
+    /// (`sqlite/reclaimed.rs`). A reclaiming takes none from the planning checkpoint on, so a
+    /// record missing from a page is one the signals' recovery still needs.
     fn validate_interval(&self, current_checkpoint: u64) -> GlobalLedgerResult<()> {
         if current_checkpoint != self.after_sequence
             || self.after_sequence >= self.through_sequence

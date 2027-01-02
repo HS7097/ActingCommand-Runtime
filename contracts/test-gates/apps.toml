@@ -733,10 +733,11 @@ incident = ["#429 R-15a"]
 # Status with the instances' standby: revision 53 joins them; the refused row gives R* [18, 53].
 # An iPhone's window: revision 54 joins them; the refused row gives R* [18, 54].
 # A start's timings: revision 55 joins them (53 and 54 are other slices'); the refused row gives R* [18, 55].
+# The ledger holds: revision 56 joins them; the refused row gives R* [18, 56].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_55",
+    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_56",
     "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused",
 ]
 incident = ["#429 R-0b"]
@@ -2632,10 +2633,11 @@ incident = ["#479 F-2"]
 # Status with the instances' standby: the update from [18, 52] and rollback pass; the refused row gives I [18, 53].
 # An iPhone's window: the update from [18, 52] and rollback pass; the refused row gives I [18, 54].
 # A start's timings: the update from [18, 52] and rollback pass; the refused row gives I [18, 55].
+# The ledger holds: the update from [18, 55] and rollback pass; the refused row gives I [18, 56].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_55_and_its_rows_say_so",
+    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets_next",
     "actingcommand-lab-ops::lib::gate_480_pg2e::pg2e_an_overview_row_passes_the_pauses_mode_and_what_is_in_its_way",
@@ -4345,6 +4347,18 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_task_lift::task_lift_t4_the_runtimes_refusal_fails_the_row_with_its_code",
 ]
 incident = ["TASK-LIFT"]
+
+# Workflow #285, the Lab's rows of the ledger holds (0.12.206; contracts/lab-two-entries.md §9.3, "Ledger holds"), on the runtime client's scripted Runtime: ledger hold add of a run sends one LedgerHold and nothing else, of a time of one application one status read before it and the alias that read gave, release its name, each answering the Runtime's change (t1); export writes every hold of the view to the file it names and import of that file sends exactly those, list answers the view as it is (t2); a name, a reason, a run or a time that is none, a run beside a time, a file that is no export and an export into a folder are refused before the Runtime is reached (t3); from a root declaring 55 and from no root every row is refused before any connection, and the Runtime's refusal fails the row with its code (t4); of the five rows the release alone is irreversible, which marks its tool destructiveHint, and section 5's list names it (t5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t1_a_change_is_one_request_and_answers_the_runtimes",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t2_an_export_is_taken_in_again_as_it_was",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t3_what_the_words_say_wrong_is_refused_before_the_runtime",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t4_an_older_runtime_is_asked_nothing_and_a_refusal_fails_the_row",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t5_only_the_release_is_irreversible_and_says_so_before_it_is_called",
+]
+incident = ["#285"]
 
 # The coordinator's rulings of 12-20 on the kept session, items 7 and 8 (0.12.183; contracts/device-binding.md, "The ACIPB backends", "Keys and text"; contracts/lab-operations.json, the rows touch-probe and frame): on a scripted Runtime, touch-probe sends exactly one input, the reset, under the lease granted, then releases it; a committed reset answers available with action the reset and input_outcome its receipt (p1); a reset the Runtime failed (device_in_use, acipb_problem writer_busy) fails with that code and its values in details.outcome, its line exit 1 with that code and no status available, the lease still released after the one reset (p2). actinglab's frame --out <file> writes the frame to that file, its folder made, nothing left beside it, a file of that name replaced, answering {path, sha256, size} (t1); into a directory the frame goes as <hex>.png, byte for byte as the directory writer gives it (t2); a caller without a budget (actinglab) writes a file and one with a budget (MCP) its export directory, the row hands observe --export <out> as before, and a refused line is the same line either way, its developer text naming a file or a directory (t3); the change of 12-20: a caller without a budget whose out is a folder that exists gets the frame in it as <hex>.png, name, bytes and answer those of the directory writer, as before (t4)
 [[gate]]

@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 49] = [
+pub static READ_HERE: [Reads; 54] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -170,6 +170,22 @@ pub static READ_HERE: [Reads; 49] = [
     reads("task stop", &["instance", "request", "wait"]),
     // A pause lifted by hand (0.12.183): the pair's pause lifted by a person, with its word.
     reads("task lift", &["instance", "task", "decision", "reason"]),
+    // Workflow #285 (since 0.12.206): what is marked to be left in the ledger and its files.
+    reads("ledger hold list", &[]),
+    reads(
+        "ledger hold add",
+        &[
+            "name",
+            "run",
+            "instance",
+            "from_unix_ms",
+            "to_unix_ms",
+            "reason",
+        ],
+    ),
+    reads("ledger hold release", &["name"]),
+    reads("ledger hold export", &["out"]),
+    reads("ledger hold import", &["file"]),
     reads("pack-schedule", &["instance"]),
     reads(
         "pack-schedule set",

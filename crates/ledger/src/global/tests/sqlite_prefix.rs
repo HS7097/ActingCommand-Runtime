@@ -193,6 +193,82 @@ fn migrated_prefix_reads_through_cutover() {
     );
 }
 
+// Workflow #285 R2: the identity of an imported prefix is taken over every record of it. Without a
+// reclaimed one it cannot be compared, which the storage status says, as it says that the retention
+// records were not checked; without a lost one the ledger is refused as ever, in the format every
+// ledger has today and in the one with the tables of the reclaimed records.
+#[test]
+fn a_migrated_prefix_without_reclaimed_records_is_not_compared_and_the_status_says_so() {
+    let status = |root: &TempDir| {
+        let limits = MaintenanceLimits::default();
+        let maintenance = LedgerMaintenance::acquire(
+            root.path(),
+            false,
+            limits,
+            limits.deadline().expect("deadline"),
+        )
+        .expect("closed root");
+        let status = maintenance.status(&sqlite_contract::database(root.path()));
+        maintenance.close().expect("close the maintenance owner");
+        status
+    };
+    let said = |status: &LedgerStorageStatus| match status {
+        LedgerStorageStatus::Ready {
+            migration: Some(_),
+            prefix_reclaimed,
+            ..
+        } => *prefix_reclaimed,
+        other => panic!("a migrated ledger: {other:?}"),
+    };
+    let reclaim = |root: &TempDir, sequences: &[u64], outcome: ReclaimForTest| {
+        reclaim_for_test(&sqlite_contract::database(root.path()), sequences, outcome)
+            .expect("change the fixture");
+    };
+    let sequences = |evidence: &GlobalLedgerEvidence| {
+        evidence
+            .events()
+            .iter()
+            .map(PersistedEvent::sequence)
+            .collect::<Vec<_>>()
+    };
+
+    let (root, cutover) = migrated_root();
+    assert_eq!(cutover, 3, "two imported records, then the completion");
+    let whole = status(&root).expect("the whole prefix");
+    assert!(!said(&whole));
+    let text = serde_json::to_value(&whole).expect("the status");
+    for key in ["prefix_reclaimed", "retention_unchecked"] {
+        assert!(text.get(key).is_none(), "{key}: {text}");
+    }
+
+    reclaim(&root, &[1], ReclaimForTest::Reclaimed);
+    let partial = status(&root).expect("the prefix without its first record");
+    assert!(said(&partial));
+    let text = serde_json::to_value(&partial).expect("the status");
+    assert_eq!(text["prefix_reclaimed"], true, "{text}");
+    assert_eq!(text["retention_unchecked"], "records_reclaimed", "{text}");
+    assert_eq!(sequences(&open_records(&root, None)), [2, 3, 4]);
+    assert_eq!(sequences(&open_records(&root, Some(1))), [2, 3]);
+
+    reclaim(&root, &[2], ReclaimForTest::Reclaimed);
+    assert!(said(&status(&root).expect("no record of the prefix left")));
+    assert_eq!(sequences(&open_records(&root, None)), [3, 4]);
+
+    for with_the_tables in [false, true] {
+        let (root, _) = migrated_root();
+        if with_the_tables {
+            reclaim(&root, &[], ReclaimForTest::Reclaimed);
+        }
+        reclaim(&root, &[1], ReclaimForTest::Lost);
+        let error = status(&root).expect_err("a lost record");
+        assert_eq!(
+            (error.code(), error.operation(), error.is_fatal()),
+            ("sequence_discontinuity", "recover_sequence", true),
+            "with the tables: {with_the_tables}"
+        );
+    }
+}
+
 #[test]
 fn prefix_requires_record_path() {
     let root = formal_root(3);

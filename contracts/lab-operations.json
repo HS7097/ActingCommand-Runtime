@@ -59,6 +59,8 @@
     {"kind": "LiveViewStatus", "class": "read", "console_today": false},
     {"kind": "LiveViewControl", "class": "write", "console_today": false},
     {"kind": "LiftTaskPause", "class": "write", "console_today": false},
+    {"kind": "LedgerHold", "class": "write", "console_today": false},
+    {"kind": "LedgerHoldView", "class": "read", "console_today": false},
     {"kind": "EditResourceTarget", "class": "write", "console_today": false},
     {"kind": "AcquirePlayerHold", "class": "write", "console_today": false},
     {"kind": "ReleasePlayerHold", "class": "write", "console_today": false},
@@ -1227,6 +1229,99 @@
       "slice": "TASK-LIFT",
       "status": "planned",
       "notes": "0.12.183 (runtime-client 36): requests add Status, the read that resolves <inst>. The Runtime records the lift once per paused dispatch (policy.planning_signal_observed, signal:task_pause:released:<hex>, policy_task_pause_released) and admits the pair again at its next due evaluation, as a changed package lifts it; a second lift of the same pause records nothing and answers recorded false. Refused, nothing written: a pair no pause holds (policy_task_pause_not_held), the fact refresh (policy_task_pause_fact_refresh), a decision that is not the pause's (policy_task_pause_decision_mismatch, decision_id the one that holds it), a pause the dispatch journal cannot tie to its execution record (policy_task_pause_unidentified). A root whose manifest does not declare runtime-client 36, or no root, is refused runtime_operation_unsupported (operation task_pause_lift) before anything is sent"
+    },
+    {
+      "name": "ledger hold list",
+      "module": "core",
+      "params": [],
+      "help": "Lists the ledger holds: the runs and the times marked to be left where they are, each with its reason, who marked it and when.",
+      "output": "the holds (LedgerHoldView): holds, each {hold, instance_alias}, held_files, unread_rows, unread_names and limit",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LedgerHoldView"],
+      "new": "#285 (LedgerHoldView; ledger-store.md, Ledger holds)",
+      "slice": "LEDGER-HOLD",
+      "status": "planned",
+      "notes": "0.12.206 (runtime-client 56): read from memory, recording nothing. hold is {name, held, reason, marked_by, marked_at_unix_ms}, held {kind run, run_id} or {kind range, instance_id, from_sequence, to_sequence, from_unix_ms, to_unix_ms} (instance_id absent: every application); instance_alias is the alias that application has now, absent for a hold of no application or of one the Runtime does not have any more. held_files is how many files past their age the holds together keep from the cleaning now, as the cleaner has found them since this start: 0 right after one. unread_rows counts the holds another build wrote that this one does not read whole: each holds as far as it reads, and a release of its name lets it go. A root whose manifest does not declare runtime-client 56, or no root, is refused runtime_operation_unsupported (operation ledger_hold) before anything is sent, as each ledger hold row is"
+    },
+    {
+      "name": "ledger hold add",
+      "module": "core",
+      "params": [
+        {"name": "name", "form": "positional", "type": "string", "required": true, "note": "the hold's name, which no other hold has: lower case letters, digits, _, . and -, at most 48 of them"},
+        {"name": "run", "form": "option", "type": "string", "required": false, "note": "a run_id (run_<32 hex>), kept whole; one of run and the time (from_unix_ms with to_unix_ms)"},
+        {"name": "instance", "form": "option", "type": "instance", "required": false, "note": "with the time: only this application's; absent: every application's"},
+        {"name": "from_unix_ms", "form": "option", "type": "unsigned", "required": false, "note": "the time's start, unix ms, included; required without run"},
+        {"name": "to_unix_ms", "form": "option", "type": "unsigned", "required": false, "note": "the time's end, unix ms, included, not later than now; required without run"},
+        {"name": "reason", "form": "option", "type": "string", "required": true, "note": "why, for whoever reads the list later; 1 to 200 characters"}
+      ],
+      "help": "Marks one run, or what was recorded from one time to another, to be left where it is: its frames and diagnostics are not deleted.",
+      "output": "the change (LedgerHoldChanged): the hold made, unchanged, total and limit",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LedgerHold", "Status"],
+      "new": "#285 (LedgerHold; ledger-store.md, Ledger holds)",
+      "slice": "LEDGER-HOLD",
+      "status": "planned",
+      "notes": "0.12.206 (runtime-client 56): requests add Status, the read that resolves the instance of a time. The hold is a row of the program fact host.ledger_holds and outlives a restart; the frame cleaner asks it before each removal from its next round on. A time keeps every run that touches it whole, and is stored with the ledger's sequences of it, some records wider at both ends. Who marked it is the connection's word, never given. Refused, nothing written: a name in use (ledger_hold_name_taken), more holds than storage.ledger_holds.max_holds, 256 by default (ledger_hold_limit_reached), a run the ledger has no record of (ledger_hold_run_unknown), a time that is not over, lies before the first record or has no record in it (ledger_hold_range_unrecorded, hold_range_problem says which)"
+    },
+    {
+      "name": "ledger hold release",
+      "module": "core",
+      "params": [
+        {"name": "name", "form": "positional", "type": "string", "required": true, "note": "the hold's name, as ledger hold list gives it"}
+      ],
+      "help": "Lets one ledger hold go: what it kept past its age the next cleaning deletes, which cannot be undone, unless another hold keeps it.",
+      "output": "the change (LedgerHoldChanged): the hold let go, unchanged, total and limit",
+      "writes": true,
+      "irreversible": true,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LedgerHold"],
+      "new": "#285 (LedgerHold; ledger-store.md, Ledger holds)",
+      "slice": "LEDGER-HOLD",
+      "status": "planned",
+      "notes": "0.12.206 (runtime-client 56): no hold of that name is ledger_hold_unknown, nothing written. A hold that does not read whole is let go by its name too, holds then empty. irreversible as evidence mark-seen is: what its age had passed meanwhile the next cleaning deletes, and the same hold made again brings nothing back"
+    },
+    {
+      "name": "ledger hold export",
+      "module": "core",
+      "params": [
+        {"name": "out", "form": "option", "type": "path", "required": true, "note": "the file the holds are written to, its folder made, a file of that name replaced; a folder that exists is refused"}
+      ],
+      "help": "Writes every ledger hold to one file, which an import takes in again.",
+      "output": "the file written: path, sha256 and size, with holds (how many) and unread_rows, which no file carries",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LedgerHoldView"],
+      "new": "#285 (LedgerHoldView; ledger-store.md, Ledger holds)",
+      "slice": "LEDGER-HOLD",
+      "status": "planned",
+      "notes": "0.12.206 (runtime-client 56): the file is {schema_version actingcommand.ledger-holds.v1, holds}, each as ledger hold list gives its hold. writes is false: it changes nothing of the Runtime or the installation and writes one file, as report export does"
+    },
+    {
+      "name": "ledger hold import",
+      "module": "core",
+      "params": [
+        {"name": "file", "form": "positional", "type": "file", "required": true, "note": "a file ledger hold export wrote, at most 1 MiB"}
+      ],
+      "help": "Takes in the ledger holds of an exported file, all of them or none; those that are there already change nothing.",
+      "output": "the change (LedgerHoldChanged): the holds taken in, unchanged (how many were there already), total and limit",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["LedgerHold"],
+      "new": "#285 (LedgerHold; ledger-store.md, Ledger holds)",
+      "slice": "LEDGER-HOLD",
+      "status": "planned",
+      "notes": "0.12.206 (runtime-client 56): a file that does not read, is no export or names one hold twice is refused before the Runtime is reached (actingctl_usage_invalid, <file>). Refused whole, nothing written: a hold whose name another one of other contents has (ledger_hold_name_taken), a run or a time the ledger does not have (ledger_hold_run_unknown, ledger_hold_range_unrecorded), more holds in all than storage.ledger_holds.max_holds (ledger_hold_limit_reached). A hold keeps its sequences, who marked it and when as the file says them. It only adds: no hold there is changed or let go, so it is not irreversible"
     },
     {
       "name": "pack-schedule",

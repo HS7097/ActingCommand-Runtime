@@ -1273,6 +1273,13 @@ mod gate_285_s1;
 // #285 S2: the owner unlock, `verify --full` and a signature match never read a large ledger whole
 // by themselves.
 mod gate_285_s2;
+// #285 R2 (since 0.12.206): the OCR of a saved frame finds its records in a source ledger without
+// reclaimed ones, and refuses one without lost ones.
+mod gate_285_r2;
+
+// #285, ledger holds (since 0.12.206): what a person marked to be left is made, listed, let go and
+// taken in by two requests, kept over a restart, and in the frame cleaner's hands by its next round.
+mod gate_285_r6;
 // #422 LN-WS: the incident's reads answer while an append commits behind them, and an append behind
 // a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;

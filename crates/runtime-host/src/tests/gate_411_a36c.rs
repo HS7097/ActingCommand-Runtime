@@ -121,11 +121,15 @@ impl VisionProvider for ReportingVision {
     }
 }
 
-fn reporting_vision() -> Arc<dyn VisionProvider> {
+pub(super) fn reporting_vision() -> Arc<dyn VisionProvider> {
     Arc::new(ReportingVision::default())
 }
 
-fn send(host: &RuntimeHost, request: &RuntimeRequest, connection: u64) -> RuntimeReceipt {
+pub(super) fn send(
+    host: &RuntimeHost,
+    request: &RuntimeRequest,
+    connection: u64,
+) -> RuntimeReceipt {
     host.process_request_for_test(request, ConnectionId::new(connection).expect("connection"))
         .expect("a receipt")
 }
@@ -479,7 +483,7 @@ fn a36c_an_observation_whose_ocr_diagnostic_seal_mismatches_records_its_terminal
 }
 
 // One frame a closed Runtime under `root` captured, as a saved OCR names it.
-fn saved_frame(root: &TempDir) -> SavedArtifactOcrSource {
+pub(super) fn saved_frame(root: &TempDir) -> SavedArtifactOcrSource {
     let host = RuntimeHost::start(
         config(root),
         Arc::new(FakeProvider::one(
@@ -547,7 +551,7 @@ fn saved_frame(root: &TempDir) -> SavedArtifactOcrSource {
     source
 }
 
-fn recognize(source: &SavedArtifactOcrSource, package: &Path) -> RuntimeRequest {
+pub(super) fn recognize(source: &SavedArtifactOcrSource, package: &Path) -> RuntimeRequest {
     lab_request(RuntimeOperation::RecognizeArtifact {
         request: Box::new(SavedArtifactOcrRequest {
             source: source.clone(),

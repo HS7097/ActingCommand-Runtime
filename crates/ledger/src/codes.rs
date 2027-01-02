@@ -176,6 +176,11 @@ actingcommand_contract::outcome_codes! {
         LedgerPrefixUnsupported => "ledger_prefix_unsupported": error / none,
         LedgerProbeDone => "ledger_probe_done": info / none,
         LedgerReadBudgetExceeded => "ledger_read_budget_exceeded": error / none,
+        /// Warning (since 0.12.206, Workflow #285 R2, `contracts/ledger-observer.md` §11.12). The
+        /// background check cannot trust the row that says which of the `count` records from
+        /// `ledger_sequence` on were reclaimed, so one missing among them is not told from a lost one.
+        /// Said once a pass; nothing stops for it.
+        LedgerReclaimedUnreadable => "ledger_reclaimed_unreadable": warning / none,
         LedgerRecordMismatch => "ledger_record_mismatch": error / none,
         LedgerRecordMissing => "ledger_record_missing": error / none,
         LedgerRecordRejected => "ledger_record_rejected": error / none,
@@ -556,6 +561,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #285 R1: judging which records a reclaim would let go, on a stopped ledger or a
         /// marked copy of one.
         LedgerReclaimPlan => "ledger_reclaim_plan",
+        /// Workflow #285 (since 0.12.206): where a time stands among the ledger's records, or where a
+        /// run's records lie, by point reads on a read-only connection.
+        LedgerPointRead => "ledger_point_read",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",
         LockWriterWithoutMetadataWrite => "lock_writer_without_metadata_write",
