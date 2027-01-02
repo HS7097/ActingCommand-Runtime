@@ -13,11 +13,12 @@ segmented gesture). The client uses these finite response wait allowances:
 | --- | --- |
 | Input, including tap, key, text and reset | `B + G + B + I` |
 | OpenLiveView with `ios_window` (`runtime-client` 54) | `12s + I` |
-| LiveViewControl: take_over, poll | `max(B, I)` |
+| LiveViewControl: take_over, presence | `max(B, I)` |
 | LiveViewControl: release; CloseLiveView on a device window | `B + I` |
 | CloseLiveView on an ordinary preview | `I` |
-| LiveViewControl: refresh | `max(22s, B) + B + B + I` |
+| LiveViewControl: refresh, take_over_video, poll | `max(22s, B) + B + B + I` |
 | LiveViewControl: input | `B + G + B + I` |
+| LiveViewControl: press | `max(22s, B) + B + G + B + I` |
 | SafeReset, which includes input and resource release | `B + B + I + 3s` |
 | ReleaseLease | `B + I` |
 | ApplicationLifecycle, launch or stop | `3s + 22s + B + 4 * 121s + I` |
@@ -54,6 +55,10 @@ cleanup each). These paths are mutually exclusive. The client
 allows the longer one before capture, failure cleanup and transport on every refresh, since
 it cannot tell which call needs it. That is 185 s in total with the defaults. This is only
 a receipt wait: it extends neither the view, the lease nor the frame's validity.
+Control on a window's video (`runtime-client` 57) makes the same check and opens the touch as the
+device is granted, in the takeover or in the poll that finds the grant, and once more in a press
+whose session was closed meanwhile; a poll of the other kind of control needs none of it, which the
+client cannot tell either.
 
 Ordinary video reads do not wait for the Manager. `G` is zero for `tap` and `back`, and
 `duration_ms` for `long_tap` and `swipe`. A waiting receipt completes the current call; check

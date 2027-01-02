@@ -32,6 +32,8 @@
 //   later picture it takes is stored; what is handed over after the stop is recorded as failed at once.
 // - e14: a thread the system does not start is the failure of the picture that waited for it, and the
 //   next press starts it and stores the picture.
+// - e15: an input that is no press on a window's video has no record of what it was made on, and the
+//   reader takes a picture recorded behind its intent for none of it, whatever frame the intent names.
 // Nothing here sleeps or reads the wall clock; the thread that stores is waited for by its records.
 
 use super::gate_513_hot2::{MIB, Volumes, pair};
@@ -935,4 +937,34 @@ fn e14_a_thread_the_system_does_not_start_fails_the_picture_and_the_next_press_t
     assert_eq!(bound, Ok(frame), "the identity the frame has");
     assert_eq!(types(&window.told(second, STORED.len())), STORED);
     window.host.close().expect("close host");
+}
+
+#[test]
+fn e15_a_picture_recorded_behind_an_input_that_is_no_press_on_a_video_is_none_of_it() {
+    for (number, on_video, state) in [(6_116, true, "linked"), (6_117, false, "source_mismatch")] {
+        let window = Window::held(number);
+        let request = window.envelope();
+        let bound = window
+            .host
+            .press_with_picture_for_test(
+                (&request, &window.token, window.connection),
+                &window.shown(1),
+                earlier_alone(),
+                on_video,
+            )
+            .expect("the input is made");
+        window.told(request.request_id(), STORED.len());
+        let report = window.evidence();
+        let [input] = report.inputs.as_slice() else {
+            panic!("one input: {:?}", report.inputs);
+        };
+        assert_eq!(input.before_frame.frame_id, bound.ok());
+        assert_eq!(
+            (
+                input.before_frame.capture.state,
+                input.before_frame.png.state
+            ),
+            (state, state)
+        );
+    }
 }

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // A control that acts on a window's video (since 0.12.206): the window itself and the frames it keeps
-// for a press, on this gate's phone. No request takes a device that way yet, so the control is an
-// ordinary one that waits behind a run, which holds nothing of the window, and the check in the place
-// of the hold is called by itself (`watch_control_window_for_test`).
+// for a press, on this gate's phone. The control is one that waits behind a run, which holds nothing of
+// the window, and the check in the place of the hold is called by itself
+// (`watch_control_window_for_test`): what it does is told apart from all that a takeover does besides.
+// The takeover itself and its presses are in `video_control.rs`.
 // - s6_p1: the check refuses another connection, another control and one that holds the window the old
 //   way; the window stays live, its stream open and its pictures coming. On a screen that stood still
 //   since before the takeover the frame it stands on is the first one kept, good for a tap and for the
@@ -37,8 +38,9 @@ fn kept(
     frame_seq: u64,
     value: u8,
 ) -> Weak<actingcommand_device::LiveStreamPicture> {
-    let (number, picture) = frames.picture(frame_seq).expect("the frame's picture");
-    assert_eq!(number, frame_seq);
+    let pressed = frames.picture(frame_seq).expect("the frame's picture");
+    assert_eq!(pressed.frame_seq, frame_seq);
+    let picture = pressed.picture;
     let mut pixels = vec![0; (FRAME.0 * FRAME.1 * 4) as usize];
     assert!(picture.write_rgba8(FRAME.0, FRAME.1, &mut pixels));
     assert!(

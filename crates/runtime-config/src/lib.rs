@@ -45,8 +45,8 @@
 //!   `live_view` (the console's live view, S2: how many views may be open, the frames a second
 //!   each performance level allows them and the original tier's largest picture; S6: the stream
 //!   the Runtime manages for them, for whose device, its rates, its next try and its linger; since
-//!   0.12.206: how long a window that took the device over keeps it, and how old a picture a person
-//!   may act on);
+//!   0.12.206: how long a window that took the device over keeps it, how old a picture a person
+//!   may act on, and what a press on the live video itself goes by);
 //!   `agent_wake` (Workflow #432 AGT-1a: the Runtime's messages to registered channels, whole or
 //!   absent, with no default anywhere); `external_runners` (Workflow #501 S2: the programs an
 //!   external step may run, with the digests of their files, only from the configuration file;

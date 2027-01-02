@@ -284,9 +284,10 @@ impl ExecutionKernel {
     /// more just before the press. Another one (its size, its rotation, another display) presses
     /// nothing, and the session and its backends stay open
     /// ([`ExecutionFailureContext::input_screen_change`](crate::ExecutionFailureContext)). Only
-    /// the session whose screen was read (`reader`) is pressed through: when it is gone nothing is
-    /// pressed and no other is opened, since the emulator under the instance may be another by
-    /// then; its caller confirms the target and reads the screen again. One that waits for its
+    /// the session whose screen was read (`reader`) is pressed through: when it is gone, or closes
+    /// just as the press comes to it, nothing is pressed and no other is opened, since the emulator
+    /// under the instance may be another by then (`execution_session_closed` either way); its caller
+    /// confirms the target and reads the screen again. One that waits for its
     /// owner's close is not pressed through either, and that close stays its owner's
     /// (`execution_session_close_pending`); [`Self::screen_session_usable`] tells both before.
     pub fn input_on_screen<G>(
@@ -985,6 +986,12 @@ impl ExecutionKernel {
     /// touch open gave; read on the provider directly, from memory.
     pub fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<std::time::Duration> {
         self.provider.acipb_idle_timeout(instance_alias)
+    }
+
+    /// Since 0.12.206: how much of its command's time the instance's Nemu input keeps for the final
+    /// lift; read on the provider directly, from memory.
+    pub fn nemu_lift_reserve(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        self.provider.nemu_lift_reserve(instance_alias)
     }
 
     pub fn observe_monitor(

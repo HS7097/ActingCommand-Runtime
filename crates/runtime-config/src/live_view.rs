@@ -6,8 +6,10 @@
 //! a view is held to at each performance level, and the largest picture of the original tier;
 //! (slice S6, since 0.12.185; the coordinator's rulings of 12-20 on S6, items 3 and 4) the stream
 //! the Runtime manages for the views; and (since 0.12.206; `contracts/live-view.md`, "Window
-//! control") how long a window that took the device over keeps it and how old a picture a person may
-//! act on. Every bound of a view is one of these eighteen keys; the code writes none.
+//! control") how long a window that took the device over keeps it, how old a picture a person may
+//! act on and, for control on the live video itself, how far behind the video may be, which of its
+//! frames are kept and how the pictures of a press are stored. Every bound of a view is one of these
+//! thirty keys; the code writes none.
 //!
 //! - `max_streams` (`1..=16`, default 2): the views open at once, whatever their connection or
 //!   device; an open past it is refused (`live_view_streams_exhausted`).
@@ -29,16 +31,44 @@
 //!   not open or stopped by itself the next is tried.
 //! - `display_stream.linger_ms` (`0..=600000`, default 5000): how long a stream no view uses stays
 //!   open.
-//! - `control.hold_ms` (`10000..=1800000`, default 120000): how long a window that takes the device
+//! - `control.hold_ms` (`60000..=1800000`, default 120000): how long a window that takes the device
 //!   over has it, from the grant and again from each renewal. The scheduler takes only a lease above
 //!   its heartbeat bound and at most the longest renewal of a claim: a value outside that is
-//!   `section_check`.
+//!   `section_check`. Not below a minute: a lease that runs out while the ledger is slow to take the
+//!   records of its own grant or hand-over stops the Runtime.
 //! - `control.refreshes_alone_ms` (`0..=3600000`, default 300000): how long refreshes alone go on
 //!   renewing that, counted from the grant or from the last gesture; 0: they never do.
 //! - `control.picture_max_age_ms` (`500..=30000`, default 3000): how old the picture of an emulator or
 //!   an Android handset may be as the gesture on it starts.
 //! - `control.ios_picture_max_age_ms` (`4000..=60000`, default 10000): how old an iPhone's picture may
 //!   be as the finger lands on it ([`MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS`]).
+//!
+//! Of control on the window's live video alone (`actingd-config` 86):
+//! - `control.presence_alone_ms` (`0..=3600000`, default 300000): how long the word that somebody is
+//!   there goes on renewing the hold with no press, counted from the grant or from the last press; 0:
+//!   it never does.
+//! - `control.video_max_lag_ms` (`200..=30000`, default 3000): the longest the device's screen may have
+//!   been another one than the frame pressed on as the gesture began, and the furthest the video may be
+//!   behind it.
+//! - `control.video_quiet_ms` (`200..=30000`, default 3000): the longest the video must have sent
+//!   nothing before the lag of a picture the screen stands still on counts no more.
+//! - `control.video_lag_window_ms` ([`MIN_CONTROL_VIDEO_LAG_WINDOW_MS`] to
+//!   [`MAX_CONTROL_VIDEO_LAG_WINDOW_MS`], default 600000): how far back the fastest picture is looked
+//!   for from which a lag is counted.
+//! - `control.changed_gesture_max_ms` (`0..=60000`, default 3000): the longest gesture still played on a
+//!   screen that changed since the frame it was made on; on one that did not there is no such bound.
+//! - `control.picture_keep_ms` (`0..=10000`, default 3000), `control.picture_fine_ms` (`0..=3000`,
+//!   default 600), `control.picture_fine_step_ms` (`10..=1000`, default 50) and
+//!   `control.picture_coarse_step_ms` (`20..=2000`, default 200): for how long the frames the window
+//!   showed are kept for the picture of a press, for how long of that close together, and how far
+//!   apart they lie then and before. Together they keep [`MAX_CONTROL_KEPT_PICTURES`] at most, each of
+//!   them some megabytes: more is `section_check` of `picture_keep_ms`.
+//! - `control.picture_after_ms` (`0..=5000`, default 400): how long after a press the picture after it is
+//!   taken; 0 takes none.
+//! - `control.picture_queue_max` (`1..=32`, default 8): the most pictures of presses that wait to be
+//!   stored, of all the windows of the Runtime together.
+//! - `control.picture_stop_within_ms` (`0..=`[`MAX_CONTROL_PICTURE_STOP_WITHIN_MS`], default 5000): how
+//!   long the Runtime's stop goes on storing them; what is left then is recorded as not stored.
 //!
 //! The list refuses, each `config_value_invalid` naming the key: a value that is no list or an entry
 //! that is no string, `wrong_type`; too many entries or one that is no alias, `out_of_range`; an
@@ -96,6 +126,39 @@ pub const CONTROL_IOS_PICTURE_MAX_AGE_MS: &str = "live_view.control.ios_picture_
 /// press, which is off the picture's age before it starts: with no more than that nothing could ever
 /// be pressed. The host holds this above the device layer's own number as it is compiled. Schema.
 pub const MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS: u64 = 4_000;
+/// How long the word that somebody is there goes on renewing the hold with no press.
+pub const CONTROL_PRESENCE_ALONE_MS: &str = "live_view.control.presence_alone_ms";
+/// How long the device's screen may have been another one than the frame pressed on.
+pub const CONTROL_VIDEO_MAX_LAG_MS: &str = "live_view.control.video_max_lag_ms";
+/// How long the video must have sent nothing before the lag of its last picture counts no more.
+pub const CONTROL_VIDEO_QUIET_MS: &str = "live_view.control.video_quiet_ms";
+/// How far back the fastest picture of the video is looked for.
+pub const CONTROL_VIDEO_LAG_WINDOW_MS: &str = "live_view.control.video_lag_window_ms";
+/// The longest gesture played on a screen that changed since the frame it was made on.
+pub const CONTROL_CHANGED_GESTURE_MAX_MS: &str = "live_view.control.changed_gesture_max_ms";
+/// For how long the frames a window showed are kept, and for how long of that close together.
+pub const CONTROL_PICTURE_KEEP_MS: &str = "live_view.control.picture_keep_ms";
+pub const CONTROL_PICTURE_FINE_MS: &str = "live_view.control.picture_fine_ms";
+/// How far apart the kept frames lie in the last moments and before them.
+pub const CONTROL_PICTURE_FINE_STEP_MS: &str = "live_view.control.picture_fine_step_ms";
+pub const CONTROL_PICTURE_COARSE_STEP_MS: &str = "live_view.control.picture_coarse_step_ms";
+/// How long after a press the picture after it is taken.
+pub const CONTROL_PICTURE_AFTER_MS: &str = "live_view.control.picture_after_ms";
+/// The most pictures of presses that wait to be stored.
+pub const CONTROL_PICTURE_QUEUE_MAX: &str = "live_view.control.picture_queue_max";
+/// How long the Runtime's stop goes on storing them.
+pub const CONTROL_PICTURE_STOP_WITHIN_MS: &str = "live_view.control.picture_stop_within_ms";
+/// The bounds of `control.video_lag_window_ms`. A stream keeps what came in its last hour and no more,
+/// which the host holds this under as it is compiled; over much less than ten seconds every picture is
+/// the fastest of its time. Schema.
+pub const MIN_CONTROL_VIDEO_LAG_WINDOW_MS: u64 = 10_000;
+pub const MAX_CONTROL_VIDEO_LAG_WINDOW_MS: u64 = 3_600_000;
+/// The most `control.picture_stop_within_ms`: below the shortest time an install gives a Runtime to
+/// stop, ten seconds. Schema.
+pub const MAX_CONTROL_PICTURE_STOP_WITHIN_MS: u64 = 9_000;
+/// The most frames the three spans and steps of `control` may keep for one window. Schema: a frame of a
+/// large phone is five megabytes.
+pub const MAX_CONTROL_KEPT_PICTURES: u64 = 120;
 /// The most applications `display_stream.instances` names. Schema.
 pub const MAX_DISPLAY_STREAM_INSTANCES: usize = 64;
 
@@ -127,10 +190,11 @@ const LINGER_RANGE: KeyRange = KeyRange::Integer {
 };
 /// The bounds of the numbers of `control`. Schema, not thresholds.
 const HOLD_RANGE: KeyRange = KeyRange::Integer {
-    min: 10_000,
+    min: 60_000,
     max: 1_800_000,
 };
-const REFRESHES_ALONE_RANGE: KeyRange = KeyRange::Integer {
+/// Of `refreshes_alone_ms` and `presence_alone_ms`.
+const ALONE_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: 3_600_000,
 };
@@ -141,6 +205,38 @@ const PICTURE_MAX_AGE_RANGE: KeyRange = KeyRange::Integer {
 const IOS_PICTURE_MAX_AGE_RANGE: KeyRange = KeyRange::Integer {
     min: MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS as i64,
     max: 60_000,
+};
+/// Of `video_max_lag_ms` and `video_quiet_ms`.
+const VIDEO_LAG_RANGE: KeyRange = KeyRange::Integer {
+    min: 200,
+    max: 30_000,
+};
+const VIDEO_LAG_WINDOW_RANGE: KeyRange = KeyRange::Integer {
+    min: MIN_CONTROL_VIDEO_LAG_WINDOW_MS as i64,
+    max: MAX_CONTROL_VIDEO_LAG_WINDOW_MS as i64,
+};
+const CHANGED_GESTURE_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 60_000,
+};
+const PICTURE_KEEP_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 10_000,
+};
+const PICTURE_FINE_RANGE: KeyRange = KeyRange::Integer { min: 0, max: 3_000 };
+const PICTURE_FINE_STEP_RANGE: KeyRange = KeyRange::Integer {
+    min: 10,
+    max: 1_000,
+};
+const PICTURE_COARSE_STEP_RANGE: KeyRange = KeyRange::Integer {
+    min: 20,
+    max: 2_000,
+};
+const PICTURE_AFTER_RANGE: KeyRange = KeyRange::Integer { min: 0, max: 5_000 };
+const PICTURE_QUEUE_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 32 };
+const PICTURE_STOP_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: MAX_CONTROL_PICTURE_STOP_WITHIN_MS as i64,
 };
 
 /// The `fps_by_level` member of the section, as the files write it: each member may be left out
@@ -188,7 +284,8 @@ pub struct LiveViewDisplayStreamFile {
 /// is unknown.
 // Interface anchor `actingd-config` revision 84 (contracts/component-interfaces.md): a Runtime before
 // it refuses a file that names the member, because the section denies unknown members; a file that
-// does not name it keeps its revision.
+// does not name it keeps its revision. Revision 86: the same for its members from `presence_alone_ms`
+// on.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveViewControlFile {
@@ -200,6 +297,30 @@ pub struct LiveViewControlFile {
     picture_max_age_ms: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ios_picture_max_age_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    presence_alone_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_max_lag_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_quiet_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_lag_window_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changed_gesture_max_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_keep_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_fine_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_fine_step_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_coarse_step_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_after_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_queue_max: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_stop_within_ms: Option<Value>,
 }
 
 /// The section as the configuration file and the defaults file write it: every member may be
@@ -255,10 +376,15 @@ const fn stream_row(name: &'static str, value_type: ValueType, range: KeyRange) 
 
 /// One row of `control`: as [`row`], a time in milliseconds.
 const fn control_row(name: &'static str, range: KeyRange) -> KeyRow {
+    control_row_of(name, ValueType::DurationMs, range)
+}
+
+/// One row of `control`, of `value_type`.
+const fn control_row_of(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
     KeyRow {
         name: KeyName::Exact(name),
         file_path: FilePath::Key,
-        value_type: ValueType::DurationMs,
+        value_type,
         range,
         default: DefaultSource::File,
         // Read at each `OpenLiveView`; a window keeps the values it opened with for every takeover.
@@ -293,9 +419,25 @@ pub(crate) static ROWS: &[KeyRow] = &[
         LINGER_RANGE,
     ),
     control_row(CONTROL_HOLD_MS, HOLD_RANGE),
-    control_row(CONTROL_REFRESHES_ALONE_MS, REFRESHES_ALONE_RANGE),
+    control_row(CONTROL_REFRESHES_ALONE_MS, ALONE_RANGE),
     control_row(CONTROL_PICTURE_MAX_AGE_MS, PICTURE_MAX_AGE_RANGE),
     control_row(CONTROL_IOS_PICTURE_MAX_AGE_MS, IOS_PICTURE_MAX_AGE_RANGE),
+    control_row(CONTROL_PRESENCE_ALONE_MS, ALONE_RANGE),
+    control_row(CONTROL_VIDEO_MAX_LAG_MS, VIDEO_LAG_RANGE),
+    control_row(CONTROL_VIDEO_QUIET_MS, VIDEO_LAG_RANGE),
+    control_row(CONTROL_VIDEO_LAG_WINDOW_MS, VIDEO_LAG_WINDOW_RANGE),
+    control_row(CONTROL_CHANGED_GESTURE_MAX_MS, CHANGED_GESTURE_RANGE),
+    control_row(CONTROL_PICTURE_KEEP_MS, PICTURE_KEEP_RANGE),
+    control_row(CONTROL_PICTURE_FINE_MS, PICTURE_FINE_RANGE),
+    control_row(CONTROL_PICTURE_FINE_STEP_MS, PICTURE_FINE_STEP_RANGE),
+    control_row(CONTROL_PICTURE_COARSE_STEP_MS, PICTURE_COARSE_STEP_RANGE),
+    control_row(CONTROL_PICTURE_AFTER_MS, PICTURE_AFTER_RANGE),
+    control_row_of(
+        CONTROL_PICTURE_QUEUE_MAX,
+        ValueType::Integer,
+        PICTURE_QUEUE_RANGE,
+    ),
+    control_row(CONTROL_PICTURE_STOP_WITHIN_MS, PICTURE_STOP_RANGE),
 ];
 
 /// The frames a second a view is given at each performance level.
@@ -369,7 +511,7 @@ impl LiveViewDisplayStream {
 /// `live_view.control.*` in effect: what every takeover of a window goes by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveViewControlSettings {
-    /// `hold_ms` (`10000..=1800000`, and a lease the scheduler takes).
+    /// `hold_ms` (`60000..=1800000`, and a lease the scheduler takes).
     pub hold_ms: u64,
     /// `refreshes_alone_ms` (`0..=3600000`).
     pub refreshes_alone_ms: u64,
@@ -377,43 +519,83 @@ pub struct LiveViewControlSettings {
     pub picture_max_age_ms: u64,
     /// `ios_picture_max_age_ms` (`4000..=60000`).
     pub ios_picture_max_age_ms: u64,
+    /// `presence_alone_ms` (`0..=3600000`).
+    pub presence_alone_ms: u64,
+    /// `video_max_lag_ms` (`200..=30000`).
+    pub video_max_lag_ms: u64,
+    /// `video_quiet_ms` (`200..=30000`).
+    pub video_quiet_ms: u64,
+    /// `video_lag_window_ms` (`10000..=3600000`).
+    pub video_lag_window_ms: u64,
+    /// `changed_gesture_max_ms` (`0..=60000`).
+    pub changed_gesture_max_ms: u64,
+    /// `picture_keep_ms` (`0..=10000`), `picture_fine_ms` (`0..=3000`), `picture_fine_step_ms`
+    /// (`10..=1000`) and `picture_coarse_step_ms` (`20..=2000`), of [`MAX_CONTROL_KEPT_PICTURES`]
+    /// frames together at most.
+    pub picture_keep_ms: u64,
+    pub picture_fine_ms: u64,
+    pub picture_fine_step_ms: u64,
+    pub picture_coarse_step_ms: u64,
+    /// `picture_after_ms` (`0..=5000`).
+    pub picture_after_ms: u64,
+    /// `picture_queue_max` (`1..=32`).
+    pub picture_queue_max: u32,
+    /// `picture_stop_within_ms` (`0..=9000`).
+    pub picture_stop_within_ms: u64,
 }
 
 impl LiveViewControlSettings {
     fn parse(value: &dyn Fn(&str) -> Option<FactScalar>) -> Result<Self, ConfigFailure> {
+        let ms = |key: &str, range: KeyRange| milliseconds(value, key, range);
         Ok(Self {
-            hold_ms: milliseconds(value, CONTROL_HOLD_MS, HOLD_RANGE)?,
-            refreshes_alone_ms: milliseconds(
-                value,
-                CONTROL_REFRESHES_ALONE_MS,
-                REFRESHES_ALONE_RANGE,
-            )?,
-            picture_max_age_ms: milliseconds(
-                value,
-                CONTROL_PICTURE_MAX_AGE_MS,
-                PICTURE_MAX_AGE_RANGE,
-            )?,
-            ios_picture_max_age_ms: milliseconds(
-                value,
-                CONTROL_IOS_PICTURE_MAX_AGE_MS,
-                IOS_PICTURE_MAX_AGE_RANGE,
-            )?,
+            hold_ms: ms(CONTROL_HOLD_MS, HOLD_RANGE)?,
+            refreshes_alone_ms: ms(CONTROL_REFRESHES_ALONE_MS, ALONE_RANGE)?,
+            picture_max_age_ms: ms(CONTROL_PICTURE_MAX_AGE_MS, PICTURE_MAX_AGE_RANGE)?,
+            ios_picture_max_age_ms: ms(CONTROL_IOS_PICTURE_MAX_AGE_MS, IOS_PICTURE_MAX_AGE_RANGE)?,
+            presence_alone_ms: ms(CONTROL_PRESENCE_ALONE_MS, ALONE_RANGE)?,
+            video_max_lag_ms: ms(CONTROL_VIDEO_MAX_LAG_MS, VIDEO_LAG_RANGE)?,
+            video_quiet_ms: ms(CONTROL_VIDEO_QUIET_MS, VIDEO_LAG_RANGE)?,
+            video_lag_window_ms: ms(CONTROL_VIDEO_LAG_WINDOW_MS, VIDEO_LAG_WINDOW_RANGE)?,
+            changed_gesture_max_ms: ms(CONTROL_CHANGED_GESTURE_MAX_MS, CHANGED_GESTURE_RANGE)?,
+            picture_keep_ms: ms(CONTROL_PICTURE_KEEP_MS, PICTURE_KEEP_RANGE)?,
+            picture_fine_ms: ms(CONTROL_PICTURE_FINE_MS, PICTURE_FINE_RANGE)?,
+            picture_fine_step_ms: ms(CONTROL_PICTURE_FINE_STEP_MS, PICTURE_FINE_STEP_RANGE)?,
+            picture_coarse_step_ms: ms(CONTROL_PICTURE_COARSE_STEP_MS, PICTURE_COARSE_STEP_RANGE)?,
+            picture_after_ms: ms(CONTROL_PICTURE_AFTER_MS, PICTURE_AFTER_RANGE)?,
+            picture_queue_max: integer(value, CONTROL_PICTURE_QUEUE_MAX, PICTURE_QUEUE_RANGE)?,
+            picture_stop_within_ms: ms(CONTROL_PICTURE_STOP_WITHIN_MS, PICTURE_STOP_RANGE)?,
         })
     }
 
+    /// The most frames a window keeps at once: one in each step of both spans, and the newest, the one
+    /// that fell into no step yet and the one a press on its way still holds.
+    fn kept_pictures(&self) -> u64 {
+        let fine_ms = self.picture_fine_ms.min(self.picture_keep_ms);
+        let coarse_ms = self.picture_keep_ms - fine_ms;
+        fine_ms.div_ceil(self.picture_fine_step_ms)
+            + coarse_ms.div_ceil(self.picture_coarse_step_ms)
+            + 3
+    }
+
     /// The hold is a lease the scheduler takes, by the facts in `context`: above its heartbeat bound
-    /// and within the longest renewal, as the recovery ladder's claim is.
+    /// and within the longest renewal, as the recovery ladder's claim is. And a window keeps no more
+    /// frames than [`MAX_CONTROL_KEPT_PICTURES`].
     pub(crate) fn check(&self, context: &CheckContext) -> Result<(), ConfigFailure> {
         let heartbeat_ms = context.maximum_client_heartbeat_interval_ms;
         let longest_ms =
             ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS.saturating_add(heartbeat_ms);
-        if self.hold_ms > heartbeat_ms && self.hold_ms <= longest_ms {
-            Ok(())
-        } else {
+        let refused = |key| {
             Err(ConfigFailure::invalid_value(
-                CONTROL_HOLD_MS,
+                key,
                 ConfigValueProblem::SectionCheck,
             ))
+        };
+        if self.hold_ms <= heartbeat_ms || self.hold_ms > longest_ms {
+            refused(CONTROL_HOLD_MS)
+        } else if self.kept_pictures() > MAX_CONTROL_KEPT_PICTURES {
+            refused(CONTROL_PICTURE_KEEP_MS)
+        } else {
+            Ok(())
         }
     }
 }

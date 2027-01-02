@@ -5225,9 +5225,11 @@ actingcommand_contract::outcome_codes! {
         /// no frame it can name: its session's frames are a simulation's, or the capture its
         /// session would open is none this build implements. Denied.
         Unsupported => "live_view_unsupported": error / none,
-        /// The connection, window, binding or control id no longer identifies this takeover.
+        /// The connection, window, binding or control id no longer identifies this takeover, or
+        /// (since 0.12.206) the action is the other kind of control's.
         ControlInvalid => "live_view_control_invalid": error / none,
-        /// The device group or this control already has an outstanding operation.
+        /// The device group or this control already has an outstanding operation; since 0.12.206 also
+        /// a press on the live video whose session another work closed under it.
         ControlBusy => "live_view_control_busy": error / none,
         /// The device group cannot be controlled now or the window cannot publish its frame.
         ControlUnavailable => "live_view_control_unavailable": error / none,
@@ -5237,10 +5239,33 @@ actingcommand_contract::outcome_codes! {
         ControlLost => "live_view_control_lost": error / none,
         /// No current, unused capture of this input session matches the frame and geometry.
         ControlFrameStale => "live_view_control_frame_stale": error / none,
-        /// Capture and input are not known to share a display or the gesture is not supported.
+        /// Capture and input are not known to share a display or the gesture is not supported; since
+        /// 0.12.206 also a control on the live video, or a press of it, whose touch does not read the
+        /// screen it presses on.
         ControlUnsupported => "live_view_control_unsupported": error / none,
-        /// A gesture names a point outside the refreshed picture, before inverse sampling.
+        /// A gesture names a point outside the refreshed picture or the video's frame it was made on,
+        /// before inverse sampling.
         ControlPointOutside => "live_view_control_point_outside": error / none,
+        /// Error (since 0.12.206; `runtime-client` 57). A press on a window's live video was for
+        /// another screen than the device's is now (`live_view_geometry_part`). Denied; nothing was
+        /// pressed and the control stays.
+        ControlGeometryChanged => "live_view_control_geometry_changed": error / none,
+        /// Error (since 0.12.206). A press on a window's live video was made on a frame too old to
+        /// press on (`live_view_late_cause`): by how much is `elapsed_ms`, or the gesture's length,
+        /// and the setting it passes `limit_ms`. Denied; nothing was pressed and the control stays.
+        ControlVideoLate => "live_view_control_video_late": error / none,
+        /// Error (since 0.12.206). A press on a window's live video found no video to press on
+        /// (`live_view_video_problem`). Denied; nothing was pressed and the control stays.
+        ControlVideoUnusable => "live_view_control_video_unusable": error / none,
+        /// Error (since 0.12.206). The application's touches land on another display than the main
+        /// one, which the video shows. Denied: a takeover on the video is not granted, a press leaves
+        /// the control where it is.
+        ControlOtherDisplay => "live_view_control_other_display": error / none,
+        /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is longer than
+        /// the device's touch can make one, `limit_ms`. Denied before any intent or, where an
+        /// emulator's command turns out too short for it on the way, just before the finger, its input
+        /// then recorded as not performed; the control stays either way.
+        ControlGestureTooLong => "live_view_control_gesture_too_long": error / none,
         /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
         /// open, or its controller's refresh or gesture was not carried out and the control given
         /// back: the Runtime looked at the phone first and it was not as it has to be
@@ -5281,6 +5306,12 @@ actingcommand_contract::outcome_codes! {
         /// application is not fenced; the process and the forward are tried again before the next
         /// open. A daemon line only.
         StreamUnconfirmed => "live_view_stream_unconfirmed": warning / none,
+        /// Info (since 0.12.206). What a press on a window's live video was made on and where it was
+        /// sent: the frame it named, the frame's place on the device's screen, each point of the
+        /// gesture on both, how late the frame was and what became of its picture
+        /// (`live_view_press_picture`). A `device_state_observed` record under the press's request and
+        /// action, behind its intent.
+        PressMapped => "live_view_press_mapped": info / none,
         /// Info (since 0.12.206). The picture after a press on a window's live video was not stored:
         /// why is `live_view_picture_absence`. The press stands as its own records say. What refused
         /// the picture, where something did, is its `caused_by` link. A `device_state_observed`
@@ -5358,6 +5389,62 @@ actingcommand_contract::outcome_vocabulary! {
         StreamEnded => "stream_ended",
         /// The picture was taken and could not be stored, or the Runtime was stopping already.
         StoreFailed => "store_failed",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.206 (vocabulary `live_view_geometry_part`; `contracts/live-view.md`, "Control on the
+    /// live video"): in what the device's screen was not the one a press was for
+    /// (`live_view_control_geometry_changed` carries it).
+    pub enum LiveViewGeometryPart: "live_view_geometry_part" {
+        /// The press named another geometry than the window's newest frame has.
+        Sequence => "sequence",
+        /// The screen, or the video's newest picture of it, has another size than the frame pressed on
+        /// shows.
+        Size => "size",
+        /// The screen was turned, and the window shows it as it is now or cannot tell.
+        Rotation => "rotation",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.206 (vocabulary `live_view_late_cause`): what made a press on a window's live video
+    /// come too late (`live_view_control_video_late` carries it).
+    pub enum LiveViewLateCause: "live_view_late_cause" {
+        /// The video is behind the device.
+        Behind => "behind",
+        /// The screen had been another one for too long, or the window no longer knows the frame.
+        Superseded => "superseded",
+        /// The screen changed, and the gesture is longer than may be played on a changed one.
+        Gesture => "gesture",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.206 (vocabulary `live_view_video_problem`): why a window's video was none to press on
+    /// (`live_view_control_video_unusable` carries it).
+    pub enum LiveViewVideoProblem: "live_view_video_problem" {
+        /// The window shows no live video now.
+        NotLive => "not_live",
+        /// Where the frame's pixels are on the device is not known.
+        GeometryUnknown => "geometry_unknown",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.206 (vocabulary `live_view_press_picture`): what became of the picture of the frame a
+    /// press on a window's live video was made on (`live_view_press_mapped` carries it).
+    pub enum LiveViewPressPictureFate: "live_view_press_picture" {
+        /// The intent names it, and it is handed over to be stored.
+        Bound => "bound",
+        /// An earlier press was made on the same frame, and the intent names that one's picture.
+        Shared => "shared",
+        /// The window had no picture of that frame any more, nor of one near it.
+        NotKept => "not_kept",
+        /// As many pictures as may wait to be stored were waiting.
+        Busy => "busy",
+        /// The capacity gate takes no new material.
+        Capacity => "capacity",
     }
 }
 // ---- The console's live view, S2: end ----

@@ -2,20 +2,24 @@
 
 //! A control window acts on the frame its own lease captured, never on the video
 //! surface's preceding stream. The host keeps only the binding, not another image.
+//! Since 0.12.206 the other kind of control acts on that stream itself (`live_video.rs`): its
+//! presses come through here too, resting on the device's screen instead of on a frame.
 
 use super::live_control::{Control, control_refusal};
+use super::live_video::VideoPress;
 use super::live_view::unix_ms_at;
 use super::*;
 use crate::codes::{CapturePurpose, LiveViewCode};
 use actingcommand_contract::{
     ACIB_TOUCH_BACKEND, CaptureFrameShape, CaptureFrameTransform, CaptureGeometryObservation,
     CaptureGeometrySource, CaptureRotationObservation, CaptureRotationSource, EmulatorCapability,
-    EmulatorCapabilityImplementation, InputFrameReference, LiveViewControlCapabilities,
-    LiveViewGesture,
+    EmulatorCapabilityImplementation, EmulatorCapabilityProfile, InputFrameReference,
+    LiveViewControlCapabilities, LiveViewGesture,
 };
 use actingcommand_device::{
     ACIB_TAP_PRESS_MS, ACIB_WINDOW_SETUP_MS, DeviceError, DeviceResult, InputBridgeGesture,
-    InputCheckPhase, InputCheckStop, InputOperationCheck, IosInputProblem, acib_window_lift_ms,
+    InputCheckPhase, InputCheckStop, InputOperationCheck, IosInputProblem, TouchBackendName,
+    acib_window_lift_ms,
 };
 use actingcommand_execution_kernel::{
     CaptureDelivery, CaptureGeometrySessionRef, FrameOwner, HandsetEndpoint,
@@ -55,7 +59,7 @@ fn unsupported() -> RequestFailure {
 /// the ordinary backend failure and its indeterminate effect. An iPhone's gesture that pressed
 /// nothing says why with its own code; only one that ran out of the time before its press is a
 /// picture grown too old to press on.
-pub(super) fn press_refusal(error: &ExecutionKernelError) -> RuntimeHostError {
+fn press_refusal(error: &ExecutionKernelError) -> RuntimeHostError {
     if let Some(failure) = error.failure_context().ios_input_failure()
         && !matches!(
             failure.problem,
@@ -202,6 +206,24 @@ fn same_screen(frame: &Frame, backend: CaptureBackendName) -> bool {
     }
 }
 
+/// Whether `profile` performs every one of `rows`, each by the backend named beside it.
+fn performs(profile: &EmulatorCapabilityProfile, rows: &[(EmulatorCapability, &str)]) -> bool {
+    rows.iter().all(|(kind, implementation)| {
+        let row = profile.evidence(*kind);
+        row.implementation() == Some(EmulatorCapabilityImplementation::Supported)
+            && row.evidence_ref() == *implementation
+    })
+}
+
+/// Both kinds of control take the same gestures. Two pairs send keys through adb. Neither proves that
+/// the key goes to the display of this capture. An iPhone takes no key at all.
+const GESTURES: LiveViewControlCapabilities = LiveViewControlCapabilities {
+    tap: true,
+    long_tap: true,
+    swipe: true,
+    back: false,
+};
+
 impl HostShared {
     fn control_pair(
         &self,
@@ -224,18 +246,15 @@ impl HostShared {
             backend.as_str()
         };
         let profile = resolved.capabilities().ok_or_else(unsupported)?;
-        let implemented = [
-            (EmulatorCapability::CaptureFrame, backend.as_str()),
-            (EmulatorCapability::InputTap, touch),
-            (EmulatorCapability::InputLongTap, touch),
-            (EmulatorCapability::InputSwipe, touch),
-        ]
-        .into_iter()
-        .all(|(kind, implementation)| {
-            let row = profile.evidence(kind);
-            row.implementation() == Some(EmulatorCapabilityImplementation::Supported)
-                && row.evidence_ref() == implementation
-        });
+        let implemented = performs(
+            profile,
+            &[
+                (EmulatorCapability::CaptureFrame, backend.as_str()),
+                (EmulatorCapability::InputTap, touch),
+                (EmulatorCapability::InputLongTap, touch),
+                (EmulatorCapability::InputSwipe, touch),
+            ],
+        );
         if !implemented
             || (!ios && config.capture_backend != backend.as_str())
             || registered.provenance() != ExecutionBackendProvenance::PhysicalDevice
@@ -251,14 +270,49 @@ impl HostShared {
         alias: &str,
     ) -> Result<LiveViewControlCapabilities, RequestFailure> {
         self.control_pair(&self.resolve_instance(alias)?)?;
-        Ok(LiveViewControlCapabilities {
-            tap: true,
-            long_tap: true,
-            swipe: true,
-            // Two pairs send keys through adb. Neither proves that the key
-            // goes to the display of this capture. An iPhone takes no key at all.
-            back: false,
-        })
+        Ok(GESTURES)
+    }
+
+    /// The touch of a control on the window's video (since 0.12.206): one that reads the screen it
+    /// presses on just before the finger, which is an emulator's Nemu pair or an Android handset's
+    /// InputBridge. Nothing is asked of the capture: no picture of it is pressed on. An iPhone has
+    /// no video to press on.
+    pub(super) fn video_touch(
+        &self,
+        registered: &RegisteredInstance,
+    ) -> Result<TouchBackendName, RequestFailure> {
+        let resolved = self.resolve_registered_backend(registered)?;
+        let config = resolved.configuration().ok_or_else(unsupported)?;
+        let endpoint = registered.bound_adb_endpoint().ok_or_else(unsupported)?;
+        let touch = match (endpoint.handset(), config.input_backend.as_str()) {
+            (None, "nemu_ipc") => TouchBackendName::NemuIpc,
+            (Some(HandsetEndpoint::Bound(_)), "acipb") => TouchBackendName::Acipb,
+            _ => return Err(unsupported()),
+        };
+        let profile = resolved.capabilities().ok_or_else(unsupported)?;
+        let implemented = performs(
+            profile,
+            &[
+                (EmulatorCapability::InputTap, touch.as_str()),
+                (EmulatorCapability::InputLongTap, touch.as_str()),
+                (EmulatorCapability::InputSwipe, touch.as_str()),
+            ],
+        );
+        if !implemented
+            || registered.provenance() != ExecutionBackendProvenance::PhysicalDevice
+            || registered.unresolved_emulator().is_some()
+        {
+            return Err(unsupported());
+        }
+        Ok(touch)
+    }
+
+    pub(super) fn live_video_capabilities(
+        &self,
+        alias: &str,
+    ) -> Result<LiveViewControlCapabilities, RequestFailure> {
+        self.video_touch(&self.resolve_instance(alias)?)?;
+        Ok(GESTURES)
     }
 
     pub(super) fn capture_control_frame(
@@ -405,16 +459,15 @@ impl HostShared {
         self.confirm_window_phone(request, control, token)?;
         let context = RuntimeInputContext {
             input_frame: Some(frame.reference),
-            live: Some(LiveInput {
-                frame: Arc::new(frame),
-                control: Arc::clone(control),
+            live: Some(LiveInput::new(
+                LiveBasis::Picture(Arc::new(frame)),
+                Arc::clone(control),
                 requested,
-                host: self
-                    .own_handle
+                self.own_handle
                     .get()
                     .cloned()
                     .ok_or_else(|| control_refusal(LiveViewCode::ControlUnavailable))?,
-            }),
+            )),
             ..RuntimeInputContext::default()
         };
         self.input(
@@ -429,15 +482,69 @@ impl HostShared {
     }
 }
 
+/// What a window's gesture rests on.
+#[derive(Clone)]
+pub(super) enum LiveBasis {
+    /// The one picture its control asked for.
+    Picture(Arc<ControlFrame>),
+    /// The device's screen as it was read, for a press on a frame of the window's video.
+    Screen(Arc<VideoPress>),
+}
+
 #[derive(Clone)]
 pub(super) struct LiveInput {
-    pub(super) frame: Arc<ControlFrame>,
+    pub(super) basis: LiveBasis,
     control: Arc<Control>,
     requested: Option<Duration>,
     host: Weak<HostShared>,
 }
 
+/// Whether a gesture of `length` still fits into what is left of the lease `token` and of the
+/// window at `now`; one whose length is not known fits.
+pub(super) fn gesture_fits(
+    control: &Control,
+    token: &LeaseToken,
+    now: RuntimeClockSample,
+    length: Option<Duration>,
+) -> bool {
+    let lease_ms = token
+        .expires_at_monotonic_ms()
+        .saturating_sub(now.monotonic_ms);
+    let view_ms = control.view_expiry().saturating_sub(now.unix_ms);
+    length.is_none_or(|length| length < Duration::from_millis(lease_ms.min(view_ms)))
+}
+
 impl LiveInput {
+    pub(super) const fn new(
+        basis: LiveBasis,
+        control: Arc<Control>,
+        requested: Option<Duration>,
+        host: Weak<HostShared>,
+    ) -> Self {
+        Self {
+            basis,
+            control,
+            requested,
+            host,
+        }
+    }
+
+    /// The press on the window's video this is, if it is one.
+    pub(super) fn video_press(&self) -> Option<&VideoPress> {
+        match &self.basis {
+            LiveBasis::Picture(_) => None,
+            LiveBasis::Screen(press) => Some(press),
+        }
+    }
+
+    /// What `error`, confirmed to have come before any contact, is to the window.
+    pub(super) fn refusal(&self, error: &ExecutionKernelError) -> RuntimeHostError {
+        match &self.basis {
+            LiveBasis::Picture(_) => press_refusal(error),
+            LiveBasis::Screen(press) => press.refusal(error),
+        }
+    }
+
     /// A backend-open refusal and an in-session refusal are separate stages.
     /// Neither implies a refusal from its error code alone.
     pub(super) fn no_press(
@@ -447,7 +554,11 @@ impl LiveInput {
     ) -> Option<actingcommand_device::AcipbNoPress> {
         use actingcommand_device::AcipbNoPress;
 
-        if self.frame.backend != CaptureBackendName::Acipb
+        let acipb = match &self.basis {
+            LiveBasis::Picture(frame) => frame.backend == CaptureBackendName::Acipb,
+            LiveBasis::Screen(press) => press.touch() == TouchBackendName::Acipb,
+        };
+        if !acipb
             || !matches!(
                 action,
                 InputAction::Tap { .. } | InputAction::LongTap { .. } | InputAction::Swipe { .. }
@@ -468,16 +579,7 @@ impl LiveInput {
     }
 
     fn fits(&self, token: &LeaseToken, now: RuntimeClockSample, planned: Option<Duration>) -> bool {
-        self.requested.max(planned).is_none_or(|length| {
-            length
-                < Duration::from_millis(
-                    token
-                        .expires_at_monotonic_ms()
-                        .saturating_sub(now.monotonic_ms),
-                )
-                && length
-                    < Duration::from_millis(self.control.view_expiry().saturating_sub(now.unix_ms))
-        })
+        gesture_fits(&self.control, token, now, self.requested.max(planned))
     }
 
     pub(super) fn validate(
@@ -488,12 +590,19 @@ impl LiveInput {
     ) -> Result<(), RequestFailure> {
         host.check_live_control(&self.control, token)?;
         let now = host.runtime_clock_sample()?;
-        if registered.instance_id() != self.control.instance_id()
-            || registered.instance_alias != self.control.alias()
-            || host.control_pair(registered)? != self.frame.backend
-            || !self.frame.fresh(now)
-        {
-            return Err(stale());
+        let same = registered.instance_id() == self.control.instance_id()
+            && registered.instance_alias == self.control.alias();
+        match &self.basis {
+            LiveBasis::Picture(frame) => {
+                if !same || host.control_pair(registered)? != frame.backend || !frame.fresh(now) {
+                    return Err(stale());
+                }
+            }
+            LiveBasis::Screen(press) => {
+                if !same || host.video_touch(registered)? != press.touch() {
+                    return Err(unsupported());
+                }
+            }
         }
         if !self.fits(token, now, None) {
             return Err(control_refusal(LiveViewCode::ControlUnavailable));
@@ -575,7 +684,9 @@ impl InputOperationCheck for PressCheck {
         {
             return Err(stopped(InputCheckStop::Cancelled));
         }
-        if !self.live.frame.fresh(now) {
+        if let LiveBasis::Picture(frame) = &self.live.basis
+            && !frame.fresh(now)
+        {
             return Err(stopped(InputCheckStop::Deadline));
         }
         if !self.live.fits(self.witness.token(), now, planned) {
@@ -596,6 +707,20 @@ impl InputOperationCheck for PressCheck {
             .is_none_or(|lease| lease.preempt_requested())
         {
             return Err(stopped(InputCheckStop::Lease));
+        }
+        // The native check takes the scheduler itself.
+        drop(scheduler);
+        let LiveBasis::Screen(press) = &self.live.basis else {
+            return Ok(());
+        };
+        // Whether the frame is too old comes last: everything above took its time.
+        let left = self
+            .native
+            .as_ref()
+            .map(|native| native.check(InputCheckPhase::Continue))
+            .transpose()?;
+        if !press.land(&host, planned, left).map_err(failure)? {
+            return Err(stopped(InputCheckStop::Deadline));
         }
         Ok(())
     }

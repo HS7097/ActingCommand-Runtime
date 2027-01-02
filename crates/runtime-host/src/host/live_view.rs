@@ -1064,6 +1064,7 @@ impl HostShared {
         };
         let expires_at_unix_ms = now.unix_ms.saturating_add(request.ttl_ms);
         let display = display.map(Arc::new);
+        let press = Arc::new(PressFrames::new(PressSettings::of(&settings.control)));
         let view = Arc::new(View {
             id: view_id,
             connection_id,
@@ -1091,7 +1092,7 @@ impl HostShared {
                 subscribed: subscribe,
             }),
             follow: Mutex::new(Follow::default()),
-            press: Arc::new(PressFrames::new(PressSettings::default())),
+            press,
         });
         if subscribe {
             for tap in &view.taps {
@@ -1517,12 +1518,27 @@ impl HostShared {
         Ok(())
     }
 
+    /// Whether the window `view_id`, which `control_id` controls, shows live video now.
+    pub(super) fn control_window_live(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control_id: RequestId,
+    ) -> Result<bool, RequestFailure> {
+        let view = self.control_view(connection_id, view_id)?;
+        let state = view.state();
+        if !state.controlled_by(control_id) {
+            return Err(invalid_control());
+        }
+        Ok(state.shown.phase == Phase::Live)
+    }
+
     /// In the place of [`Self::hold_control_window`] for a control that acts on the window's video:
     /// it checks the same, that the window's lease runs and the control is this one, and switches
     /// nothing. The window is not held, so it goes on as one that is only watched, and handing back
     /// restores nothing. From here on it keeps its frames for a press, the one it shows now first,
-    /// and the memory of them is the answer. Said again, it only checks.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// and the memory of them is the answer. Said again, it only checks. It does not ask whether the
+    /// control has the device: call it once it does.
     pub(super) fn watch_control_window(
         &self,
         connection_id: ConnectionId,
@@ -2405,8 +2421,8 @@ impl RuntimeHost {
         Ok(view.map(|view| Arc::clone(&view.press)))
     }
 
-    /// The control `control_id` of the window `view_id` begins to act on its video, as no request
-    /// can ask yet.
+    /// The control `control_id` of the window `view_id` is checked as one that acts on its video is
+    /// once it has the device, whatever it has.
     pub(crate) fn watch_control_window_for_test(
         &self,
         connection_id: ConnectionId,
