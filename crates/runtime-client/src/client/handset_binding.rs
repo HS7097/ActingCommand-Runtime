@@ -170,15 +170,39 @@ impl RuntimeClient {
         self.verify_current_owner(&self.shared.state_root)
     }
 
-    /// On a fresh read connection to the same owner, look up the original request, never submit
-    /// another. For a group, instance_id is the smallest confirmed instance id. This link never
-    /// substitutes for checking the complete membership and registry at settlement.
+    /// Look up the original request, never submit another. `owner_epoch` is the owner this
+    /// connection reads from, which has to answer before and after the read; it need not be the
+    /// one the request went to, whose records the ledger keeps. For a group, instance_id is the
+    /// smallest confirmed instance id. This link never substitutes for checking the complete
+    /// membership and registry at settlement.
     pub fn handset_binding_terminal(
         &self,
         owner_epoch: OwnerEpoch,
         request_id: RequestId,
         correlation_id: CorrelationId,
         instance_id: InstanceId,
+    ) -> RuntimeClientResult<Option<HandsetBindingTerminal>> {
+        self.command_terminal(owner_epoch, request_id, correlation_id, Some(instance_id))
+    }
+
+    /// [`Self::handset_binding_terminal`] of the apply of an instance added or removed
+    /// ([`RuntimeClient::install_instance_once`]), whose command names no instance: a record that
+    /// links one is not of it.
+    pub fn instance_change_terminal(
+        &self,
+        owner_epoch: OwnerEpoch,
+        request_id: RequestId,
+        correlation_id: CorrelationId,
+    ) -> RuntimeClientResult<Option<HandsetBindingTerminal>> {
+        self.command_terminal(owner_epoch, request_id, correlation_id, None)
+    }
+
+    fn command_terminal(
+        &self,
+        owner_epoch: OwnerEpoch,
+        request_id: RequestId,
+        correlation_id: CorrelationId,
+        instance_id: Option<InstanceId>,
     ) -> RuntimeClientResult<Option<HandsetBindingTerminal>> {
         self.check_binding_owner(owner_epoch)?;
         let events = self.query_events(
@@ -231,7 +255,7 @@ fn binding_terminal(
     events: &[ProjectedEvent],
     request_id: RequestId,
     correlation_id: CorrelationId,
-    instance_id: InstanceId,
+    instance_id: Option<InstanceId>,
 ) -> Option<HandsetBindingTerminal> {
     let [received, terminal] = events else {
         return None;
@@ -242,7 +266,7 @@ fn binding_terminal(
         || events.iter().any(|event| {
             event.links.request_id() != Some(&request_id)
                 || event.links.correlation_id() != Some(&correlation_id)
-                || event.links.instance_id() != Some(&instance_id)
+                || event.links.instance_id() != instance_id.as_ref()
                 || event.links.causation_id().is_some()
                 || event.links.task_id().is_some()
                 || event.links.run_id().is_some()
