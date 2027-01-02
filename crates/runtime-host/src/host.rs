@@ -293,6 +293,11 @@ mod ios_window;
 // A window's control is bound to its own connection and one scheduler claim.
 mod live_control;
 mod live_input;
+// The pictures of a press made on a window's live video: two frames of the video stored as evidence, by
+// a thread of their own.
+mod live_picture;
+#[cfg(test)]
+pub(crate) use live_picture::{PressFrame, PressPictureSettings};
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -2994,6 +2999,7 @@ impl RuntimeHost {
             pause_carry_ons: Mutex::new(Vec::new()),
             own_handle: OnceLock::new(),
             live_views: live_view::LiveViews::default(),
+            live_pictures: Arc::default(),
             live_controls: Mutex::default(),
         });
         // #480 PG-2c: the handle a standing pause's request gives the thread that carries its
@@ -8043,6 +8049,13 @@ impl RuntimeHost {
             &mut failure,
             shared.join_pause_carry_ons(),
         );
+        // The pictures of presses on a window's live video: after the connections, which alone make
+        // presses, what waits is stored and the thread joined.
+        shared.record_lifecycle_result(
+            RuntimeLifecycleFailureStage::ShutdownJoin,
+            &mut failure,
+            shared.stop_press_pictures(),
+        );
         shared.record_lifecycle_result(
             RuntimeLifecycleFailureStage::ShutdownJoin,
             &mut failure,
@@ -9332,6 +9345,9 @@ struct HostShared {
     /// threads and (S6, `display_stream.rs`) the streams managed for them (memory only; the
     /// modules say which lock is taken under which).
     live_views: live_view::LiveViews,
+    /// The pictures of presses on a window's live video that wait to be stored, and their thread
+    /// (`live_picture.rs`; memory only). Its lock is a leaf.
+    live_pictures: Arc<live_picture::LivePictures>,
     /// One window intent per device, including those waiting in the scheduler. A leaf lock.
     live_controls: Mutex<BTreeMap<InstanceId, Arc<live_control::Control>>>,
 }

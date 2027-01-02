@@ -5273,6 +5273,15 @@ actingcommand_contract::outcome_codes! {
         /// application is not fenced; the process and the forward are tried again before the next
         /// open. A daemon line only.
         StreamUnconfirmed => "live_view_stream_unconfirmed": warning / none,
+        /// Info (since 0.12.206). The picture after a press on a window's live video was not stored:
+        /// why is `live_view_picture_absence`. The press stands as its own records say. What refused
+        /// the picture, where something did, is its `caused_by` link. A `device_state_observed`
+        /// record under the press's request and action.
+        PressAfterAbsent => "live_view_press_after_absent": info / none,
+        /// Error (since 0.12.206). The system did not start the thread that stores the pictures of
+        /// presses. Only what a picture that was not stored for it names: the outcome of its
+        /// `capture.failed`, or the cause of `live_view_press_after_absent`.
+        PictureThreadSpawnFailed => "live_view_picture_thread_spawn_failed": error / none,
     }
 }
 
@@ -5324,6 +5333,23 @@ actingcommand_contract::outcome_vocabulary! {
         PluggedAgain => "plugged_again",
         /// The look gave no answer, so nothing is known of the phone: a control stays.
         Unread => "unread",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.206 (vocabulary `live_view_picture_absence`): why a press on a window's live video
+    /// has no picture of the screen before it or after it. The press is made all the same.
+    pub enum LiveViewPictureAbsence: "live_view_picture_absence" {
+        /// As many pictures as may wait to be stored were waiting.
+        Busy => "busy",
+        /// The capacity gate takes no new material.
+        Capacity => "capacity",
+        /// The video showed no new picture after the press.
+        Unchanged => "unchanged",
+        /// The video ended before a picture after the press was taken.
+        StreamEnded => "stream_ended",
+        /// The picture was taken and could not be stored.
+        StoreFailed => "store_failed",
     }
 }
 // ---- The console's live view, S2: end ----

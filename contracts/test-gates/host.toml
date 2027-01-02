@@ -8764,6 +8764,30 @@ tests = [
 ]
 incident = ["live view S6"]
 
+# gate_live_press_pictures (host): the two pictures of a press made on a window's live video (since
+# 0.12.206), on a real host with a fake device, a fake stream and the Runtime's manual clock (Windows
+# only): five records a picture with the pin among them, the later one's naming the press's action,
+# both files the video's own frames and both related by the ledger reader (e1); the frame cleaner takes
+# them a day later (e2); one picture for every press on its frame (e3), stored again by the next press
+# when it could not be (e4) or by the one made meanwhile (e5); no newer picture and an ended video say
+# so (e6); the next press takes the later picture at once (e7); every place taken (e8), the closed
+# capacity gate (e9) and the Runtime's stop (e10) each in their own words, and no press held back.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e1_a_press_has_the_frame_it_was_made_on_and_the_newest_one_after_it",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e2_the_frame_cleaner_takes_both_pictures_a_day_after_the_press",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e3_a_second_press_on_a_frame_names_it_and_stores_nothing_again",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e4_a_picture_that_cannot_be_stored_stops_nothing_and_the_next_press_stores_it",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e5_a_press_made_while_its_frame_waits_stores_it_when_the_one_before_fails",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e6_without_a_newer_picture_the_press_says_so_and_asks_for_none",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e7_the_next_press_takes_the_picture_after_the_one_before_it_at_once",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e8_with_every_place_taken_a_press_has_no_picture_and_is_made",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e9_a_closed_capacity_gate_keeps_the_pictures_out_and_no_press",
+    "actingcommand-runtime-host::lib::tests::gate_live_press_pictures::e10_the_runtimes_stop_stores_what_waits_and_records_what_it_has_no_time_for",
+]
+incident = ["live view press pictures"]
+
 # gate_live_view_s6, 0.12.190 (host): three fixes of the console's live view's managed stream (contracts/live-view.md, "The managed stream"), on the same real host, fake emulator, manual clock and scripted streams as the row above: an operator's Stop of the discovered emulator, held as it reaches the fake, finds the stream closed already although the emulator is still read as running, and the view, served then, has none opened; stopped and retry_ms later still none; its Start, held at the device's open of its preparation, the emulator read as running again, still none; once the Start is over one opens and the view is live, the daemon's log holding opened, closed, opened and nothing failed (h20); a Stop while an open is under way has it give up, and with the emulator off nothing is opened over two retry_ms, the log empty (h21); of two applications on one device, one read as running and the other, a millisecond later, as off: no open over two retry_ms, and one once a later reading says it runs (h22); with retry_ms 1000, three opens failing at the same step are one live_view_stream_failed line, each made at its time and the view told the next; read as off, no try over three of them; on again, a failure at another step is a line, and one back at the first step too; a stream that stops by itself, opened again and stopping again is a line each time (h23); a close that leaves a resource the next two opens leave still is one live_view_stream_unconfirmed for the close and one failed and one unconfirmed for the first of them, nothing for the second (h24); a list naming an alias no application has and an application gives one config_live_view_stream_instance_unusable line at the start (config_key, alias, config_value_problem instance_unknown); an instruction for another key gives none; the list set by an instruction while the application is on a handset gives one line for each, in the list's order (emulator_required, instance_unknown); set to the application back on its emulator none, and its view has its stream (h25). Before these fixes each of the six fails.
 [[gate]]
 coverage = "Y"
