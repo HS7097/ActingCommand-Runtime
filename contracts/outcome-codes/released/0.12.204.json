@@ -1,0 +1,12 @@
+{
+  "schema_version": "actingcommand.outcome-codes.release.v2",
+  "release": "0.12.204",
+  "codes": {
+    "maintenance_archive_failed": {"category": "error", "ladder_class": "none", "review": "settled", "status": "active", "values": {"operation": {"type": "location", "required": false}}}
+  },
+  "locations": {
+    "install_instance_binding": {"review": "settled", "status": "active"},
+    "install_instance_group_binding": {"review": "settled", "status": "active"},
+    "verify_ledger_archive": {"review": "settled", "status": "active"}
+  }
+}
