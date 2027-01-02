@@ -26,6 +26,10 @@
 //! Workflow #503 LIST-D (since 0.12.99): a layout of either kind may declare its own budget of OCR
 //! and NN evaluations for one projection (`provider_evaluations`, 17..=64); every reader of the
 //! budget takes it through [`CandidateLayout::provider_evaluation_budget`].
+//!
+//! Since 0.12.206: a `repeated_anchor` layout may declare `instance_suppress_iou_milli`, by which its
+//! instances are also suppressed by the overlap of their instance rectangles; the projection and a
+//! scan take a layout's instances through the one [`SceneEvaluation::evaluate_layout_anchor`].
 
 use crate::codes::{RecognitionPackCode, RecognitionPackLocation};
 use crate::{
@@ -73,7 +77,8 @@ pub const CANDIDATE_FEATURE_PROVIDER_MISSING: Code =
 const PAGE_ID_MAX_BYTES: usize = 256;
 /// Larger magnitudes cannot be held by an `i64` milli value.
 const MILLI_MAGNITUDE_LIMIT: f64 = 9.0e18;
-/// The highest overlap suppression a `repeated_anchor` layout may declare.
+/// The highest overlap suppression a `repeated_anchor` layout may declare, of its anchor matches and
+/// of its instance rectangles.
 const MAX_SUPPRESS_IOU_MILLI: u16 = 999;
 
 const LAYOUT_FIELDS: &[&str] = &[
@@ -84,6 +89,7 @@ const LAYOUT_FIELDS: &[&str] = &[
     "max_instances",
     "order",
     "suppress_iou_milli",
+    LAYOUT_INSTANCE_SUPPRESS,
     "instance_rect",
     "click",
     "readable_band",
@@ -121,6 +127,7 @@ const REPEATED_ANCHOR_FIELDS: &[&str] = &[
     "max_instances",
     "order",
     "suppress_iou_milli",
+    LAYOUT_INSTANCE_SUPPRESS,
     "instance_rect",
     "click",
     "readable_band",
@@ -140,6 +147,10 @@ const REPEATED_ANCHOR_FIELDS: &[&str] = &[
 /// the member of a layout of either kind that raises the OCR and NN evaluations one projection of
 /// it may perform.
 const LAYOUT_PROVIDER_EVALUATIONS: &str = "provider_evaluations";
+/// Since 0.12.206 (`package` revision 60; `contracts/candidate-projection.md`, "Generation"): the
+/// member of a `repeated_anchor` layout by which its instances are also suppressed by the overlap of
+/// their instance rectangles.
+const LAYOUT_INSTANCE_SUPPRESS: &str = "instance_suppress_iou_milli";
 const FEATURE_FIELDS: &[&str] = &[
     "name",
     "value",
@@ -207,6 +218,13 @@ pub struct CandidateLayout {
     /// suppresses any overlap.
     #[serde(default)]
     pub suppress_iou_milli: Option<u16>,
+    /// Since 0.12.206 (`package` revision 60; `contracts/candidate-projection.md`, "Generation"):
+    /// `repeated_anchor`: a second overlap suppression in milli, 0..=999, of the matches the first
+    /// one leaves, over their instance rectangles (`instance_rect` placed at each match): for a
+    /// narrow anchor, two matches of which on one object need not overlap. Absent, there is no such
+    /// step; 0 suppresses any overlap of two instance rectangles.
+    #[serde(default)]
+    pub instance_suppress_iou_milli: Option<u16>,
     /// `repeated_anchor`: the instance rectangle, relative to the anchor match's top-left
     /// corner.
     #[serde(default)]
@@ -1201,7 +1219,7 @@ impl SceneEvaluation<'_> {
                 })
                 .collect::<Vec<_>>(),
             CandidateLayoutKind::RepeatedAnchor => {
-                let instances = self.anchor_instances(layout)?;
+                let instances = self.anchor_instances(layout, judged)?;
                 // `provider` counts one instance's own evaluations, which each actionable instance
                 // repeats; Workflow #463 SEL-2L: the shared read is called once a frame, whatever
                 // the instances.
@@ -1747,12 +1765,38 @@ impl SceneEvaluation<'_> {
         })
     }
 
+    /// The matches of `anchor`, the anchor of the `repeated_anchor` layout `layout`, that are its
+    /// instances on this scene: [`Self::evaluate_target_all`] with the layout's
+    /// `suppress_iou_milli`, and, since 0.12.206, where the layout declares
+    /// `instance_suppress_iou_milli`, those of them whose instance rectangles it keeps
+    /// (`CandidateLayout::suppress_instances`), in the same order, with how many that step took out
+    /// (`None` for a layout that declares no such step). The one enumeration of a layout's
+    /// instances: a projection numbers what it gives, and a scan settles on the same ones, so a
+    /// match the projection drops cannot keep a list from standing still.
+    pub fn evaluate_layout_anchor(
+        &self,
+        layout: &CandidateLayout,
+        anchor: &str,
+    ) -> RecognitionPackResult<(TargetSearch, Option<usize>)> {
+        let search = self.evaluate_target_all(anchor, layout.suppress_iou_milli.unwrap_or(0))?;
+        Ok(match search {
+            TargetSearch::Complete(matches) => {
+                let (kept, suppressed) = layout.suppress_instances(matches);
+                (TargetSearch::Complete(kept), suppressed)
+            }
+            incomplete @ TargetSearch::Incomplete { .. } => (incomplete, None),
+        })
+    }
+
     /// The instances of a `repeated_anchor` layout on this scene, in the declared order: each
     /// accepted anchor match places the instance rectangle and click at their offsets, and an
-    /// instance is actionable when both lie inside the readable band.
+    /// instance is actionable when both lie inside the readable band. Since 0.12.206 `judged` is
+    /// told how many matches the layout's `instance_suppress_iou_milli` took out, before they are
+    /// counted against `max_instances` and numbered.
     fn anchor_instances<'l>(
         &self,
         layout: &'l CandidateLayout,
+        judged: &mut CandidatePoolJudgements,
     ) -> Result<Vec<LayoutInstance<'l>>, CandidateProjectionFailure> {
         let (Some(anchor), Some(max_instances), Some(order), Some(instance_rect), Some(click)) = (
             layout.anchor.as_deref(),
@@ -1767,10 +1811,10 @@ impl SceneEvaluation<'_> {
                 format!("layout_id={}", layout.id),
             ));
         };
-        let mut matches = match self
-            .evaluate_target_all(anchor, layout.suppress_iou_milli.unwrap_or(0))
-            .map_err(|error| CandidateProjectionFailure::feature(anchor, error))?
-        {
+        let (search, suppressed) = self
+            .evaluate_layout_anchor(layout, anchor)
+            .map_err(|error| CandidateProjectionFailure::feature(anchor, error))?;
+        let mut matches = match search {
             TargetSearch::Complete(matches) => matches,
             TargetSearch::Incomplete { found, timeout_ms } => {
                 return Err(CandidateProjectionFailure::search_incomplete(
@@ -1778,11 +1822,16 @@ impl SceneEvaluation<'_> {
                 ));
             }
         };
+        judged.suppressed_instances = suppressed;
         if matches.len() > usize::try_from(max_instances).unwrap_or(usize::MAX) {
+            // A layout without the second suppression is told in the words it always was.
+            let suppressed = suppressed
+                .map(|count| format!(" suppressed_instances={count}"))
+                .unwrap_or_default();
             return Err(CandidateProjectionError::budget_exceeded(
                 "candidates",
                 format!(
-                    "layout_id={} count={} limit_count={max_instances}",
+                    "layout_id={} count={} limit_count={max_instances}{suppressed}",
                     layout.id,
                     matches.len()
                 ),
@@ -1807,16 +1856,11 @@ impl SceneEvaluation<'_> {
                     x: matched.x,
                     y: matched.y,
                 };
-                // Workflow #404 FS-1: the declared rectangles scale with the factor the anchor
-                // matched at (REC-5's rounding).
-                let scale_milli = matched
-                    .scale_milli
-                    .unwrap_or(actingcommand_recognition::resample::SCALE_IDENTITY_MILLI);
-                let placed = |declared: PackRect| {
-                    crate::template_scales::scaled_rect(declared, scale_milli)
-                        .and_then(|scaled| offset_rect(origin, scaled))
-                };
-                let (Some(rect), Some(click)) = (placed(instance_rect), placed(click)) else {
+                let scale_milli = matched_scale_milli(matched);
+                let (Some(rect), Some(click)) = (
+                    placed_at_match(matched, instance_rect),
+                    placed_at_match(matched, click),
+                ) else {
                     return Err(CandidateProjectionFailure::new(
                         INVALID_CANDIDATE_PROJECTION,
                         "rect",
@@ -2494,11 +2538,14 @@ pub type JudgedProjection = (CandidateProjection, Vec<PackPoint>, CandidatePoolJ
 /// projection, of each read of a `repeated_anchor` layout's picture pool (one reading per sample of
 /// each actionable instance's feature, [`crate::CandidateIdentityDeclaration::read_pool`]), and the
 /// pool's evaluations in aggregate. Not part of the projection: no hash, no record. A reader takes
-/// a position's mark from [`CandidateLayout::name_mark`], never from these readings' scores.
+/// a position's mark from [`CandidateLayout::name_mark`], never from these readings' scores. Since
+/// 0.12.206 also how many anchor matches the layout's second suppression took out before the
+/// instances were numbered ([`Self::suppressed_instances`]), which the projection cannot show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CandidatePoolJudgements {
     reads: Vec<CandidatePoolRead>,
     timings: Vec<CandidatePoolTiming>,
+    suppressed_instances: Option<usize>,
 }
 
 /// The judged reads of one pool feature of one candidate, one per sample.
@@ -2536,6 +2583,13 @@ impl CandidatePoolJudgements {
     /// it; none for a projection that read no pool.
     pub fn timings(&self) -> &[CandidatePoolTiming] {
         &self.timings
+    }
+
+    /// Since 0.12.206: how many anchor matches of a `repeated_anchor` layout its
+    /// `instance_suppress_iou_milli` took out of this projection, 0 among them; `None` for a layout
+    /// that does not declare it.
+    pub const fn suppressed_instances(&self) -> Option<usize> {
+        self.suppressed_instances
     }
 
     /// The aggregate of the pool feature `feature` of `templates` entries, begun at `started`
@@ -2703,6 +2757,45 @@ fn offset_rect(origin: PackPoint, rect: PackRect) -> Option<PackRect> {
     })
 }
 
+/// Workflow #404 FS-1: the factor the anchor match `matched` was found at, 1000 for an anchor that
+/// declares no `scales`.
+fn matched_scale_milli(matched: &TemplateEvaluation) -> u32 {
+    matched
+        .scale_milli
+        .unwrap_or(actingcommand_recognition::resample::SCALE_IDENTITY_MILLI)
+}
+
+/// Workflow #404 FS-1: `declared`, a rectangle relative to the anchor match `matched`, in frame
+/// coordinates: scaled by the factor the anchor matched at (REC-5's rounding) and placed at the
+/// match's top-left corner; `None` when a coordinate overflows.
+fn placed_at_match(matched: &TemplateEvaluation, declared: PackRect) -> Option<PackRect> {
+    let scaled = crate::template_scales::scaled_rect(declared, matched_scale_milli(matched))?;
+    offset_rect(
+        PackPoint {
+            x: matched.x,
+            y: matched.y,
+        },
+        scaled,
+    )
+}
+
+/// Since 0.12.206: whether the instance rectangle `taken` suppresses `candidate`:
+/// `1000 * intersection > suppress_iou_milli * union`, areas in whole pixels, as the anchor matches'
+/// own boxes are compared (`actingcommand_recognition`). A declared rectangle has no upper bound of
+/// its own, so the areas are held in `i128`.
+fn instance_suppresses(taken: PackRect, candidate: PackRect, suppress_iou_milli: u16) -> bool {
+    let shared = |(a_start, a_length): (i32, i32), (b_start, b_length): (i32, i32)| {
+        let end = (i128::from(a_start) + i128::from(a_length))
+            .min(i128::from(b_start) + i128::from(b_length));
+        (end - i128::from(a_start.max(b_start))).max(0)
+    };
+    let area = |rect: PackRect| i128::from(rect.width) * i128::from(rect.height);
+    let intersection = shared((taken.x, taken.width), (candidate.x, candidate.width))
+        * shared((taken.y, taken.height), (candidate.y, candidate.height));
+    let union = area(taken) + area(candidate) - intersection;
+    1000 * intersection > i128::from(suppress_iou_milli) * union
+}
+
 /// `target` with its rectangle region moved so that its top-left corner lies at `origin`,
 /// keeping its own size. Only template, OCR, color and color digest targets with a rectangle
 /// region move, and a template's color check must be relative to its match.
@@ -2770,6 +2863,46 @@ fn sample_key(
 }
 
 impl CandidateLayout {
+    /// Since 0.12.206 (`package` revision 60; `contracts/candidate-projection.md`, "Generation"):
+    /// of `matches`, this layout's anchor matches after their own suppression in the order that
+    /// took them (score descending, then the earlier factor, then `y`, then `x`), the ones its
+    /// `instance_suppress_iou_milli` keeps, in that order, and how many it took out. In that order a
+    /// match is left out when its instance rectangle ([`placed_at_match`]) is suppressed by that of
+    /// one already kept ([`instance_suppresses`]), so of two the one of the higher score stays,
+    /// however they were found. A layout without the member keeps every match, and no count.
+    ///
+    /// A match whose instance rectangle leaves the coordinates' range is kept and suppresses
+    /// nothing: the projection fails on it as it does without the member. The comparisons are at most
+    /// one for each pair of matches, which the first suppression made of the same matches within the
+    /// search's own time limit, so this step needs none of its own.
+    fn suppress_instances(
+        &self,
+        matches: Vec<TemplateEvaluation>,
+    ) -> (Vec<TemplateEvaluation>, Option<usize>) {
+        let (Some(suppress_iou_milli), Some(instance_rect)) =
+            (self.instance_suppress_iou_milli, self.instance_rect)
+        else {
+            return (matches, None);
+        };
+        let found = matches.len();
+        let mut taken = Vec::<PackRect>::new();
+        let mut kept = Vec::with_capacity(found);
+        for matched in matches {
+            if let Some(rect) = placed_at_match(&matched, instance_rect) {
+                if taken
+                    .iter()
+                    .any(|earlier| instance_suppresses(*earlier, rect, suppress_iou_milli))
+                {
+                    continue;
+                }
+                taken.push(rect);
+            }
+            kept.push(matched);
+        }
+        let suppressed = found - kept.len();
+        (kept, Some(suppressed))
+    }
+
     /// Workflow #503 LIST-A (`contracts/resource-readings.md`, "List readings", "A list of the
     /// wanted keys only"): the mark the identity mapping gives the identity feature `feature` of
     /// the candidate `candidate_id` of `projection`, a projection of this layout.
@@ -3705,18 +3838,21 @@ pub(crate) fn validate_candidate_layouts_wire(value: &Value) -> RecognitionPackR
             validate_shared_ocr_wire(shared, &format!("{pointer}/shared_ocr"))?;
         }
         // Workflow #503 LIST-D: a layout's own budget of evaluations is an unsigned integer; its
-        // bounds are the pack's rules (`validate_candidate_layouts`).
-        if layout
-            .get(LAYOUT_PROVIDER_EVALUATIONS)
-            .is_some_and(|declared| !declared.is_u64())
-        {
-            let field = format!("{pointer}/{LAYOUT_PROVIDER_EVALUATIONS}");
-            let message = format!("{field} must be an unsigned integer");
-            return Err(declaration(
-                field,
-                ResourceDeclarationReason::InvalidType,
-                message,
-            ));
+        // bounds are the pack's rules (`validate_candidate_layouts`). Since 0.12.206 the suppression
+        // of its instance rectangles too: written `null` it is refused, never taken as left out.
+        for member in [LAYOUT_PROVIDER_EVALUATIONS, LAYOUT_INSTANCE_SUPPRESS] {
+            if layout
+                .get(member)
+                .is_some_and(|declared| !declared.is_u64())
+            {
+                let field = format!("{pointer}/{member}");
+                let message = format!("{field} must be an unsigned integer");
+                return Err(declaration(
+                    field,
+                    ResourceDeclarationReason::InvalidType,
+                    message,
+                ));
+            }
         }
         if let Some(features) = layout.get("features") {
             let features_pointer = format!("{pointer}/features");
@@ -4557,6 +4693,10 @@ fn validate_fixed_slots_fields(layout: &CandidateLayout, pointer: &str, errors: 
         ("max_instances", layout.max_instances.is_some()),
         ("order", layout.order.is_some()),
         ("suppress_iou_milli", layout.suppress_iou_milli.is_some()),
+        (
+            LAYOUT_INSTANCE_SUPPRESS,
+            layout.instance_suppress_iou_milli.is_some(),
+        ),
         ("instance_rect", layout.instance_rect.is_some()),
         ("click", layout.click.is_some()),
         ("readable_band", layout.readable_band.is_some()),
@@ -4572,7 +4712,8 @@ fn validate_fixed_slots_fields(layout: &CandidateLayout, pointer: &str, errors: 
 }
 
 /// A `repeated_anchor` layout: a static template anchor, 1..=64 instances, an order, a
-/// suppression of 0..=999 milli, non-empty instance and click rectangles, a readable band
+/// suppression of 0..=999 milli (and, since 0.12.206, one of its instance rectangles, of
+/// 0..=999 too), non-empty instance and click rectangles, a readable band
 /// inside the coordinate space, no slots, features that each read a target at an offset whose
 /// regions lie inside the instance rectangle (Workflow #404 FS-2: an `anchor_milli` feature
 /// reads none), and same-frame consensus only (a scan layout cannot capture further frames,
@@ -4631,13 +4772,15 @@ fn validate_repeated_anchor(
             "{pointer}/order: a repeated_anchor layout declares top_to_bottom or left_to_right"
         ));
     }
-    if layout
-        .suppress_iou_milli
-        .is_some_and(|milli| milli > MAX_SUPPRESS_IOU_MILLI)
-    {
-        errors.push(format!(
-            "{pointer}/suppress_iou_milli must be 0..={MAX_SUPPRESS_IOU_MILLI}"
-        ));
+    for (field, milli) in [
+        ("suppress_iou_milli", layout.suppress_iou_milli),
+        (LAYOUT_INSTANCE_SUPPRESS, layout.instance_suppress_iou_milli),
+    ] {
+        if milli.is_some_and(|milli| milli > MAX_SUPPRESS_IOU_MILLI) {
+            errors.push(format!(
+                "{pointer}/{field} must be 0..={MAX_SUPPRESS_IOU_MILLI}"
+            ));
+        }
     }
     for (field, rect) in [
         ("instance_rect", layout.instance_rect),
