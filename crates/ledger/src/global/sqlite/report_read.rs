@@ -32,7 +32,7 @@ use super::{
 };
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
-use crate::fact::LedgerEventMetadata;
+use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::index::{id_text, row_names_record};
 use crate::global::index_read::{
     LedgerIndexRecord, LedgerIndexRole, StoredIndexRow, index_mismatch,
