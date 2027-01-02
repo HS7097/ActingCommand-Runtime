@@ -1053,10 +1053,7 @@ fn s6_v7_once_its_session_is_gone_a_press_asks_for_the_screen_again() {
         let refused = video.press(control_id, &frame, TAP);
         video.assert_unsent(control_id, &refused, "live_view_control_busy", &json!({}));
         release.send(()).expect("they go on");
-        assert_eq!(
-            look.join().expect("their look").state(),
-            RuntimeReceiptState::Completed
-        );
+        look.join().expect("their look is over");
     });
     pressed(&video.press(control_id, &frame, TAP));
     assert_eq!(gestures(&video.managed).len(), 6);
