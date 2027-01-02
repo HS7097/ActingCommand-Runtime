@@ -37,9 +37,28 @@ evidence names with the Lab's `material <ref> --out <directory>` and read a targ
 A frame's original record is the last recognition fact (`task.recognition_completed`) that the
 run recorded on that frame: each target with whether it passed.
 
-A frame is listed, but not compared, in two cases:
+A frame is listed, but not compared, in these cases:
 - the run recorded no recognition on it (`no_original_record`);
-- the retention rules removed its material (`material_missing`, Workflow #375).
+- the retention rules removed its material (`material_missing`, Workflow #375);
+- since 0.12.206 (Workflow #285; [ledger-observer.md](ledger-observer.md) §11.12), the recognition the
+  run recorded on it was taken out of the ledger because its look-back is over
+  (`original_record_reclaimed`), or it is not known whether there was one (`original_record_not_known`).
+
+Before it says of any frame that the run recorded none, the command asks the state root what was
+reclaimed of the run. Where no recognition of it was, that is so. Where some was, or that could not be
+read, a frame without a recognition is told by what is left:
+
+| The frame's file | The run's capture summary | `status` |
+|---|---|---|
+| there, in `artifacts` or `kept`: a reclaiming takes no record that names it | whatever it says | `no_original_record` |
+| gone | the run began no recognition on it | `no_original_record` |
+| gone | the run began one on it | `original_record_reclaimed`, or `original_record_not_known` where what was reclaimed could not be read |
+| gone | there is none, or the frame is the last of a run that did not succeed, which may have ended before that recognition had a result | `original_record_not_known` |
+
+Where it cannot be told whether the file is there, only a summary that says that no recognition was begun
+decides it; else it is `original_record_not_known`. The summary does not say how a recognition ended: one
+that failed within the run, which then recognized another frame, is taken for one whose record was taken
+out once the frame's file is gone.
 
 ## Comparison
 
@@ -61,8 +80,8 @@ Without an OCR model, a comparison that reaches an OCR target is refused with
 ## Output
 
 - `frames`: every referenced frame, in the evidence's order, with its `ref`, `steps`,
-  `frame_id`, `status` (`compared`, `material_missing`, `no_original_record`) and its
-  `targets`.
+  `frame_id`, `status` (`compared`, `material_missing`, `no_original_record`,
+  `original_record_reclaimed`, `original_record_not_known`) and its `targets`.
 - `targets`: one tally per target id. A tally has:
   - `frames`: the frames whose original record names the target;
   - `compared`, `absent`, `failed`;
@@ -73,7 +92,12 @@ Without an OCR model, a comparison that reaches an OCR target is refused with
     when none was compared.
 - `summary`: the same counts over every target entry, with `records` in place of `frames`.
   It also has `frames_referenced`, `frames_replayed`, `frames_material_missing` and
-  `frames_without_original_record`.
+  `frames_without_original_record`; and, each only where there is such a frame,
+  `frames_original_record_reclaimed` and `frames_original_record_not_known`, which are not among the
+  frames without one.
+- `reclaimed`, only where the command asked what was reclaimed of the run and there is something to say:
+  as `run show` has it, which class of the run's records, how many and when, or `unread_code`, the code
+  of why it is not known. The answer about a run nothing was reclaimed of is as before.
 - `mode` is `offline_recognition_regression`, with `executed: false`. The output also carries
   `request_id`, the package's `package_id`, the `ocr` status and
   `production_global_ledger_written: false`.

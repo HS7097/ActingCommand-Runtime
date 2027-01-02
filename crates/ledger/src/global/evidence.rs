@@ -843,6 +843,32 @@ impl GlobalLedger {
         })
     }
 
+    /// Workflow #285 (since 0.12.206; `contracts/ledger-observer.md` §11.12): what
+    /// [`GlobalLedger::reclaimed_runs`] answers, of the ledger of `state_root` and without its writer,
+    /// for a reader that opened it itself ([`GlobalLedger::open_evidence`]) and did not find a record of
+    /// a run. Only the format's number and the runs' own rows are read, whatever the history holds, and
+    /// nothing is written. A root without an SQLite database has every record.
+    pub fn reclaimed_runs_offline(
+        state_root: &Path,
+        runs: &[RunId],
+    ) -> GlobalLedgerResult<Vec<actingcommand_contract::ReclaimedRun>> {
+        let database_exists = state_root
+            .join(actingcommand_runtime_database::DATABASE_FILE)
+            .try_exists()
+            .map_err(|error| {
+                GlobalLedgerError::io(
+                    LedgerCode::LedgerIo.code(),
+                    LedgerLocation::InspectEvidenceDatabase.location(),
+                    &error,
+                )
+            })?;
+        if !database_exists {
+            return Ok(Vec::new());
+        }
+        let database = RuntimeDatabase::open_existing_unchecked(state_root)?;
+        sqlite::reclaimed_runs::of_runs(&database, runs)
+    }
+
     /// Select the medium from formal metadata in an explicitly supplied state root.
     pub fn open_evidence<F>(
         config: GlobalLedgerEvidenceConfig,

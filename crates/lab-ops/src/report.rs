@@ -18,6 +18,12 @@
 //! run has in the view `errors` and nothing beside them. It has no window: no listing and no
 //! errors view is read, and every read names the run ([`Source::named`] first).
 //!
+//! Workflow #285 (since 0.12.206; `contracts/ledger-observer.md` §11.12): what of a run's records was
+//! taken out of the ledger because its look-back is over is asked before the report says of a step, a
+//! target or a geometry observation it did not find that there was none (`RunReport::absent`), and
+//! stands in the run's section and its parts. A run nothing was taken out of is written as before,
+//! byte for byte.
+//!
 //! Read only, and nothing leaves the machine: the row refuses an output inside the
 //! installation root or the state root before it reads anything ([`refuse_output`]), reads
 //! only through [`Source`] (every read names a request id, or an instance with the window),
@@ -46,11 +52,12 @@ use crate::codes::{
     ActingctlCode, ArgumentProblem, ReportFit, ReportOutputRoot, ReportPart, ReportPartReason,
     ReportWriteStep, RunState,
 };
-use crate::run_evidence::{Evidence, StepEvidence};
+use crate::reclaimed::{self, Absent};
+use crate::run_evidence::{self, Evidence, StepEvidence};
 use crate::{locate, material_export, overview, packs};
-use actingcommand_contract::STANDARD_PACK_BUNDLE_FILE;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Category, IoOp, Outcome};
+use actingcommand_contract::{ReclaimedClass, RunId, RunReclaimed, STANDARD_PACK_BUNDLE_FILE};
 use archive::{END_BYTES, Entry};
 use scores::Scores;
 use serde_json::{Map, Value, json};
@@ -253,6 +260,8 @@ struct RunReport {
     failing: Option<usize>,
     geometry: Vec<Geometry>,
     recognition: Option<Recognition>,
+    /// Workflow #285 (since 0.12.206): what was reclaimed of its records; none when nothing was.
+    reclaimed: Option<RunReclaimed>,
     scores: Scores,
     excerpt: Vec<Value>,
     excerpt_cut: bool,
@@ -263,6 +272,30 @@ struct RunReport {
 impl RunReport {
     fn step(&self) -> Option<&StepEvidence> {
         self.evidence.as_ref()?.steps.get(self.failing?)
+    }
+
+    /// Workflow #285 (since 0.12.206): what the report says of the run's records of `class` that it did
+    /// not find.
+    fn absent(&self, class: ReclaimedClass) -> Absent {
+        Absent::of(self.reclaimed.as_ref(), class)
+    }
+
+    /// [`Self::absent`] of the failing step's targets: of a run without a step nobody looked for them,
+    /// so they are missing for what its steps are missing for.
+    fn absent_targets(&self) -> Absent {
+        match self.absent(ReclaimedClass::Observations) {
+            Absent::NeverRecorded if self.step().is_none() => self.absent(ReclaimedClass::Steps),
+            absent => absent,
+        }
+    }
+
+    /// `document` of the run with what was reclaimed of its records, as `run show` has it; as it is
+    /// when nothing was.
+    fn with_reclaimed(&self, mut document: Value) -> Value {
+        if let (Some(said), Value::Object(members)) = (&self.reclaimed, &mut document) {
+            members.insert(reclaimed::MEMBER.to_owned(), json!(said));
+        }
+        document
     }
 
     /// The newest geometry observation that names the device frame, else the newest.
@@ -907,6 +940,20 @@ fn errors_file(alias: &str, mask: &Mask) -> String {
     )
 }
 
+/// Workflow #285 (since 0.12.206): the run of `row` whose reclaiming is asked about: one that ended, as
+/// `runs` asks; nothing is taken out of any other.
+fn ended_run(row: &RunRow) -> Option<RunId> {
+    match row.state {
+        RunState::NotFound | RunState::Admitted | RunState::Running => None,
+        RunState::Succeeded
+        | RunState::Failed
+        | RunState::Cancelled
+        | RunState::InterruptedUnterminated => {
+            row.run_id.as_deref().and_then(run_evidence::parse_run_id)
+        }
+    }
+}
+
 /// One run read whole: its status, steps, geometry, the failing step's recognition record and
 /// stream records with their scores, and its frames.
 fn run_report(
@@ -960,6 +1007,15 @@ fn run_report(
             &mut warnings,
         )?
         .and_then(|mut found| found.pop());
+    }
+    // Workflow #285 (since 0.12.206): asked once the run's records are read, so that one taken out
+    // meanwhile is said too; no material is ever taken out so. Where recognitions are gone, the last one
+    // found may be from before the failing step's own records: an earlier step's.
+    let reclaimed = ended_run(&row).and_then(|run_id| source.reclaimed(run_id));
+    let evidence = evidence.map(|evidence| evidence.told(reclaimed.clone()));
+    if let (Some(evidence), Some(index)) = (&evidence, failing) {
+        let first = evidence.steps[index].first_sequence;
+        recognition = recognition.filter(|found| found.sequence >= first);
     }
     let mut scores = scores::from_recognition(recognition.as_ref());
     let mut excerpt = Vec::new();
@@ -1041,6 +1097,7 @@ fn run_report(
         failing,
         geometry,
         recognition,
+        reclaimed,
         scores,
         excerpt,
         excerpt_cut,
@@ -1070,6 +1127,9 @@ fn steps_json(evidence: &Evidence) -> Value {
     if let Some(overlay) = &evidence.overlay {
         document.insert("overlay".to_owned(), overlay.clone());
     }
+    if let Some(said) = &evidence.reclaimed {
+        document.insert(reclaimed::MEMBER.to_owned(), json!(said));
+    }
     Value::Object(document)
 }
 
@@ -1094,7 +1154,7 @@ fn recognition_json(recognition: &Recognition) -> Value {
 
 fn geometry_json(report: &RunReport) -> Value {
     json!({
-        "display": summary::display_line(report.geometry()),
+        "display": summary::display(report),
         "observations": report.geometry.iter().map(|geometry| json!({
             "device": geometry.device.map(|(width, height)| json!({"width": width, "height": height})),
             "display_map": geometry.map.as_ref().map(|map| json!({
@@ -1111,7 +1171,11 @@ fn geometry_json(report: &RunReport) -> Value {
 fn report_parts(report: &RunReport, mask: &Mask, parts: &mut Vec<Part>) {
     let dir = &report.dir;
     let run = json!({"listing": row_json(&report.row), "status": report.status});
-    parts.push(Part::json(format!("{dir}/run.json"), run, mask));
+    parts.push(Part::json(
+        format!("{dir}/run.json"),
+        report.with_reclaimed(run),
+        mask,
+    ));
     if let Some(evidence) = &report.evidence {
         parts.push(Part::json(
             format!("{dir}/steps.json"),
@@ -1125,10 +1189,14 @@ fn report_parts(report: &RunReport, mask: &Mask, parts: &mut Vec<Part>) {
         "recognition": report.recognition.as_ref().map(recognition_json),
         "excerpt_cut": report.excerpt_cut,
     });
-    parts.push(Part::json(format!("{dir}/scores.json"), scores, mask));
+    parts.push(Part::json(
+        format!("{dir}/scores.json"),
+        report.with_reclaimed(scores),
+        mask,
+    ));
     parts.push(Part::json(
         format!("{dir}/geometry.json"),
-        geometry_json(report),
+        report.with_reclaimed(geometry_json(report)),
         mask,
     ));
     if !report.excerpt.is_empty() {

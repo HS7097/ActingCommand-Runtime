@@ -35,7 +35,8 @@ pub enum ReclaimedClass {
 
 /// How far the reclaiming of one class of a run's records is. A class is reclaimed in rounds, for its
 /// records do not all expire at once, and this is its latest round's. In each state some of the class
-/// were taken out or are about to be, and a reader takes what is missing of it for reclaimed.
+/// were taken out or are about to be, and a reader takes what is missing of it for reclaimed once
+/// [`ReclaimedRecords::records`] says that some were.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReclaimState {

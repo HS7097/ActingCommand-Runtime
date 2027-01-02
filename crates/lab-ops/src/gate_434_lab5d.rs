@@ -189,6 +189,7 @@ fn evidence() -> Evidence {
         final_: json!({"page": "neutral/page"}),
         overlay: None,
         reclaimed: None,
+        without_earlier: Vec::new(),
         from_step: 0,
         limit: 20,
         detail: StepDetail::Full,

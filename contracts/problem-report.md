@@ -35,8 +35,9 @@ before it is written, a report while the Runtime is stopped: RPT-3); an MCP tool
 
 `writes` is false (nothing of the Runtime or the installation changes; one archive is written
 into `out`, as `material` with `out` writes its file), `irreversible` false, `runtime`
-`required`, `entries` `["lab", "ui"]` (it sends `Status`, `QueryEvents`, `ReadMaterial` and,
-since Workflow #468 S5, `QueryRuns`, all on the UI list), MCP tool `ac_report_export` on
+`required`, `entries` `["lab", "ui"]` (it sends `Status`, `QueryEvents`, `ReadMaterial`, since
+Workflow #468 S5 `QueryRuns` and, since Workflow #285 (0.12.206), `ReclaimedRuns`, all on the UI
+list), MCP tool `ac_report_export` on
 `actinglab-mcp`. A Runtime that does not answer
 gives the line the Runtime client gives (the part that needs none comes with RPT-3).
 
@@ -80,6 +81,7 @@ default, refuses `id` the same way (`--id`, `conflicting`).
   its diagnostic stream. The report is written from what the ledger holds, and each part that is
   gone is `report_part_missing` (`frame` or `run_excerpt`, `runtime_refused`) caused by the
   Runtime's answer for that material (`material_read_missing`), as in the view `errors`.
+- **Its records were reclaimed**: section 2, "What is not there is not called never recorded".
 
 In the manifest and the summary's data `window` (and the manifest's `max_runs`) is null, `listings`
 and `errors` are empty and `succeeded_before_newest` is null; the answer's `window` is null and its
@@ -115,6 +117,7 @@ slow errors view never spends the time the runs need.
 | a run's steps | `run evidence`'s read, by its request id | every step |
 | a run's geometry | `QueryEvents` of `task.geometry_observed`, by its request id | the run |
 | the failing step's recognition | `QueryEvents` of `task.recognition_completed`, by the request id, from the step's first record to the next step's | that step's records |
+| what was reclaimed of a run (since 0.12.206) | `ReclaimedRuns`, as `run show` asks it, once the run's records above are read, of a run that ended | one short read, made whatever is left of the 120 s |
 | the diagnostic stream | `material`'s read of its reference (`ReadMaterial`, verified) | at most 8 MiB; a larger one is not read (`material_too_large`) |
 | frames | `material`'s read of their references | at most 3 a run, each at most 32 MiB |
 | each instance's errors view | `events`' search for the newest records (CLI-EV, [v012-register.md](v012-register.md) §1.306): the ledger's head once (a page that selects no row, above), the instance's first record of the window (one record of the instance and the time bound) as the floor, windows of sequences that end at the head, then the rows found with their payloads; view `errors`, the instance, the window's time bound | the newest 200; the window is not read from its start and its rows are not counted |
@@ -130,6 +133,29 @@ the Runtime cut short ended it, `search_windows_spent` when it read its largest 
 sequences without reaching the window's first record (`summary.json`'s `searched_from` is the
 lowest sequence it searched); the rows it found are written, and the summary says older rows
 were not searched. A search its time cut writes no row (above).
+
+**What is not there is not called never recorded** (Workflow #285, since 0.12.206;
+[ledger-observer.md](ledger-observer.md) §11.12). A run's step records, and the records of its single
+frames, may have been taken out of the ledger because their look-back is over. So the report asks what
+was reclaimed of each run before it says of a step, of a target or of a geometry observation it did
+not find that there was none:
+
+- **Nothing is said of its kind**: it was never recorded, and the report says what it always said
+  ("none recorded"). A run nothing was reclaimed of is written as before, byte for byte.
+- **Its kind was reclaimed**: the section of the run has a line "Reclaimed" for each kind, with how many
+  records were taken out, how far that is and when it was last written, and each of the three places
+  says "reclaimed". Of a run whose steps were reclaimed the page of the first step still found is not
+  called the page the run started on (`run_started_on_page` is null).
+- **Its kind was only chosen** (`marked`, and no record of it taken out yet): the section has the line "To
+  be reclaimed", which says so, and everything else is as where nothing is said of its kind.
+- **That was not read**: the line "Reclaimed" has the code, and each of the three places says "not
+  known".
+
+`reclaimed`, as `run show` has it, then stands in the run's row of `summary.json` and in its `run.json`,
+`steps.json`, `scores.json` and `geometry.json`. Where recognitions of the run are gone, a step that
+names no frame by its input has no targets when the last recognition left is from before the step
+before it began or recognized another page than the step started from (`run evidence` does the same), and
+the failing step's scores are never that one's.
 
 Never read: a ledger, database, lock or state file directly (no `actingd suspended`, no
 `check-config`, no `actingledger`); the state root's key file, the private device bindings. The
@@ -163,7 +189,8 @@ step's last `task.recognition_completed` holds (`from: recognition`): each targe
 (and its box, not exported), and each candidate page's verdict (`candidate_scores`, ledger
 revision 4: `passed`, `best_score_milli`, `first_failed_target_id`; at most 16 pages,
 `omitted` the rest). The record holds no score per target and no threshold; the summary says
-so. Neither: `from: none`.
+so. Neither: `from: none`; with `reclaimed` beside the scores the records may have been taken out
+(section 2).
 
 The excerpt `overlay-excerpt.jsonl` is the failing step's records as the stream holds them
 (masked, section 7), the newest kept within 2 MiB (`excerpt_cut` when older ones were left out).
@@ -188,6 +215,9 @@ is not the plain identity, [display-adapter.md](display-adapter.md)):
 | a frame, no map, another conclusion | `device W×H, no display map recorded (geometry <conclusion>)` |
 | no frame | `device frame not recorded (geometry <conclusion>)` |
 | no observation | `no geometry observation recorded` |
+| no observation, its kind reclaimed (section 2) | `reclaimed: no geometry observation of this run was found, …` and the same in Chinese |
+| no observation, and that was not read | `not known: no geometry observation of this run was found, …` and the same in Chinese |
+| no frame, its kind reclaimed or that not read | `device frame not recorded (geometry <conclusion>); an observation that named it may have been reclaimed` and the same in Chinese |
 
 ## 5 The archive
 
@@ -231,7 +261,8 @@ leave it and writes every other character as `_` (fix round 2, section 7).
    first, and the run that ended normally before the newest (`before 1`). "No failed or
    unfinished run in the window" is said only when every listing was read to its end; otherwise
    the page names the listings that were not, and says the window may hold some.
-6. Each run: its terminal (state, code and the catalog's description), its package, the step it
+6. Each run: its terminal (state, code and the catalog's description), its package, what was
+   reclaimed of its records when something was or that was not read (section 2), the step it
    ended in with the page that step and the run started from, the last page recognised, the
    display line, the targets' table (target, kind, matched, last, best, threshold, margin,
    frames, what it read) and the pages' table, its frames (a frame the size bound left out says
@@ -340,7 +371,7 @@ are kept wherever they stand.
 | numbers and booleans | |
 | a hash, wherever it stands: `sha256:` and 64 hexadecimal digits, 40 or 64 hexadecimal digits (a commit, a tree, a digest); a word under the members `sha256`, `input_sha256`, `digest`, `commit`, `commit_sha`, `tree_sha` | |
 | an id the Runtime gave, wherever it stands: a string of lowercase words, `_` and 32 hexadecimal digits (`request_…`, `run_…`, `evt_…`, `artifact_…`), a material reference `<sequence>:<event id>:<artifact id>`; a word under the members `request_id`, `run_id`, `event_id`, `correlation_id`, `causation_id`, `instance_id`, `artifact_id`, `frame_id`, `action_id`, `step_action_id`, `physical_action_id`, `recognition_id`, `lease_id`, `owner_epoch`, `ref`, `frame_ref` (a sequence is a number) | |
-| a code or a word of a closed vocabulary: a word under the members `code`, `failure_code`, `ended_with`, `type`, `event_type`, `severity`, `state`, `kind`, `category`, `relation`, `schema`, `schema_version`, `payload_schema`, `view`, `module`, `media_type`, `why`, `from`, `phase`, `role`, `result`, `conclusion`, `match_mode`, `op`, `stopped`; in an outcome's `values` (and the records of a `records` value), a word under every key the outcome key table types as a code, a location, a vocabulary's word, a token, an id, a pointer, a number, a time, a boolean, a hash, a commit or a version | in an outcome's `values`, a key the table types as a name, a path, a URL or evidence (`alias`, `path`, `file`, `raw_text`, …), and a key it does not hold |
+| a code or a word of a closed vocabulary: a word under the members `code`, `failure_code`, `unread_code`, `ended_with`, `type`, `event_type`, `severity`, `state`, `kind`, `category`, `relation`, `schema`, `schema_version`, `payload_schema`, `view`, `module`, `media_type`, `why`, `from`, `phase`, `role`, `result`, `conclusion`, `match_mode`, `op`, `stopped`; in an outcome's `values` (and the records of a `records` value), a word under every key the outcome key table types as a code, a location, a vocabulary's word, a token, an id, a pointer, a number, a time, a boolean, a hash, a commit or a version | in an outcome's `values`, a key the table types as a name, a path, a URL or evidence (`alias`, `path`, `file`, `raw_text`, …), and a key it does not hold |
 | a word under the report's own members `program`, `lab_ops`, `display`, `ended_with_description`, `secrets`, `names_not_looked_for`, `part`, `slice` (a program's name, a version, a word that names what was not looked for) | their sentences (`display`, `ended_with_description`, `secrets`, `part`, …): free text, which the masks change only where a name stands in them |
 | the name of an entry of the archive, wherever it is written (below) | |
 | | under any member or key of the rows above, a string that is no word (fix round 3): a path, a sentence, whatever a record copied from the Runtime's answers holds under `from`, `result`, `why`, `role`, `display`, `part`, `phase`, `op` or another such name |

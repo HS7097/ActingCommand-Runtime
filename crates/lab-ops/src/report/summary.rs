@@ -15,7 +15,9 @@ use super::{
 use crate::cli_line;
 use crate::code_lookup::{self, Answer, Query};
 use crate::codes::{ReportFit, ReportPartReason, RunState};
+use crate::reclaimed::Absent;
 use actingcommand_contract::outcome::{CodeStr, Outcome};
+use actingcommand_contract::{ReclaimState, ReclaimedClass};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -90,12 +92,32 @@ pub(super) fn compact(unix_ms: u64) -> String {
     )
 }
 
-/// The display line of a run: the device frame's size as stored, the package's coordinate
-/// space and how the one was mapped onto the other.
-pub(super) fn display_line(geometry: Option<&Geometry>) -> String {
-    let Some(geometry) = geometry else {
-        return "no geometry observation recorded".to_owned();
-    };
+/// The display line of a run. Workflow #285 (since 0.12.206): without a geometry observation, or with
+/// none that names the device frame, one that was there may have been reclaimed, and the line says so.
+pub(super) fn display(report: &RunReport) -> String {
+    let geometry = report.geometry();
+    let found = geometry.map(display_line);
+    let named = geometry.is_some_and(|geometry| geometry.device.is_some());
+    match (found, report.absent(ReclaimedClass::Observations)) {
+        (None, Absent::NeverRecorded) => "no geometry observation recorded".to_owned(),
+        (None, Absent::Reclaimed) => "reclaimed: no geometry observation of this run was found, and \
+                                      records of their kind were taken out of the ledger / \
+                                      已回收：没有找到这次运行的画面尺寸记录，这一类记录已从账本收走"
+            .to_owned(),
+        (None, Absent::NotKnown) => "not known: no geometry observation of this run was found, and \
+                                     whether it was reclaimed was not read / \
+                                     说不清：没有找到这次运行的画面尺寸记录，是不是已被回收也没读出来"
+            .to_owned(),
+        (Some(line), absent) if !named && absent != Absent::NeverRecorded => format!(
+            "{line}; an observation that named it may have been reclaimed / 写了尺寸的那条可能已被回收"
+        ),
+        (Some(line), _) => line,
+    }
+}
+
+/// What a geometry observation says of the display: the device frame's size as stored, the package's
+/// coordinate space and how the one was mapped onto the other.
+fn display_line(geometry: &Geometry) -> String {
     match (geometry.device, &geometry.map) {
         (Some((width, height)), Some(map)) => {
             let how = match map.kind.as_str() {
@@ -283,7 +305,18 @@ fn targets_table(report: &RunReport, mask: &Mask) -> String {
             "from the recognition record: matched or not and each page's best score, no \
              threshold / 来自识别记录"
         }
-        ScoreSource::Nothing => "none recorded / 没有记录",
+        // Workflow #285 (since 0.12.206): none found is not none recorded.
+        ScoreSource::Nothing => match report.absent_targets() {
+            Absent::NeverRecorded => "none recorded / 没有记录",
+            Absent::Reclaimed => {
+                "reclaimed: none found, and records of their kind were taken out of the ledger / \
+                 已回收：没有找到，这一类记录已从账本收走"
+            }
+            Absent::NotKnown => {
+                "not known: none found, and whether they were reclaimed was not read / \
+                 说不清：没有找到，是不是已被回收也没读出来"
+            }
+        },
     };
     let mut out = format!("- Targets / 目标 ({from})\n\n");
     if !scores.targets.is_empty() {
@@ -352,6 +385,89 @@ fn frames_line(report: &RunReport, page: &Page<'_>) -> String {
     format!("- Frames / 截图: {}\n", names.join(", "))
 }
 
+/// Workflow #285 (since 0.12.206; `contracts/ledger-observer.md` §11.12): what was reclaimed of the run's
+/// records, a line for each class with how many, how far its latest round is and when that was written,
+/// and one when that was not read; none when nothing was. Of a class that was chosen and has lost none
+/// yet the line says that, and the rest of the section what it always said.
+fn reclaimed_lines(report: &RunReport) -> String {
+    let Some(said) = &report.reclaimed else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for read in &said.classes {
+        let (class, class_zh) = match read.class {
+            ReclaimedClass::Steps => ("step records", "逐步经过"),
+            ReclaimedClass::Observations => ("frame and sample records", "逐帧识别和采样"),
+        };
+        let (state, state_zh) = match read.state {
+            ReclaimState::Marked => ("more are being taken out", "还在收"),
+            ReclaimState::Done => ("what was due is taken out", "到期该收的收完了"),
+            ReclaimState::Partial => ("stopped after a part", "收了一部分停下了"),
+        };
+        let (records, at) = (read.records, utc(read.at_unix_ms));
+        if read.state == ReclaimState::Marked && records == 0 {
+            out.push_str(&format!(
+                "- To be reclaimed / 待回收: its {class} are chosen because their look-back is over, and \
+                 none of them has been taken out of the ledger yet ({at}) / {class_zh}的记录到期，已选中\
+                 待回收，还没有收走任何一条（{at}）\n"
+            ));
+            continue;
+        }
+        out.push_str(&format!(
+            "- Reclaimed / 已回收: {records} of its {class} were taken out of the ledger because their \
+             look-back is over ({state}, {at}) / {class_zh}的记录到期，已从账本收走 {records} 条\
+             （{state_zh}，{at}）\n"
+        ));
+    }
+    if let Some(code) = &said.unread_code {
+        out.push_str(&format!(
+            "- Reclaimed / 已回收: not known of every kind of its records: what the ledger says of it was \
+             not read (`{code}`) / 说不清是不是每一类记录都还在：账本里这一项没读出来（`{code}`）\n"
+        ));
+    }
+    out
+}
+
+/// The line of the step the run ended in. Workflow #285 (since 0.12.206): that none was found is not
+/// called "none recorded" when its steps were reclaimed or that is not known, nor is the page of the
+/// first step found the one the run started on.
+fn step_line(report: &RunReport, mask: &Mask) -> String {
+    let absent = report.absent(ReclaimedClass::Steps);
+    let Some(step) = report.step() else {
+        return match absent {
+            Absent::NeverRecorded => {
+                "- Step / 步骤: none recorded (the run ended before its first step, or its steps \
+                 could not be read)\n"
+            }
+            Absent::Reclaimed => {
+                "- Step / 步骤: reclaimed: none found, and records of its steps were taken out of the \
+                 ledger, so this does not say that it ended before its first step / \
+                 已回收：没有找到步骤，它的逐步经过已从账本收走，不等于它没走到第一步\n"
+            }
+            Absent::NotKnown => {
+                "- Step / 步骤: not known: none found, and whether its steps were reclaimed was not \
+                 read / 说不清：没有找到步骤，是不是已被回收也没读出来\n"
+            }
+        }
+        .to_owned();
+    };
+    let page = mask.member("step_page", &step.page);
+    let first = mask.member(
+        "run_started_on_page",
+        first_page(report).unwrap_or("unknown"),
+    );
+    let index = step.step_index;
+    match absent {
+        Absent::NeverRecorded => format!(
+            "- Step / 步骤: {index} (started on page `{page}`; the run started on page `{first}`)\n"
+        ),
+        Absent::Reclaimed | Absent::NotKnown => format!(
+            "- Step / 步骤: {index} (started on page `{page}`; the first of its steps still found \
+             started on page `{first}` / 还找得到的第一步从 `{first}` 页开始)\n"
+        ),
+    }
+}
+
 fn run_section(number: usize, report: &RunReport, page: &Page<'_>, mask: &Mask) -> String {
     let row = &report.row;
     let mut out = format!(
@@ -373,29 +489,13 @@ fn run_section(number: usize, report: &RunReport, page: &Page<'_>, mask: &Mask) 
         "- Package / 包: {}\n",
         mask.member("package", row.package.as_deref().unwrap_or("unknown"))
     ));
-    match report.step() {
-        Some(step) => out.push_str(&format!(
-            "- Step / 步骤: {} (started on page `{}`; the run started on page `{}`)\n",
-            step.step_index,
-            mask.member("step_page", &step.page),
-            mask.member(
-                "run_started_on_page",
-                first_page(report).unwrap_or("unknown")
-            )
-        )),
-        None => out.push_str(
-            "- Step / 步骤: none recorded (the run ended before its first step, or its steps \
-             could not be read)\n",
-        ),
-    }
+    out.push_str(&reclaimed_lines(report));
+    out.push_str(&step_line(report, mask));
     out.push_str(&format!(
         "- Last page recognised / 最后识别的页: `{}`\n",
         mask.member("last_page", last_page(report))
     ));
-    out.push_str(&format!(
-        "- Display / 显示: {}\n",
-        display_line(report.geometry())
-    ));
+    out.push_str(&format!("- Display / 显示: {}\n", display(report)));
     out.push_str(&targets_table(report, mask));
     out.push_str(&frames_line(report, page));
     if report.excerpt_cut {
@@ -691,14 +791,19 @@ pub(super) fn page(page: &Page<'_>, mask: &Mask) -> String {
 
 fn run_data(report: &RunReport, page: &Page<'_>) -> Value {
     let ended = report.row.ended_with.as_ref();
-    json!({
+    // Workflow #285 (since 0.12.206): the first step found is the run's first when none is gone.
+    let started_on = match report.absent(ReclaimedClass::Steps) {
+        Absent::NeverRecorded => first_page(report),
+        Absent::Reclaimed | Absent::NotKnown => None,
+    };
+    report.with_reclaimed(json!({
         "listing": row_json(&report.row),
         "ended_with_description": ended.and_then(|code| description(code.as_str())),
         "step": report.step().map(|step| step.step_index),
         "step_page": report.step().map(|step| step.page.as_str()),
-        "run_started_on_page": first_page(report),
+        "run_started_on_page": started_on,
         "last_page": last_page(report),
-        "display": display_line(report.geometry()),
+        "display": display(report),
         "scores": report.scores.json(),
         "frames": report.frames.iter().map(|frame| json!({
             "file": frame.name,
@@ -706,7 +811,7 @@ fn run_data(report: &RunReport, page: &Page<'_>) -> Value {
         })).collect::<Vec<_>>(),
         "excerpt_cut": report.excerpt_cut,
         "missing": report.warnings.iter().map(cli_line::warning).collect::<Vec<_>>(),
-    })
+    }))
 }
 
 /// `summary.json`: the summary's data.

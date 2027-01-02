@@ -643,8 +643,8 @@ impl RuntimeOperationKind {
 /// lifted by hand (0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand):
 /// `LiftTaskPause` joins it before the console sends it. Workflow #285 (0.12.206): `LedgerHold` and
 /// `LedgerHoldView` join it before the console sends them, a ledger hold made or let go and every hold
-/// read; and `ReclaimedRuns`, which the operations `runs`, `run show` and `run evidence` send, so that
-/// each of them stays whole on this entry.
+/// read; and `ReclaimedRuns`, which the operations `runs`, `run show`, `run evidence` and `report
+/// export` send, so that each of them stays whole on this entry.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(

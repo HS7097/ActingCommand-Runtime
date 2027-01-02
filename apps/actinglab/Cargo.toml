@@ -45,6 +45,8 @@ sha2 = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+# Workflow #285: a ledger without the records that were reclaimed, made by hand.
+actingcommand-ledger = { workspace = true, features = ["test-hooks"] }
 # Workflow #433 LABDO-1: the runtime client's fake of a failed check after a Lab receipt.
 actingcommand-runtime-client = { workspace = true, features = ["test-support"] }
 # #285 S2: what a command opened and checked whole.

@@ -1504,10 +1504,25 @@ is read.
   Without it nothing of the run was reclaimed, and what it lacks was never recorded. A row that does not
   read is said there, `ledger_reclaimed_run_unreadable`, and a table that cannot be read by its failure's
   code; neither fails the answer. A ledger of format 2 is asked its format's number alone.
+- **Who says that there was none.** The Lab's `report export` ([problem-report.md](problem-report.md)) and
+  `recognition-regression` ([recognition-regression.md](recognition-regression.md)), which say in words or
+  by a status that a run recorded no step, target, geometry observation or recognition, ask this first and
+  say it only where no record of that class was taken out: with `records` above 0 it is reclaimed, and
+  where the row or the request did not read it is not known. A class that is `marked` with 0 `records` has
+  lost none yet, so what the run lacked when it was read was never recorded.
+  `recognition-regression` reads the rows of its state root itself
+  (`GlobalLedger::reclaimed_runs_offline`), and tells each frame apart by its file and the run's capture
+  summary, for a frame whose file is there keeps the records that name it. Nor is what is left taken for
+  what is gone: where recognitions of a run are gone, `run evidence`, and with it the report, gives a step
+  that names no frame by its input none that is not its own by what both say, one from before the step
+  before it began or one that recognized another page than the step started from. The run's first step is
+  told by the page alone, and one of the same page made since the step before it began is taken for the
+  step's own.
 - **The Lab asks it with a request of its own** (`ReclaimedRuns`), once the run is read, whatever format
-  the ledger has. Where that request itself fails, the answer has one member more: each run asked about
+  the ledger has; a Runtime answers it while it prepares and while it stops, as it does `QueryRuns`. Where
+  that request itself fails, the answer has one member more: each run asked about
   gets a `reclaimed` with the failure's code as its `unread_code` and no class. This can happen on a
-  ledger of format 2 too, as while the Runtime stops; the rest of the answer is whole. A connection that
+  ledger of format 2 too, as when the connection is lost; the rest of the answer is whole. A connection that
   ends at the request is such a failure (`runtime_operation_unsupported`) where the manifest declares
   `runtime-client` 58 or later; where it cannot be learnt what the Runtime declares, it is a Runtime that
   does not know the request and has nothing to say.
