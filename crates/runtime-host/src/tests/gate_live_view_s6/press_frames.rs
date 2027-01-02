@@ -177,8 +177,12 @@ fn s6_p1_a_control_on_the_video_leaves_the_window_live_and_begins_on_the_frame_t
         "live_view_control_invalid"
     );
 
-    // The next one finds it there, the screen quiet for longer than it was late.
-    managed.clock.advance(3_001);
+    // The next one finds it there, the stream quiet for as long as the settings ask.
+    managed.clock.advance(3_000);
+    managed
+        .displays
+        .stream()
+        .quiet_for(Duration::from_millis(3_000));
     let control_id = waiting(&call(Control::TakeOver {}));
     let frames = watch(managed.console, control_id).expect("the next control");
     kept(&frames, late.frame_seq, 12);

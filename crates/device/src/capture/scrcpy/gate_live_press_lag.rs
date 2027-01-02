@@ -12,11 +12,16 @@
 //! - lp_d2: the first picture past the one a reader had is known with its own time, however many came
 //!   after it and though none was read; a number the stream has not reached, and one of longer ago
 //!   than the last seconds, are not known; a stream that ended still says it.
+//! - lp_d3: the reader thread's own loop over a socket and a decoder that take their time: the stream
+//!   waits only from the moment it asks for the next packet, and is busy from the moment that came
+//!   until its picture is there, through a slow payload and a slow decode.
 
 // The instant every time here is counted from: the module's tests' own (`tests::counted_from`),
 // taken once and never used to measure anything; this gate reads no clock of its own.
-use super::tests::counted_from as origin;
+use super::tests::{counted_from as origin, media_packet, session_packet};
 use super::*;
+use std::cell::{Cell, RefCell};
+use std::io::Cursor;
 
 /// The window a press looks for the fastest picture in, as shipped.
 const WINDOW: Duration = Duration::from_secs(600);
@@ -42,13 +47,17 @@ fn stream() -> (Arc<FrameSlot>, LiveStream) {
     (slot, stream)
 }
 
+fn blank() -> StreamPicture {
+    StreamPicture::rgb8(SIZE.0, SIZE.1, vec![0; (SIZE.0 * SIZE.1 * 3) as usize])
+}
+
 /// A picture the device encoded at `sent_ms` and the host read at `came_ms`, both counted from the
 /// origin; its sequence.
 fn publish(slot: &FrameSlot, sent_ms: u64, came_ms: u64) -> u64 {
     let mut sequence = 0;
     slot.update(|state| {
         sequence = state.publish(
-            StreamPicture::rgb8(SIZE.0, SIZE.1, vec![0; (SIZE.0 * SIZE.1 * 3) as usize]),
+            blank(),
             (DEVICE_ORIGIN_MS + sent_ms) * 1_000,
             origin() + ms(came_ms),
         );
@@ -133,4 +142,77 @@ fn lp_d2_the_first_picture_past_a_readers_is_known_with_its_own_time_though_none
         LiveStreamWait::Ended
     ));
     assert_eq!(ago(first + 1, 61_000), Some(ms(1_000)));
+}
+
+/// The socket or the decoder of a stream, which takes its time: the clock moves on by two seconds
+/// with each read and by three with a decode, and what the stream says by then is noted.
+struct Slow<'a> {
+    now: &'a Cell<Instant>,
+    stream: &'a LiveStream,
+    said: &'a RefCell<Vec<LiveStreamIntake>>,
+    bytes: Cursor<Vec<u8>>,
+}
+
+impl Slow<'_> {
+    fn takes(&self, span: Duration) {
+        let now = self.now.get() + span;
+        self.now.set(now);
+        self.said.borrow_mut().push(self.stream.intake(now));
+    }
+}
+
+impl Read for Slow<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.takes(ms(2_000));
+        self.bytes.read(out)
+    }
+}
+
+impl StreamDecoder for Slow<'_> {
+    fn decode(&mut self, _packet: &[u8]) -> Result<Option<StreamPicture>, StreamEnd> {
+        self.takes(ms(3_000));
+        Ok(Some(blank()))
+    }
+}
+
+#[test]
+fn lp_d3_a_stream_waits_only_while_its_thread_asks_for_the_next_packet() {
+    let (slot, stream) = stream();
+    let now = Cell::new(origin());
+    let said = RefCell::new(Vec::new());
+    let slow = |bytes| Slow {
+        now: &now,
+        stream: &stream,
+        said: &said,
+        bytes: Cursor::new(bytes),
+    };
+    // A session, one picture, and then the socket closes.
+    let bytes = [
+        session_packet(SIZE.0, SIZE.1),
+        media_packet(DEVICE_ORIGIN_MS * 1_000, false, &[1]),
+    ]
+    .concat();
+    let end = StreamPump::new(ExpectedVideo::of(None, SIZE)).run(
+        &mut slow(bytes),
+        &mut slow(Vec::new()),
+        &slot,
+        &|| now.get(),
+    );
+    assert_eq!(end, StreamEnd::SocketClosed);
+    assert_eq!(
+        *said.borrow(),
+        [
+            LiveStreamIntake::Waiting(ms(2_000)),
+            LiveStreamIntake::Waiting(ms(2_000)),
+            LiveStreamIntake::Busy(ms(2_000)),
+            LiveStreamIntake::Busy(ms(5_000)),
+            LiveStreamIntake::Waiting(ms(2_000)),
+        ],
+        "the session, the picture's header, its payload, its decode, the close"
+    );
+    // The picture came five seconds ago, and the stream has been quiet for two of them.
+    let came = stream
+        .arrival(1, WINDOW, now.get())
+        .expect("the picture that came");
+    assert_eq!(came.ago, ms(5_000));
 }

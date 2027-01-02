@@ -39,9 +39,9 @@ use super::{
     CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFloor, CaptureFrameTransform,
     CaptureGeometryObservation, CaptureGeometryUnknownReason, CaptureRotation,
     CaptureRotationObservation, Frame, FrameStreamStamp, LiveStream, LiveStreamArrival,
-    LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture, LiveStreamSource, LiveStreamWait,
-    MAX_LIVE_STREAM_LAG_WINDOW, PixelFormat, read_adb_capture_geometry, require_geometry_open,
-    verify_adb_device,
+    LiveStreamEnded, LiveStreamGeometry, LiveStreamIntake, LiveStreamPicture, LiveStreamSource,
+    LiveStreamWait, MAX_LIVE_STREAM_LAG_WINDOW, PixelFormat, read_adb_capture_geometry,
+    require_geometry_open, verify_adb_device,
 };
 use crate::adb::{Adb, AdbConfig, CommandOutput, parse_wm_size, stop_child};
 use crate::{
@@ -639,6 +639,10 @@ pub(crate) struct SlotState {
     /// [`MAX_LIVE_STREAM_LAG_WINDOW`]: what the lag of a picture is counted from. Never the whole
     /// stream's smallest, since the two clocks drift apart.
     fastest: VecDeque<(Instant, i128)>,
+    /// Whether the reader thread waits for its next packet, or has one it is not done with, and since
+    /// when ([`LiveStreamSource::intake`]).
+    waiting: bool,
+    intake_since: Instant,
     video: Option<(u32, u32)>,
     sessions: u64,
     ended: Option<StreamEnd>,
@@ -653,6 +657,8 @@ impl SlotState {
             next_sequence: 1,
             offsets: VecDeque::new(),
             fastest: VecDeque::new(),
+            waiting: false,
+            intake_since: epoch,
             video: None,
             sessions: 0,
             ended: None,
@@ -734,6 +740,16 @@ impl SlotState {
             ago: at.saturating_duration_since(arrived),
             lag: Duration::from_micros(u64::try_from(lag_us).unwrap_or(u64::MAX)),
         })
+    }
+
+    /// [`LiveStreamSource::intake`].
+    fn intake(&self, at: Instant) -> LiveStreamIntake {
+        let span = at.saturating_duration_since(self.intake_since);
+        if self.waiting {
+            LiveStreamIntake::Waiting(span)
+        } else {
+            LiveStreamIntake::Busy(span)
+        }
     }
 
     fn end(&mut self, end: StreamEnd) {
@@ -833,6 +849,16 @@ impl FrameSlot {
             change(&mut state);
         }
         self.ready.notify_all();
+    }
+
+    /// The reader thread waits for its next packet from `at` on, or (`waiting` false) has it. Wakes
+    /// nobody, since no frame came of it; a poisoned state is left alone as [`Self::update`] leaves
+    /// it.
+    fn note_intake(&self, waiting: bool, at: Instant) {
+        if let Ok(mut state) = self.state.lock() {
+            state.waiting = waiting;
+            state.intake_since = at;
+        }
     }
 
     fn video(&self) -> Option<(u32, u32)> {
@@ -1003,6 +1029,16 @@ impl<C: SlotClock + Send + Sync> LiveStreamSource for SlotLiveSource<C> {
         let state = self.slot.state.lock().ok()?;
         state.arrival(sequence, lag_window, at)
     }
+
+    /// Nothing comes out of a slot whose lock was poisoned: as one stuck for ever.
+    fn intake(&self, at: Instant) -> LiveStreamIntake {
+        self.slot
+            .state
+            .lock()
+            .map_or(LiveStreamIntake::Busy(Duration::MAX), |state| {
+                state.intake(at)
+            })
+    }
 }
 
 /// The console's live view, S3: the handle a backend hands of its stream, and the slot it reads,
@@ -1103,15 +1139,19 @@ impl StreamPump {
         }
     }
 
+    /// `now` reads the time, as a packet has come and as the wait for the next one begins: that wait
+    /// is the only time the stream counts as quiet, and not one spent on a packet.
     pub(crate) fn pump_one(
         &mut self,
         reader: &mut dyn Read,
         decoder: &mut dyn StreamDecoder,
         slot: &FrameSlot,
-        arrival: &dyn Fn() -> Instant,
+        now: &dyn Fn() -> Instant,
     ) -> Result<(), StreamEnd> {
         let mut header = [0u8; PACKET_HEADER_BYTES];
+        slot.note_intake(true, now());
         read_stream(reader, &mut header)?;
+        slot.note_intake(false, now());
         let flags_and_pts = u64::from_be_bytes([
             header[0], header[1], header[2], header[3], header[4], header[5], header[6], header[7],
         ]);
@@ -1134,7 +1174,7 @@ impl StreamPump {
         }
         let mut payload = vec![0u8; last as usize];
         read_stream(reader, &mut payload)?;
-        let received_at = arrival();
+        let received_at = now();
         let picture = decoder.decode(&payload)?;
         if flags_and_pts & CONFIG_PACKET_FLAG != 0 {
             return Ok(());
@@ -1159,10 +1199,10 @@ impl StreamPump {
         reader: &mut dyn Read,
         decoder: &mut dyn StreamDecoder,
         slot: &FrameSlot,
-        arrival: &dyn Fn() -> Instant,
+        now: &dyn Fn() -> Instant,
     ) -> StreamEnd {
         let end = loop {
-            if let Err(end) = self.pump_one(reader, decoder, slot, arrival) {
+            if let Err(end) = self.pump_one(reader, decoder, slot, now) {
                 break end;
             }
         };

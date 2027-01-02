@@ -47,8 +47,8 @@ use actingcommand_contract::{
     LiveViewState, LiveViewStatusEntry, MAX_LIVE_VIEW_TTL_MS,
 };
 use actingcommand_device::{
-    LiveStream, LiveStreamArrival, LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture,
-    LiveStreamSource, LiveStreamWait,
+    LiveStream, LiveStreamArrival, LiveStreamEnded, LiveStreamGeometry, LiveStreamIntake,
+    LiveStreamPicture, LiveStreamSource, LiveStreamWait,
 };
 use actingcommand_live_view_surface::{
     EndWord, FrameSource, ImageBound, LiveFrame, PauseWord, SurfaceSize, ViewState as SurfaceState,
@@ -61,7 +61,7 @@ pub(super) const INTERVAL_AT_60: u64 = 17;
 
 /// The fake device's stream: the newest picture a test published (its sequence, size and byte
 /// value), the video size, what its pictures are of the display when a test says it, how late they
-/// come, and whether it ended.
+/// come, for how long it has waited for the next one, and whether it ended.
 #[derive(Default)]
 pub(super) struct FakeStream {
     state: Mutex<FakeStreamState>,
@@ -74,6 +74,7 @@ struct FakeStreamState {
     video: Option<(u32, u32)>,
     geometry: Option<LiveStreamGeometry>,
     lag: Duration,
+    waited: Duration,
     ended: bool,
 }
 
@@ -100,6 +101,7 @@ impl FakeStream {
         let sequence = state.newest.map_or(1, |(sequence, ..)| sequence + 1);
         state.newest = Some((sequence, size, value));
         state.video = Some(size);
+        state.waited = Duration::ZERO;
         drop(state);
         self.changed.notify_all();
         sequence
@@ -124,6 +126,11 @@ impl FakeStream {
     /// Its pictures come `lag` later than its fastest from now on.
     pub(super) fn late_by(&self, lag: Duration) {
         self.state.lock().expect("fake stream").lag = lag;
+    }
+
+    /// It has waited `span` for its next picture by now.
+    pub(super) fn quiet_for(&self, span: Duration) {
+        self.state.lock().expect("fake stream").waited = span;
     }
 
     pub(super) fn end(&self) {
@@ -194,6 +201,10 @@ impl LiveStreamSource for FakeStream {
                 ago: Duration::ZERO,
                 lag: state.lag,
             })
+    }
+
+    fn intake(&self, _at: Instant) -> LiveStreamIntake {
+        LiveStreamIntake::Waiting(self.state.lock().expect("fake stream").waited)
     }
 }
 
