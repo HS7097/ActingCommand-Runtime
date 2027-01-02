@@ -17,12 +17,17 @@
 //   the old one had counted nothing or not all, and a count that is another is found.
 // - (i) A check that is not passed names the file and both answers, the run, and the types.
 // - (j) The time of each pass is told once, and a watch beside another has passes of its own.
+// - (k13) The performance summaries before the start line that the open of a start reads on its way back
+//   to the owners it needs stay, whatever `ledger_observer.history_page_rows` it runs under, and with
+//   what those opens read the new database passes, which has them; older ones go all the same.
 //
 // The ledgers are laid out as `gate_285_r1` does, whose columns are set by hand: the writing looks at
-// each record's bytes, hash, tag and predecessor, which that leaves as they were. The one of (b) is
-// made of records as they are written alone. A segment is 64 records here. No clock, no sleep.
+// each record's bytes, hash, tag and predecessor, which that leaves as they were. Those of (b), (h) and
+// (k13) are made of records as they are written alone. A segment is 64 records here. No clock, no sleep.
 
 use super::*;
+use crate::global::history::DEFAULT_HISTORY_PAGE_ROWS;
+use crate::global::{LedgerFailurePlan, LedgerOpenTiming, LedgerWritePolicy};
 use actingcommand_runtime_database::{DATABASE_FILE, INTEGRITY_KEY_FILE, RebuildSettings};
 use std::path::Path;
 
@@ -115,7 +120,9 @@ fn sample() -> Fixture {
 }
 
 /// A ledger of records as they are written, whose columns nobody set: those of a start long gone, and the
-/// starts of the two latest owners, of which everything stays.
+/// starts of the two latest owners, of which everything stays. Of the first one's records the replaced
+/// publications go; its summaries stay, since the open of a start reads back over all of so short a
+/// ledger.
 fn as_written() -> Fixture {
     let mut book = Book::new();
     let owner = book.owner();
@@ -132,6 +139,85 @@ fn as_written() -> Fixture {
     let line = book.starts_again();
     book.append();
     book.closed(line)
+}
+
+/// A ledger of records as they are written whose last starts lie far apart.
+struct FarApart {
+    fixture: Fixture,
+    /// Summaries of an owner long gone, from long before the start line.
+    older: Vec<u64>,
+    /// More of them, the last records before the start line.
+    read_back: Vec<u64>,
+}
+
+fn starts_far_apart() -> FarApart {
+    // How long the epoch is that an open reads back whole.
+    const EPOCH: usize = 300;
+    let mut book = Book::new();
+    let gone = book.owner();
+    book.measured(gone);
+    book.start(AT_MS);
+    let older = [(); 3].map(|()| book.measured(gone)).to_vec();
+    // Farther than any page's rows take an open back before that epoch.
+    book.quiet(MAX_HISTORY_PAGE_ROWS + 2 * EPOCH);
+    let read_back = (0..40).map(|_| book.measured(gone)).collect();
+    let long = book.owner();
+    let line = book.measured(long);
+    book.start(AT_MS);
+    book.quiet(EPOCH);
+    let end = book.measured(long);
+    // The start after it closed what it left, so the next one needs it too: its open reads back from the
+    // start of this owner over that epoch, in chunks that double, and past its first record.
+    let closing = book.owner();
+    book.observed(closing, AT_MS);
+    book.imported(closing, long, end);
+    book.start(AT_MS);
+    book.starts_again();
+    book.append();
+    FarApart {
+        fixture: book.closed(line),
+        older,
+        read_back,
+    }
+}
+
+/// What the opens of starts read of the ledger of `fixture`, as `ledger_observer.start_read_log_path`
+/// tells it, one with pages of each of `page_rows`. Each authenticates the newest record alone: the whole
+/// of so short a ledger would be its tail otherwise.
+fn read_by_opens(fixture: &Fixture, page_rows: &[usize]) -> Bits {
+    let root = fixture.root.path();
+    fixture.database.keep_read_rows();
+    for rows in page_rows {
+        let policy = LedgerWritePolicy::new(1, vec![0], 120_000, 1_000, 1 << 30);
+        let plan = LedgerFailurePlan::new(
+            policy.expect("the write policy"),
+            &root.canonicalize().expect("the root's path"),
+            None,
+            *IdentifierIssuer::new()
+                .expect("identifier issuer")
+                .mint_owner_epoch()
+                .expect("owner epoch")
+                .transport(),
+            NOW_MS,
+        )
+        .with_open_verify_tail_records(1)
+        .with_history_page_rows(*rows);
+        let limits = MaintenanceLimits::default();
+        let deadline = limits.deadline().expect("deadline");
+        LedgerMaintenance::acquire(root, false, limits, deadline)
+            .expect("the maintenance owner")
+            .open_writer_timed(
+                Arc::clone(&fixture.database),
+                OWNER.into(),
+                Some(plan),
+                &mut LedgerOpenTiming::default(),
+            )
+            .expect("the open of a start")
+            .close()
+            .expect("close the writer");
+    }
+    let read = fixture.database.read_rows();
+    Bits(read.expect("the rows read are kept"))
 }
 
 fn with(
@@ -469,7 +555,7 @@ fn r4_a_a_new_database_has_everything_but_the_plans_records_and_passes_every_che
 fn r4_b_a_runtimes_writer_opens_the_new_database_and_goes_on_in_it() {
     let fixture = as_written();
     let written = written(&fixture, fixture.plan());
-    assert!(written.built.removed.records >= 90, "{:?}", written.built);
+    assert!(written.built.removed.records >= 49, "{:?}", written.built);
     let comparison = written.compared(&fixture, written.folder.path(), &side(&fixture), None);
     assert!(comparison.passed(), "{comparison:?}");
 
@@ -1212,6 +1298,75 @@ fn r4_i_a_check_that_is_not_passed_names_the_file_the_run_and_the_types() {
         found(&comparison, Check::StartsSame),
         format!("lab_relations run={DONE_RUN} only_in=old differing=1")
     );
+}
+
+#[test]
+fn r4_k13_what_the_open_of_a_start_reads_back_over_stays_and_is_in_the_new_database() {
+    use LedgerReclaimRule as Rule;
+    let FarApart {
+        fixture,
+        older,
+        read_back,
+    } = starts_far_apart();
+    let plan = fixture.plan();
+    assert_eq!(plan.start_line.sequence, fixture.line, "{plan:?}");
+    assert_eq!(
+        kept(&plan),
+        BTreeMap::from([
+            // The first and the last summary of the epoch that is read back whole.
+            (Rule::AfterStartLine, 2),
+            (Rule::LastNamed, 1),
+            (Rule::ReadBackByStart, read_back.len() as u64),
+        ]),
+        "{plan:?}"
+    );
+    let goes = (1..=plan.head_sequence)
+        .filter(|sequence| plan.removes(*sequence))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        goes, older,
+        "the ones no open reads go, and nothing else: {plan:?}"
+    );
+    let out = tempfile::tempdir().expect("an empty folder");
+    plan.write(out.path()).expect("the three files");
+    let page = std::fs::read_to_string(out.path().join("plan.md")).expect("the owner's page");
+    assert!(page.contains("启动时往回找会读到的性能记录 40"), "{page}");
+
+    // The least, the default and the most rows a page may have.
+    let read = read_by_opens(
+        &fixture,
+        &[1, DEFAULT_HISTORY_PAGE_ROWS, MAX_HISTORY_PAGE_ROWS],
+    );
+    for sequence in &read_back {
+        assert!(
+            read.has(*sequence),
+            "{sequence} is read: the rule is needed"
+        );
+    }
+    assert_eq!(
+        read.each()
+            .filter(|sequence| plan.removes(*sequence))
+            .collect::<Vec<_>>(),
+        Vec::<u64>::new(),
+        "no open reads anything that goes"
+    );
+
+    let written = written(&fixture, plan);
+    let whole = written.folder.path();
+    let comparison = written.compared(&fixture, whole, &side(&fixture), Some(&read.0));
+    assert!(
+        comparison.passed()
+            && comparison
+                .checks
+                .iter()
+                .any(|result| result.check == LedgerReclaimCheck::StartReadsPresent),
+        "{comparison:?}"
+    );
+    let stored = stored_sequences(&raw(&whole.join(DATABASE_FILE)), "ledger_events")
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    assert!(read_back.iter().all(|sequence| stored.contains(sequence)));
+    assert!(older.iter().all(|sequence| !stored.contains(sequence)));
 }
 
 #[test]
