@@ -3222,23 +3222,42 @@ pub(crate) static START_FLAGS: FlagLists = FlagLists {
     switches: &[],
 };
 
+/// The answer's member of a start with the change it ended first ([`super::settle_answered`]).
+const SETTLED_OPERATION: &str = "settled_operation";
+
 /// `install start --root <root> [--ack-guard <id>]...`. Workflow #434 LAB-3: the rescue module's
-/// `up` runs it with its face.
+/// `up` runs it with its face. Since 0.12.205 an unfinished change whose success is recorded is ended
+/// first and named in the answer, started or refused.
 pub(crate) fn start_command(
     words: &[&str],
     host: &dyn Host,
     face: super::Face,
 ) -> Result<Answer, Outcome> {
-    const START: InstallLocation = InstallLocation::Start;
     let flags = Flags::parse_by(words, &START_FLAGS)?;
     let paths = super::resolve_root(&flags)?;
     let acks = guards::parse_acks(&flags.list("--ack-guard"))?;
-    journal::refuse_unfinished(START, &paths)?;
-    let loaded = plan::load(&paths, START)?;
-    let _lock = WriterLock::take(&paths, loaded.settings.lock_wait_ms, START)?;
-    journal::refuse_unfinished(START, &paths)?;
-    let live = super::adopt::verify_live(START, &paths)?;
-    launch::refuse_running(host, &paths, &loaded.state_root, START)?;
+    let Some(settled) = super::settle_answered(host, &paths, InstallLocation::Start)? else {
+        return start_root(host, &paths, &acks, face);
+    };
+    start_root(host, &paths, &acks, face)
+        .unwrap_or_else(Answer::new)
+        .with(SETTLED_OPERATION, settled)
+}
+
+/// The start of `paths`'s Runtime with the acknowledged guards `acks`.
+fn start_root(
+    host: &dyn Host,
+    paths: &Paths,
+    acks: &[String],
+    face: super::Face,
+) -> Result<Answer, Outcome> {
+    const START: InstallLocation = InstallLocation::Start;
+    journal::refuse_unfinished(START, paths)?;
+    let loaded = plan::load(paths, START)?;
+    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, START)?;
+    journal::refuse_unfinished(START, paths)?;
+    let live = super::adopt::verify_live(START, paths)?;
+    launch::refuse_running(host, paths, &loaded.state_root, START)?;
     // The configuration passes the check-config of the build in `runtime\`.
     let checked = programs::check_config(
         host,
@@ -3258,11 +3277,11 @@ pub(crate) fn start_command(
             .commit_sha(live.commit.clone())
             .joined(CauseRelation::CausedBy, checked.received));
     }
-    let rows = vec![guards::adb(host, &paths, &loaded.config, &loaded.settings)];
-    if let Err(refusal) = guards::judge(face, START, &rows, &acks) {
+    let rows = vec![guards::adb(host, paths, &loaded.config, &loaded.settings)];
+    if let Err(refusal) = guards::judge(face, START, &rows, acks) {
         return Answer::new(refusal).with("guards", guards::values(&rows));
     }
-    let stopped = last_stop(host, &paths);
+    let stopped = last_stop(host, paths);
     let mut inputs = json!({
         "commit": live.commit,
         "s0_from": stopped.as_ref().map(|(id, _, _, _)| id),
@@ -3292,7 +3311,7 @@ pub(crate) fn start_command(
         },
     };
     let commit = live.commit.clone();
-    let mut operation = Operation::open(host, &paths, opening, |_| {
+    let mut operation = Operation::open(host, paths, opening, |_| {
         vec![
             (
                 StepKind::Start,
@@ -3307,7 +3326,7 @@ pub(crate) fn start_command(
         ]
     })?;
     operation
-        .record_guards(guards::values(&rows), &acks)
+        .record_guards(guards::values(&rows), acks)
         .map_err(|cause| operation.interrupted(cause))?;
     update::run(operation, &loaded, update::Entered::Continued)
 }

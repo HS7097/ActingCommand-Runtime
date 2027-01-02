@@ -9,8 +9,9 @@
 //!
 //! While the owner the request went to answers, only its terminal settles the operation. Once that
 //! owner is gone nothing can take the request any more ([`SettledBy`]): a later owner's
-//! registration and the file must both be the version before or both the candidate, and with no
-//! Runtime the file from before goes back, whatever was answered.
+//! registration and the file must both be the version before or both the candidate. With no Runtime
+//! the change of a recorded success stays, and any other goes back to the file from before. A file
+//! that is neither version is another change's: it stays, and the operation ends superseded.
 
 use super::host::Host;
 use super::journal::{self, Journal, Opening, Operation, Previous, StepKind, StepState};
@@ -48,21 +49,37 @@ const APPLY: usize = 2;
 const RETURNED_NOTE: &str = "no Runtime ran to say whether the change took effect: the binding file \
                              from before it is in place, which the next start reads. Once a Runtime \
                              answers, compare again and ask for the change anew";
+/// What the answer of a change that is not in effect under a later owner says of itself.
+const NOT_IN_USE_NOTE: &str = "the Runtime that answers now uses the binding file from before, which is \
+                               in place: the change is not in effect. Compare again and ask for it anew";
+/// What the answer of an operation another change overtook says of itself.
+const SUPERSEDED_NOTE: &str = "another change replaced the binding file while this operation was \
+                               unfinished. That file stands and nothing was moved: compare again before \
+                               asking for this change anew";
 
-/// How an operation ended whose own owner was gone: the member `settled_by` of its record and its
-/// answer, absent from one its own owner settled.
+/// How an operation ended otherwise than by its own owner's answer and checks: the member
+/// `settled_by` of its record and its answer, absent from one its own owner settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SettledBy {
     /// A later owner answers, and what it uses and the files agree.
     InUse,
+    /// The success recorded of the request, its files still in place.
+    Answered,
+    /// No Runtime runs and nothing was answered: the files of a removal that was sent stay.
+    Kept,
     /// No Runtime runs: the files from before the operation are in place.
     Returned,
+    /// Another change replaced the file since: that one stays.
+    Superseded,
 }
 
 impl SettledBy {
     /// The member's name.
     pub(crate) const MEMBER: &'static str = "settled_by";
+    /// The member beside it with the failure of a ledger that could not be read for the request's
+    /// terminal under a later owner.
+    pub(crate) const LOOKUP_FAILED: &'static str = "lookup_failed";
 }
 
 #[derive(Clone, Copy)]
@@ -262,13 +279,7 @@ impl Intent {
 
     fn compare(&self, snapshot: &BindingSnapshot, state: State) -> Result<(), Outcome> {
         let registry = handset_registry_sha256(&snapshot.registry);
-        let expected_file = if state == State::Original {
-            self.previous_file.clone()
-        } else {
-            HandsetBindingFile::Present {
-                sha256: self.candidate_sha256.clone(),
-            }
-        };
+        let expected_file = self.file_of(state);
         let same = snapshot.owner_epoch == self.owner_epoch
             && snapshot.config_sha256 == self.config_sha256
             && snapshot.config_version == self.config_version
@@ -290,28 +301,46 @@ impl Intent {
         Ok(())
     }
 
-    /// Which version a later owner uses, when its registration and the file say the same. Its
-    /// stamps are its own, so the comparison is of what it holds alone: the configuration, every
-    /// registered handset and the file it matches.
-    fn in_use(&self, snapshot: &BindingSnapshot) -> Result<State, Outcome> {
+    /// The binding file as it is in `state`.
+    fn file_of(&self, state: State) -> HandsetBindingFile {
+        match state {
+            State::Original => self.previous_file.clone(),
+            State::Installed | State::Applied => HandsetBindingFile::Present {
+                sha256: self.candidate_sha256.clone(),
+            },
+        }
+    }
+
+    /// Whether `file` is neither version of this operation: another change put it there.
+    fn is_theirs(&self, file: &HandsetBindingFile) -> bool {
+        *file != self.previous_file && *file != self.file_of(State::Applied)
+    }
+
+    /// Which version the owner that answers uses, when its registration and the file say the same;
+    /// `None` for another change's file that it uses. A later owner's stamps are its own, so the
+    /// comparison is of what it holds alone: the configuration, every registered handset and the
+    /// file it matches.
+    fn in_use(&self, snapshot: &BindingSnapshot) -> Result<Option<State>, Outcome> {
+        if !snapshot.matched || snapshot.config_sha256 != self.config_sha256 {
+            return Err(self.kind().changed());
+        }
+        if self.is_theirs(&snapshot.file) {
+            return Ok(None);
+        }
         let registry = handset_registry_sha256(&snapshot.registry);
-        let candidate = HandsetBindingFile::Present {
-            sha256: self.candidate_sha256.clone(),
-        };
-        let state = if registry == self.next_registry_sha256 && snapshot.file == candidate {
+        let state = if registry == self.next_registry_sha256
+            && snapshot.file == self.file_of(State::Applied)
+        {
             State::Applied
         } else if registry == self.registry_sha256 && snapshot.file == self.previous_file {
             State::Original
         } else {
             return Err(self.kind().changed());
         };
-        if !snapshot.matched
-            || snapshot.config_sha256 != self.config_sha256
-            || !self.identifies(snapshot)
-        {
+        if !self.identifies(snapshot) {
             return Err(self.kind().changed());
         }
-        Ok(state)
+        Ok(Some(state))
     }
 
     fn old_sha(&self) -> Option<&str> {
@@ -972,9 +1001,26 @@ struct Progress {
     not_submitted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     settled_by: Option<SettledBy>,
+    /// Why a later owner's ledger could not be read for the request's terminal. What that owner uses
+    /// and the file decide without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lookup_failed: Option<OutcomeEnvelope>,
 }
 
 impl Progress {
+    /// The refusal of the request, received or found in the ledger.
+    fn refusal(&self) -> Option<&OutcomeEnvelope> {
+        self.receipt
+            .iter()
+            .chain(&self.ledger)
+            .find_map(|proof| proof.rejected.as_ref())
+    }
+
+    /// Whether the success of the request is recorded, received or found in the ledger.
+    fn succeeded(&self) -> bool {
+        (self.receipt.is_some() || self.ledger.is_some()) && self.refusal().is_none()
+    }
+
     fn load(operation: &Operation<'_>, kind: Kind) -> Result<Self, Outcome> {
         let step = operation
             .journal()
@@ -1020,10 +1066,8 @@ impl Progress {
     ) -> Answer {
         if self.first_error.is_none() && !operation.ended() {
             self.first_error = self
-                .receipt
-                .iter()
-                .chain(&self.ledger)
-                .find_map(|proof| proof.rejected.clone())
+                .refusal()
+                .cloned()
                 .or_else(|| Some(cause.envelope(Detail::Codes)));
             if let Err(failure) = self.save(operation) {
                 cause = cause.joined(CauseRelation::Related, failure.codes_only());
@@ -1052,8 +1096,12 @@ enum End {
     Applied,
     Rejected(Outcome),
     NotSubmitted,
-    /// Sent, and the file from before in place again without the Runtime's refusal.
+    /// Sent, and with no Runtime the file from before in place again without a refusal.
     Returned,
+    /// Sent, and a later owner uses the file from before, without a refusal of the request.
+    NotInUse,
+    /// Another change's file is in place.
+    Superseded,
     Undone,
 }
 
@@ -1078,21 +1126,19 @@ impl Transaction<'_, '_> {
                 .compare(&self.intent.snapshot(session)?, state)?;
         }
         self.writer.check()?;
-        let expected = if state == State::Original {
-            self.intent.previous_file.clone()
-        } else {
-            HandsetBindingFile::Present {
-                sha256: self.intent.candidate_sha256.clone(),
-            }
-        };
-        if self.writer.version()? != expected {
+        if self.writer.version()? != self.intent.file_of(state) {
             return Err(kind.refused(InstallRefusal::BindingsChanged));
         }
         Ok(())
     }
 
-    /// Which version the later owner `owner` uses, read beside the file as it is now.
-    fn in_use(&self, operation: &Operation<'_>, owner: OwnerEpoch) -> Result<State, Outcome> {
+    /// Which version the owner `owner` that answers uses, read beside the file as it is now; `None`
+    /// for another change's.
+    fn in_use(
+        &self,
+        operation: &Operation<'_>,
+        owner: OwnerEpoch,
+    ) -> Result<Option<State>, Outcome> {
         self.check_place(operation)?;
         let kind = self.intent.kind();
         let session = self.session.as_deref().ok_or_else(|| kind.unconfirmed())?;
@@ -1247,25 +1293,73 @@ impl Transaction<'_, '_> {
 
     /// How an operation ends whose file from before is in place, once its own owner is gone.
     fn end_without_change(&self, operation: &Operation<'_>) -> End {
-        let refused = self
-            .progress
-            .receipt
-            .iter()
-            .chain(&self.progress.ledger)
-            .find_map(|proof| proof.rejected.clone());
         if operation.journal().undo.is_some() {
             End::Undone
-        } else if let Some(cause) = refused {
-            End::Rejected(cause.into_outcome())
+        } else if let Some(cause) = self.progress.refusal() {
+            End::Rejected(cause.clone().into_outcome())
         } else if operation.journal().steps[APPLY - 1].state == StepState::Planned {
             End::NotSubmitted
+        } else if self.session.is_some() {
+            End::NotInUse
         } else {
             End::Returned
         }
     }
 
-    /// No Runtime runs: nothing can take the request any more, and nothing says whether it was
-    /// taken. The file from before goes back, never "applied" by its presence alone.
+    /// The change is in effect, as `by` says it: its file is in place and stays.
+    fn end_in_effect(&mut self, by: SettledBy) -> End {
+        self.progress.settled_by = Some(by);
+        self.progress.returning = false;
+        self.progress.verified = true;
+        End::Applied
+    }
+
+    /// Another change's file is in place, and nothing of this operation is on its way: that file
+    /// stays, whoever asked for it, and nothing is moved.
+    fn end_superseded(&mut self) -> End {
+        self.progress.settled_by = Some(SettledBy::Superseded);
+        End::Superseded
+    }
+
+    /// Whether the owner the request went to uses another change's file by now. Only asked once the
+    /// request was never sent, or its terminal is known.
+    fn overtaken(&self, operation: &Operation<'_>) -> bool {
+        let theirs = self
+            .writer
+            .version()
+            .is_ok_and(|file| self.intent.is_theirs(&file));
+        theirs && matches!(self.in_use(operation, self.intent.owner_epoch), Ok(None))
+    }
+
+    /// No Runtime runs, so nothing can take the request any more. A recorded success stays with its
+    /// file: it may have been in effect for days. A file of neither version is another change's, and
+    /// so is the one from before beside a recorded success. Anything else goes back; a return that
+    /// began goes on.
+    fn settle_stopped(
+        &mut self,
+        operation: &mut Operation<'_>,
+        action: Action,
+    ) -> Result<End, Outcome> {
+        self.check_place(operation)?;
+        let file = self.writer.version()?;
+        let succeeded = self.progress.succeeded();
+        if self.intent.is_theirs(&file) {
+            return Ok(self.end_superseded());
+        }
+        if succeeded && file == self.intent.file_of(State::Applied) {
+            if matches!(action, Action::Undo(_)) {
+                return Err(self.intent.kind().refused(InstallRefusal::ChangeApplied));
+            }
+            return Ok(self.end_in_effect(SettledBy::Answered));
+        }
+        if succeeded && !self.progress.returning {
+            return Ok(self.end_superseded());
+        }
+        self.give_back(operation, action)
+    }
+
+    /// Nothing says whether the request was taken. The file from before goes back, never "applied" by
+    /// its presence alone.
     fn give_back(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
         if let Action::Undo(face) = action {
             operation.begin_undo(face.initiator())?;
@@ -1276,8 +1370,9 @@ impl Transaction<'_, '_> {
     }
 
     /// Another owner answers, so nothing can take the request any more. Its terminal is looked up
-    /// and kept; the operation ends only where what this owner uses and the file agree, and as
-    /// they say: a start takes the file whatever the request was answered. Nothing is moved.
+    /// and kept, and a ledger that cannot be read is noted: the operation ends only where what this
+    /// owner uses and the file agree, and as they say, since a start takes the file whatever the
+    /// request was answered. Nothing is moved.
     fn settle_later(
         &mut self,
         operation: &mut Operation<'_>,
@@ -1286,13 +1381,22 @@ impl Transaction<'_, '_> {
     ) -> Result<End, Outcome> {
         if self.progress.ledger.is_none()
             && operation.journal().steps[APPLY - 1].state != StepState::Planned
-            && let Some(proof) = self.find()?
         {
-            self.progress.ledger = Some(proof);
+            let found = self.find();
+            self.progress.lookup_failed = found
+                .as_ref()
+                .err()
+                .map(|cause| cause.envelope(Detail::Codes));
+            if let Ok(Some(proof)) = found {
+                self.progress.ledger = Some(proof);
+            }
             self.progress.save(operation)?;
         }
         let swap = operation.journal().steps[SWAP - 1].state;
-        let applied = self.in_use(operation, owner)? == State::Applied;
+        let Some(state) = self.in_use(operation, owner)? else {
+            return Ok(self.end_superseded());
+        };
+        let applied = state == State::Applied;
         if applied && matches!(action, Action::Undo(_)) {
             return Err(self.intent.kind().refused(InstallRefusal::ChangeApplied));
         }
@@ -1305,13 +1409,11 @@ impl Transaction<'_, '_> {
             operation.undone(SWAP, Some(config_swap::put_back_record(false)))?;
             operation.host().after_undone(operation.id(), SWAP)?;
         }
-        self.progress.settled_by = Some(SettledBy::InUse);
-        if !applied {
-            return Ok(self.end_without_change(operation));
+        if applied {
+            return Ok(self.end_in_effect(SettledBy::InUse));
         }
-        self.progress.returning = false;
-        self.progress.verified = true;
-        Ok(End::Applied)
+        self.progress.settled_by = Some(SettledBy::InUse);
+        Ok(self.end_without_change(operation))
     }
 
     fn run(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
@@ -1321,7 +1423,7 @@ impl Transaction<'_, '_> {
             self.submit(operation)?;
         }
         if self.session.is_none() {
-            return self.give_back(operation, action);
+            return self.settle_stopped(operation, action);
         }
         if let Some(owner) = self.later {
             return self.settle_later(operation, action, owner);
@@ -1332,6 +1434,9 @@ impl Transaction<'_, '_> {
                 // only return the file; never manufacture a second request.
                 if self.progress.receipt.is_some() || self.progress.ledger.is_some() {
                     return Err(unconfirmed());
+                }
+                if self.overtaken(operation) {
+                    return Ok(self.end_superseded());
                 }
                 if let Action::Undo(face) = action {
                     operation.begin_undo(face.initiator())?;
@@ -1347,6 +1452,9 @@ impl Transaction<'_, '_> {
             _ => return Err(unconfirmed()),
         }
         self.prove(operation)?;
+        if self.overtaken(operation) {
+            return Ok(self.end_superseded());
+        }
         let proof = self.progress.ledger.as_ref().ok_or_else(unconfirmed)?;
         if let Some(rejection) = &proof.rejected {
             let original = self
@@ -1378,6 +1486,12 @@ impl Transaction<'_, '_> {
         let result: OutcomeEnvelope =
             serde_json::from_value(log.result.clone().ok_or_else(unconfirmed)?)
                 .map_err(|_| unconfirmed())?;
+        // Another change stands since: nothing of this one is left to compare.
+        if log.steps[APPLY - 1].state == StepState::Done
+            && self.progress.settled_by == Some(SettledBy::Superseded)
+        {
+            return Ok(State::Original);
+        }
         if log.steps[APPLY - 1].state != StepState::Done
             || result.outcome().is(ActingctlCode::InstallCommandDone)
                 != (self.progress.verified || log.undo.is_some())
@@ -1396,7 +1510,7 @@ impl Transaction<'_, '_> {
             return Ok(ended);
         }
         if let Some(owner) = self.later {
-            if self.in_use(operation, owner)? != ended {
+            if self.in_use(operation, owner)? != Some(ended) {
                 return Err(kind.changed());
             }
             return Ok(ended);
@@ -1452,19 +1566,28 @@ fn transact(
         progress,
     };
     let id = operation.id().to_owned();
-    let answer = |outcome: Outcome, applied: bool, settled_by: Option<SettledBy>| {
+    let answer = |outcome: Outcome, applied: bool, progress: &Progress| {
         let mut answer = intent.answer(&id, outcome);
         answer.members.insert("changed".to_owned(), json!(applied));
         answer.members.insert("applied".to_owned(), json!(applied));
-        if let Some(settled_by) = settled_by {
+        if let Some(settled_by) = progress.settled_by {
             answer
                 .members
                 .insert(SettledBy::MEMBER.to_owned(), json!(settled_by));
         }
-        if settled_by == Some(SettledBy::Returned) {
+        let note = match progress.settled_by {
+            Some(SettledBy::Returned) => Some(RETURNED_NOTE),
+            Some(SettledBy::Superseded) => Some(SUPERSEDED_NOTE),
+            Some(SettledBy::InUse) if !applied => Some(NOT_IN_USE_NOTE),
+            _ => None,
+        };
+        if let Some(note) = note {
+            answer.members.insert("note".to_owned(), json!(note));
+        }
+        if let Some(failed) = &progress.lookup_failed {
             answer
                 .members
-                .insert("note".to_owned(), json!(RETURNED_NOTE));
+                .insert(SettledBy::LOOKUP_FAILED.to_owned(), json!(failed));
         }
         answer
     };
@@ -1476,11 +1599,7 @@ fn transact(
             Err(cause) => return Ok(work.progress.interrupted(&operation, intent, cause)),
         };
         let outcome = operation.retire_ended()?;
-        return Ok(answer(
-            outcome,
-            state == State::Applied,
-            work.progress.settled_by,
-        ));
+        return Ok(answer(outcome, state == State::Applied, &work.progress));
     }
     // Only while the owner the request went to answers can an undo cross a request on its way.
     let original = work.session.is_some() && work.later.is_none();
@@ -1515,6 +1634,13 @@ fn transact(
             .refused(InstallRefusal::RuntimeNotRunning)
             .path(&loaded.state_root)
             .install_operation_id(id.clone()),
+        End::NotInUse => kind
+            .refused(InstallRefusal::PostCheckFailed)
+            .install_operation_id(id.clone()),
+        End::Superseded => kind
+            .refused(InstallRefusal::BindingsChanged)
+            .path(writer.live())
+            .install_operation_id(id.clone()),
         End::Undone => super::done(InstallLocation::Undo)
             .installation_changed(true)
             .install_operation_id(id.clone()),
@@ -1529,7 +1655,8 @@ fn transact(
     let evidence = serde_json::to_value(&work.progress)
         .map_err(|error| operation.interrupted(files::json_failure(&error)))?;
     operation.close_with_end(APPLY, evidence);
-    let finished = if undo {
+    // An undo that began ends with the operation, superseded too.
+    let finished = if operation.journal().undo.is_some() {
         operation.finish_undo(&outcome)
     } else {
         operation.finish(&outcome)
@@ -1541,5 +1668,5 @@ fn transact(
         };
         return Ok(intent.interrupted(&id, error));
     }
-    Ok(answer(outcome, applied, work.progress.settled_by))
+    Ok(answer(outcome, applied, &work.progress))
 }

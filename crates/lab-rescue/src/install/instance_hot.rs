@@ -6,7 +6,9 @@
 //! check an answered apply or return an unsent/refused one; it can never send it. An apply
 //! whose reply was lost is looked up by its ids. Once the owner it went to is gone ([`Under`])
 //! nothing can take it any more: a later owner's selection and the file must name the same
-//! version, and with no Runtime the file from before goes back, whatever was answered.
+//! version. With no Runtime a recorded success stays, and so does a removal that was sent and not
+//! refused, since its Runtime may have dropped the application's pause already; any other change
+//! goes back to the file from before.
 
 use super::config_swap::{self, ADDED_INPUT, REMOVED_INPUT};
 use super::host::Host;
@@ -50,6 +52,10 @@ const WITHOUT_CHANGE_NOTE: &str = "the configuration from before the operation i
                                    it was asked of is gone, and with it the proof of what that one did to \
                                    the application's pause: look at the application and its pause once a \
                                    Runtime runs; next.resume ends a pause this operation left";
+/// What the answer of a removal nobody answered, kept with no Runtime running, says of itself.
+const KEPT_NOTE: &str = "no Runtime ran to say whether the removal took effect, and the one it was \
+                         asked of may have dropped the application's pause already, which no file brings \
+                         back: the configuration without the application stays, which the next start reads";
 
 /// Who answers for an unfinished operation now. A state root has one owner at a time, so another
 /// epoch, or none, proves the owner the requests went to gone.
@@ -274,6 +280,14 @@ impl Guard {
     }
 
     fn check(&self, view: &View, applied: bool, own_pause: Option<u64>) -> Result<(), Outcome> {
+        if self.peers != view.peers(&self.alias)? {
+            return Err(changed());
+        }
+        self.check_own(view, applied, own_pause)
+    }
+
+    /// The same but for the other applications: their pauses are other people's to change.
+    fn check_own(&self, view: &View, applied: bool, own_pause: Option<u64>) -> Result<(), Outcome> {
         let instructions = digest(&view.instructions)?;
         let same_settings = match (&self.after_removal, self.remove && applied) {
             (Some(retained), true) => {
@@ -285,7 +299,7 @@ impl Guard {
             }
             _ => instructions == self.instructions && self.overrides_at == view.overrides_at,
         };
-        if self.owner != view.owner || self.peers != view.peers(&self.alias)? || !same_settings {
+        if self.owner != view.owner || !same_settings {
             return Err(changed());
         }
         let target = view.instances.get(&self.alias);
@@ -603,6 +617,14 @@ struct Progress {
     ledger: Option<Proof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     settled_by: Option<SettledBy>,
+    /// Why a later owner's ledger could not be read for that terminal. What that owner uses and the
+    /// file decide without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lookup_failed: Option<OutcomeEnvelope>,
+    /// Of a removal: another owner has answered since. Started on the file without the application it
+    /// dropped the application's pause, so that file does not go back any more, refused or not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    started_since: bool,
 }
 
 impl Progress {
@@ -696,6 +718,18 @@ impl Progress {
         self.first_error.clone().map(OutcomeEnvelope::into_outcome)
     }
 
+    /// Whether the success of the apply is recorded: in its reply, or in the ledger once the reply
+    /// was lost.
+    fn succeeded(&self) -> bool {
+        self.apply
+            .as_ref()
+            .is_some_and(|sent| match (&sent.reply, &self.ledger) {
+                (Some(reply), _) => matches!(reply, Reply::Applied { .. }),
+                (None, Some(proof)) => proof.rejected.is_none(),
+                (None, None) => false,
+            })
+    }
+
     /// Whether a pause this operation asked for may still hold its target: one it was not refused
     /// and has no answer of its hand-back.
     fn may_hold(&self) -> bool {
@@ -778,6 +812,11 @@ impl Progress {
             answer
                 .members
                 .insert(SettledBy::MEMBER.to_owned(), json!(settled_by));
+        }
+        if let Some(failed) = &self.lookup_failed {
+            answer
+                .members
+                .insert(SettledBy::LOOKUP_FAILED.to_owned(), json!(failed));
         }
         answer
     }
@@ -997,6 +1036,7 @@ impl Transaction<'_> {
         operation: &Operation<'_>,
         change: &InstanceChange,
         terminal: TerminalEvent,
+        peers: bool,
     ) -> Result<String, Outcome> {
         let guard = self.guard;
         let id = serde_json::to_value(change.instance_id)
@@ -1013,12 +1053,13 @@ impl Transaction<'_> {
         {
             return Err(unresolved());
         }
-        self.adopted(operation)
+        self.adopted(operation, peers)
     }
 
     /// The change as the guard compares it with what the original owner uses, whether its reply
-    /// came or the ledger holds its terminal; the digest an ended operation has to give again.
-    fn adopted(&self, operation: &Operation<'_>) -> Result<String, Outcome> {
+    /// came or the ledger holds its terminal, the other applications (`peers`) as they were too or
+    /// not asked about; the digest an ended operation has to give again.
+    fn adopted(&self, operation: &Operation<'_>, peers: bool) -> Result<String, Outcome> {
         let guard = self.guard;
         if self.progress.returning
             || self.progress.hand_back.is_some()
@@ -1033,7 +1074,11 @@ impl Transaction<'_> {
             self.loaded,
             guard.command(),
         )?;
-        guard.check(&view, true, None)?;
+        if peers {
+            guard.check(&view, true, None)?;
+        } else {
+            guard.check_own(&view, true, None)?;
+        }
         self.installed(operation.paths())?;
         digest(&(
             view.selected_at,
@@ -1041,6 +1086,37 @@ impl Transaction<'_> {
             view.overrides_at,
             view.instances.get(&guard.alias),
         ))
+    }
+
+    /// A recorded success compared with what the original owner uses: its reply, or the ledger's
+    /// terminal.
+    fn compared(&self, operation: &Operation<'_>, peers: bool) -> Result<String, Outcome> {
+        match self
+            .progress
+            .apply
+            .as_ref()
+            .and_then(|sent| sent.reply.as_ref())
+        {
+            Some(Reply::Applied { change, terminal }) => {
+                self.applied(operation, change, *terminal, peers)
+            }
+            _ => self.adopted(operation, peers),
+        }
+    }
+
+    /// How a recorded success ends while the owner it came from answers. Run again, it no longer
+    /// waits for the other applications to be as they were when the apply was sent: a pause of theirs
+    /// changed since is no part of this change, and would keep it unfinished for good.
+    fn in_effect(&mut self, operation: &Operation<'_>, action: Action) -> Result<End, Outcome> {
+        let cause = match self.compared(operation, true) {
+            Ok(post) => return Ok(End::Applied(Some(post))),
+            Err(cause) => cause,
+        };
+        if !matches!(action, Action::Resume) || self.compared(operation, false).is_err() {
+            return Err(cause);
+        }
+        self.progress.settled_by = Some(SettledBy::Answered);
+        Ok(End::Applied(None))
     }
 
     /// Only a provably unsent request or a Denied receipt can come here. A
@@ -1176,9 +1252,14 @@ impl Transaction<'_> {
         }
         let refusal = self.apply_refused().or_else(|| self.pause_refused());
         End::Refused(refusal.unwrap_or_else(|| {
-            super::refusal(self.guard.command(), InstallRefusal::RuntimeNotRunning)
-                .path(&self.loaded.state_root)
-                .alias(self.guard.alias.clone())
+            let why = if self.under == Under::Stopped {
+                super::refusal(self.guard.command(), InstallRefusal::RuntimeNotRunning)
+                    .path(&self.loaded.state_root)
+            } else {
+                // A Runtime answers, and what it uses is the file from before.
+                super::refusal(self.guard.command(), InstallRefusal::PostCheckFailed).count(1_u32)
+            };
+            why.alias(self.guard.alias.clone())
         }))
     }
 
@@ -1207,9 +1288,60 @@ impl Transaction<'_> {
         Ok(applied)
     }
 
-    /// No Runtime runs: nothing can take the apply any more, and nothing says whether it was
-    /// taken. The file from before goes back, never "applied" by its presence alone. The pause is
-    /// left to whoever looks at the application: no Runtime is there to take it back from.
+    /// No Runtime runs, so nothing can take the apply any more. A recorded success stays with its
+    /// file. So does a removal once it was sent, unless it was refused and no other owner has started
+    /// since: a Runtime that takes an application out drops its pause, and the file from before would
+    /// bring it back without one. Anything else goes back; a return that began goes on.
+    fn settle_stopped(
+        &mut self,
+        operation: &mut Operation<'_>,
+        action: Action,
+    ) -> Result<End, Outcome> {
+        let config = operation.paths().config();
+        let installed = config_swap::file_is(&config, Some(&self.swap.sha256));
+        let succeeded = self.progress.succeeded();
+        let stays = succeeded
+            || (self.guard.remove
+                && self.progress.apply.is_some()
+                && self.apply_refused().is_none());
+        if installed && (stays || (self.guard.remove && self.progress.started_since)) {
+            return self.keep(operation, action, succeeded);
+        }
+        if stays && !self.progress.returning {
+            return Err(changed().path(&config));
+        }
+        self.give_back(operation, action)
+    }
+
+    /// The file of the change stays, as the recorded success says it or as a removal nobody answered
+    /// leaves it. What takes it back is the other change, never the file from before.
+    fn keep(
+        &mut self,
+        operation: &mut Operation<'_>,
+        action: Action,
+        succeeded: bool,
+    ) -> Result<End, Outcome> {
+        if matches!(action, Action::Undo(_)) {
+            return Err(
+                super::refusal(InstallLocation::Undo, InstallRefusal::ChangeApplied)
+                    .alias(self.guard.alias.clone()),
+            );
+        }
+        if operation.journal().steps[SWAP - 1].state != StepState::Done {
+            operation.done(SWAP, None)?;
+        }
+        self.progress.returning = false;
+        self.progress.settled_by = Some(if succeeded {
+            SettledBy::Answered
+        } else {
+            SettledBy::Kept
+        });
+        Ok(End::Applied(None))
+    }
+
+    /// Nothing says whether the apply was taken. The file from before goes back, never "applied" by
+    /// its presence alone. The pause is left to whoever looks at the application: no Runtime is there
+    /// to take it back from.
     fn give_back(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
         if let Action::Undo(face) = action {
             operation.begin_undo(face.initiator())?;
@@ -1240,14 +1372,23 @@ impl Transaction<'_> {
     }
 
     /// Another owner answers, so nothing can take the apply any more. Its terminal is looked up
-    /// and kept; the operation ends only where what this owner uses and the file agree, and as
-    /// they say: a start takes the file whatever the apply was answered. Nothing is moved or sent.
+    /// and kept, and a ledger that cannot be read is noted: the operation ends only where what this
+    /// owner uses and the file agree, and as they say, since a start takes the file whatever the
+    /// apply was answered. Nothing is moved or sent.
     fn settle_later(
         &mut self,
         operation: &mut Operation<'_>,
         action: Action,
     ) -> Result<End, Outcome> {
-        self.look_up(operation)?;
+        if self.guard.remove && !self.progress.started_since {
+            self.progress.started_since = true;
+            self.progress.save(operation)?;
+        }
+        let found = self.look_up(operation);
+        self.progress.lookup_failed = found.err().map(|cause| cause.envelope(Detail::Codes));
+        if self.progress.lookup_failed.is_some() {
+            self.progress.save(operation)?;
+        }
         let state = operation.journal().steps[SWAP - 1].state;
         let applied = self.in_use(operation)?;
         if let Action::Undo(face) = action {
@@ -1280,20 +1421,8 @@ impl Transaction<'_> {
         if self.progress.hand_back.is_some() && !self.progress.returned() {
             return Err(unresolved());
         }
-        let reply = self
-            .progress
-            .apply
-            .as_ref()
-            .and_then(|sent| sent.reply.as_ref());
-        let post = match (reply, &self.progress.ledger) {
-            (Some(Reply::Applied { change, terminal }), _) => {
-                Some(self.applied(operation, change, *terminal)?)
-            }
-            (None, Some(Proof { rejected: None, .. })) => Some(self.adopted(operation)?),
-            _ => None,
-        };
-        if let Some(post) = post {
-            if evidence["post"] != post {
+        if self.progress.succeeded() {
+            if evidence["post"] != self.compared(operation, true)? {
                 return Err(changed());
             }
             return Ok(true);
@@ -1309,11 +1438,12 @@ impl Transaction<'_> {
         Ok(false)
     }
 
-    /// The same once its own owner is gone. The end recorded stands: what is left is whether the
-    /// file, and what a later owner uses, still are what it ended with.
+    /// The same of one that did not end by its own owner's checks, or whose own owner is gone. The end
+    /// recorded stands: what is left is whether the file, and what the owner that answers uses, still
+    /// are what it ended with.
     fn still(&self, operation: &Operation<'_>, evidence: &Value) -> Result<bool, Outcome> {
         let applied = evidence["verified"] == true;
-        if self.under == Under::Later {
+        if self.under != Under::Stopped {
             if self.in_use(operation)? != applied {
                 return Err(changed());
             }
@@ -1336,30 +1466,20 @@ impl Transaction<'_> {
         match self.under {
             Under::Original => {}
             Under::Later => return self.settle_later(operation, action),
-            Under::Stopped => return self.give_back(operation, action),
+            Under::Stopped => return self.settle_stopped(operation, action),
         }
         self.progress.own()?;
         self.look_up(operation)?;
-        let reply = self
-            .progress
-            .apply
-            .as_ref()
-            .and_then(|call| call.reply.as_ref());
-        let refusal = match (reply, &self.progress.ledger) {
-            (Some(Reply::Applied { change, terminal }), _) => {
-                let post = self.applied(operation, change, *terminal)?;
-                return Ok(End::Applied(Some(post)));
-            }
-            (None, Some(Proof { rejected: None, .. })) => {
-                return Ok(End::Applied(Some(self.adopted(operation)?)));
-            }
-            (None, None)
-                if self.progress.apply.is_none()
-                    && operation.journal().steps[APPLY - 1].state == StepState::Planned =>
-            {
-                self.pause_refused()
-            }
-            _ => Some(self.apply_refused().ok_or_else(unresolved)?),
+        if self.progress.succeeded() {
+            return self.in_effect(operation, action);
+        }
+        let unsent = self.progress.apply.is_none()
+            && self.progress.ledger.is_none()
+            && operation.journal().steps[APPLY - 1].state == StepState::Planned;
+        let refusal = if unsent {
+            self.pause_refused()
+        } else {
+            Some(self.apply_refused().ok_or_else(unresolved)?)
         };
         if let Action::Undo(face) = action {
             operation.begin_undo(face.initiator())?;
@@ -1456,6 +1576,12 @@ fn transact(
                     .with("runtime_running", running)?
                     .with("backup", &backup)?
                     .with(if guard.remove { "removed" } else { "added" }, &record)?;
+                if !running && progress.settled_by.is_some() {
+                    instance_change::next_form(&mut answer.members, "up", json!(["up"]));
+                }
+                if progress.settled_by == Some(SettledBy::Kept) {
+                    answer = answer.with("note", KEPT_NOTE)?;
+                }
             } else if progress.settled_by.is_some() {
                 // The command again only after a refusal: an undo asked for it back.
                 if answer.outcome.category() > Category::Info {
@@ -1493,7 +1619,7 @@ fn transact(
         {
             return Ok(work.progress.interrupted(&operation, unresolved()));
         }
-        let read = if under == Under::Original {
+        let read = if under == Under::Original && work.progress.settled_by.is_none() {
             work.confirmed(&operation, evidence)
         } else {
             work.still(&operation, evidence)

@@ -34,7 +34,7 @@
 
 use crate::cli_line::{self, Exit};
 use crate::codes::{ActingctlCode, InstallLocation};
-use crate::watchdog::{self, decide, io_failure, observe, start};
+use crate::watchdog::{self, decide, install_state, io_failure, observe, start};
 use actingcommand_contract::outcome::{Category, CauseRelation, IoOp, Outcome};
 use actingcommand_contract::{
     InstancePauseState, OwnerEpoch, RuntimeReceipt, SchedulingPauseState,
@@ -43,7 +43,7 @@ use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_lab_ops::{locate, shutdown_wait};
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientConfig, RuntimeClientError};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -144,11 +144,14 @@ fn refused(failure: Outcome) -> Failed {
     }
 }
 
-/// `restart`'s output (§4.11): the shutdown, then the start.
+/// `restart`'s output (§4.11): the shutdown, then the start. Since 0.12.205 with the installer's
+/// operation it went on beside ([`unsettled`]), as a watchdog tick names one.
 #[derive(Serialize)]
 struct Report {
     shutdown: ShutdownReport,
     start: StartReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unsettled_operation: Option<Value>,
 }
 
 /// The start's output (§4.11): the answering owner, how it was started and the pauses it holds.
@@ -290,13 +293,26 @@ fn refuse_installer_busy(root: &Path) -> Result<Option<File>, Failed> {
             return Err(refused(decide::Decision::InstallerBusy.outcome()));
         }
     };
-    // Row 7a″ (Workflow #421 INST-1): an unfinished installer operation refuses too.
-    if let Some(operation_id) = crate::install::unfinished_operation(root) {
+    // Row 7a″ (Workflow #421 INST-1): an unfinished installer operation refuses too. Since 0.12.205
+    // not one whose success is recorded: its files stay, and no answer of it is on its way that a
+    // stop could cross.
+    if unsettled(root).is_none()
+        && let Some(operation_id) = crate::install::unfinished_operation(root)
+    {
         return Err(refused(
             decide::Decision::InstallerUnfinished { operation_id }.outcome(),
         ));
     }
     Ok(guard)
+}
+
+/// Since 0.12.205: the installer's unfinished operation this start goes on beside, one that owes only
+/// its own end (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"); `op resume`
+/// ends it.
+fn unsettled(root: &Path) -> Option<String> {
+    crate::install::unfinished_operation(root)
+        .flatten()
+        .filter(|operation_id| install_state::owes_only_its_end(root, operation_id))
 }
 
 /// Test-only (Workflow #421 INST-1, IT-10): the restart's start of `root` with `config` up
@@ -440,6 +456,12 @@ fn restart_runtime(
     Ok(Report {
         shutdown: ShutdownReport { receipt, wait },
         start,
+        unsettled_operation: unsettled(&located.root).map(|operation_id| {
+            json!({
+                "operation_id": operation_id,
+                "next": {"resume": ["op", "resume", operation_id]},
+            })
+        }),
     })
 }
 
