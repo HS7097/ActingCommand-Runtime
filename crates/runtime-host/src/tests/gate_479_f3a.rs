@@ -200,6 +200,9 @@ pub(super) fn answer(png: &[u8]) -> Vec<u8> {
 
 // ---- the scripted acib ----
 
+/// The name [`ScriptedAcib::then`] gives `acib hid-probe --usb-only`.
+pub(super) const USB_ONLY_PROBE: &str = "hid-probe --usb-only";
+
 /// One scripted child: its output (with a marker on its errors), whether it ends by itself
 /// (`Some(success)`) or hangs (`None`), and whether its end can be confirmed.
 #[derive(Clone)]
@@ -280,6 +283,19 @@ impl ScriptedAcib {
         })
     }
 
+    /// An iPhone's window (0.12.205): `child` answers a later launch of `verb`, after the answers
+    /// that command has already; from then on a launch of it past its answers fails the test.
+    /// [`USB_ONLY_PROBE`] names the read-only probe of the screen stream. A window's surface exists
+    /// on Windows only, and so do its tests.
+    #[cfg(windows)]
+    pub(super) fn then(&self, verb: &'static str, child: Child) {
+        let mut answers = self.by_verb.lock().expect("verbs");
+        match answers.iter_mut().find(|(name, _)| *name == verb) {
+            Some((_, children)) => children.push_back(child),
+            None => answers.push((verb, VecDeque::from([child]))),
+        }
+    }
+
     pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
     }
@@ -300,8 +316,18 @@ impl AcibLauncher for ScriptedAcib {
         let verb = command.arguments.first().cloned().unwrap_or_default();
         // Workflow #479 IOS-RUN: an input's open probes the touch whenever a session opens the
         // input; the scripted `acib` answers that read-only probe itself, found, so a test scripts
-        // only the children it is about (fix round 2: unless the test scripted its probes).
-        let child = if verb == "hid-probe" {
+        // only the children it is about (fix round 2: unless the test scripted its probes). A
+        // window's look at the phone's stream is another question, which a test answers itself.
+        let usb_only = command
+            .arguments
+            .iter()
+            .any(|argument| argument == "--usb-only");
+        let asked = if usb_only {
+            USB_ONLY_PROBE
+        } else {
+            verb.as_str()
+        };
+        let child = if asked == "hid-probe" {
             self.probes
                 .lock()
                 .expect("probes")
@@ -313,10 +339,10 @@ impl AcibLauncher for ScriptedAcib {
                 .lock()
                 .expect("verbs")
                 .iter_mut()
-                .find(|(name, _)| *name == verb)
+                .find(|(name, _)| *name == asked)
                 .map(|(_, children)| children.pop_front());
             match own {
-                Some(own) => own.unwrap_or_else(|| panic!("an answer for every acib {verb}")),
+                Some(own) => own.unwrap_or_else(|| panic!("an answer for every acib {asked}")),
                 None => {
                     let next = self.children.lock().expect("children").pop_front();
                     match next {

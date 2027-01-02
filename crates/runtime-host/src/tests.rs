@@ -1016,6 +1016,11 @@ mod gate_live_view_s5;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// An iPhone's window (0.12.205; `runtime-client` 54): opened without video on a phone seen to
+// stream to nobody, controlled by refreshed pictures and `acib`'s own presses, the phone looked for
+// before each action (Windows only, as the surface).
+#[cfg(windows)]
+mod gate_535_ios_window;
 // The console's live view (0.12.198; `runtime-client` 45): a view that follows a run says the run's
 // host deadline, and a slot names the run and the frame the ledger holds (Windows only, as the
 // surface).

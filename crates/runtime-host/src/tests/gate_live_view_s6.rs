@@ -390,7 +390,7 @@ impl StreamLog {
 }
 
 /// The values of `line`, whole.
-fn values(line: &Outcome) -> Value {
+pub(super) fn values(line: &Outcome) -> Value {
     Value::Object(line.values().clone())
 }
 
@@ -441,7 +441,8 @@ fn control(view_id: u64, action: Control) -> RuntimeOperation {
     }
 }
 
-fn answer(receipt: &RuntimeReceipt) -> Answer {
+// A control's answers are read by `gate_535_ios_window` too (`pub(super)`).
+pub(super) fn answer(receipt: &RuntimeReceipt) -> Answer {
     let Some(RuntimeResult::LiveViewControlled { answer }) = receipt.result() else {
         panic!("a control reply: {receipt:?}");
     };
@@ -453,7 +454,7 @@ fn answer(receipt: &RuntimeReceipt) -> Answer {
     *answer
 }
 
-fn held(receipt: &RuntimeReceipt) -> RequestId {
+pub(super) fn held(receipt: &RuntimeReceipt) -> RequestId {
     let Answer::Held {
         control_id,
         capabilities,
@@ -467,7 +468,7 @@ fn held(receipt: &RuntimeReceipt) -> RequestId {
     control_id
 }
 
-fn on_frame(frame: Answer, gesture: Gesture) -> Control {
+pub(super) fn on_frame(frame: Answer, gesture: Gesture) -> Control {
     let Answer::Refreshed {
         control_id,
         frame_id,
