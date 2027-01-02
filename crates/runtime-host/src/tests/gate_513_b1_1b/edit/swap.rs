@@ -1080,6 +1080,84 @@ fn swap_h8_an_application_asleep_with_its_emulator_stopped_wakes_on_its_phone_wi
     }
 }
 
+// (9) Since 0.12.205, each way for an Android phone. A client asks A's lease while A's session closes for the
+// change, so that it waits in the queue as the change looks there again: `instance_not_quiet`, A on the
+// device it was on, in the machines and under the watch of it, no binding recorded and nothing adopted; the
+// client's turn comes and its one tap goes to that device. Asked again, the change is made while another
+// request of the client, which named A before it, has not met the queue yet: that one is denied, it waits
+// for nothing and taps nowhere. Goes red when the change goes on over a request that waits, which the device
+// of after would then grant its lease, when a registration replaced still gets one a lease, and when a
+// refusal that comes so late lets the phone go.
+#[test]
+fn swap_h9_no_request_asked_for_one_device_taps_on_the_other() {
+    for ends in [EACH_WAY[0], EACH_WAY[2]] {
+        let label = format!("{ends:?}");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let moving = Moving::new(ids, ends, false);
+        let bench = moving.start(|settings| settings);
+        let host = &bench.host;
+        pause_released(host, A, 5870);
+        moving.links_up(host, ends[0]);
+        let edit = moved(ends);
+        moving.answer(&bench, &edit);
+        let client = Tapper {
+            host,
+            alias: A,
+            id: ids[0],
+            connection: 5871,
+        };
+        let change = || {
+            let (receipt, outcome, _) = apply(host, CHANGED, None);
+            (receipt, outcome)
+        };
+        let tapped = || {
+            let taps = moving.states[0].input_count.load(Ordering::Acquire);
+            (taps, registry_holds(&bench))
+        };
+        let watches = moving.opened();
+
+        let (asked, (receipt, outcome)) = client.asks_during_the_close(change);
+        assert_eq!(
+            asked.state(),
+            RuntimeReceiptState::Queued,
+            "{label}: {asked:?}"
+        );
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{label}: {receipt:?}"
+        );
+        assert_eq!(
+            problem(outcome),
+            InstanceChangeProblem::InstanceNotQuiet.as_str(),
+            "{label}"
+        );
+        assert_eq!(tapped(), (0, ends[0].held()), "{label}: nothing changed");
+        assert_eq!(bound_records(host, A).len(), 1, "{label}");
+        assert!(bench.reader.adopted().is_empty(), "{label}");
+        let state = summary(host);
+        assert_eq!(state.link_handsets, moving.watched(ends[0]), "{label}");
+        assert_eq!(state.state_handsets, moving.watched(ends[0]), "{label}");
+        assert_eq!(moving.opened(), watches, "{label}");
+        assert!(client.taps_in_turn(&asked), "{label}: its turn comes");
+        assert_eq!(tapped(), (1, ends[0].held()), "{label}: on the one before");
+
+        let (asked, (receipt, outcome)) = client.asks_before(change);
+        assert!(outcome.is_none(), "{label}: {outcome:?}");
+        assert_changed(&receipt, ids, &edit, false);
+        assert_asked_too_late(host, &asked, &label);
+        assert!(!client.taps_in_turn(&asked), "{label}");
+        assert_eq!(claims_of_a(host), (None, Vec::new()), "{label}");
+        assert_eq!(
+            tapped(),
+            (1, ends[1].held()),
+            "{label}: none on the one after"
+        );
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
 // (p1) The planner alone, of an application put to sleep by `stop_emulator`, by its own idle action or by
 // memory relief under one that keeps the emulator on: on its emulator, under a pause, the first owes a wake
 // that waits for the start to be free and the second sleeps on. On a phone since: what the host keeps of its

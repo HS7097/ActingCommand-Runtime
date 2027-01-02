@@ -29,6 +29,8 @@
 // - hot6_b11: the registry itself replaces the entry it holds, and no other.
 // - hot6_b12: a task that waits, or is set aside, for its runs that kept failing on the phone before does so
 //   no more on the new one, as after a restart; A's go on.
+// - hot6_b13 (since 0.12.205): a request asked for the phone before taps there or nowhere, never on the new
+//   one.
 
 use super::super::super::gate_369_s6c::{pause, send};
 use super::super::super::gate_398_rd1b::{handset_registration, last_availability};
@@ -1168,5 +1170,67 @@ fn hot6_b12_a_task_that_failed_on_the_phone_before_waits_no_more_on_the_new_one(
 
     running.binds(To::Other);
     assert_eq!([held(A), held(B)], [waits, [None, None]]);
+    running.host.close().expect("close the host");
+}
+
+// (13) Since 0.12.205. A client asks B's lease while B's session closes for another phone, so that it waits in
+// the queue as the change looks there again: `instance_not_quiet`, B bound as it was, its entry and its watch
+// with it; the client's turn comes and its one tap goes to the phone before. Asked again, the change is made
+// while another request of the client, which named B before it, has not met the queue yet: that one is denied,
+// waits for nothing and taps nowhere. Goes red when a request asked for one phone taps on the other, and when
+// a refusal that comes so late lets the phone go.
+#[test]
+fn hot6_b13_no_request_asked_for_one_phone_taps_on_the_other() {
+    let running = Running::start(To::One);
+    let (host, b) = (&running.host, running.ids[1]);
+    list(host, &[(B, DeviceLinkState::Device)]);
+    let client = Tapper {
+        host,
+        alias: B,
+        id: b,
+        connection: 5721,
+    };
+    *running.table.to.lock().expect("the binding") = To::Other;
+    let change = || {
+        let (receipt, outcome, _) = apply(host, IN_USE, None);
+        (receipt, outcome)
+    };
+    // How often B was tapped, its entry replaced and its binding recorded.
+    let tapped = || {
+        (
+            running.states[1].input_count.load(Ordering::Acquire),
+            running.replaced(),
+            running.bound_devices().len(),
+        )
+    };
+
+    let (asked, (receipt, outcome)) = client.asks_during_the_close(change);
+    assert_eq!(asked.state(), RuntimeReceiptState::Queued, "{asked:?}");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    assert_eq!(
+        problem(outcome),
+        InstanceChangeProblem::InstanceNotQuiet.as_str()
+    );
+    assert_eq!(tapped(), (0, 0, 1), "nothing changed");
+    running.watched(&[B]);
+    assert_eq!(running.opened(), (1, 0));
+    assert!(client.taps_in_turn(&asked), "its turn comes");
+    assert_eq!(tapped(), (1, 0, 1), "on the phone before");
+
+    let (asked, (receipt, outcome)) = client.asks_before(change);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert_asked_too_late(host, &asked, "B bound anew");
+    assert!(!client.taps_in_turn(&asked));
+    assert_eq!(
+        host.instance_claims_for_test(B).expect("B's claims"),
+        (None, Vec::new())
+    );
+    assert_eq!(tapped(), (1, 1, 2), "none on the phone after");
+    assert!(host.fatal_error().expect("runtime health").is_none());
     running.host.close().expect("close the host");
 }

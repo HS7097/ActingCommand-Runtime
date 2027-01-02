@@ -9165,6 +9165,16 @@ tests = [
 ]
 incident = ["#513"]
 
+# Workflow #513, the registration before a change takes no request (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), on the benches of the gates above, a client that taps once with the lease it is granted, the taps counted on the fake device: an application moved from an emulator to an Android phone and back (swap_h9), an emulator renumbered (renumber_h16) and a handset bound to another phone (hot6_b13). A request that joins the queue while the session closes for the change refuses it instance_not_quiet, the registry on the device before, no runtime.instance_bound, nothing adopted and a phone still watched; its turn comes and the one tap goes to the device before. One that named the instance before a completed change and meets the queue after it is denied runtime_instance_identity_mismatch (runtime_busy), leaves nothing waiting and taps nowhere; asked once more it taps on the new number (renumber_h16). Red without the slice: the change completes over the request that waits, and the late one is granted a lease and taps on the device after.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::swap::swap_h9_no_request_asked_for_one_device_taps_on_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h16_no_request_asked_for_one_number_taps_on_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b13_no_request_asked_for_one_phone_taps_on_the_other",
+]
+incident = ["#513"]
+
 # The device-link watch under a Windows adb (since 0.12.197; contracts/runtime-config.md, "The device_link section"; production, 2026-12-28: every handset unwatched from each start on): the 121 bytes a Windows adb 37.0.1 wrote for six devices, its serials replaced, whose length counts each newline once while each is written as a carriage return and a newline, decode into the six at device whole, cut anywhere and a byte at a time, alike between other frames, an empty one and one written with newlines alone; a carriage return without its newline and a length that counts the carriage returns are refused
 [[gate]]
 coverage = "Y"

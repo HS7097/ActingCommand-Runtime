@@ -1147,6 +1147,67 @@ fn renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator() {
     restarted.close().expect("close the restarted host");
 }
 
+// (16) Since 0.12.205. A client asks A's lease while A's session closes for another number, so that it waits
+// in the queue as the change looks there again: `instance_not_quiet`, A on the number before, no binding
+// recorded and nothing adopted; the client's turn comes and its one tap goes to that emulator. Asked again,
+// the change is made while another request of the client, which named A before it, has not met the queue yet:
+// that one is denied, waits for nothing and taps nowhere; asked once more, it taps on the new number. Goes
+// red when a request asked for the emulator before taps on the one that A is given, and when A, renumbered,
+// takes no request any more.
+#[test]
+fn renumber_h16_no_request_asked_for_one_number_taps_on_the_other() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| {
+        settings.with_runtime_clock(clock)
+    });
+    let host = &bench.host;
+    pause_released(host, A, 5785);
+    answer_on(&bench, &root, ids, AFTER);
+    let client = Tapper {
+        host,
+        alias: A,
+        id: ids[0],
+        connection: 5786,
+    };
+    let change = || {
+        let (receipt, outcome, _) = apply(host, CHANGED, None);
+        (receipt, outcome)
+    };
+    let tapped = || {
+        let taps = states[0].input_count.load(Ordering::Acquire);
+        (taps, registry_number(&bench))
+    };
+
+    let (asked, (receipt, outcome)) = client.asks_during_the_close(change);
+    assert_eq!(asked.state(), RuntimeReceiptState::Queued, "{asked:?}");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    assert_eq!(
+        problem(outcome),
+        InstanceChangeProblem::InstanceNotQuiet.as_str()
+    );
+    assert_eq!(tapped(), (0, Some(BEFORE.index)), "nothing changed");
+    assert_eq!(bound_records(host, A).len(), 1);
+    assert!(bench.reader.adopted().is_empty());
+    assert!(client.taps_in_turn(&asked), "its turn comes");
+    assert_eq!(tapped(), (1, Some(BEFORE.index)), "on the one before");
+
+    let (asked, (receipt, outcome)) = client.asks_before(change);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_asked_too_late(host, &asked, "A renumbered");
+    assert!(!client.taps_in_turn(&asked));
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    assert_eq!(tapped(), (1, Some(AFTER.index)), "none on the one after");
+
+    assert!(client.taps_in_turn(&client.asks()), "asked once more");
+    assert_eq!(tapped(), (2, Some(AFTER.index)));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
 // (14) The real registry: the new registration of A is built and resolved while the one before stays in
 // use, and is refused for an instance the table does not hold under that alias and id. Once it takes its
 // place, every read by a number goes to the new one: the emulator's status, the capture's index and port,
