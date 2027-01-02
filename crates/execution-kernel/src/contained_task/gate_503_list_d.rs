@@ -32,6 +32,11 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::FileOptions};
 
+// Since 0.12.206: a scan over a layout that suppresses its instances by their rectangles, over this
+// module's list and package.
+#[path = "gate_instance_suppress.rs"]
+mod gate_instance_suppress;
+
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 210;
 const CARDS: u32 = 16;

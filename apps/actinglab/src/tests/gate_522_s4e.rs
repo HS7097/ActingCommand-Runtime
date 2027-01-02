@@ -15,6 +15,11 @@ use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+// Since 0.12.206: a layout's `instance_suppress_iou_milli` takes `package` 60, over this module's
+// packs.
+#[path = "gate_instance_suppress.rs"]
+mod gate_instance_suppress;
+
 /// The pack that holds the fixtures' control declaration and task.
 const PACK: &str = "neutral.layout.anchored";
 
