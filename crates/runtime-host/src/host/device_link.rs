@@ -1683,11 +1683,9 @@ impl HostShared {
         };
         if let Some(alias) = paused {
             let pauses = lock(&self.scheduling_pause, HostLocation::DeviceLinkRead)?;
-            let released = pauses.expiry_of(&alias).is_none()
-                && pauses.instance_state(&alias).is_some_and(|state| {
-                    state.stage == actingcommand_contract::InstancePauseStage::Released
-                });
-            return Ok(if released {
+            let paused_only =
+                pauses.holds_instance(&alias) && pauses.leaves_device_to_window(&alias);
+            return Ok(if paused_only {
                 ControlReadiness::PausedOnly
             } else {
                 ControlReadiness::Blocked

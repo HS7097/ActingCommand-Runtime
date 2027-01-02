@@ -1240,6 +1240,84 @@ fn queue_timeout_and_request_identity_mismatches_fail_loudly() {
     );
 }
 
+// Workflow #535: the host's extension of one queued wait.
+#[test]
+fn an_extended_wait_only_grows_keeps_its_place_and_stays_over_once_it_is() {
+    let issuer = ids();
+    let instance_id = instance(&issuer);
+    let mut scheduler = SeedScheduler::new(epoch(&issuer), config(), [], 0).expect("scheduler");
+    let held = scheduler
+        .acquire(
+            request(&issuer),
+            instance_id,
+            holder(&issuer).1,
+            connection(1),
+            1,
+        )
+        .expect("holder");
+    let [first, second] = [(); 2].map(|()| request(&issuer));
+    for (queued_id, connection_id) in [(first, connection(2)), (second, connection(3))] {
+        scheduler
+            .request_queued(
+                queued_request(
+                    queued_id,
+                    instance_id,
+                    holder(&issuer).1,
+                    connection_id,
+                    LeasePriority::Normal,
+                    500,
+                ),
+                2,
+            )
+            .expect("queue");
+    }
+    // Past the maximum a client's own request may ask for; a shorter one changes nothing.
+    for until in [900, 600] {
+        let extended = scheduler
+            .extend_queued(first, connection(2), until, 3)
+            .expect("extended");
+        assert_eq!(
+            (extended.deadline_monotonic_ms(), extended.position()),
+            (900, 1)
+        );
+    }
+    for (queued_id, connection_id, refusal) in [
+        (
+            first,
+            connection(3),
+            SchedulerError::QueueConnectionMismatch,
+        ),
+        (second, connection(3), SchedulerError::QueueExpired),
+        (
+            request(&issuer),
+            connection(2),
+            SchedulerError::QueueMissing,
+        ),
+    ] {
+        assert_eq!(
+            scheduler
+                .extend_queued(queued_id, connection_id, 2_000, 502)
+                .expect_err("not this wait's to extend"),
+            refusal
+        );
+    }
+    let expired = scheduler.take_expired_queued(502).expect("the sweep");
+    assert_eq!(
+        expired
+            .iter()
+            .map(QueuedLease::request_id)
+            .collect::<Vec<_>>(),
+        [second]
+    );
+    scheduler
+        .release(request(&issuer), &held, connection(1), 800)
+        .expect("release");
+    assert_eq!(
+        scheduler.grant_candidate_request(instance_id, ClaimGate::Open, 800),
+        Some(first)
+    );
+}
+
 // Workflow #369 S1: one queue per instance (model-369-queue.md v3.1 Q-2 to Q-7, H-1).
 
 fn claim_config() -> SchedulerConfig {

@@ -91,6 +91,41 @@ group. Renew the view separately: its heartbeat and `RenewLiveView` extend neith
 Control never changes existing scheduling pauses, including `instance.added`. A hold awaiting
 handoff, an expiring pause, a fence or a loan on a member can prevent control of the group.
 
+**The two deadlines** (since 0.12.205; the shapes are revision 48's).
+
+- *Waiting behind a run.* The wait lasts as long as the run that holds the device can keep it:
+  to the end of that run's lease and `host_claims.run_end_grace_ms` after it, and a minute at
+  least. It moves on when the run renews its lease or another run queued before follows it, so
+  read it again at each `poll`. It is an upper bound, never an estimate: a run that ends sooner
+  hands the device on at once. While the window is in the queue the deadline never becomes
+  shorter. Once the run has handed the device on and still settles, the answer is `waiting` with
+  the end of the window's own new lease, which can be sooner than the deadline shown before. The
+  window waits behind runs alone: somebody else's control, a self-check, a reconnect or a recovery
+  is still `live_view_control_busy` at the takeover.
+- *Holding the device.* The grant is the lease time (120 seconds). What a person does renews it to
+  120 seconds from then, but only once less than half of it is left: a `refresh`, or a gesture on a
+  current picture. So **the device comes back 60 to 120 seconds after the last thing a person did**:
+  an act 59 seconds into the grant renews nothing, and the grant ends at 120. A `poll`,
+  `RenewLiveView` and a gesture refused as stale renew nothing. Poll for the new deadline.
+- *Refreshes alone* renew the grant for five minutes, counted from `held` or from the last gesture
+  on a current picture. After that a `refresh` still answers its picture while the grant lasts and
+  renews nothing: the grant ends at the deadline it has, at most a lease time after the five
+  minutes, and the next work goes on. A gesture on a current picture renews it as before and starts
+  the five minutes anew. The Runtime cannot tell a console's timer from a person, so **send
+  `refresh` only for what a person does** (the one after a gesture included): a console that
+  refreshes on a timer keeps the device from all other work for those minutes with nobody at it.
+
+**A battle that runs out** (since 0.12.205; [scheduling-pause.md](scheduling-pause.md)). One
+expiring pause does not prevent control: the Runtime's own `takeover.running_out`, under which
+a battle handed over runs out. The pause stays as it is, reason and deadline. The Runtime's looks at
+the battle, and the pause's end should its deadline come, wait while the window holds the
+device and go on once it is handed back. The looks then count anew: only two of them after the
+window show the battle over, and a battle they find paused is not resumed, since the person may
+have paused it. A look under way at the takeover is `live_view_control_busy` for a moment: try
+again. Any other window that hands back in the middle of a battle leaves it to the next work, as a
+normal takeover does: the Runtime does not look at what the screen shows then, and its answer
+cannot say so.
+
 For **Hand back** (交还) or closing the window, disable input first and call
 `RuntimeClient::close_device_window(view_id)` once on the owning connection. It sends one
 `CloseLiveView`, allowing for backend close and transport. Closing withdraws this window's
@@ -122,11 +157,11 @@ Other windows can keep using a shared stream.
 Losing a handset link revokes the whole group's control. Seeing `device` again does not
 restore it. Each member needs a stable current link and successful preparation or a complete
 self-check on that link. A stored result or one spanning a disconnect does not count.
-If preparation was skipped solely because of an existing `released` pause without a deadline,
-the first refresh under the grant closes any retained session of the target before capturing
-afresh. The host checks the grant again after the close. This exception does not cover a
-failed check. A window's successful opens are recorded but never restore scheduling readiness,
-lift a pause or prepare a sibling's session.
+If preparation was skipped solely because of an existing `released` pause without a deadline or,
+since 0.12.205, the Runtime's own `takeover.running_out`, the first refresh under the grant closes
+any retained session of the target before capturing afresh. The host checks the grant again after
+the close. This exception does not cover a failed check. A window's successful opens are recorded
+but never restore scheduling readiness, lift a pause or prepare a sibling's session.
 
 While held, only this window leaves the stream. Its status is `following_work`, without
 `until_unix_ms`. The last image can still be visible. Ask for a refresh, then read a whole

@@ -244,6 +244,11 @@ impl HostShared {
         // Workflow #437 MAPP-1d: each claim of the device's queue by its own member's gate.
         let gates = self.device_gates(instance_id)?;
         let gate = |member: InstanceId| gates.gate_of(member);
+        // Read before any lock of the queue: how long a window waits behind a run.
+        let run_end_grace_ms = match window {
+            Some(_) => self.run_end_grace_ms()?,
+            None => 0,
+        };
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
         self.check_registration(request, None, &initial)?;
@@ -313,7 +318,15 @@ impl HostShared {
                     CapacityUse::Business,
                 );
             }
-            QueueAdmissionDecision::Queued(queued) => queued,
+            QueueAdmissionDecision::Queued(queued) => match window {
+                // Before the entry is recorded, so that its record gives the wait it has.
+                Some(control) => {
+                    let mut scheduler = lock(&self.scheduler, ContractLocation::QueueLease)?;
+                    let now = self.monotonic_ms()?;
+                    control.follow_run(&mut scheduler, queued, now, run_end_grace_ms)?
+                }
+                None => queued,
+            },
         };
         let queued_status = |queued: &QueuedLease| {
             queued.status().map_err(|error| {
