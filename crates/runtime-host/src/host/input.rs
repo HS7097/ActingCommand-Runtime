@@ -87,6 +87,32 @@ fn acipb_input_refusal(
     refused
 }
 
+/// Since 0.12.205 (`contracts/device-binding.md`, "Unbound handset"): the refusal of an application
+/// command of `instance` when it is a handset the private binding file binds no device to; `None`
+/// for every other instance. It names where it arose as the registry's own refusal does
+/// (`device_endpoint_unbound`) and is not fatal, so it fences nothing: nothing was asked of a device.
+/// A handset is not bound anew while a lease holds it, so what its registration says stands for the
+/// whole command.
+fn unbound_application_refusal(instance: &RegisteredInstance) -> Option<RuntimeHostError> {
+    let (_, bound) = super::instance_rebind::handset_of(instance)?;
+    if bound {
+        return None;
+    }
+    let mut refused = RuntimeHostError::request(
+        SharedCode::ApplicationBackendOperationFailed,
+        HostLocation::ControlApplication,
+        RuntimeErrorCode::BackendOperationFailed,
+    )
+    .with_diagnostic_detail(DiagnosticDetailDraft::new(
+        "protocol",
+        HostLocation::DeviceEndpointUnbound,
+        "runtime_host",
+        HostLocation::ControlApplication.as_str(),
+    ));
+    refused.lifecycle.instance_id = Some(instance.instance_id());
+    Some(refused)
+}
+
 /// What a committed input answers ([`HostShared::input_answer`]): the request's success and the
 /// backend's input selection, as [`HostShared::input`] answers them, and, since 0.12.181 (the
 /// coordinator's ruling of 12-19), the backend's span of the input, the one its `input.committed`
@@ -1243,11 +1269,26 @@ impl HostShared {
         let failure_links = links;
         let mut destructive_step = None;
         let execution = self.execution()?;
+        let unbound = unbound_application_refusal(&resolved);
         let result = execute_critical(
             &self.ledger,
             self.events.fingerprinter(),
             plan,
             || {
+                // Since 0.12.205: first of all, before the instance's session, the key's step or the
+                // registry is asked anything.
+                if let Some(refused) = &unbound {
+                    return CriticalActionReport::Failed {
+                        error: ActionFailure {
+                            diagnostic: DiagnosticCode::CommandRejected,
+                            effect: EffectDisposition::NotPerformed,
+                            release_after: false,
+                            destructive_started: false,
+                            ..ActionFailure::backend(refused.clone())
+                        },
+                        effect: EffectDisposition::NotPerformed,
+                    };
+                }
                 let admission =
                     match lock(&instance_guard, HostLocation::LockApplicationPreparation) {
                         Ok(admission) => admission,
@@ -1401,6 +1442,27 @@ impl HostShared {
                     .map_err(|_| actingcommand_contract::SanitizationError::fingerprinter_failure())
             },
             |error, effect| {
+                let audit = audit_endpoint(&endpoint);
+                // The refusal of an unbound handset alone says in this record where it arose, as its
+                // `capture.failed` and `input.failed` do; every other failure's is as it was.
+                let payload = match error.error.diagnostic_detail() {
+                    Some(detail) if unbound.is_some() => {
+                        ApplicationPayloadDraft::failed_with_detail(
+                            event_action,
+                            error.diagnostic,
+                            effect,
+                            error.error.record_outcome(),
+                            detail.clone(),
+                            audit,
+                        )
+                    }
+                    _ => ApplicationPayloadDraft::failed(
+                        event_action,
+                        error.diagnostic,
+                        effect,
+                        audit,
+                    ),
+                };
                 self.events
                     .draft(
                         EventSeverity::Error,
@@ -1408,12 +1470,7 @@ impl HostShared {
                         OriginModule::DeviceProxy,
                         EventActor::Runtime,
                         failure_links,
-                        ApplicationPayloadDraft::failed(
-                            event_action,
-                            error.diagnostic,
-                            effect,
-                            audit_endpoint(&endpoint),
-                        ),
+                        payload,
                     )
                     .map_err(|_| actingcommand_contract::SanitizationError::fingerprinter_failure())
             },
@@ -1485,7 +1542,12 @@ impl HostShared {
                 }
                 let release_after = error.release_after;
                 let failure = RequestFailure {
-                    state: RuntimeReceiptState::Failed,
+                    // Since 0.12.205: denied before its device, as an input refused unsent is.
+                    state: if unbound.is_some() {
+                        RuntimeReceiptState::Denied
+                    } else {
+                        RuntimeReceiptState::Failed
+                    },
                     terminal: Some(terminal(&outcome)),
                     error: Box::new(error.error),
                     poison_runtime: error.poison_runtime,

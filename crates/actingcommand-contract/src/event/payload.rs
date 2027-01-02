@@ -11208,6 +11208,27 @@ impl ApplicationPayloadDraft {
             audit,
         )))
     }
+
+    /// `application.failed` with the failure's `outcome` and where it arose.
+    pub fn failed_with_detail(
+        action: EventAction,
+        diagnostic_code: DiagnosticCode,
+        effect: EffectDisposition,
+        outcome: Outcome,
+        detail: DiagnosticDetailDraft,
+        audit: AuditInput,
+    ) -> Self {
+        Self(ApplicationDraftKind::Failed(
+            DiagnosticOutcomeDraft::new_with_detail(
+                action,
+                diagnostic_code,
+                effect,
+                outcome,
+                detail,
+                audit,
+            ),
+        ))
+    }
 }
 
 enum CaptureDraftKind {

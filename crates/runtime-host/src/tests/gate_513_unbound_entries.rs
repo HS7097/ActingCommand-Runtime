@@ -13,7 +13,7 @@
 // - `s2_e2_...`: a host of that handset alone, a new one for each entry: the start, the automatic
 //   emulator start, a self-check, a frame, a sequence of frames, a press under a lease, an
 //   application command, the read of what is in front, a live window, a preview and its control, a
-//   pause and its resume; then the close.
+//   pause and its resume; then the close. None leaves the handset fenced.
 // - `s2_e3_...`: a drill of the stuck-recovery ladder on the device itself, with a startup package for
 //   its application rung: it ends exhausted.
 // - `s2_e4_...`: a standby action due on a manual clock: the handset rests nothing and its stretch is
@@ -479,6 +479,10 @@ fn s2_e2_no_request_reaches_a_handset_nothing_binds() {
         phone.assert_untouched("the start");
         ask(&host);
         phone.assert_untouched(entry);
+        assert!(
+            instance_status(&host, PHONE).resource_fence().is_none(),
+            "{entry}: a refusal fences nothing"
+        );
         assert!(
             host.fatal_error().expect("runtime health").is_none(),
             "{entry}"

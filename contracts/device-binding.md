@@ -448,6 +448,12 @@ self-check says ([instance-fact-store.md](instance-fact-store.md), "Backend self
 availability"); the other instances run. Binding it makes it a bound handset, since 0.12.200 without a
 restart.
 
+Since 0.12.205 the host refuses an application command of one itself, before it asks the registry:
+Denied `application_backend_operation_failed` (`control_application`), its `application.failed` with
+the effect `not_performed` and, as the `detail` of an unbound handset's `capture.failed` and
+`input.failed`, the stage `device_endpoint_unbound`. No refusal of an unbound handset fences it
+(before, the registry's refusal of such a command did, `instance_resources_fenced`).
+
 Since 0.12.205 one such handset stops neither a start nor an update of the installation: check-config
 notes it and passes, so the Lab's `up`, `deploy` and `rollback` and every change of another instance go
 on, and say so ([install-cli.md](install-cli.md), "A handset without a phone"). The Lab's `status` shows
