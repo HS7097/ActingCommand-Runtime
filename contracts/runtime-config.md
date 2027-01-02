@@ -2823,9 +2823,11 @@ which an adb prints and ends at.
   gate stands, sets its rules, reads what was judged and what is to be recorded, says what of that is,
   says what an external step lends for as long as it holds the line (since 0.12.198), hands the port over
   and tells the gate to leave (`crates/adb-gate-link`). Since 0.12.203 the Runtime opens a separate
-  connection to its own installation's gate on that same pipe. After `serve_devices` /
-  `serving_devices` the gate asks about one target at a time, by SHA-256 of its normalised name;
-  the Runtime answers `managed`, `unmanaged` or `unknown`. This exchange carries no device name,
+  connection to its own installation's gate on that same pipe. After `serve_asked_devices`
+  (`serve_devices` before 0.12.205) / `serving_devices` the gate asks about one target at a time, by
+  SHA-256 of its normalised name and, since 0.12.205, whether it may be a port of this machine;
+  the Runtime answers `managed`, `unmanaged` or `unknown`, the last also when its registered set stays
+  taken for some tens of milliseconds. This exchange carries no device name,
   address or list. Neither the digest nor the target goes in the gate's records. The Runtime
   reconnects after a gate restart or a broken exchange; answers are never reused. An older gate's
   missing switch reads as `true` for handover, but only the handshake establishes support.
@@ -2896,6 +2898,11 @@ which an adb prints and ends at.
   denote one local endpoint. The Runtime reads its live bindings without
   contacting a device. A change to the list or a binding applies to subsequent requests on the same
   connection. It does not interrupt a service already handed to the device.
+  Since 0.12.205 an emulator the Runtime cannot place now (its entry unresolved, another emulator under
+  its number, its state unknown, or on without a port) leaves ownership unsettled only for a target
+  that may be a port of this machine, and a phone on USB is judged as usual. Only a plain serial counts
+  as no such port: every address does, also one elsewhere, and so do `emulator-<n>` and a name with
+  a dot, as adb gives a device it found on the network.
 - **Modes.** With `check_device_registration` on, an unlisted client reaches an unmanaged device.
   For a managed device, `enforce` refuses it (`not_listed`); `observe` lets it through and counts
   what would have been refused. If the Runtime cannot settle ownership, is absent or does not answer

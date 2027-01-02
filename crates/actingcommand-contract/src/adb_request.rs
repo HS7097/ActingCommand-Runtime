@@ -190,6 +190,14 @@ pub fn device_token(name: &str) -> Option<[u8; 32]> {
     Some(Sha256::digest(canonical_device(name)?.as_bytes()).into())
 }
 
+/// Whether the device `name` may be reached through a port of this machine, as every emulator is,
+/// told by its spelling alone. Only a plain serial, which a device on USB has, is taken for none: an
+/// address that looks like another machine's may be this one's too or lead back to it, and the name
+/// adb gives a device it found on the network has dots.
+pub fn may_be_local_port(name: &str) -> bool {
+    name.contains([':', '.']) || name.starts_with("emulator-")
+}
+
 /// A USB serial is literal. For a TCP endpoint compare the host and the numeric port, not their
 /// spelling. This never resolves a name or contacts a device.
 fn canonical_device(name: &str) -> Option<Cow<'_, str>> {

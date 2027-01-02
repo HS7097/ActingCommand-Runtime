@@ -18,12 +18,11 @@
 mod support;
 
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, DeviceOwnership,
-    DeviceQueries, InstalledGate, KeptGate, LOG_FILE, Line, Loan, Mode, News, Place,
-    ProtectedServer, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, AskedDevice, Counts,
+    DeviceOwnership, DeviceQueries, InstalledGate, KeptGate, LOG_FILE, Line, Loan, Mode, News,
+    Place, ProtectedServer, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_child::ADB_GATE_FILE;
-use actingcommand_contract::adb_request::device_token;
 use actingcommand_device::{
     NamedProcessTree, ProcessTreeEnd, ProcessTreeRequest, ProcessTreeStdio, run_process_tree,
 };
@@ -1260,7 +1259,7 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     let query = |devices: &mut dyn DeviceQueries, device: &str| {
         assert_eq!(
             devices.next(soon()).expect("the gate asks"),
-            Some(device_token(device).expect("a device"))
+            Some(AskedDevice::named(device).expect("a device"))
         );
     };
     let mut checked = |stream: &TcpStream, request: &str, device: &str, ownership| {
@@ -1406,14 +1405,20 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     };
     assert_eq!(refusals(AdbGateRefusal::RegistryUnavailable), 2);
     assert_eq!(refusals(AdbGateRefusal::TargetUnknown), 3);
+    // Each question says too whether its target may be a port of this machine.
     let mut devices = gate.device_queries().expect("the new line");
-    let allowed = ask(&connect(port), &other, || {
-        query(&mut *devices, OTHER);
-        devices
-            .answer(DeviceOwnership::Unmanaged)
-            .expect("the gate hears");
-    });
-    assert_eq!(allowed, b"OKAY");
+    for (device, local_port) in [(OTHER, true), ("SERIAL01", false)] {
+        let asked = AskedDevice::named(device).expect("a device");
+        assert_eq!(asked.local_port, local_port, "{device}");
+        let choice = format!("host:transport:{device}");
+        let allowed = ask(&connect(port), &choice, || {
+            query(&mut *devices, device);
+            devices
+                .answer(DeviceOwnership::Unmanaged)
+                .expect("the gate hears");
+        });
+        assert_eq!(allowed, b"OKAY", "{device}");
+    }
 
     line.say(&"no ask").expect("the gate takes it");
     let answered = line.line(Some(soon())).expect("an answer").expect("a line");

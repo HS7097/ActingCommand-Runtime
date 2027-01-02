@@ -17,11 +17,11 @@ use crate::peer::{
 };
 use crate::record::{KEPT, Said, Times};
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, ClosedProgram, ClosedServer,
-    DeviceOwnership, Loan, News, Refused, Rules,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, AskedDevice, ClosedProgram,
+    ClosedServer, DeviceOwnership, Loan, News, Refused, Rules,
 };
 use actingcommand_contract::adb_lent::STEP_JOBS;
-use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
+use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_host_metrics::LoopbackListener;
 use std::collections::BTreeSet;
@@ -1345,11 +1345,12 @@ fn the_rules_are_told_anew_while_the_gate_runs() {
 
     let registered = Arc::new(AtomicBool::new(true));
     let now = Arc::clone(&registered);
-    speaker.register_devices(move |token| {
-        if Some(token) == device_token(LENT) && now.load(Ordering::Relaxed) {
+    speaker.register_devices(move |asked| {
+        let [lent, other] = [LENT, OTHER].map(AskedDevice::named);
+        if Some(asked) == lent && now.load(Ordering::Relaxed) {
             DeviceOwnership::Managed
         } else {
-            assert!(Some(token) == device_token(LENT) || Some(token) == device_token(OTHER));
+            assert!(Some(asked) == lent || Some(asked) == other);
             DeviceOwnership::Unmanaged
         }
     });
@@ -1412,6 +1413,51 @@ fn the_rules_are_told_anew_while_the_gate_runs() {
     for notice in heard(&said) {
         let notice = notice.to_string();
         assert!(!notice.contains(LENT) && !notice.contains(OTHER));
+    }
+}
+
+// The gate tells the Runtime of each target whether it may be a port of this machine, for a request that
+// names the device and for one behind a choice of it. Here the Runtime cannot place one of its emulators and
+// decides nothing of such a target: a phone on USB, told by its plain serial, passes all the same. Every
+// other spelling counts as one that may be: this machine's own address, an emulator's console, an address
+// that looks like another machine's, and a device adb found on the network.
+#[test]
+fn only_a_plain_serial_is_told_apart_from_a_port_of_this_machine() {
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let (speaker, _) = gate(running(SPEAKER), Mode::Enforce);
+    speaker.register_devices(|asked| {
+        if asked.local_port {
+            DeviceOwnership::Unknown
+        } else {
+            DeviceOwnership::Unmanaged
+        }
+    });
+    let unavailable = Judgment::Refused(Refusal::RegistryUnavailable);
+    for (name, expected) in [
+        ("SERIAL01", Judgment::Allowed),
+        (LENT, unavailable),
+        ("localhost:16384", unavailable),
+        ("[::1]:16384", unavailable),
+        ("emulator-5554", unavailable),
+        ("192.0.2.7:5555", unavailable),
+        ("phone.example:5555", unavailable),
+        ("adb-SERIAL01-AbCdEf._adb-tls-connect._tcp", unavailable),
+    ] {
+        let choice = format!("host:tport:serial:{name}");
+        let mut caller = speaker.caller(client, ACCEPTED_AT);
+        for request in [&state_of(name), &choice] {
+            assert_eq!(
+                speaker.judge(&mut caller, Some(request.as_bytes())).1,
+                expected,
+                "{request}"
+            );
+        }
+        caller.chose(choice.as_bytes());
+        assert_eq!(
+            speaker.judge(&mut caller, Some(b"shell:id")).1,
+            expected,
+            "{name}"
+        );
     }
 }
 
@@ -1723,8 +1769,8 @@ fn an_external_step_makes_and_removes_its_own_port_forwards_alone() {
             },
             Mode::Enforce,
         );
-        gate.register_devices(|token| {
-            assert_eq!(Some(token), device_token(LENT));
+        gate.register_devices(|asked| {
+            assert_eq!(Some(asked), AskedDevice::named(LENT));
             DeviceOwnership::Unmanaged
         });
         gate

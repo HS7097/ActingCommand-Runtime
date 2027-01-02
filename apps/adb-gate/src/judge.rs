@@ -19,11 +19,12 @@ use crate::peer::{
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 pub(crate) use actingcommand_adb_gate_link::Mode;
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, Answer, ClosedProgram, ClosedServer, DeviceOwnership, Loan as Lent, News, Rules,
+    AdbGateRefusal, Answer, AskedDevice, ClosedProgram, ClosedServer, DeviceOwnership,
+    Loan as Lent, News, Rules,
 };
 use actingcommand_contract::adb_lent::STEP_JOBS;
 use actingcommand_contract::adb_request::{
-    AdbRequestClass, RequestTarget, device_token, request_class, request_target,
+    AdbRequestClass, RequestTarget, request_class, request_target,
 };
 use actingcommand_contract::external_adb::AdbRefusal;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -127,7 +128,7 @@ pub(crate) type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 pub(crate) type Notice = Box<dyn Fn(&Said) + Send + Sync>;
 
 /// One line to the Runtime, with at most one question in flight.
-type DeviceLine = Arc<Mutex<dyn FnMut([u8; 32]) -> DeviceOwnership + Send>>;
+type DeviceLine = Arc<Mutex<dyn FnMut(AskedDevice) -> DeviceOwnership + Send>>;
 /// Time for overlapping clients to share the line, apart from the pipe's own answer deadline.
 const QUEUE: Duration = Duration::from_millis(200);
 
@@ -227,7 +228,7 @@ impl Gate {
     /// Replacing a line need not wait for a question on the old one.
     pub(crate) fn register_devices(
         &self,
-        resolve: impl FnMut([u8; 32]) -> DeviceOwnership + Send + 'static,
+        resolve: impl FnMut(AskedDevice) -> DeviceOwnership + Send + 'static,
     ) {
         let line: DeviceLine = Arc::new(Mutex::new(resolve));
         let old = self
@@ -238,7 +239,7 @@ impl Gate {
         drop(old);
     }
 
-    fn ownership(&self, token: [u8; 32]) -> DeviceOwnership {
+    fn ownership(&self, asked: AskedDevice) -> DeviceOwnership {
         let current = || self.devices.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(line) = current().clone() else {
             return DeviceOwnership::Unknown;
@@ -263,7 +264,7 @@ impl Gate {
         if !active() {
             return DeviceOwnership::Unknown;
         }
-        let answer = resolve(token);
+        let answer = resolve(asked);
         if active() {
             answer
         } else {
@@ -456,8 +457,8 @@ impl Gate {
         {
             return Ok(());
         }
-        let token = device_token(name).ok_or(Refusal::TargetUnknown)?;
-        match self.ownership(token) {
+        let asked = AskedDevice::named(name).ok_or(Refusal::TargetUnknown)?;
+        match self.ownership(asked) {
             DeviceOwnership::Managed => Err(Refusal::NotListed),
             DeviceOwnership::Unmanaged => Ok(()),
             DeviceOwnership::Unknown => Err(Refusal::RegistryUnavailable),

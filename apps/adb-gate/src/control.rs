@@ -151,7 +151,7 @@ fn serve_devices(post: &Post, mut line: Line) {
     let mut first = Some(waiting);
     let mut active = None;
     let mut number = 0_u64;
-    post.gate().register_devices(move |token| {
+    post.gate().register_devices(move |asked| {
         let until = Instant::now() + DEVICE_ANSWER;
         let Some(line) = active
             .take()
@@ -160,7 +160,7 @@ fn serve_devices(post: &Post, mut line: Line) {
             return DeviceOwnership::Unknown;
         };
         number = number.wrapping_add(1);
-        let Some((line, answer)) = line.ask_device(number, token, until) else {
+        let Some((line, answer)) = line.ask_device(number, asked, until) else {
             // Never let a late answer stand for another request. The Runtime sees the line end.
             return DeviceOwnership::Unknown;
         };

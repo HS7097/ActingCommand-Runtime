@@ -2,13 +2,13 @@
 
 //! What a program and the gate say to each other over the control channel, a line of JSON each. A
 //! program asks ([`Ask`]), the gate answers each ask with one [`Answer`]. After [`Ask::ServeDevices`] the
-//! gate asks instead, about one target digest at a time. The gate says no device's name
+//! gate asks instead, about one target at a time ([`AskedDevice`]). The gate says no device's name
 //! and nothing of a request but its class; the one device it is told of, which an external step lends
 //! ([`Loan`]), it says to nobody.
 
 use crate::codes::{AdbGateCode, AdbGateRefusal, AdbGateTrouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
-use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::adb_request::{AdbRequestClass, device_token, may_be_local_port};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{FileState, Outcome};
 use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
@@ -32,7 +32,10 @@ pub enum Ask {
     /// Since 0.12.198: have the processes of an external step's job reach the device of `loan` alone, for
     /// as long as this line lasts.
     Lend { loan: Loan },
-    /// Let this installation's Runtime answer questions of device ownership on this line alone.
+    /// Let this installation's Runtime answer questions of device ownership on this line alone. The
+    /// word is a new one since 0.12.205, when a question came to say more ([`AskedDevice`]): a gate and
+    /// a Runtime that differ in that part here, before any question.
+    #[serde(rename = "serve_asked_devices")]
     ServeDevices,
     /// Leave the port to the gate that asks: listen no more and end every connection. The gate takes
     /// its place back when the one that asks goes away without having said [`Self::Taken`].
@@ -82,6 +85,27 @@ pub enum Answer {
     /// [`Place::Pending`] when nobody.
     Leaving(Box<Status>),
     NotUnderstood,
+}
+
+/// The one target the gate asks the Runtime about, without its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AskedDevice {
+    /// The SHA-256 of its normalised name ([`device_token`]).
+    pub token: [u8; 32],
+    /// Since 0.12.205: whether it may be reached through a port of this machine
+    /// ([`may_be_local_port`]). An emulator the Runtime cannot place now may be behind any such target
+    /// and is behind no other.
+    pub local_port: bool,
+}
+
+impl AskedDevice {
+    /// The device adb knows as `name`; none where that is no single device's name.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(Self {
+            token: device_token(name)?,
+            local_port: may_be_local_port(name),
+        })
+    }
 }
 
 /// What the Runtime can say about a single target now. Only `Unmanaged` rules out ownership.
