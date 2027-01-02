@@ -190,10 +190,20 @@ pub fn device_token(name: &str) -> Option<[u8; 32]> {
     Some(Sha256::digest(canonical_device(name)?.as_bytes()).into())
 }
 
+/// The [`device_token`] of 127.0.0.1 with the port of the device `name`, whatever host that names; none
+/// where it names no port. Another name of a host is no evidence of another device: it may lead to this
+/// machine by the system's own list of names, or be an address of this machine's on a network.
+pub fn same_port_token(name: &str) -> Option<[u8; 32]> {
+    let device = canonical_device(name)?;
+    let (_, port) = device.rsplit_once(':')?;
+    device_token(&format!("{}:{port}", Ipv4Addr::LOCALHOST))
+}
+
 /// Whether the device `name` may be reached through a port of this machine, as every emulator is,
 /// told by its spelling alone. Only a plain serial, which a device on USB has, is taken for none: an
 /// address that looks like another machine's may be this one's too or lead back to it, and the name
-/// adb gives a device it found on the network has dots.
+/// adb gives a device it found on the network has dots. A host's name without a port may read as a
+/// plain serial does; which device of that host adb takes it for, its list of devices alone says.
 pub fn may_be_local_port(name: &str) -> bool {
     name.contains([':', '.']) || name.starts_with("emulator-")
 }

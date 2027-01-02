@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! One dedicated instance of the control pipe. The gate asks about one target at a time, by its digest
-//! and whether it may be a port of this machine; only the question number comes back with the answer.
-//! Neither end reuses a failed line.
+//! One dedicated instance of the control pipe. The gate asks about one target at a time, by its digest,
+//! whether it may be a port of this machine and the digest of its port alone; only the question number
+//! comes back with the answer. Neither end reuses a failed line.
 
 use super::{Line, Unanswered, os_number};
 use crate::asked::DeviceQueries;
@@ -23,12 +23,12 @@ use windows_sys::Win32::System::Pipes::{
     GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_NOWAIT, SetNamedPipeHandleState,
 };
 
-/// Even a question with a full-width number, all 32 bytes in three digits and `false`, 158 bytes, fits.
-const FRAME: usize = 160;
+/// Even a question with a full-width number, all 64 bytes in three digits and `false`, 288 bytes, fits.
+const FRAME: usize = 320;
 
-/// A question as it is on the line: its number, and the target's digest and whether it may be a port of
-/// this machine.
-type Question = (u64, [u8; 32], bool);
+/// A question as it is on the line: its number, and of the target ([`AskedDevice`]) its digest, whether it
+/// may be a port of this machine and the digest of its port alone.
+type Question = (u64, [u8; 32], bool, Option<[u8; 32]>);
 
 enum Peer {
     Runtime,
@@ -125,7 +125,7 @@ impl Line {
         if Instant::now() >= until {
             return None;
         }
-        let question: Question = (number, asked.token, asked.local_port);
+        let question: Question = (number, asked.token, asked.local_port, asked.same_port);
         self.say(&question).ok()?;
         let (answered, ownership) = self.frame::<(u64, DeviceOwnership)>(until).ok()??;
         (answered == number && Instant::now() < until && self.read.is_empty())
@@ -144,12 +144,16 @@ impl DeviceQueries for Queries {
         let Self::Ready(mut line) = std::mem::replace(self, Self::Closed) else {
             return Err(silent());
         };
-        let Some((number, token, local_port)) = line.frame::<Question>(until)? else {
+        let Some((number, token, local_port, same_port)) = line.frame::<Question>(until)? else {
             *self = Self::Ready(line);
             return Ok(None);
         };
         *self = Self::Pending(line, number);
-        Ok(Some(AskedDevice { token, local_port }))
+        Ok(Some(AskedDevice {
+            token,
+            local_port,
+            same_port,
+        }))
     }
 
     fn answer(&mut self, ownership: DeviceOwnership) -> Result<(), Trouble> {

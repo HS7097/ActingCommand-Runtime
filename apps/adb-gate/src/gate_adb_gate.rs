@@ -121,6 +121,8 @@ struct FakeMachine {
     step_job: InAJob,
     /// adb's list of port forwards; none where it does not come.
     forwards: Option<&'static str>,
+    /// Its list of devices, likewise.
+    devices: Option<&'static str>,
 }
 
 impl Machine for FakeMachine {
@@ -163,6 +165,11 @@ impl Machine for FakeMachine {
     fn forwards(&self, server_port: u16) -> Option<Vec<u8>> {
         assert_eq!(server_port, SERVER_PORT);
         self.forwards.map(|list| list.as_bytes().to_vec())
+    }
+
+    fn devices(&self, server_port: u16) -> Option<Vec<u8>> {
+        assert_eq!(server_port, SERVER_PORT);
+        self.devices.map(|list| list.as_bytes().to_vec())
     }
 
     // The other ports are `gate_adb_gate_elsewhere.rs`'s.
@@ -223,6 +230,7 @@ fn machine(owners: &[Option<u32>], processes: &[(u32, &'static str, u64)]) -> Fa
         ended: Mutex::default(),
         step_job: Arc::new(Mutex::new(Ok(None))),
         forwards: None,
+        devices: None,
     }
 }
 
@@ -1119,6 +1127,10 @@ impl Machine for Crowd {
         panic!("the port forwards were asked for");
     }
 
+    fn devices(&self, _server_port: u16) -> Option<Vec<u8>> {
+        panic!("the devices were asked for");
+    }
+
     fn listening(&self) -> Result<Ports, u32> {
         panic!("every process that listens was asked for");
     }
@@ -1424,7 +1436,13 @@ fn the_rules_are_told_anew_while_the_gate_runs() {
 #[test]
 fn only_a_plain_serial_is_told_apart_from_a_port_of_this_machine() {
     let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
-    let (speaker, _) = gate(running(SPEAKER), Mode::Enforce);
+    let (speaker, _) = gate(
+        FakeMachine {
+            devices: Some("SERIAL01\tdevice\n"),
+            ..running(SPEAKER)
+        },
+        Mode::Enforce,
+    );
     speaker.register_devices(|asked| {
         if asked.local_port {
             DeviceOwnership::Unknown
@@ -1458,6 +1476,90 @@ fn only_a_plain_serial_is_told_apart_from_a_port_of_this_machine() {
             expected,
             "{name}"
         );
+    }
+}
+
+// No other name of a host leads to a managed device on its port. Of every target with a port the gate says
+// which one that is, and the Runtime here, whose device is on the port of LENT, decides nothing of another
+// name with that port: a program on no list neither connects to such a target nor ends its connection, nor
+// asks of it, chooses it or has a service of it behind a choice the server took. A name without a port is a
+// device of that host to adb, whatever its port: the gate asks about the one the server has too, and where
+// the server's list does not come nobody can say which device is meant. A device on a port of its own, a
+// phone on USB and a program on the list pass as ever.
+#[test]
+fn a_managed_devices_port_is_reached_under_no_other_name_of_a_host() {
+    const CONNECTED: &str = "SERIAL01\tdevice\n\
+                             workstation:16384\tdevice\n\
+                             phone.example:16384\toffline\n\
+                             phone:5555\tdevice\n";
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let before = |image: &'static str, devices: Option<&'static str>| {
+        let machine = FakeMachine {
+            devices,
+            ..running(image)
+        };
+        let (gate, _) = gate(machine, Mode::Enforce);
+        let managed = AskedDevice::named(LENT).expect("a device");
+        gate.register_devices(move |asked| {
+            if asked.token == managed.token {
+                DeviceOwnership::Managed
+            } else if asked.same_port == managed.same_port {
+                DeviceOwnership::Unknown
+            } else {
+                DeviceOwnership::Unmanaged
+            }
+        });
+        gate
+    };
+    let judgments = |gate: &Gate, name: &str| {
+        let mut caller = gate.caller(client, ACCEPTED_AT);
+        let choice = format!("host:transport:{name}");
+        let mut requests = vec![state_of(name), choice.clone()];
+        if name.contains(':') {
+            requests.push(format!("host:connect:{name}"));
+            requests.push(format!("host:disconnect:{name}"));
+        }
+        let mut judgments = requests
+            .iter()
+            .map(|request| gate.judge(&mut caller, Some(request.as_bytes())).1)
+            .collect::<Vec<_>>();
+        caller.chose(choice.as_bytes());
+        judgments.push(gate.judge(&mut caller, Some(b"shell:id")).1);
+        judgments
+    };
+    let unlisted = before(SPEAKER, Some(CONNECTED));
+    let on_the_list = before(LISTED, None);
+    let unavailable = Judgment::Refused(Refusal::RegistryUnavailable);
+    for (name, expected) in [
+        (LENT, Judgment::Refused(Refusal::NotListed)),
+        ("workstation:16384", unavailable),
+        ("phone.example:16384", unavailable),
+        ("192.0.2.7:16384", unavailable),
+        ("workstation", unavailable),
+        ("WORKSTATION", unavailable),
+        ("phone.example", unavailable),
+        (OTHER, Judgment::Allowed),
+        ("workstation:5555", Judgment::Allowed),
+        ("192.0.2.7:5555", Judgment::Allowed),
+        ("phone", Judgment::Allowed),
+        ("SERIAL01", Judgment::Allowed),
+    ] {
+        for judgment in judgments(&unlisted, name) {
+            assert_eq!(judgment, expected, "{name}");
+        }
+        for judgment in judgments(&on_the_list, name) {
+            assert_eq!(judgment, Judgment::Allowed, "{name}");
+        }
+    }
+
+    let without_a_list = before(SPEAKER, None);
+    for (name, expected) in [
+        ("SERIAL01", Judgment::Refused(Refusal::TargetUnknown)),
+        ("192.0.2.7:5555", Judgment::Allowed),
+    ] {
+        for judgment in judgments(&without_a_list, name) {
+            assert_eq!(judgment, expected, "{name}");
+        }
     }
 }
 

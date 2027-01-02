@@ -29,6 +29,7 @@ use super::instance_workers::{all_events, phases};
 use super::*;
 use crate::InstanceState;
 use crate::codes::HostCode;
+use actingcommand_adb_gate_link::{AskedDevice, DeviceOwnership};
 use actingcommand_contract::codes::DeviceSelfCheckFailure;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -1314,4 +1315,47 @@ fn emulator_name_14_a_wake_owed_before_the_hold_comes_after_it() {
     assert_eq!(idle_records(&host, x, after_start), wake_records());
     assert_eq!(stops(&state), 0);
     host.close().expect("close the restarted host");
+}
+
+// (15) While another emulator has A's number, A's own may be behind any port of this machine: the adb gate
+// is told that nobody knows whose such a target is, also where the last reading of the number, which is the
+// other one's, gives a port or says that it stands still. B's port stays managed, and a phone on USB that is
+// nobody's unmanaged. Goes red when what is read of the emulator there is taken for A's.
+#[test]
+fn emulator_name_15_the_adb_gate_is_told_that_no_port_is_known_to_be_another_ones() {
+    let bench = Bench::bound();
+    let started = bench.start(a_device(STRANGER), b_device());
+    started.assert_only_a_is_held(STRANGER);
+    let whose = |name: &str| {
+        let asked = AskedDevice::named(name).expect("a target");
+        let answer = started.host.device_ownership_for_test(asked, 0);
+        answer.expect("an answer").0
+    };
+    let of_b = format!("127.0.0.1:{B_PORT}");
+    let of_the_number = format!("127.0.0.1:{A_PORT}");
+    let read = |port| {
+        fake_placed_instance(started.ids[0], A_EMULATOR, port)
+            .adb_endpoint()
+            .cloned()
+    };
+    for (endpoint, state) in [
+        (read(Some(A_PORT)), EmulatorRunningState::observed(true, 1)),
+        (read(None), EmulatorRunningState::observed(false, 2)),
+        (read(None), EmulatorRunningState::Unknown),
+    ] {
+        started
+            .host
+            .set_emulator_for_test(A, endpoint, state)
+            .expect("what the number reads");
+        for name in [of_the_number.as_str(), "127.0.0.1:5555", "192.0.2.7:5555"] {
+            assert_eq!(whose(name), DeviceOwnership::Unknown, "{state:?}: {name}");
+        }
+        assert_eq!(whose(&of_b), DeviceOwnership::Managed, "{state:?}");
+        assert_eq!(
+            whose("TESTGATEPHONE1"),
+            DeviceOwnership::Unmanaged,
+            "{state:?}"
+        );
+    }
+    started.close();
 }

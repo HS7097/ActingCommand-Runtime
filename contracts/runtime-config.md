@@ -2825,10 +2825,11 @@ which an adb prints and ends at.
   and tells the gate to leave (`crates/adb-gate-link`). Since 0.12.203 the Runtime opens a separate
   connection to its own installation's gate on that same pipe. After `serve_asked_devices`
   (`serve_devices` before 0.12.205) / `serving_devices` the gate asks about one target at a time, by
-  SHA-256 of its normalised name and, since 0.12.205, whether it may be a port of this machine;
+  SHA-256 of its normalised name and, since 0.12.205, whether it may be a port of this machine and
+  the SHA-256 of `127.0.0.1` with its port where it names one;
   the Runtime answers `managed`, `unmanaged` or `unknown`, the last also when its registered set stays
   taken for some tens of milliseconds. This exchange carries no device name,
-  address or list. Neither the digest nor the target goes in the gate's records. The Runtime
+  address or list. Neither a digest nor the target goes in the gate's records. The Runtime
   reconnects after a gate restart or a broken exchange; answers are never reused. An older gate's
   missing switch reads as `true` for handover, but only the handshake establishes support.
 - **Telling it to leave.** `tools\actingcommand-adb-gate.exe --leave 5037` ends the gate that stands,
@@ -2903,6 +2904,12 @@ which an adb prints and ends at.
   that may be a port of this machine, and a phone on USB is judged as usual. Only a plain serial counts
   as no such port: every address does, also one elsewhere, and so do `emulator-<n>` and a name with
   a dot, as adb gives a device it found on the network.
+  Since 0.12.205 a target with the port of a managed device and another host is unsettled too, whatever
+  that host: its name may lead to the same machine, this one among them, and nothing here resolves it.
+  One with a port no managed device has is unmanaged. adb takes a host's name without a port for its
+  device of that host, so for a name without one the gate also looks at the real server's list and asks
+  about each device there of that host; where the list does not come the request is refused
+  (`target_unknown`).
 - **Modes.** With `check_device_registration` on, an unlisted client reaches an unmanaged device.
   For a managed device, `enforce` refuses it (`not_listed`); `observe` lets it through and counts
   what would have been refused. If the Runtime cannot settle ownership, is absent or does not answer
@@ -2920,8 +2927,9 @@ which an adb prints and ends at.
   that is new to a full table is ended as well and counted as lost.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
   device without an adb server, a server another adb starts on a third port until the next look finds it,
-  one the protected adb is told to start there, which it only tells, one of an adb under another name, and
-  a program that ends processes. It is no sandbox.
+  one the protected adb is told to start there, which it only tells, one of an adb under another name,
+  a managed phone under the name or address it has on the network, where its debugging over Wi-Fi is on
+  (only its serial on USB is registered), and a program that ends processes. It is no sandbox.
 
 ### What the Runtime records of the gate
 
@@ -2961,7 +2969,10 @@ Runtime's:
   refused.**
 - `adb_gate_registry_unavailable` (warning, since 0.12.203) is recorded separately, at the first
   failure to open or keep the registration channel, once until reconnection. It names the trouble
-  and, where available, the system error. The gate itself may still be listening.
+  and, where available, the system error. The gate itself may still be listening. Right after an update
+  `silent` may mean that the gate and the Runtime are of different versions, which do not understand each
+  other on this channel: until the Runtime's own gate has taken the earlier one's place, every unlisted
+  program is refused each device (`registry_unavailable`).
 
 The run records `adb_gate_step_untold` (warning) under its own links. Since 0.12.203
 `job_unnamed` means the Runtime could not obtain a job visible across sessions: the program is

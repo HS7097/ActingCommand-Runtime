@@ -13,12 +13,13 @@
 //!   it goes by at every look, one every [`LOOK_MS`], and at once after an instruction changed one of
 //!   them; the gate is told them where they differ. So a gate that was started anew, which begins with
 //!   the configuration file's, has them within a look, and nothing has to be remembered of it.
-//! - **The devices.** On a line of its own the gate asks about one target at a time, by its digest and
-//!   whether it may be a port of this machine. Each answer is of the registered set then, even under a
-//!   pause. Neither a device nor a previous answer is consulted. An emulator whose port is not known now
-//!   leaves only the targets undecided that may be a port of this machine (since 0.12.205); a registered
-//!   set that stays taken for some tens of milliseconds leaves any. Losing the line leaves the gate
-//!   without an answer until it takes another.
+//! - **The devices.** On a line of its own the gate asks about one target at a time, by its digest,
+//!   whether it may be a port of this machine and the digest of its port alone. Each answer is of the
+//!   registered set then, even under a pause. Neither a device nor a previous answer is consulted. Since
+//!   0.12.205 an emulator whose port is not known now leaves only the targets undecided that may be a port
+//!   of this machine, and a managed device whose port is known those with that port at another name of a
+//!   host; a registered set that stays taken for some tens of milliseconds leaves any. Losing the line
+//!   leaves the gate without an answer until it takes another.
 //! - **What it did.** Each first refusal of a program for a reason, each adb server it ended on adb's own
 //!   port, since 0.12.198 the first one it ended of each program on another, each one of another program's
 //!   it left there (once a day at most for each program and reason), the real server it started or took on
@@ -65,7 +66,7 @@ use actingcommand_adb_gate_link::{
     AdbGateCode, AdbGateRefusal, AdbGateTrouble, Answer, Ask, AskedDevice, ClosedServer, Counts,
     DeviceOwnership, HeldLoan, KeptGate, LeftServer, Loan, News, Place, Rules, Status, Trouble,
 };
-use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
+use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{ADB_GATE_FACT_KEY, FactScalar, FactValue};
@@ -608,8 +609,9 @@ impl HostShared {
                         instance.emulator_state,
                         actingcommand_contract::EmulatorRunningState::Off { .. }
                     );
-                // Any other may be behind whatever may be a port of this machine, and an emulator is
-                // behind nothing else: a phone on USB is judged without it.
+                // Any other may be behind whatever may be a port of this machine. A phone on USB is
+                // judged without it, and a host's name without a port that reads as a phone's serial
+                // is no hole: the gate asks about that host's devices by their whole names too.
                 if !stopped && asked.local_port {
                     other = DeviceOwnership::Unknown;
                 }
@@ -622,22 +624,29 @@ impl HostShared {
             };
             let bound = match endpoint.handset() {
                 Some(HandsetEndpoint::Ios(_) | HandsetEndpoint::Unbound) => continue,
-                Some(HandsetEndpoint::Bound(phone)) => device_token(phone.serial().adb_arg()),
+                Some(HandsetEndpoint::Bound(phone)) => AskedDevice::named(phone.serial().adb_arg()),
                 // An explicit serial predating handset bindings is redacted in the host's
                 // audit label. Only the provider's in-memory application target has its value.
                 None if endpoint.serial_configured() => self
                     .execution()?
                     .external_runner_device(&instance.instance_alias)
-                    .and_then(|device| device_token(&device.address)),
+                    .and_then(|device| AskedDevice::named(&device.address)),
                 None if endpoint.host().parse::<std::net::Ipv6Addr>().is_ok() => {
-                    device_token(&format!("[{}]:{}", endpoint.host(), endpoint.port()))
+                    AskedDevice::named(&format!("[{}]:{}", endpoint.host(), endpoint.port()))
                 }
-                None => device_token(&format!("{}:{}", endpoint.host(), endpoint.port())),
+                None => AskedDevice::named(&format!("{}:{}", endpoint.host(), endpoint.port())),
             };
-            match bound {
-                Some(token) if token == asked.token => return Ok(DeviceOwnership::Managed),
-                Some(_) => {}
-                None => other = DeviceOwnership::Unknown,
+            let Some(bound) = bound else {
+                other = DeviceOwnership::Unknown;
+                continue;
+            };
+            if bound.token == asked.token {
+                return Ok(DeviceOwnership::Managed);
+            }
+            // The same port behind another name of a host: nobody here can say that the two names are
+            // not of one host, so it may be this device.
+            if bound.same_port.is_some() && bound.same_port == asked.same_port {
+                other = DeviceOwnership::Unknown;
             }
         }
         Ok(other)

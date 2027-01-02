@@ -1495,6 +1495,85 @@ fn an_emulator_that_cannot_be_placed_leaves_phones_on_usb_decided() {
     runtime.close();
 }
 
+// The port of a managed device says enough to refuse it under every name of a host: this machine's own in
+// each spelling are that device, and a name or an address that is not known to be this machine's may be one
+// of its own, so nothing is decided of it. The same of a managed device that is at an address elsewhere. A
+// target on a port no managed device has is none the Runtime manages, whatever its host, and neither is
+// another phone on USB.
+#[test]
+fn a_managed_devices_port_is_not_let_through_under_another_name_of_a_host() {
+    const PHONE: &str = "TESTGATEPHONE1";
+    let root = TempDir::new().expect("a state root");
+    let runtime = beside_a_phone(&root, PHONE);
+    let all_are = |ownership: DeviceOwnership, names: &[&str]| {
+        for name in names {
+            assert_eq!(runtime.answered(name, 0).0, ownership, "{name}");
+        }
+    };
+    let placed = fake_discovered_instance(runtime.instance, Some(16_512))
+        .adb_endpoint()
+        .cloned();
+    runtime
+        .host
+        .set_emulator_for_test("node.a", placed, EmulatorRunningState::observed(true, 1))
+        .expect("the emulator");
+    all_are(
+        DeviceOwnership::Managed,
+        &[
+            "127.0.0.1:16512",
+            "127.0.0.2:16512",
+            "tcp:127.0.0.1:016512",
+            "localhost:16512",
+            "LOCALHOST.:16512",
+            "[::1]:16512",
+            "[::ffff:127.0.0.1]:16512",
+            "emulator-16511",
+            PHONE,
+        ],
+    );
+    all_are(
+        DeviceOwnership::Unknown,
+        &[
+            "workstation:16512",
+            "tcp:workstation:16512",
+            "phone.example:16512",
+            "192.0.2.7:16512",
+            "0.0.0.0:16512",
+            "[2001:db8::7]:016512",
+        ],
+    );
+    all_are(
+        DeviceOwnership::Unmanaged,
+        &[
+            "127.0.0.1:5555",
+            "emulator-5554",
+            "workstation:5555",
+            "phone.example:5555",
+            "192.0.2.7:16513",
+            "TESTGATEPHONE2",
+        ],
+    );
+
+    let elsewhere = ResolvedAdbEndpoint::new("192.0.2.7", 5555, false);
+    runtime
+        .host
+        .replace_instance_endpoint_for_test(
+            "node.a",
+            Some(ResolvedInstanceEndpoint::Bound(elsewhere)),
+        )
+        .expect("the device elsewhere");
+    all_are(DeviceOwnership::Managed, &["192.0.2.7:5555"]);
+    all_are(
+        DeviceOwnership::Unknown,
+        &["phone.example:5555", "127.0.0.1:5555"],
+    );
+    all_are(
+        DeviceOwnership::Unmanaged,
+        &["192.0.2.7:16512", "127.0.0.1:16512", "TESTGATEPHONE2"],
+    );
+    runtime.close();
+}
+
 // While another thread has the registered set, a question waits for it and is answered by it once it is let
 // go. The wait has an end, far before the gate gives the answer up after a second: then nobody can say
 // whose the device is, be it one that is managed or a phone that is not.

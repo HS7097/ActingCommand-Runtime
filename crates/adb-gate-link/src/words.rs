@@ -8,7 +8,9 @@
 
 use crate::codes::{AdbGateCode, AdbGateRefusal, AdbGateTrouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
-use actingcommand_contract::adb_request::{AdbRequestClass, device_token, may_be_local_port};
+use actingcommand_contract::adb_request::{
+    AdbRequestClass, device_token, may_be_local_port, same_port_token,
+};
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{FileState, Outcome};
 use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
@@ -92,10 +94,13 @@ pub enum Answer {
 pub struct AskedDevice {
     /// The SHA-256 of its normalised name ([`device_token`]).
     pub token: [u8; 32],
-    /// Since 0.12.205: whether it may be reached through a port of this machine
-    /// ([`may_be_local_port`]). An emulator the Runtime cannot place now may be behind any such target
-    /// and is behind no other.
+    /// Since 0.12.205: whether its name says that it may be reached through a port of this machine
+    /// ([`may_be_local_port`]), behind which an emulator the Runtime cannot place now may be.
     pub local_port: bool,
+    /// Since 0.12.205: the SHA-256 of 127.0.0.1 with the target's port, whatever host its name says
+    /// ([`same_port_token`]); none where that names no port. A managed device on that port may be this
+    /// target under another name of its host.
+    pub same_port: Option<[u8; 32]>,
 }
 
 impl AskedDevice {
@@ -104,6 +109,7 @@ impl AskedDevice {
         Some(Self {
             token: device_token(name)?,
             local_port: may_be_local_port(name),
+            same_port: same_port_token(name),
         })
     }
 }

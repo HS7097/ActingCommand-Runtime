@@ -265,7 +265,9 @@ pub fn made_end(local: &str, told: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{LentDevice, LentRequest, MACHINE_WIDE_STEP_JOBS, STEP_JOBS, step_job_name};
-    use crate::adb_request::{RequestTarget, device_token, request_class, request_target};
+    use crate::adb_request::{
+        RequestTarget, device_token, request_class, request_target, same_port_token,
+    };
     use crate::external_adb::AdbRefusal;
     use std::collections::BTreeSet;
 
@@ -368,6 +370,21 @@ mod tests {
             "emulator-16383",
         ] {
             assert_eq!(device_token(name), Some(token));
+            assert_eq!(same_port_token(name), Some(token));
+        }
+        // Another name of a host is another device by itself, and has the same port.
+        for name in [
+            "workstation:16384",
+            "Phone.Example.:016384",
+            "192.0.2.7:16384",
+            "[2001:db8::7]:16384",
+        ] {
+            assert_ne!(device_token(name), Some(token), "{name}");
+            assert_eq!(same_port_token(name), Some(token), "{name}");
+        }
+        assert_ne!(same_port_token("192.0.2.7:16385"), Some(token));
+        for name in ["SERIAL01", "workstation", "phone.example", "localhost"] {
+            assert_eq!(same_port_token(name), None, "{name}");
         }
         assert_ne!(device_token("localhost:16416"), Some(token));
         assert_ne!(device_token("SERIAL01"), device_token("serial01"));

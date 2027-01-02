@@ -8150,6 +8150,15 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), what the Runtime answers the gate of a managed device's port. Every spelling of this machine's own address with the port of a managed emulator is that emulator, managed; another host's name, a dotted one and an address of a network, IPv4 or IPv6, with that port are unknown, and so they are of a managed device at an address elsewhere; a target on a port no managed device has and another phone on USB are unmanaged. While another emulator is under an instance's number every target that may be a port of this machine is unknown, whatever that number reads, another instance's port stays managed and a phone on USB unmanaged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_managed_devices_port_is_not_let_through_under_another_name_of_a_host",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_15_the_adb_gate_is_told_that_no_port_is_known_to_be_another_ones",
+]
+incident = ["another program's adb stops the shared server"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"

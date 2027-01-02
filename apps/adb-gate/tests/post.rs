@@ -1405,11 +1405,20 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     };
     assert_eq!(refusals(AdbGateRefusal::RegistryUnavailable), 2);
     assert_eq!(refusals(AdbGateRefusal::TargetUnknown), 3);
-    // Each question says too whether its target may be a port of this machine.
+    // Each question says too whether its target may be a port of this machine, and which port it is.
     let mut devices = gate.device_queries().expect("the new line");
-    for (device, local_port) in [(OTHER, true), ("SERIAL01", false)] {
+    let port_of = |device: &str| AskedDevice::named(device).expect("a device").same_port;
+    for (device, local_port, same_port) in [
+        (OTHER, true, port_of(OTHER)),
+        ("workstation:16416", true, port_of(OTHER)),
+        ("SERIAL01", false, None),
+    ] {
         let asked = AskedDevice::named(device).expect("a device");
-        assert_eq!(asked.local_port, local_port, "{device}");
+        assert_eq!(
+            (asked.local_port, asked.same_port),
+            (local_port, same_port),
+            "{device}"
+        );
         let choice = format!("host:transport:{device}");
         let allowed = ask(&connect(port), &choice, || {
             query(&mut *devices, device);
@@ -1419,6 +1428,18 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
         });
         assert_eq!(allowed, b"OKAY", "{device}");
     }
+    // A host's name alone is its device to adb, at whatever port the server has it: the gate asks the
+    // server for that one's whole name, and the Runtime about it as well.
+    let refused = ask(&connect(port), "host:transport:workstation", || {
+        for (device, ownership) in [
+            ("workstation", DeviceOwnership::Unmanaged),
+            ("workstation:16384", DeviceOwnership::Unknown),
+        ] {
+            query(&mut *devices, device);
+            devices.answer(ownership).expect("the gate hears");
+        }
+    });
+    assert!(refused.starts_with(b"FAIL"));
 
     line.say(&"no ask").expect("the gate takes it");
     let answered = line.line(Some(soon())).expect("an answer").expect("a line");
