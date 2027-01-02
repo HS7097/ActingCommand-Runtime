@@ -17,7 +17,8 @@ facts", "Row bound"), `fact.invalidated` drops one record. The store loads
 at startup from the ledger's tagged state (Workflow #422 LN-2; "Start load" below),
 afterwards synchronizes incrementally from
 `last_sequence + 1`, and can replay history at an exact ledger position
-(`at_position`; position 0 or one beyond the latest sequence is refused).
+(`at_position`; position 0 or one beyond the latest sequence is refused, and so is one whose facts can
+no longer be told, "History without some records").
 `docs/live-fact-pools.md` describes the adapter publication path and the
 store's acceptance rules (idempotent identical retries, `not newer`, capacity,
 invalidated snapshots, incomplete refreshes).
@@ -199,6 +200,26 @@ change ships in one release, one way). Since 0.12.103 a publication reclaims tha
   store at its start, but stops at the first reclamation in range wherever it reads history at a
   position (`fact_invalidation_source_mismatch`); so `ledger` rises to 11, one way
   ([component-interfaces.md](component-interfaces.md)).
+
+## History without some records (Workflow #285 R3, since 0.12.206)
+
+The facts at a ledger position are replayed from the records that change one: the fact records, the
+input results and the records of each type a published fact lists in `invalidate_on`, each read by its
+type. In a ledger that has every record the answer is the one a replay of all of them gives, and a
+`fact.invalidated` no earlier record accounts for stops the Runtime as before. A ledger with reclaimed
+records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trigger or a publication:
+
+- A `fact.invalidated` stands for itself: it drops the record it names, whether its trigger is there
+  or not. When the publication it names is gone, the key has no reading, unless the active record of
+  the key is known to be the newer one.
+- A record still active at the position is looked up by its State tombstone when it lists a type that
+  can be reclaimed. Had its trigger come by then, and only the `fact.invalidated` later, it is dropped.
+- A position whose facts cannot be told is refused `fact_history_reclaimed`, which names in
+  `ledger_sequence` a position to ask from: one before `facts_before_sequence`, and one where the
+  trigger of such a record is gone and nothing says on which side of the position it lay. Only what
+  asked is refused; no reading is guessed, and the Runtime goes on.
+
+The start's load needs nothing that is reclaimed: the latest record of each key is always kept.
 
 ## Policy instance facts
 

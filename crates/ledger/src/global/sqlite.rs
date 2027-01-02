@@ -6537,6 +6537,12 @@ mod gate_285_m1;
 #[path = "sqlite/gate_285_r2.rs"]
 mod gate_285_r2;
 
+// Workflow #285 R3: from which position on the facts can be told in a ledger without some of its
+// records, and on which side of a position a record lies that may be gone.
+#[cfg(test)]
+#[path = "sqlite/gate_285_r3.rs"]
+mod gate_285_r3;
+
 // Workflow #285, ledger holds: where a time stands among the records (found by halving, times that
 // step back included) and where a run's records lie, and the plans of their statements.
 #[cfg(test)]

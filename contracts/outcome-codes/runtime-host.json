@@ -7380,6 +7380,27 @@
       "common_causes": "The paged history read failed after the position passed the ledger range check.",
       "handling": "Check ledger readability and the requested position before evaluating again. If host_halted is true, verify history after restart. Do not substitute current facts."
     },
+    "fact_history_reclaimed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "ledger_sequence": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The facts at the requested ledger position cannot be told any more: records that tell them were reclaimed. Only this request is refused; the host goes on and no fact is changed.",
+      "common_causes": "The position lies before the one from which on the ledger keeps every fact record, or a reading there was ended by a record that was reclaimed and nothing left says whether that was before the position or after it. Old pages of a paged view and old positions of a policy projection are the ones that meet it.",
+      "handling": "Ask for a position from ledger_sequence on, or for the current facts by naming no position. If that is refused too it names a later one. Do not take the facts of another position for these."
+    },
     "fact_input_scope_capacity_exceeded": {
       "category": "error",
       "ladder_class": "none",

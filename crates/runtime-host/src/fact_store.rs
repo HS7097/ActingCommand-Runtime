@@ -3,10 +3,13 @@
 //! Ledger-rebuilt fact projection shared by policy and execution boundaries.
 
 use crate::codes::{HostCode, HostLocation};
-use crate::recovery_read::{LedgerPages, read_pages, read_through_head};
+use crate::recovery_read::{
+    LedgerPages, read_event_types, read_event_types_after, read_through_head,
+};
 use crate::{RuntimeHostError, RuntimeHostResult};
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::{Code, Location};
+use actingcommand_contract::retention_class::RetentionClass;
 use actingcommand_contract::{
     EventActor, EventId, EventPayload, EventQuery, EventType, FactContent,
     FactInvalidationEventData, FactPayload, FactPublishedPayload, FactRecord,
@@ -15,8 +18,8 @@ use actingcommand_contract::{
     RuntimeErrorCode, priority_offset_task_id,
 };
 use actingcommand_ledger::{
-    GlobalLedger, LedgerCode, LedgerTransactionWork, PersistedEvent, TransactionStateObservation,
-    TransactionWorkError, instance_fact_state_key,
+    GlobalLedger, GlobalLedgerResult, LedgerCode, LedgerRecordSide, LedgerTransactionWork,
+    PersistedEvent, TransactionStateObservation, TransactionWorkError, instance_fact_state_key,
 };
 use actingcommand_policy::{
     CompiledCatalog, EvaluationFacts, EvaluationResources, FactComparand,
@@ -532,6 +535,73 @@ fn fact_history_read_error(error: &actingcommand_ledger::GlobalLedgerError) -> R
     })
 }
 
+/// Workflow #285 R3 (`contracts/instance-fact-store.md`, "History without some records"): the
+/// records that tell the facts at the position asked for were reclaimed. It fails only what asked;
+/// `ask_from` is a position to ask from instead.
+fn fact_history_reclaimed(ask_from: u64) -> RuntimeHostError {
+    fact_request(
+        HostCode::FactHistoryReclaimed,
+        HostLocation::ProjectFactHistory,
+    )
+    .with_outcome_values(|outcome| outcome.ledger_sequence(ask_from))
+}
+
+/// Workflow #285 R3: a failed read of what the ledger says of its reclaimed records, made on a
+/// connection of its own and never the writer's failure: it fails only what asked, with the ledger's
+/// code.
+fn reclaimed_read_error(error: &actingcommand_ledger::GlobalLedgerError) -> RuntimeHostError {
+    RuntimeHostError::relayed_request(
+        error.code(),
+        HostLocation::ProjectFactHistory.as_str(),
+        RuntimeErrorCode::RuntimeUnavailable,
+    )
+    .with_native_detail(format!("{error}; detail={:?}", error.detail()))
+}
+
+/// Workflow #285 R3: whether a ledger may be without records of `event_type` whose look-back is over,
+/// by the one rule a reclaiming goes by. An input's never are, so a boundary is always whole.
+fn may_be_reclaimed(event_type: EventType) -> bool {
+    matches!(
+        RetentionClass::of(event_type, false),
+        RetentionClass::Steps | RetentionClass::Observations
+    )
+}
+
+/// Workflow #285 R3: the records the facts at `position` are made of, in ledger order: the fact
+/// records, the input results, and the records of every type a published fact lists in
+/// `invalidate_on`, from the first that lists it on. No other record changes a fact. LN-5 (#422,
+/// LEAN-L §3.3): each type is read on its own index, page by page.
+fn history_events(ledger: &GlobalLedger, position: u64) -> GlobalLedgerResult<Vec<PersistedEvent>> {
+    let page_events = ledger.history_page_events();
+    let mut events = read_event_types(
+        ledger,
+        &[EventType::FactPublished, EventType::FactInvalidated],
+        position,
+        page_events,
+    )?;
+    let mut triggers = vec![(EventType::InputCommitted, 0), (EventType::InputFailed, 0)];
+    for event in &events {
+        if let EventPayload::Fact(FactPayload::Published(payload)) = event.payload() {
+            for event_type in &payload.record().invalidate_on {
+                if triggers.iter().all(|(known, _)| known != event_type) {
+                    triggers.push((*event_type, event.sequence()));
+                }
+            }
+        }
+    }
+    for (event_type, listed_at) in triggers {
+        events.extend(read_event_types_after(
+            ledger,
+            &[event_type],
+            listed_at,
+            position,
+            page_events,
+        )?);
+    }
+    events.sort_by_key(PersistedEvent::sequence);
+    Ok(events)
+}
+
 #[cfg(test)]
 thread_local! {
     /// Incident 12-27, tests: the hook around the next read, on this thread, of the ledger's head
@@ -563,6 +633,45 @@ fn original_at(ledger: &GlobalLedger, sequence: u64) -> RuntimeHostResult<Persis
     Ok(events.remove(0))
 }
 
+/// The tombstone the State projection holds of `source_snapshot_id` of `key` in `scope`, checked
+/// against the `fact.invalidated` it was written from; `None` when that snapshot was not invalidated.
+fn persisted_tombstone(
+    state: &RuntimeStateStore,
+    ledger: &GlobalLedger,
+    scope: &FactScope,
+    key: &str,
+    source_snapshot_id: &str,
+) -> RuntimeHostResult<Option<InvalidationTombstone>> {
+    let entry_key = fact_tombstone_key(scope, key, source_snapshot_id).map_err(fact_state_error)?;
+    let Some(entry) = state
+        .read_projection_entry(FACT_TOMBSTONE_NAMESPACE, &entry_key)
+        .map_err(fact_state_error)?
+    else {
+        return Ok(None);
+    };
+    let original = original_at(ledger, entry.ledger_sequence())?;
+    state
+        .verify_fact_projection_entry(&entry, &original)
+        .map_err(fact_state_error)?;
+    let data =
+        serde_json::from_slice::<FactInvalidationEventData>(entry.payload()).map_err(|_| {
+            fact_fatal(
+                HostCode::FactTombstoneProjectionInvalid,
+                HostLocation::ReadFactTombstone,
+            )
+        })?;
+    if &data.scope != scope || data.key != key || data.source_snapshot_id != source_snapshot_id {
+        return Err(fact_fatal(
+            HostCode::FactTombstoneProjectionIdentityMismatch,
+            HostLocation::ReadFactTombstone,
+        ));
+    }
+    Ok(Some(InvalidationTombstone {
+        data,
+        sequence: entry.ledger_sequence(),
+    }))
+}
+
 #[derive(Default)]
 struct HistoricalFactProjection {
     active: BTreeMap<FactIdentity, (FactRecord, u64, EventId)>,
@@ -570,9 +679,47 @@ struct HistoricalFactProjection {
     publishers: BTreeMap<FactIdentity, EventActor>,
     invalidated: BTreeMap<HistoricalInvalidationIdentity, FactInvalidationEventData>,
     input_boundaries: InputInvalidationBoundaries,
+    /// Workflow #285 R3: for a ledger that may be without some of its records, the position from which
+    /// on it has every fact record (`GlobalLedger::facts_kept_from`); `None` for one that has every
+    /// record, where each record must fit the ones before it.
+    kept_from: Option<u64>,
+    /// By key, the snapshot that was replaced last: the one a publication found active.
+    replaced: BTreeMap<FactIdentity, String>,
 }
 
 impl HistoricalFactProjection {
+    /// The facts at `position`, of `events`, its [`history_events`]. Workflow #285 R3
+    /// (`contracts/instance-fact-store.md`, "History without some records"): where the ledger is
+    /// without some records, they are the facts it would tell with all of them, or the position is
+    /// refused ([`fact_history_reclaimed`]).
+    fn at(
+        ledger: &GlobalLedger,
+        state: &RuntimeStateStore,
+        position: u64,
+        events: &[PersistedEvent],
+    ) -> RuntimeHostResult<Self> {
+        // Asked after the records were read, so a fact that was gone by then lies before it.
+        let kept_from = ledger
+            .facts_kept_from()
+            .map_err(|error| reclaimed_read_error(&error))?;
+        if let Some(kept_from) = kept_from
+            && position < kept_from
+        {
+            return Err(fact_history_reclaimed(kept_from));
+        }
+        let mut history = Self {
+            kept_from,
+            ..Self::default()
+        };
+        for event in events {
+            history.replay(event)?;
+        }
+        if kept_from.is_some() {
+            history.drop_by_reclaimed_triggers(ledger, state, position)?;
+        }
+        Ok(history)
+    }
+
     fn replay(&mut self, event: &PersistedEvent) -> RuntimeHostResult<()> {
         match event.payload() {
             EventPayload::Fact(FactPayload::Published(payload)) => {
@@ -599,6 +746,9 @@ impl HistoricalFactProjection {
             }
             EventPayload::Fact(FactPayload::Invalidated(payload)) => {
                 let data = payload.invalidation();
+                if let Some(kept_from) = self.kept_from {
+                    return self.take_invalidation(data, event.sequence() > kept_from);
+                }
                 let identity = (
                     (data.scope.clone(), data.key.clone()),
                     data.source_snapshot_id.clone(),
@@ -687,8 +837,11 @@ impl HistoricalFactProjection {
             return Ok(());
         }
         // Workflow #498: what the ledger holds is replayed up to what one snapshot can hold per
-        // scope; a publication never took more (a store before 0.12.76 held 256 in all).
+        // scope; a publication never took more (a store before 0.12.76 held 256 in all). Workflow
+        // #285 R3: where not every fact record is kept, one may still stand here whose end is gone,
+        // until the latest record of its key.
         if !self.active.contains_key(&identity)
+            && self.kept_from.is_none_or(|kept_from| sequence > kept_from)
             && scope_fact_count(&self.active, &identity.0)
                 >= actingcommand_contract::MAX_FACT_RECORDS
         {
@@ -697,8 +850,106 @@ impl HistoricalFactProjection {
                 HostLocation::ProjectFactHistory,
             ));
         }
-        self.active.insert(identity, (record, sequence, event_id));
+        if let Some((replaced, _, _)) = self
+            .active
+            .insert(identity.clone(), (record, sequence, event_id))
+        {
+            self.replaced.insert(identity, replaced.source_snapshot_id);
+        }
         Ok(())
+    }
+
+    /// Workflow #285 R3: a `fact.invalidated` of a ledger that may be without the trigger it names and,
+    /// unless it is `after_kept_from`, without the publication it names. It stands for itself:
+    /// - the record it names is dropped. Another trigger may have dropped it here already, which came
+    ///   later than the one that is gone; this record says which was the first;
+    /// - another active record of the key stays when it is the newer one: the named one was seen before
+    ///   it, or is gone although every fact record from here on and the latest of each key before are
+    ///   kept;
+    /// - otherwise nothing tells which of the two is the newer, and the key has no reading.
+    fn take_invalidation(
+        &mut self,
+        data: &FactInvalidationEventData,
+        after_kept_from: bool,
+    ) -> RuntimeHostResult<()> {
+        let identity = (data.scope.clone(), data.key.clone());
+        let named = (identity.clone(), data.source_snapshot_id.clone());
+        if let Some((active, _, _)) = self.active.get(&identity) {
+            if active.source_snapshot_id == data.source_snapshot_id {
+                return self.invalidate(data.clone());
+            }
+            if !after_kept_from
+                && !self.invalidated.contains_key(&named)
+                && self.replaced.get(&identity) != Some(&data.source_snapshot_id)
+            {
+                self.drop_record(&identity);
+            }
+        }
+        self.invalidated.insert(named, data.clone());
+        Ok(())
+    }
+
+    /// Workflow #285 R3: drops the records a reclaimed trigger dropped at `position` or before it and
+    /// whose `fact.invalidated` was written only after it, so that nothing read through `position` says
+    /// so. Their State tombstones name that record and the trigger, and the ledger tells on which side
+    /// of `position` the trigger lay; where it cannot, neither answer is known and the position is
+    /// refused.
+    fn drop_by_reclaimed_triggers(
+        &mut self,
+        ledger: &GlobalLedger,
+        state: &RuntimeStateStore,
+        position: u64,
+    ) -> RuntimeHostResult<()> {
+        let mut dropped = Vec::new();
+        for (identity, (record, published, _)) in &self.active {
+            if !record
+                .invalidate_on
+                .iter()
+                .any(|event_type| may_be_reclaimed(*event_type))
+            {
+                continue;
+            }
+            let Some(tombstone) = persisted_tombstone(
+                state,
+                ledger,
+                &record.scope,
+                &record.key,
+                &record.source_snapshot_id,
+            )?
+            else {
+                continue;
+            };
+            // An adjustment's and an expiry reclamation's trigger drops nothing: the record it names
+            // applies where it stands. A trigger whose type is never reclaimed was read.
+            let trigger = tombstone.data.invalidated_by_event_type;
+            if !record.invalidate_on.contains(&trigger) || !may_be_reclaimed(trigger) {
+                continue;
+            }
+            match ledger
+                .record_side(
+                    &tombstone.data.invalidated_by_event_id,
+                    (*published, tombstone.sequence),
+                    position,
+                )
+                .map_err(|error| reclaimed_read_error(&error))?
+            {
+                LedgerRecordSide::Through => dropped.push(identity.clone()),
+                LedgerRecordSide::After => {}
+                LedgerRecordSide::Unknown => {
+                    return Err(fact_history_reclaimed(tombstone.sequence));
+                }
+            }
+        }
+        for identity in &dropped {
+            self.drop_record(identity);
+        }
+        Ok(())
+    }
+
+    fn drop_record(&mut self, identity: &FactIdentity) {
+        self.active.remove(identity);
+        self.scope_instances.remove(identity);
+        self.publishers.remove(identity);
     }
 
     fn invalidate(&mut self, data: FactInvalidationEventData) -> RuntimeHostResult<()> {
@@ -731,10 +982,8 @@ impl HistoricalFactProjection {
                 HostLocation::ProjectFactHistory,
             ));
         }
-        self.active.remove(&identity);
+        self.drop_record(&identity);
         self.invalidated.insert(invalidation_identity, data);
-        self.scope_instances.remove(&identity);
-        self.publishers.remove(&identity);
         Ok(())
     }
 
@@ -763,7 +1012,7 @@ pub(crate) struct InstanceFactStore {
 impl InstanceFactStore {
     /// The live store's active records, only when it has replayed exactly through
     /// `ledger_position` (Workflow #317 item E); `None` sends the caller to
-    /// `active_records_at`, which replays the ledger for any other position.
+    /// `active_records_at`, which replays the ledger's fact records for any other position.
     pub(crate) fn active_records_if_at(&self, ledger_position: u64) -> Option<Vec<FactRecord>> {
         (ledger_position != 0 && ledger_position == self.last_sequence).then(|| {
             self.active
@@ -773,8 +1022,11 @@ impl InstanceFactStore {
         })
     }
 
+    /// The facts at `ledger_position`, as [`HistoricalFactProjection::at`] tells them; `state` is the
+    /// State store of the ledger.
     pub(crate) fn active_records_at(
         ledger: &GlobalLedger,
+        state: &RuntimeStateStore,
         ledger_position: u64,
     ) -> RuntimeHostResult<Vec<FactRecord>> {
         let latest = {
@@ -789,26 +1041,34 @@ impl InstanceFactStore {
                 HostLocation::ProjectFactHistory,
             ));
         }
-        // LN-5 (#422, LEAN-L §3.3): the history is read from the store page by page.
         let events = {
             #[cfg(test)]
             let _around = crate::host::around_read_for_test(&AROUND_FACT_HISTORY_RECORDS_READ);
-            read_pages(
-                ledger,
-                &EventQuery {
-                    to_sequence: Some(ledger_position),
-                    ..EventQuery::default()
-                },
-                ledger_position,
-                ledger.history_page_events(),
-            )
+            history_events(ledger, ledger_position)
         }
         .map_err(|error| fact_history_read_error(&error))?;
-        let mut projection = HistoricalFactProjection::default();
-        for event in events {
-            projection.replay(&event)?;
+        HistoricalFactProjection::at(ledger, state, ledger_position, &events)
+            .map(HistoricalFactProjection::records)
+    }
+
+    /// Workflow #285 R3, tests: the facts at `ledger_position` by the replay of every record of a
+    /// ledger that has them all, as they were told before only some of them were read.
+    #[cfg(test)]
+    pub(crate) fn active_records_by_every_record_for_test(
+        ledger: &GlobalLedger,
+        ledger_position: u64,
+    ) -> RuntimeHostResult<Vec<FactRecord>> {
+        let events = ledger
+            .query(EventQuery {
+                to_sequence: Some(ledger_position),
+                ..EventQuery::default()
+            })
+            .map_err(fact_transaction_error)?;
+        let mut history = HistoricalFactProjection::default();
+        for event in &events {
+            history.replay(event)?;
         }
-        Ok(projection.records())
+        Ok(history.records())
     }
 
     fn empty(state: Arc<RuntimeStateStore>) -> Self {
@@ -1059,25 +1319,13 @@ impl InstanceFactStore {
                 HostLocation::ProjectFactHistory,
             ));
         }
-        let mut history = HistoricalFactProjection::default();
-        // LN-5 (#422, LEAN-L §3.3): the history is read from the store page by page.
-        for event in read_pages(
-            ledger,
-            &EventQuery {
-                to_sequence: Some(position),
-                ..EventQuery::default()
-            },
-            position,
-            ledger.history_page_events(),
-        )
-        .map_err(|_| {
+        let events = history_events(ledger, position).map_err(|_| {
             fact_fatal(
                 HostCode::FactHistoryReadFailed,
                 HostLocation::ProjectFactHistory,
             )
-        })? {
-            history.replay(&event)?;
-        }
+        })?;
+        let mut history = HistoricalFactProjection::at(ledger, &self.state, position, &events)?;
         let active = history
             .active
             .into_iter()
@@ -1941,37 +2189,7 @@ impl InstanceFactStore {
         key: &str,
         source_snapshot_id: &str,
     ) -> RuntimeHostResult<Option<InvalidationTombstone>> {
-        let entry_key =
-            fact_tombstone_key(scope, key, source_snapshot_id).map_err(fact_state_error)?;
-        let Some(entry) = self
-            .state
-            .read_projection_entry(FACT_TOMBSTONE_NAMESPACE, &entry_key)
-            .map_err(fact_state_error)?
-        else {
-            return Ok(None);
-        };
-        let original = original_at(ledger, entry.ledger_sequence())?;
-        self.state
-            .verify_fact_projection_entry(&entry, &original)
-            .map_err(fact_state_error)?;
-        let data =
-            serde_json::from_slice::<FactInvalidationEventData>(entry.payload()).map_err(|_| {
-                fact_fatal(
-                    HostCode::FactTombstoneProjectionInvalid,
-                    HostLocation::ReadFactTombstone,
-                )
-            })?;
-        if &data.scope != scope || data.key != key || data.source_snapshot_id != source_snapshot_id
-        {
-            return Err(fact_fatal(
-                HostCode::FactTombstoneProjectionIdentityMismatch,
-                HostLocation::ReadFactTombstone,
-            ));
-        }
-        Ok(Some(InvalidationTombstone {
-            data,
-            sequence: entry.ledger_sequence(),
-        }))
+        persisted_tombstone(&self.state, ledger, scope, key, source_snapshot_id)
     }
 
     /// Keeps at most `MAX_RECENT_FACT_TOMBSTONES` tombstones of each scope in memory, dropping a
