@@ -471,6 +471,10 @@ runtime_operation_kinds! {
     LiveViewControl,
     // A pause lifted by hand (`runtime-client` 36).
     LiftTaskPause,
+    // Workflow #285 (`runtime-client` 56): a ledger hold made, let go or taken in, and every hold
+    // read.
+    LedgerHold,
+    LedgerHoldView,
 }
 
 impl RuntimeOperationKind {
@@ -522,7 +526,10 @@ impl RuntimeOperationKind {
             // reads that record nothing of their own; on the UI list.
             | Self::RenewLiveView
             | Self::CloseLiveView
-            | Self::LiveViewStatus => GENERAL_QUERY,
+            | Self::LiveViewStatus
+            // Workflow #285: every ledger hold, a general read from memory that records nothing; on
+            // the UI list.
+            | Self::LedgerHoldView => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery and (the console's
             // live view, S5, `ledger` 20) the open of a view, on the UI list.
             Self::ObserveReadonly
@@ -567,7 +574,10 @@ impl RuntimeOperationKind {
             | Self::LiveViewControl
             // A pause lifted by hand (`runtime-client` 36): the Runtime records the lift and
             // admits the pair again; on the UI list.
-            | Self::LiftTaskPause => GENERAL_INSTRUCTION,
+            | Self::LiftTaskPause
+            // Workflow #285 (`runtime-client` 56): the Runtime writes the holds itself; on the UI
+            // list.
+            | Self::LedgerHold => GENERAL_INSTRUCTION,
             // Option one, authoring: the agent planning session and the packaging tools (Workflow
             // #513 A3 retired the agent dispatcher's three instructions and its read).
             Self::PromoteProposal
@@ -626,7 +636,9 @@ impl RuntimeOperationKind {
 /// coordinator's rulings of 12-20): `OpenLiveView`, `RenewLiveView`, `CloseLiveView` and
 /// `LiveViewStatus` join it, the four requests of a view, before the console sends them. A pause
 /// lifted by hand (0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand):
-/// `LiftTaskPause` joins it before the console sends it.
+/// `LiftTaskPause` joins it before the console sends it. Workflow #285 (0.12.206): `LedgerHold` and
+/// `LedgerHoldView` join it before the console sends them, a ledger hold made or let go and every hold
+/// read.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -694,6 +706,10 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // lifting a pause by hand, item 11): a write on the list before the console sends it,
             // so that a button of the console needs no change of the Runtime.
             | Kind::LiftTaskPause
+            // Workflow #285 (`runtime-client` 56): what a person marks to be left where it is, a
+            // write and its read, on the list before the console sends them.
+            | Kind::LedgerHold
+            | Kind::LedgerHoldView
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -836,6 +852,9 @@ impl RuntimeOperationKind {
             Self::LiveViewControl => Some(ReceiptCode::LiveViewControlCompleted.code()),
             // A pause lifted by hand (`runtime-client` 36).
             Self::LiftTaskPause => Some(ReceiptCode::LiftTaskPauseCompleted.code()),
+            // Workflow #285 (`runtime-client` 56).
+            Self::LedgerHold => Some(ReceiptCode::LedgerHoldCompleted.code()),
+            Self::LedgerHoldView => Some(ReceiptCode::LedgerHoldViewCompleted.code()),
         }
     }
 }
@@ -943,6 +962,8 @@ impl RuntimeOperation {
             Self::LiveViewStatus { .. } => Kind::LiveViewStatus,
             Self::LiveViewControl { .. } => Kind::LiveViewControl,
             Self::LiftTaskPause { .. } => Kind::LiftTaskPause,
+            Self::LedgerHold { .. } => Kind::LedgerHold,
+            Self::LedgerHoldView => Kind::LedgerHoldView,
         }
     }
 
@@ -1129,6 +1150,10 @@ mod tests {
             // A pause lifted by hand (`runtime-client` 36): a general instruction recorded through
             // G14.
             K::LiftTaskPause => (General, Some(Instruction), true),
+            // Workflow #285 (`runtime-client` 56): the holds' write, a general instruction recorded
+            // through G14, and their read, a general read from memory that records nothing.
+            K::LedgerHold => (General, Some(Instruction), true),
+            K::LedgerHoldView => (General, Some(Read), false),
         }
     }
 

@@ -32,6 +32,7 @@
 //! A statement that fails is not fatal: it is the cleaner's error of the round (the scrub and
 //! `ledger-maintenance verify --full` check the index). Only a record that fails its authentication is.
 
+use super::point_read::{LedgerRunSpan, run_span_on};
 use super::{
     ARTIFACT_COLUMNS, EVENT_COLUMNS, LINK_COLUMNS, RowReader, SqlRow, decode, encode, failure,
     frame_refs, has_schema, read_rows_bound, sql_error, views,
@@ -1238,6 +1239,14 @@ impl FrameQuery {
             })
             .collect()
         })
+    }
+
+    /// Workflow #285 (since 0.12.206): where the records of `run` lie and the application one of them
+    /// names, for a hold that keeps every run it touches whole; `None` when the ledger has none of it.
+    /// A failure is the round's.
+    pub fn run_span(&mut self, run: RunId) -> GlobalLedgerResult<Option<LedgerRunSpan>> {
+        self.read(|connection| run_span_on(connection, run))
+            .map_err(non_terminal)
     }
 
     /// The time of the record at `sequence`, `None` when there is none.
