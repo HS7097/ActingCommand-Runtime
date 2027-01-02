@@ -23,8 +23,9 @@ use std::path::Path;
 pub const LEDGER_RECLAIM_PLAN_SCHEMA: &str = "actingcommand.ledger-reclaim-plan.v1";
 /// The rules the plan was judged by: another number when a rule is added, dropped or read otherwise.
 /// 2: the place a look-back ends at steps back behind a stretch of a clock that was reset, and the
-/// holds are the ones the Runtime keeps.
-pub(super) const RULE_VERSION: u32 = 2;
+/// holds are the ones the Runtime keeps. 3: of a fact's key the latest publication stays and the latest
+/// invalidation, not the later of the two alone.
+pub(super) const RULE_VERSION: u32 = 3;
 /// The longest `plan.json` that is read: its parts are the event types, the rules and the holds.
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 const PLAN_FILE: &str = "plan.json";
@@ -111,7 +112,8 @@ pub enum LedgerReclaimRule {
     /// The first record of a start that names its owner, or the last frame of a run that did not
     /// succeed.
     LastNamed,
-    /// It is the latest of its key as of the watermark, is after the watermark, or names a stored file.
+    /// It is the latest publication or the latest invalidation of its key as of the watermark, is after
+    /// the watermark, or names a stored file.
     Fact,
     /// A hold covers it or a record of its run.
     Held,
@@ -133,7 +135,7 @@ impl LedgerReclaimRule {
             Self::KeptFrame => "留存的图",
             Self::Lab => "Lab 来源",
             Self::LastNamed => "失败时最后一帧和每次启动的第一条",
-            Self::Fact => "每个键最后一条和点名文件的",
+            Self::Fact => "每个键最后一次发布、最后一次作废和点名文件的",
             Self::Held => "特意标的",
             Self::FirstEntry => "没准入就断的任务",
         }

@@ -1561,3 +1561,12 @@ tests = [
     "actingcommand-runtime-database::gate::new_files::gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_was_made_by",
 ]
 incident = ["#285 R4"]
+
+# Workflow #285 R4, which facts a reclaim plan keeps (rule version 3; contracts/ledger-maintenance.md, rule `fact`): of each key the latest publication and the latest invalidation through the watermark, so that a reading stays whose record comes before the late invalidation of the reading it replaced, and at most one record of a key more than before; an older invalidation that the State projection names stays too; r1_k9's key that was dropped therefore keeps its last publication beside its invalidation
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_k9_a_publication_stays_before_the_late_invalidation_of_an_older_one",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay",
+]
+incident = ["#285 R4"]

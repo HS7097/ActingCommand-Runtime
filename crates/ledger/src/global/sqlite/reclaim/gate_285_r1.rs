@@ -963,10 +963,12 @@ fn r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay() {
     book.names(with_file, 3);
     let mut fixture = book.finish();
     fixture.inputs.files.live_documents = BTreeSet::from([artifact(3)]);
+    // Since R4 the publication of the key that was dropped stays beside its invalidation: each key
+    // keeps the latest of both kinds, for the later of the two alone does not tell which one holds.
     fixture.keeps(
         LedgerReclaimRule::Fact,
-        &[counter[1], dropped[1], with_file, latest],
-        &[counter[0], dropped[0]],
+        &[counter[1], dropped[0], dropped[1], with_file, latest],
+        &[counter[0]],
     );
     // Without its file the older one of the two goes too.
     fixture.inputs.files.live_documents.clear();
@@ -989,6 +991,39 @@ fn r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay() {
         BTreeMap::from([
             (LedgerReclaimRule::Fact, 1),
             (LedgerReclaimRule::TimeOutOfOrder, 2),
+        ]),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn r4_k9_a_publication_stays_before_the_late_invalidation_of_an_older_one() {
+    let mut book = Book::new();
+    let key = "fixture_overtaken";
+    // An older pair of the key, and then: a reading, what invalidates it, the reading that replaced it,
+    // and only after that one the record that the first is invalid.
+    let (older, older_dropped) = (book.published(key), book.invalidated(key));
+    let first = book.published(key);
+    book.neutral(AT_MS);
+    let (holds, first_dropped) = (book.published(key), book.invalidated(key));
+    // Another key has only the one kind, so it keeps one.
+    let other = [(); 2].map(|()| book.published("fixture_other"));
+    let mut fixture = book.finish();
+    fixture.keeps(
+        LedgerReclaimRule::Fact,
+        &[holds, first_dropped, other[1]],
+        &[older, older_dropped, first, other[0]],
+    );
+
+    // A tombstone of the State names the older invalidation: it stays whatever came after it.
+    fixture.inputs.projection_sequences = BTreeSet::from([older_dropped]);
+    let plan = fixture.plan();
+    assert!(!plan.removes(older_dropped), "{plan:?}");
+    assert_eq!(
+        kept(&plan),
+        BTreeMap::from([
+            (LedgerReclaimRule::NamedByProjection, 1),
+            (LedgerReclaimRule::Fact, 3),
         ]),
         "{plan:?}"
     );

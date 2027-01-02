@@ -349,7 +349,7 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `kept_frame` | Of a run with a frame below `kept`, the steps and what is at Warning or above, and every record that names the frame. |
 | `lab` | What the Lab wrote. |
 | `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
-| `fact` | Of `fact.published` and `fact.invalidated`, the latest of each key as of the steps' cutoff, every one after it, and one that names a stored file. |
+| `fact` | Of each key the latest `fact.published` and the latest `fact.invalidated` as of the steps' cutoff, every one after it, and one that names a stored file. Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
 | `held` | What a person marked. The command takes no marks yet. |
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 

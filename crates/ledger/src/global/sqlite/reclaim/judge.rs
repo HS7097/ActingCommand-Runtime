@@ -905,9 +905,13 @@ fn name_records(
         )?;
     }
 
-    // The facts through the watermark: the latest of each key, whichever of the two it is.
-    let mut latest = HashMap::<String, u64>::new();
+    // The facts through the watermark: of each key the latest publication, and beside it the latest
+    // invalidation. The later of the two alone is not enough: a publication is written after it took
+    // effect, and another thread may write what invalidates the reading before it in between, so that
+    // the invalidation of an old reading can stand after the reading that holds. An older invalidation
+    // that a tombstone of the State names stays as well, as every record the projection names does.
     for event_type in [EventType::FactPublished, EventType::FactInvalidated] {
+        let mut latest = HashMap::<String, u64>::new();
         ledger.of_type(
             STORED_RECORDS,
             event_type,
@@ -917,16 +921,14 @@ fn name_records(
                 if keys.is_empty() {
                     named.unreadable.set(sequence);
                 }
-                for key in keys {
-                    let known = latest.entry(key).or_insert(sequence);
-                    *known = (*known).max(sequence);
-                }
+                // In the ledger's order: the last one read of a key is its latest.
+                latest.extend(keys.into_iter().map(|key| (key, sequence)));
                 Ok(())
             },
         )?;
-    }
-    for sequence in latest.into_values() {
-        named.facts.set(sequence);
+        for sequence in latest.into_values() {
+            named.facts.set(sequence);
+        }
     }
 
     // The summary that names another owner than the one before it: the first of each start among them.
