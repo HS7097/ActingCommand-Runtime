@@ -46,22 +46,51 @@
 //! (`super::update::resume`, `super::undo`); `undo` sets each placed file aside as
 //! `.rolledback-<ms2>` and renames a kept `.old-<ms>` back. Nothing is deleted, and no file the
 //! manifest does not name, and no other folder under `models\`, is ever touched.
+//!
+//! **A configuration without a `vision` section** (since 0.12.205; `vision place --from <dir>
+//! --provider cpu|directml [--directml-device <identity>]`): a fresh root's, which the row could not
+//! place into, since nothing says where or for which provider.
+//!
+//! - The files are those of the live build's `actingd vision manifest --provider <provider>`, the
+//!   vision root the default one, `<root>\vision`, which the row creates when it is not there; what
+//!   it holds already is compared here as actingd's check compares it, and a complete one is left
+//!   as it is. Then, in the same operation, the step `vision_config` writes the section
+//!   ([`config_step`]): a part beside the live file, passed by the live build's check-config (which
+//!   needs the files in place, so it comes after them), a copy of the live file kept as
+//!   `actingd.config.json.prev-<ms>`, and the part renamed over the live file in one replacing
+//!   rename: the path never goes without a whole file, whatever stops in between.
+//! - **`directml` names its adapter**, as the section must. `--directml-device` gives its identity;
+//!   without it the one adapter of this machine actingd says a section can name is taken, and with
+//!   none or several the row refuses before anything is written, the answer's `adapters` listing
+//!   them.
+//! - **All or nothing.** A check-config that refuses the section or does not answer, a live file
+//!   another hand changed, and a failed check after the placement take back what the operation did,
+//!   by itself ([`take_back`]): the file from before over the configuration, every placed file set
+//!   aside, the operation ended refused. A step the machine fails leaves the operation unfinished,
+//!   the configuration whole, for `op resume` or `undo`, as every other step does.
+//! - With a section already, `--provider` and `--directml-device` only have to agree with it: the
+//!   row does what it does without them.
 
+use super::Answer;
+use super::config_swap::file_is;
 use super::deploy::StepEnd;
 use super::files;
 use super::host::Host;
-use super::journal::{self, Journal, Opening, Operation, PlannedStep, Previous, Step, StepKind};
+use super::journal::{
+    self, Journal, Opening, Operation, PlannedStep, Previous, Step, StepKind, StepState,
+};
 use super::lock::WriterLock;
 use super::manifest::Half;
+use super::new::DEFAULT_VISION_FOLDER;
 use super::plan::{self, Loaded};
-use super::programs::{self, Unanswered};
-use super::state::{KindLocation, OperationKind, Paths};
+use super::programs::{self, Deadline, Unanswered};
+use super::state::{CONFIG_FILE, KindLocation, OperationKind, Paths};
 use crate::cli_line::{self, Exit};
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
 use crate::rescue::Context;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
-    Category, CauseRelation, FileState, IoOp, Outcome, RawSource,
+    Category, CauseRelation, FileState, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::initiator::Initiator;
@@ -94,6 +123,22 @@ const CHECK_ROW: &str = "vision_check";
 /// are kept under (`contracts/install-cli.md`, "Layout").
 const ABANDONED: &str = "abandoned";
 const ROLLED_BACK: &str = "rolledback";
+/// Since 0.12.205: the row's parameter that names the adapter of a `directml` section.
+const DIRECTML_DEVICE: &str = "directml_device";
+const DIRECTML_DEVICE_FLAG: &str = "--directml-device";
+/// The two providers a manifest is built for.
+const CPU: &str = "cpu";
+const DIRECTML: &str = "directml";
+/// The configuration's section the row writes, and the members of a manifest report that list this
+/// machine's adapters and say why they could not be listed.
+const VISION_SECTION: &str = "vision";
+const ADAPTERS: &str = "adapters";
+const ADAPTERS_FAILURE: &str = "adapters_failure";
+/// The member of the evidence of the step whose finding had the operation take back what it did:
+/// that finding, recorded before anything is moved, which a resumed operation goes on from.
+const TAKEN_BACK: &str = "taken_back";
+/// The member of a taken-back answer, and of a step's record, that names what was set aside.
+const KEPT: &str = "kept";
 /// The chunk a file is hashed in.
 const CHUNK_BYTES: usize = 64 * 1024;
 
@@ -147,6 +192,103 @@ struct Placing<'a> {
     from: &'a Path,
     ignored: usize,
     wanted: Vec<&'a Pinned>,
+    /// Since 0.12.205: the section to write once the files are placed; none for a configuration
+    /// that has one.
+    config: Option<&'a ConfigChange>,
+}
+
+/// Since 0.12.205: what the row was asked.
+struct Asked {
+    /// `--from` as given.
+    from: PathBuf,
+    /// `--provider`.
+    provider: Option<&'static str>,
+    /// `--directml-device`, in lowercase as an identity is written.
+    device: Option<String>,
+}
+
+/// Since 0.12.205: what a configuration without a `vision` section is to get: the files of the
+/// provider's manifest as the default vision root holds them, and the section.
+struct Planned {
+    checked: Checked,
+    section: Value,
+}
+
+/// Since 0.12.205: the `vision` section to write, and the SHA-256 (lowercase hex) of the
+/// configuration from before and of the one with it.
+struct ConfigChange {
+    section: Value,
+    old_sha256: String,
+    sha256: String,
+}
+
+/// Since 0.12.205: the `vision_config` step's intent: the section, the part the configuration with
+/// it is written to, where the file from before is kept (both file names in the root), and the
+/// SHA-256 (lowercase hex) of both. The configuration's own text is in no journal: it holds a salt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigIntent {
+    section: Value,
+    part: String,
+    old: String,
+    old_sha256: String,
+    sha256: String,
+}
+
+impl Asked {
+    /// The row's parameters: `--from`, required; `--provider`, `cpu` or `directml`;
+    /// `--directml-device`, only beside `--provider directml`.
+    fn of(params: Params<'_>) -> Result<Self, Outcome> {
+        let text = |name: &str| params.get(name).and_then(Value::as_str);
+        let Some(from) = text(FROM).map(PathBuf::from) else {
+            return Err(cli_line::usage_invalid(
+                Some("--from"),
+                ArgumentProblem::Required,
+            ));
+        };
+        let provider = match text(PROVIDER) {
+            None => None,
+            Some(CPU) => Some(CPU),
+            Some(DIRECTML) => Some(DIRECTML),
+            Some(_) => {
+                return Err(cli_line::usage_invalid(
+                    Some("--provider"),
+                    ArgumentProblem::NotRecognised,
+                ));
+            }
+        };
+        let device = text(DIRECTML_DEVICE).map(str::to_ascii_lowercase);
+        if device.is_some() && provider != Some(DIRECTML) {
+            return Err(cli_line::usage_invalid(
+                Some(DIRECTML_DEVICE_FLAG),
+                ArgumentProblem::Conflicting,
+            ));
+        }
+        Ok(Self {
+            from,
+            provider,
+            device,
+        })
+    }
+
+    /// Of a configuration that has a `vision` section: a provider or an adapter given that is not
+    /// the section's is refused, naming its flag: the row places for the section there is, and
+    /// changes none.
+    fn agree(&self, checked: &Checked, config: &Value) -> Result<(), Outcome> {
+        if self
+            .provider
+            .is_some_and(|provider| provider != checked.provider)
+        {
+            return Err(super::unusable("--provider"));
+        }
+        let configured = config
+            .pointer("/vision/directml_device/expected_identity")
+            .and_then(Value::as_str);
+        if self.device.is_some() && self.device.as_deref() != configured {
+            return Err(super::unusable(DIRECTML_DEVICE_FLAG));
+        }
+        Ok(())
+    }
 }
 
 /// What an ended `vision_place` operation answers: its members and its outcome.
@@ -157,24 +299,33 @@ pub(crate) struct Finished {
 
 /// `vision place --from <dir>` (the module's description): the files the configured vision root
 /// lacks or holds with another SHA-256, verified below `--from` and placed while the Runtime is
-/// stopped, then checked by the live build's `actingd vision check`.
+/// stopped, then checked by the live build's `actingd vision check`. Since 0.12.205, with
+/// `--provider` and a configuration without a `vision` section: the files of that provider's
+/// manifest into the default vision root, then the section, in the one operation.
 pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
-    let given = params.get(FROM).and_then(Value::as_str).map(PathBuf::from);
     let run = || -> Result<Exit, Outcome> {
-        let Some(given) = given.as_deref() else {
-            return Err(cli_line::usage_invalid(
-                Some("--from"),
-                ArgumentProblem::Required,
-            ));
-        };
+        let asked = Asked::of(params)?;
         let paths = Paths::resolve(&context.location.root).map_err(|cause| {
             super::refusal(PLACE, InstallRefusal::StateInvalid)
                 .path(&context.location.root)
                 .caused_by(cause)
         })?;
         let loaded = plan::load(&paths, PLACE)?;
-        let from = source_folder(given)?;
-        let checked = check(context.host, &paths, PLACE)?;
+        let from = source_folder(&asked.from)?;
+        let unconfigured = loaded.config.get(VISION_SECTION).is_none_or(Value::is_null);
+        let (checked, section) = match asked.provider.filter(|_| unconfigured) {
+            Some(provider) => {
+                match planned(context.host, &paths, provider, asked.device.as_deref())? {
+                    Ok(planned) => (planned.checked, Some(planned.section)),
+                    Err(refused) => return Ok(super::print(refused)),
+                }
+            }
+            None => {
+                let checked = check(context.host, &paths, PLACE)?;
+                asked.agree(&checked, &loaded.config)?;
+                (checked, None)
+            }
+        };
         let ignored = count_ignored(&from, &checked.files)?;
         let wanted = checked
             .files
@@ -189,7 +340,8 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
         );
         members.insert(FROM.to_owned(), json!(files::plain(&from)));
         members.insert(IGNORED.to_owned(), json!(ignored));
-        if wanted.is_empty() {
+        // A complete root whose section is still to be written opens the operation all the same.
+        if wanted.is_empty() && section.is_none() {
             return Ok(complete(members, &checked));
         }
         if let Some(refused) = refuse_source(&from, &wanted, members.clone()) {
@@ -201,7 +353,7 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
         // The files to place again, as the vision root is under the lock: another run that placed
         // them while this one waited leaves none, and this run then opens no operation.
         let now = wanted_now(&checked);
-        if now.is_empty() {
+        if now.is_empty() && section.is_none() {
             return Ok(complete(members, &checked));
         }
         let verified_before = wanted
@@ -215,6 +367,10 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
         if let Some(refused) = refuse_source(&from, &unverified, members) {
             return Ok(refused);
         }
+        let config = match section {
+            Some(section) => Some(config_change(&paths, &loaded, section)?),
+            None => None,
+        };
         let operation = open(
             context.host,
             context.initiator,
@@ -225,6 +381,7 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
                 from: &from,
                 ignored,
                 wanted: now.iter().collect(),
+                config: config.as_ref(),
             },
         )?;
         let answer = super::update::run(operation, &loaded, super::update::Entered::Continued)?;
@@ -393,10 +550,127 @@ fn check(host: &dyn Host, paths: &Paths, command: InstallLocation) -> Result<Che
     let models = report["models"].as_array().cloned().ok_or_else(|| {
         unusable_report(command, "the check report has no list models".to_owned())
     })?;
+    let files = pinned_files(command, entries, None)?;
+    Ok(Checked {
+        received: reported.received,
+        report,
+        provider,
+        vision_root,
+        files,
+        models,
+    })
+}
+
+/// Since 0.12.205: what a configuration without a `vision` section is to get for `provider`, read
+/// before anything is written: the live build's `actingd vision manifest --provider <provider>`
+/// (for `directml` with `--adapters`), within `programs::VISION_MANIFEST_TIMEOUT_MS`, its files
+/// each compared with what the default vision root holds, and the section. A manifest not answered
+/// or not readable is `vision_report_unanswered`, as [`check`]'s report is; the inner error is the
+/// refusal of a `directml` section whose adapter is not told ([`adapter`]).
+fn planned(
+    host: &dyn Host,
+    paths: &Paths,
+    provider: &'static str,
+    device: Option<&str>,
+) -> Result<Result<Planned, Answer>, Outcome> {
+    let runtime = paths.root.join(Half::Runtime.dir());
+    let unread = || super::refusal(PLACE, InstallRefusal::VisionReportUnanswered);
+    let reported =
+        programs::vision_manifest_to_write(host, &runtime, provider).map_err(|unanswered| {
+            match unanswered {
+                Unanswered::Failed(cause) => unread().joined(CauseRelation::CausedBy, cause),
+                Unanswered::Ended => unread().timeout_ms(programs::VISION_MANIFEST_TIMEOUT_MS),
+            }
+        })?;
+    if !reported.completed() {
+        return Err(unread().joined(CauseRelation::CausedBy, reported.received));
+    }
+    let report = reported.report;
+    let mut section = json!({"execution_provider": provider});
+    if provider == DIRECTML {
+        match adapter(&report, device)? {
+            Ok(identity) => section["directml_device"] = json!({"expected_identity": identity}),
+            Err(untold) => return Ok(Err(untold)),
+        }
+    }
+    let vision_root = default_vision_root(paths)?;
+    let entries = report["files"].as_array().ok_or_else(|| {
+        unusable_report(PLACE, "the manifest report has no list files".to_owned())
+    })?;
+    let files = pinned_files(PLACE, entries, Some(&vision_root))?;
+    Ok(Ok(Planned {
+        checked: Checked {
+            received: reported.received,
+            report,
+            provider: provider.to_owned(),
+            vision_root,
+            files,
+            models: Vec::new(),
+        },
+        section,
+    }))
+}
+
+/// Since 0.12.205: the identity of the adapter a `directml` section names: `given` when a section
+/// can name it on this machine (`usable` in the manifest report's `adapters`, by the engine's own
+/// rule), else the one identity one can. Otherwise the refusal, `actingctl_usage_invalid` of
+/// `--directml-device` (`unusable` for the one given, `required` for none), with the report's
+/// `adapters` to choose from and, when they could not be listed, that failure as its cause.
+fn adapter(report: &Value, given: Option<&str>) -> Result<Result<String, Answer>, Outcome> {
+    let listed = report[ADAPTERS].as_array().ok_or_else(|| {
+        unusable_report(PLACE, "the manifest report has no list adapters".to_owned())
+    })?;
+    let usable = listed
+        .iter()
+        .filter(|adapter| adapter["usable"] == true)
+        .filter_map(|adapter| adapter["identity"].as_str())
+        .collect::<BTreeSet<_>>();
+    let refusal = match given {
+        Some(given) if usable.contains(given) => return Ok(Ok(given.to_owned())),
+        Some(_) => super::unusable(DIRECTML_DEVICE_FLAG),
+        None => match usable.first() {
+            Some(only) if usable.len() == 1 => return Ok(Ok((*only).to_owned())),
+            _ => cli_line::usage_invalid(Some(DIRECTML_DEVICE_FLAG), ArgumentProblem::Required),
+        },
+    };
+    let refusal = match report.get(ADAPTERS_FAILURE) {
+        Some(failure) => refusal.joined(
+            CauseRelation::CausedBy,
+            serde_json::from_value::<OutcomeEnvelope>(failure.clone())
+                .map_err(|error| files::json_failure(&error))?
+                .into_outcome(),
+        ),
+        None => refusal,
+    };
+    Ok(Err(Answer::new(refusal).with(ADAPTERS, listed)?))
+}
+
+/// Since 0.12.205: the vision root a start takes for a section without a `root`, `<root>\vision`,
+/// canonical; one that is not there yet by the name it is to get, which the first file placed
+/// creates. Anything else there is the operating system's failure.
+fn default_vision_root(paths: &Paths) -> Result<PathBuf, Outcome> {
+    let root = paths.root.join(DEFAULT_VISION_FOLDER);
+    let failed = |error: &io::Error| files::os_failure(&root, error, IoOp::Canonicalize);
+    match fs::canonicalize(&root) {
+        Ok(found) if found.is_dir() => Ok(found),
+        Ok(_) => Err(failed(&io::Error::from(ErrorKind::NotADirectory))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(root),
+        Err(error) => Err(failed(&error)),
+    }
+}
+
+/// The files of a report's list `entries`, each once by its place (in any ASCII case, as Windows
+/// names them): a check's, or since 0.12.205 a manifest's, whose states are read in
+/// `manifest_root` ([`pinned_file`]).
+fn pinned_files(
+    command: InstallLocation,
+    entries: &[Value],
+    manifest_root: Option<&Path>,
+) -> Result<Vec<Pinned>, Outcome> {
     let mut places = BTreeSet::new();
     let mut pinned = Vec::new();
     for entry in entries {
-        let file = pinned_file(command, entry)?;
+        let file = pinned_file(command, entry, manifest_root)?;
         if !places.insert(file.vision_root_path.to_ascii_lowercase()) {
             return Err(unusable_report(
                 command,
@@ -405,19 +679,17 @@ fn check(host: &dyn Host, paths: &Paths, command: InstallLocation) -> Result<Che
         }
         pinned.push(file);
     }
-    Ok(Checked {
-        received: reported.received,
-        report,
-        provider,
-        vision_root,
-        files: pinned,
-        models,
-    })
+    Ok(pinned)
 }
 
 /// One file of a check report: its plain place, its pin (`pinned`, a size and a SHA-256) and its
-/// state; anything else is [`unusable_report`].
-fn pinned_file(command: InstallLocation, entry: &Value) -> Result<Pinned, Outcome> {
+/// state; anything else is [`unusable_report`]. Since 0.12.205: of a manifest's, which states
+/// nothing of a root, the state is what `manifest_root` holds there now.
+fn pinned_file(
+    command: InstallLocation,
+    entry: &Value,
+    manifest_root: Option<&Path>,
+) -> Result<Pinned, Outcome> {
     let place = entry["vision_root_path"]
         .as_str()
         .filter(|place| files::is_plain_relative(place))
@@ -427,9 +699,12 @@ fn pinned_file(command: InstallLocation, entry: &Value) -> Result<Pinned, Outcom
                 format!("a manifest file names no plain place below the vision root: {entry}"),
             )
         })?;
-    let state = entry["state"]
-        .as_str()
-        .ok_or_else(|| unusable_report(command, format!("{place} has no state")))?;
+    let said = match (manifest_root, entry["state"].as_str()) {
+        (None, None) => {
+            return Err(unusable_report(command, format!("{place} has no state")));
+        }
+        (_, said) => said,
+    };
     let size = entry["size"].as_u64();
     let sha256 = entry["sha256"]
         .as_str()
@@ -439,6 +714,12 @@ fn pinned_file(command: InstallLocation, entry: &Value) -> Result<Pinned, Outcom
             command,
             format!("{place} has no pin (a size and a SHA-256): no file is placed unverified"),
         ));
+    };
+    let state = match manifest_root {
+        Some(root) => compare(&files::join_relative(root, place), size, sha256)
+            .0
+            .as_str(),
+        None => said.unwrap_or_default(),
     };
     Ok(Pinned {
         vision_root_path: place.to_owned(),
@@ -527,10 +808,48 @@ fn undo_next(paths: &Paths, operation_id: &str) -> Value {
     json!({"undo": ["install", "undo", "--root", paths.plain, "--operation", operation_id]})
 }
 
+/// Since 0.12.205: the configuration `live` with `section` as its `vision` section, its last member
+/// when it had none (in the place of a `null`), every other member as it was, in its order, with
+/// the line ends the file had.
+fn with_section(live: &[u8], section: &Value) -> Result<Vec<u8>, Outcome> {
+    let mut document = serde_json::from_slice::<Value>(files::without_bom(live))
+        .map_err(|error| files::json_failure(&error))?;
+    let Value::Object(members) = &mut document else {
+        return Err(Outcome::new(ContractCode::ForeignDataError)
+            .raw_source(RawSource::Json)
+            .raw_text("the configuration is no JSON object"));
+    };
+    members.insert(VISION_SECTION.to_owned(), section.clone());
+    super::instance_add::encoded(&document, live.windows(2).any(|pair| pair == b"\r\n"))
+}
+
+/// Since 0.12.205: the change of the live configuration, read again under the writer lock, which
+/// must still be the file the command loaded: another hand's change since is `config_base_changed`
+/// naming it, before anything is written.
+fn config_change(paths: &Paths, loaded: &Loaded, section: Value) -> Result<ConfigChange, Outcome> {
+    let path = paths.config();
+    let live = files::read_all(&path).map_err(|cause| {
+        super::refusal(PLACE, InstallRefusal::ConfigUnreadable)
+            .path(&path)
+            .caused_by(cause)
+    })?;
+    let old_sha256 = files::sha256_bytes(&live);
+    if loaded.config_sha256 != format!("sha256:{old_sha256}") {
+        return Err(super::refusal(PLACE, InstallRefusal::ConfigBaseChanged).path(&path));
+    }
+    let sha256 = files::sha256_bytes(&with_section(&live, &section)?);
+    Ok(ConfigChange {
+        section,
+        old_sha256,
+        sha256,
+    })
+}
+
 /// Opens the placement's operation (`vision_place`), the caller holding the writer lock and the
 /// Runtime stopped: its inputs (the live build, the provider, the vision root, `--from`, the
 /// files it ignores, the configuration's SHA-256), no plan, no S0, no guards, one `vision_file`
-/// step per file to place and the `post_check`.
+/// step per file to place and the `post_check`. Since 0.12.205: between them the `vision_config`
+/// step, when the section is written.
 fn open<'h>(
     host: &'h dyn Host,
     initiator: Initiator,
@@ -587,6 +906,20 @@ fn open<'h>(
                 )
             })
             .collect::<Vec<PlannedStep>>();
+        if let Some(config) = placing.config {
+            let intent = ConfigIntent {
+                section: config.section.clone(),
+                part: format!("{CONFIG_FILE}.new-{ms}.part"),
+                old: format!("{CONFIG_FILE}.prev-{ms}"),
+                old_sha256: config.old_sha256.clone(),
+                sha256: config.sha256.clone(),
+            };
+            steps.push((
+                StepKind::VisionConfig,
+                CONFIG_FILE.to_owned(),
+                serde_json::to_value(&intent).unwrap_or(Value::Null),
+            ));
+        }
         let mut intent = Map::new();
         intent.insert(VISION_CHECK.to_owned(), Value::Bool(true));
         steps.push((
@@ -665,6 +998,278 @@ pub(crate) fn reverse_file(step: &Step, ms2: u64) -> Result<Vec<String>, Outcome
     Ok(kept)
 }
 
+/// Since 0.12.205: the three files of a `vision_config` step: the live configuration, the part and
+/// the kept version from before.
+struct ConfigFiles {
+    live: PathBuf,
+    part: PathBuf,
+    old: PathBuf,
+}
+
+impl ConfigFiles {
+    fn of(paths: &Paths, intent: &ConfigIntent) -> Self {
+        Self {
+            live: paths.config(),
+            part: paths.at(&intent.part),
+            old: paths.at(&intent.old),
+        }
+    }
+
+    /// Whether the step put its version in place and another hand changed it since: the live file
+    /// is neither version, the part went in and the version from before is kept. What is there may
+    /// name the files the operation placed.
+    fn changed_since(&self, intent: &ConfigIntent) -> bool {
+        !file_is(&self.live, Some(&intent.sha256))
+            && !file_is(&self.live, Some(&intent.old_sha256))
+            && !self.part.exists()
+            && self.old.exists()
+    }
+}
+
+/// Since 0.12.205: the `vision_config` step (the module's description): the `vision` section
+/// written into the configuration once the files are placed, each half done only when it is
+/// missing. The live file is the version from before or the operation's own at every moment.
+/// What the operation takes back for ([`take_back`]): a live file another hand changed
+/// (`config_base_changed`), a check-config that refuses the configuration with the section
+/// (`config_refused_by_target`) or does not answer (`check_config_unanswered`). One another hand
+/// changed after the section went in is left, and the operation with it, for a person.
+pub(crate) fn config_step(
+    operation: &mut Operation<'_>,
+    n: usize,
+    loaded: &Loaded,
+) -> Result<StepEnd, Outcome> {
+    let intent: ConfigIntent = operation.intent(n)?;
+    let command = operation.journal().kind.location();
+    if let Some(finding) = taken_back(operation, n)? {
+        return take_back(operation, n, finding);
+    }
+    operation.start(n)?;
+    let host = operation.host();
+    let paths = operation.paths().clone();
+    let config = ConfigFiles::of(&paths, &intent);
+    let broken = |path: &Path| super::refusal(command, InstallRefusal::BuildInvalid).path(path);
+    if !file_is(&config.live, Some(&intent.sha256)) {
+        if !file_is(&config.live, Some(&intent.old_sha256)) {
+            let refusal =
+                super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&config.live);
+            if config.changed_since(&intent) {
+                return Err(refusal);
+            }
+            return take_back(operation, n, Finding::of(refusal));
+        }
+        if !file_is(&config.part, Some(&intent.sha256)) {
+            super::undo::set_aside(&config.part, ABANDONED, host.now_unix_ms())?;
+            let live = files::read_all(&config.live)?;
+            files::write_atomic(&config.part, &with_section(&live, &intent.section)?)?;
+            if !file_is(&config.part, Some(&intent.sha256)) {
+                return Err(broken(&config.part));
+            }
+        }
+        if let Some(refusal) = config_refusal(host, &paths, loaded, command, &config.part) {
+            return take_back(operation, n, Finding::of(refusal));
+        }
+        // The version from before is copied aside, never renamed: the live path keeps a whole file
+        // until the one rename that replaces it.
+        if !file_is(&config.old, Some(&intent.old_sha256)) {
+            files::copy_file(&config.live, &config.old)?;
+            if !file_is(&config.old, Some(&intent.old_sha256)) {
+                return Err(broken(&config.old));
+            }
+        }
+        // A test stops the step here, the copy kept and the live file still the one from before.
+        host.between_renames(operation.id(), n)?;
+        files::rename(&config.part, &config.live)?;
+        if !file_is(&config.live, Some(&intent.sha256)) {
+            return Err(broken(&config.live));
+        }
+    }
+    Ok(StepEnd::Done(Some(json!({
+        "path": files::plain(&config.live),
+        "section": intent.section,
+        "config_sha256": format!("sha256:{}", intent.sha256),
+        "backup": files::plain(&config.old),
+    }))))
+}
+
+/// Since 0.12.205: why the live build's check-config does not pass the configuration `part`
+/// (`--install-root <root>`, within `install.child.check_config_timeout_ms`): its refusal, or that
+/// it did not answer. `None` when it passes.
+fn config_refusal(
+    host: &dyn Host,
+    paths: &Paths,
+    loaded: &Loaded,
+    command: InstallLocation,
+    part: &Path,
+) -> Option<Outcome> {
+    match programs::check_config(
+        host,
+        &paths.root.join(Half::Runtime.dir()),
+        part,
+        Some(&paths.root),
+        Deadline::check_config(&loaded.settings),
+    ) {
+        Ok(checked) if checked.passed() => None,
+        Ok(checked) => Some(
+            super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                .path(part)
+                .joined(CauseRelation::CausedBy, checked.received),
+        ),
+        Err(failure) => Some(failure.onto(super::refusal(
+            command,
+            InstallRefusal::CheckConfigUnanswered,
+        ))),
+    }
+}
+
+/// Since 0.12.205: what a step found for which the operation takes back what it did
+/// ([`take_back`]): the refusal it ends with and the members of its answer.
+struct Finding {
+    refusal: Outcome,
+    members: Map<String, Value>,
+}
+
+impl Finding {
+    /// `refusal`, with nothing to add.
+    fn of(refusal: Outcome) -> Self {
+        Self {
+            refusal,
+            members: Map::new(),
+        }
+    }
+}
+
+/// Since 0.12.205: what step `n` had the operation take back for, as [`take_back`] recorded it
+/// before it moved anything. `None` while it did not.
+fn taken_back(operation: &Operation<'_>, n: usize) -> Result<Option<Finding>, Outcome> {
+    let Some(record) = operation.journal().steps[n - 1]
+        .evidence
+        .as_ref()
+        .and_then(|evidence| evidence.get(TAKEN_BACK))
+    else {
+        return Ok(None);
+    };
+    let refusal = serde_json::from_value::<Outcome>(record["refusal"].clone())
+        .map_err(|error| files::json_failure(&error))?;
+    let members = record["members"].as_object().cloned().unwrap_or_default();
+    Ok(Some(Finding { refusal, members }))
+}
+
+/// Since 0.12.205: takes back, by itself, everything an operation that writes the `vision` section
+/// did, for what its step `n` found (`finding`): each step started or done reversed from the last,
+/// as `undo` reverses it, so that the configuration is the version from before again before the
+/// placed files are set aside. The finding is recorded before anything is moved, and step `n` stays
+/// started until the write that ends the operation: one stopped on the way goes on from there, and
+/// never ends as done. The operation ends refused, its answer `taken_back` `true` with the paths it
+/// set aside (`kept`); nothing is deleted, and nothing is left to undo.
+fn take_back(
+    operation: &mut Operation<'_>,
+    n: usize,
+    finding: Finding,
+) -> Result<StepEnd, Outcome> {
+    let Finding {
+        refusal,
+        mut members,
+    } = finding;
+    let record = json!({"refusal": refusal, "members": members});
+    let mut evidence = Map::new();
+    evidence.insert(TAKEN_BACK.to_owned(), record);
+    operation.progress(n, Value::Object(evidence.clone()))?;
+    let host = operation.host();
+    let ms = operation.ms();
+    let steps = operation.journal().steps.clone();
+    let previous = operation.journal().previous.clone();
+    let mut own = Vec::new();
+    for step in super::undo::reversed_steps(&steps) {
+        let aside = super::undo::reverse_step(operation, step, &previous, ms)?;
+        if step.n == n {
+            own = aside;
+            continue;
+        }
+        let mut undone = Map::new();
+        undone.insert(KEPT.to_owned(), json!(aside));
+        operation.undone(step.n, Some(Value::Object(undone)))?;
+        host.after_undone(operation.id(), step.n)?;
+    }
+    evidence.insert(KEPT.to_owned(), json!(own));
+    operation.undone_with_end(n, Value::Object(evidence));
+    // Of every step, the ones an earlier run of this took back among them.
+    let kept = operation
+        .journal()
+        .steps
+        .iter()
+        .rev()
+        .filter(|step| step.state == StepState::Undone)
+        .filter_map(|step| step.evidence.as_ref()?.get(KEPT)?.as_array())
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
+    members.insert(TAKEN_BACK.to_owned(), Value::Bool(true));
+    members.insert(KEPT.to_owned(), Value::Array(kept));
+    Ok(StepEnd::Ends(refusal, members))
+}
+
+/// Since 0.12.205: `undo` of a `vision_config` step: while the live configuration is the
+/// operation's own version, a copy of it kept as `actingd.config.json.rolledback-<ms2>` and the
+/// version from before renamed over it in one replacing rename; a live file that is not the
+/// operation's is left as it is. A part left behind is set aside as `.abandoned-<ms2>`. The paths
+/// it kept.
+pub(crate) fn reverse_config(
+    operation: &Operation<'_>,
+    step: &Step,
+    ms2: u64,
+) -> Result<Vec<String>, Outcome> {
+    let intent: ConfigIntent = operation.intent(step.n)?;
+    let config = ConfigFiles::of(operation.paths(), &intent);
+    let mut kept = Vec::new();
+    if file_is(&config.live, Some(&intent.sha256)) {
+        if !file_is(&config.old, Some(&intent.old_sha256)) {
+            let command = operation.journal().kind.location();
+            return Err(super::refusal(command, InstallRefusal::BuildInvalid).path(&config.old));
+        }
+        let mut ms = ms2;
+        let aside = loop {
+            let aside = files::with_suffix(&config.live, &format!(".{ROLLED_BACK}-{ms}"));
+            // One an interrupted reversal copied whole is that copy.
+            if file_is(&aside, Some(&intent.sha256)) {
+                break aside;
+            }
+            if !aside.exists() {
+                files::copy_file(&config.live, &aside)?;
+                break aside;
+            }
+            ms += 1;
+        };
+        kept.push(files::plain(&aside));
+        files::rename(&config.old, &config.live)?;
+    }
+    kept.extend(super::undo::set_aside(&config.part, ABANDONED, ms2)?);
+    Ok(kept)
+}
+
+/// Since 0.12.205: the `undo` of a `vision_place` `operation` that wrote the `vision` section is
+/// refused before anything is moved while the configuration cannot be put back: another hand
+/// changed it since (`config_base_changed` naming it: its section may name the files the undo would
+/// set aside), or the version from before is no longer kept (`build_invalid` naming the copy).
+pub(crate) fn refuse_undo(operation: &Operation<'_>) -> Result<(), Outcome> {
+    const UNDO: InstallLocation = InstallLocation::Undo;
+    for step in super::undo::reversed_steps(&operation.journal().steps) {
+        if step.kind != StepKind::VisionConfig {
+            continue;
+        }
+        let intent: ConfigIntent = operation.intent(step.n)?;
+        let config = ConfigFiles::of(operation.paths(), &intent);
+        if config.changed_since(&intent) {
+            return Err(super::refusal(UNDO, InstallRefusal::ConfigBaseChanged).path(&config.live));
+        }
+        if file_is(&config.live, Some(&intent.sha256))
+            && !file_is(&config.old, Some(&intent.old_sha256))
+        {
+            return Err(super::refusal(UNDO, InstallRefusal::BuildInvalid).path(&config.old));
+        }
+    }
+    Ok(())
+}
+
 /// Whether a `post_check` step's intent is a placement's of vision files.
 pub(crate) fn is_vision_check(intent: &Value) -> bool {
     intent.get(VISION_CHECK).and_then(Value::as_bool) == Some(true)
@@ -674,9 +1279,14 @@ pub(crate) fn is_vision_check(intent: &Value) -> bool {
 /// `vision_check` that passes when every manifest file is `ok`, every manifest model's identity
 /// matches and the vision root is the one the operation placed into. A row that fails (or a check
 /// that gives no usable report) ends the command `post_check_failed`, the step closed with what it
-/// read in the write that ends the operation, the files placed, and `next` naming `undo`.
+/// read in the write that ends the operation, the files placed, and `next` naming `undo`. Since
+/// 0.12.205: an operation that wrote the `vision` section takes everything back instead
+/// ([`take_back`]), the answer's `checks` saying what the check read.
 pub(crate) fn check_step(operation: &mut Operation<'_>, n: usize) -> Result<StepEnd, Outcome> {
     let command = operation.journal().kind.location();
+    if let Some(finding) = taken_back(operation, n)? {
+        return take_back(operation, n, finding);
+    }
     let expected = operation
         .journal()
         .inputs
@@ -703,14 +1313,23 @@ pub(crate) fn check_step(operation: &mut Operation<'_>, n: usize) -> Result<Step
     if failed.is_empty() {
         return Ok(StepEnd::Done(Some(evidence)));
     }
-    operation.close_with_end(n, evidence.clone());
+    let refusal = super::refusal(command, InstallRefusal::PostCheckFailed).count(failed.len());
     let mut members = Map::new();
-    members.insert("checks".to_owned(), evidence);
+    members.insert("checks".to_owned(), evidence.clone());
+    if config_written(operation.journal()).is_some() {
+        return take_back(operation, n, Finding { refusal, members });
+    }
+    operation.close_with_end(n, evidence);
     members.insert("next".to_owned(), undo_next(&paths, operation.id()));
-    Ok(StepEnd::Ends(
-        super::refusal(command, InstallRefusal::PostCheckFailed).count(failed.len()),
-        members,
-    ))
+    Ok(StepEnd::Ends(refusal, members))
+}
+
+/// Since 0.12.205: the `vision_config` step of a placement that writes the section.
+fn config_written(journal: &Journal) -> Option<&Step> {
+    journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::VisionConfig)
 }
 
 /// The post-check's row from actingd's report: the files that are not `ok`, the models whose
@@ -749,7 +1368,9 @@ fn judged(checked: &Checked, expected: &str) -> Value {
 
 /// The answer of a `vision_place` operation whose steps all ran: the provider, the vision root,
 /// `--from`, the files it ignored, each file placed (its step's evidence), the post-check, and
-/// `next` naming its `undo`; `install_command_done` with the operation's id.
+/// `next` naming its `undo`; `install_command_done` with the operation's id. Since 0.12.205: and
+/// `config`, the section written, the configuration's SHA-256 with it and the copy of the version
+/// from before (`backup`), when the operation wrote one.
 pub(crate) fn finished(journal: &Journal, paths: &Paths) -> Finished {
     let mut members = Map::new();
     for name in [PROVIDER, VISION_ROOT, FROM, IGNORED] {
@@ -778,6 +1399,12 @@ pub(crate) fn finished(journal: &Journal, paths: &Paths) -> Finished {
             .and_then(|step| step.evidence.clone())
             .unwrap_or(Value::Null),
     );
+    if let Some(step) = config_written(journal) {
+        members.insert(
+            "config".to_owned(),
+            step.evidence.clone().unwrap_or(Value::Null),
+        );
+    }
     members.insert("next".to_owned(), undo_next(paths, &journal.operation_id));
     Finished {
         members,

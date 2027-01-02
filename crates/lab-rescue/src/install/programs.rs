@@ -520,6 +520,22 @@ pub(crate) fn vision_manifest(
     )
 }
 
+/// Since 0.12.205 (`contracts/vision-model-folders.md`, "Placing a vision root from a folder"): the
+/// manifest of the `provider` whose `vision` section `vision place --provider` writes, as
+/// [`vision_manifest`] runs it, and for `directml` with `--adapters`, whose report also lists this
+/// machine's adapters, one of which the section has to name.
+pub(crate) fn vision_manifest_to_write(
+    host: &dyn Host,
+    runtime: &Path,
+    provider: &str,
+) -> Result<VisionReported, Unanswered> {
+    let mut arguments = vec!["vision", "manifest", "--provider", provider];
+    if provider == "directml" {
+        arguments.push("--adapters");
+    }
+    vision(host, runtime, &arguments, VISION_MANIFEST_TIMEOUT_MS)
+}
+
 /// Workflow #453 S7: `<runtime>\actingcommand-actingd.exe vision check --config <config>
 /// --install-root <root>`, the live build's check of the root's configured vision root, within
 /// `timeout_ms` ([`VISION_CHECK_TIMEOUT_MS`], or less when the row's limit leaves less) and ended
