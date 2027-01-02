@@ -21,9 +21,9 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4173 |
+| active | 4174 |
 | retired | 215 |
-| all | 4388 |
+| all | 4389 |
 
 ## Active codes by category
 
@@ -32,19 +32,19 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | success | 130 |
 | info | 305 |
 | warning | 291 |
-| error | 3375 |
+| error | 3376 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4173 |
+| `common_causes` and `handling` both written | 4174 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
 | `settled` | 4134 |
-| `pending` | 39 |
-| all active codes | 4173 |
+| `pending` | 40 |
+| all active codes | 4174 |
 
 ## By owner
 
@@ -75,9 +75,9 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
 | [runtime-database](runtime-database.md) | 52 | 52 | 52 | 52 |
-| [runtime-host](runtime-host.md) | 1369 | 1279 | 1279 | 1253 |
+| [runtime-host](runtime-host.md) | 1370 | 1280 | 1280 | 1253 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4388 | 4173 | 4173 | 4134 |
+| all | 4389 | 4174 | 4174 | 4134 |

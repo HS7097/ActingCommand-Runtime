@@ -674,9 +674,14 @@ impl HostShared {
 
     /// This checks the window's pin, not merely a mutable alias. A pre-existing
     /// released pause has no owner to transfer to this window: leave it untouched. So has the
-    /// Runtime's own of a battle that runs out (`leaves_device_to_window`).
+    /// Runtime's own of a battle that runs out (`leaves_device_to_window`). Of a control on the video
+    /// `live_view_control_unavailable` says that it is over, so it is from then on, even where a press
+    /// met what was in the way for a moment only.
     fn control_site(&self, control: &Control) -> Result<(), RequestFailure> {
         if !self.control_site_available(control)? {
+            if control.on_video() {
+                control.revoke();
+            }
             return Err(control_refusal(LiveViewCode::ControlUnavailable));
         }
         Ok(())

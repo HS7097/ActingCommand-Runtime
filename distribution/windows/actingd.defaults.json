@@ -724,7 +724,8 @@
       "picture_coarse_step_ms": 200,
       "picture_after_ms": 400,
       "picture_queue_max": 8,
-      "picture_stop_within_ms": 5000
+      "picture_stop_within_ms": 5000,
+      "press_margin_ms": 5000
     }
   },
   "artifact_store": {

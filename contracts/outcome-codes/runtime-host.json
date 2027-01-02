@@ -27702,9 +27702,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.203",
-      "description": "The host cannot serve this window control operation under current device or surface conditions. As a rule the window has not got the device, or has it no more; only a gesture longer than the time that is left of the window or the hold is refused with this code while the window keeps the device.",
-      "common_causes": "The group is fenced, lent or otherwise unavailable, the host is too busy to show video, a handset's last full check did not pass, cleanup is incomplete or the window could not publish a control frame. Or the gesture takes as long as the window's lease or the hold has left, or longer: nothing was pressed then.",
-      "handling": "After a refused gesture poll the control: held means that it was too long, so renew the window and make it shorter; a refused poll means that the control is over. Otherwise check the receipt and view status, leave existing holds in place and keep input disabled until the device and window are available and control is confirmed."
+      "description": "The host cannot serve this window control operation under current device or surface conditions. The window has not got the device, or has it no more: under take_over_video that is so without exception. Under take_over alone a gesture longer than the time that is left of the window or the hold is refused with this code too, and the window keeps the device then.",
+      "common_causes": "The group is fenced, lent or otherwise unavailable, the host is too busy to show video, a handset's last full check did not pass, cleanup is incomplete or the window could not publish a control frame. Or, under take_over, the gesture takes as long as the window's lease or the hold has left, or longer: nothing was pressed then.",
+      "handling": "Keep input disabled, check the receipt and view status and leave existing holds in place until the device and window are available; then take over anew. Only after a refused input under take_over poll the control first: held means that the gesture was too long, so renew the window and make it shorter; a refused poll means that the control is over."
     },
     "live_view_control_expired": {
       "category": "error",
@@ -27911,7 +27911,29 @@
       "since": "0.12.206",
       "description": "The device's touch cannot make a gesture as long as this one, required_ms long, whatever the screen does; limit_ms is the longest it can. Nothing was pressed, and the window keeps the device. Most are refused before any input is recorded; one that an emulator's command turns out too short for only on the way is refused just before the finger, as an input that was not performed.",
       "common_causes": "A hold of nine seconds or more on a phone, whose touch ends a session it hears nothing from for that long, or a gesture on an emulator nearly as long as its input command may take.",
-      "handling": "Hold or drag for less than limit_ms. On a phone a drag is not bounded by its touch, since it moves all the time, but by the time the window and the hold have left, past which it is live_view_control_unavailable. On an emulator the limit follows the instance's command_timeout_ms."
+      "handling": "Hold or drag for less than limit_ms. On a phone a drag is not bounded by its touch, since it moves all the time, but by how long the window can be kept for it, past which it is live_view_control_gesture_outlasts_window. On an emulator the limit follows the instance's command_timeout_ms."
+    },
+    "live_view_control_gesture_outlasts_window": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "required_ms": "required",
+        "limit_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "A gesture on a window's live video, required_ms long, is longer than the window can be kept for it; it has to be shorter than limit_ms. Nothing was pressed, and the window keeps the device. Most are refused before any input is recorded, and neither the window nor the hold is renewed for them; one for which the time ran short only on the way can be refused just before the finger, as an input that was not performed.",
+      "common_causes": "A drag on a phone of 25 seconds or more, as the margin is shipped: a press keeps the window for its gesture and live_view.control.press_margin_ms, and a window's lease is 30 seconds at most. Or the ledger or the computer was so slow that more than that margin went by before the finger; limit_ms is then what was left of the window or the hold, whichever was less.",
+      "handling": "The window still has the device: no poll is needed. Make the gesture shorter than limit_ms and press again; the person does, never the console by itself. Where limit_ms is far below 30 seconds less the margin and comes back, look for what slows the computer down."
     },
     "live_view_phone_unready": {
       "category": "error",

@@ -5242,8 +5242,9 @@ actingcommand_contract::outcome_codes! {
         /// a press on the live video whose session another work closed under it.
         ControlBusy => "live_view_control_busy": error / none,
         /// The device group cannot be controlled now or the window cannot publish its frame. Of a
-        /// gesture also that it is longer than the time the window or the hold has left: that one
-        /// alone leaves the control where it is.
+        /// control on the live video always that the window has not got the device or has it no more;
+        /// of one on pictures also that a gesture is longer than the time the window or the hold has
+        /// left, and that one alone leaves the control where it is.
         ControlUnavailable => "live_view_control_unavailable": error / none,
         /// The queue or lease deadline has passed, even if the view itself was renewed.
         ControlExpired => "live_view_control_expired": error / none,
@@ -5278,6 +5279,13 @@ actingcommand_contract::outcome_codes! {
         /// emulator's command turns out too short for it on the way, just before the finger, its input
         /// then recorded as not performed; the control stays either way.
         ControlGestureTooLong => "live_view_control_gesture_too_long": error / none,
+        /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is not shorter
+        /// than the window can be kept for it, `limit_ms`: a view's longest lease less
+        /// `live_view.control.press_margin_ms`. Denied before any intent, and neither the window nor
+        /// the hold is renewed for it. Or so much time went by on the way, as where the ledger took
+        /// long, that only `limit_ms` was left of them: then before the intent or just before the
+        /// finger, the input recorded as not performed. Nothing was pressed and the control stays.
+        ControlGestureOutlastsWindow => "live_view_control_gesture_outlasts_window": error / none,
         /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
         /// open, or its controller's refresh or gesture was not carried out and the control given
         /// back: the Runtime looked at the phone first and it was not as it has to be

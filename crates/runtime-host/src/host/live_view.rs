@@ -88,7 +88,8 @@
 //!   `capture_backend` is the backend the named application's session uses, read off its latest
 //!   frame as a run's record names it, or, before its first, the one its session's open selects
 //!   (item 4).
-//! - **The lease.** A view ends `expired` once the Runtime clock passes its lease unrenewed,
+//! - **The lease.** A view ends `expired` once the Runtime clock passes its lease unrenewed (a press
+//!   on its video makes the lease last for itself, [`HostShared::keep_control_window`]),
 //!   `connection_closed` when the connection that opened it closes (`cleanup_connection`),
 //!   `closed` by `CloseLiveView`, `instance_removed` once the application it named is removed,
 //!   `geometry_outgrew` when a frame or a picture needs more than a slot holds, `runtime_stopping`
@@ -136,7 +137,7 @@ use actingcommand_contract::{
     LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewClosed, LiveViewEdge, LiveViewEnd,
     LiveViewFpsCapReason, LiveViewOpened, LiveViewPause, LiveViewRenewed, LiveViewRequest,
     LiveViewSource, LiveViewState, LiveViewStatusEntry, LiveViewStatusRead, LiveViewSurface,
-    PerformanceControlLevel, RuntimeCaptureBackend,
+    MAX_LIVE_VIEW_TTL_MS, PerformanceControlLevel, RuntimeCaptureBackend,
 };
 use actingcommand_device::{
     CaptureBackendChoice, LiveStream, LiveStreamGeometry, LiveStreamWait, PixelFormat,
@@ -1555,6 +1556,31 @@ impl HostShared {
         }
         view.press.keep();
         Ok(Arc::clone(&view.press))
+    }
+
+    /// A press of `control` keeps its window for `lasting` from now at least, since nothing on its
+    /// connection can renew the window before the press is answered: never for less than it had, and
+    /// never past a view's longest lease from now. Nothing is recorded, as of a renewal.
+    pub(super) fn keep_control_window(
+        &self,
+        control: &Control,
+        lasting: Duration,
+    ) -> Result<(), RequestFailure> {
+        let view = self.control_view(control.connection_id(), control.view_id())?;
+        let now = self.clock.sample().map_err(failed)?;
+        let lasting_ms = u64::try_from(lasting.as_millis())
+            .unwrap_or(u64::MAX)
+            .min(MAX_LIVE_VIEW_TTL_MS);
+        let until = now.unix_ms.saturating_add(lasting_ms);
+        let mut state = view.state();
+        if !state.open_at(now.unix_ms) || !state.controlled_by(control.id()) {
+            return Err(invalid_control());
+        }
+        if until > state.expires_at_unix_ms {
+            state.expires_at_unix_ms = until;
+            control.set_view_expiry(until);
+        }
+        Ok(())
     }
 
     /// The next serve resumes video. A late cleanup of a previous holder cannot disturb a new one.

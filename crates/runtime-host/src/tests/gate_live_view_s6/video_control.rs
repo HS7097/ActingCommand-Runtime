@@ -41,7 +41,8 @@
 // - s6_v12: the disk's gate closed: no takeover; a press is made without a picture and says so, as with
 //   every place taken. A frame whose picture was let go is pictured by the next one.
 // - s6_v13: behind a run, beside another window and from another connection nothing is pressed; a gesture
-//   that outlasts the window, past the picture or not supported is refused without an intent.
+//   past the picture or not supported is refused without an intent, and one that is not over when the
+//   window's lease is keeps the window and is made.
 // - s6_v14: an emulator that turns after it said its screen is not pressed on by a frame of before. The
 //   press on the turned picture asks it for its screen and nobody whether it is still the same one.
 // - s6_v15: what happens once a press was aimed: its session closes, and it is recorded as not made, the
@@ -49,6 +50,13 @@
 //   before, and the press says that it has none.
 // - s6_v16: on its way to the finger a press meets the phone's link gone for a moment, or the lease asked
 //   for by who comes first: it is not made, and the control is over.
+// - s6_v17: in a window whose lease is six seconds a hold of eight and the longest drag there is are made,
+//   and the window lasts for them: afterwards it ends the margin after the gesture, and after a tap it had
+//   the time for when it would have ended without.
+// - s6_v18: a drag that no window lasts for is refused with a code of its own and what it has to stay
+//   under, by the margin the file sets; neither the window nor the hold lasts longer for it, and the next
+//   press is made without a word in between. So is one refused because more than the margin went by once
+//   it was aimed.
 
 use super::super::gate_513_hot2::{MIB, Volumes, pair};
 use super::super::instance_workers::wait_until;
@@ -67,6 +75,11 @@ const BEGAN_MS: u64 = 3_600_000;
 const LAG_MS: u64 = 3_000;
 /// The shipped `live_view.control.picture_after_ms`.
 const AFTER_MS: u64 = 400;
+/// The shipped `live_view.control.press_margin_ms`.
+const MARGIN_MS: u64 = 5_000;
+/// How long the lease of a window is whose console names none ([`Video::brief`]).
+const BRIEF_MS: u64 = 6_000;
+const OUTLASTS: &str = "live_view_control_gesture_outlasts_window";
 const TAP: Gesture = Gesture::Tap { x: 3, y: 2 };
 /// The device on its side, as its video shows it.
 const TURNED: (u32, u32) = (FRAME.1, FRAME.0);
@@ -80,6 +93,24 @@ fn hold(duration_ms: u64) -> Gesture {
         y: 2,
         duration_ms,
     }
+}
+
+fn drag(duration_ms: u64) -> Gesture {
+    Gesture::Swipe {
+        from_x: 1,
+        from_y: 1,
+        to_x: 9,
+        to_y: 5,
+        duration_ms,
+    }
+}
+
+/// The two lengths a refusal says: the gesture's, and the one it has to stay under.
+fn lengths(required_ms: u64, limit_ms: u64) -> Value {
+    json!({
+        "required_ms": required_ms,
+        "limit_ms": limit_ms,
+    })
 }
 
 /// A screen of the phone, the one its touch lands on.
@@ -166,9 +197,25 @@ impl Video {
         })
     }
 
+    /// The phone, in a window whose lease is [`BRIEF_MS`].
+    fn brief(console: u64, control: Value) -> Self {
+        let managed = phone(console, control, |settings| settings);
+        let request = LiveViewRequest {
+            ttl_ms: BRIEF_MS,
+            ..window_request(&managed.host)
+        };
+        let window = open_of(&managed.host, &managed.ids, managed.console, ALIAS, request);
+        Self::in_window(managed, window)
+    }
+
     /// The first window of `managed`, live.
     fn on(managed: Managed) -> Self {
         let window = managed.window(managed.console);
+        Self::in_window(managed, window)
+    }
+
+    /// `window`, live.
+    fn in_window(managed: Managed, window: LiveViewOpened) -> Self {
         managed.live(&window);
         let reader = reader_of(&window);
         Self {
@@ -292,6 +339,22 @@ impl Video {
     /// `ms` pass while the console keeps the window.
     fn pass(&self, ms: u64) {
         pass(&self.managed, self.window.view_id, ms);
+    }
+
+    /// What the computer's clock shows now.
+    fn now(&self) -> u64 {
+        self.managed.clock.sample().expect("the clock").unix_ms
+    }
+
+    /// The window lasts until `end_unix_ms` with nobody renewing it, and not a millisecond longer.
+    fn assert_ends_at(&self, end_unix_ms: u64) {
+        let left = end_unix_ms - self.now();
+        self.managed.clock.advance(left - 1);
+        let status = self.managed.status(&self.window);
+        assert_eq!((status.state, status.end), (LiveViewState::Live, None));
+        self.managed.clock.advance(1);
+        let status = self.managed.status(&self.window);
+        assert_eq!(status.end, Some(LiveViewEnd::Expired));
     }
 
     /// `happens` on the device while the next press waits for its last look.
@@ -1033,30 +1096,18 @@ fn s6_v6_a_hold_longer_than_the_touch_can_make_is_refused_before_it_is_written()
     const COMMAND_MS: u64 = 5_000;
     const LIFT_MS: u64 = 3_000;
     let code = "live_view_control_gesture_too_long";
-    let long = |required_ms: u64, limit_ms: u64| {
-        json!({
-            "required_ms": required_ms,
-            "limit_ms": limit_ms,
-        })
-    };
 
     let video = Video::phone(4_737, json!({}));
     let control_id = video.take();
     let frame = video.frame();
     let limit = IDLE_MS - 1_000;
-    for too_long in [limit, 20_000] {
+    // The last of them is one that no window lasts for either: what the touch can make is asked first.
+    for too_long in [limit, 20_000, 30_000] {
         let refused = video.press(control_id, &frame, hold(too_long));
-        video.assert_unsent(control_id, &refused, code, &long(too_long, limit));
+        video.assert_unsent(control_id, &refused, code, &lengths(too_long, limit));
     }
     pressed(&video.press(control_id, &frame, hold(limit - 1)));
     // A drag keeps talking to it.
-    let drag = |duration_ms| Gesture::Swipe {
-        from_x: 1,
-        from_y: 1,
-        to_x: 9,
-        to_y: 5,
-        duration_ms,
-    };
     pressed(&video.press(control_id, &frame, drag(limit)));
     assert_eq!(gestures(&video.managed).len(), 2);
     video.done();
@@ -1072,7 +1123,7 @@ fn s6_v6_a_hold_longer_than_the_touch_can_make_is_refused_before_it_is_written()
     let limit = COMMAND_MS - LIFT_MS;
     for gesture in [hold(limit), drag(limit)] {
         let refused = video.press(control_id, &frame, gesture);
-        video.assert_unsent(control_id, &refused, code, &long(limit, limit));
+        video.assert_unsent(control_id, &refused, code, &lengths(limit, limit));
     }
     pressed(&video.press(control_id, &frame, hold(limit - 1)));
     // A millisecond goes by before the finger, and the command would end a millisecond too soon.
@@ -1080,7 +1131,7 @@ fn s6_v6_a_hold_longer_than_the_touch_can_make_is_refused_before_it_is_written()
     let clock = Arc::clone(&video.managed.clock);
     video.meanwhile(move || clock.advance(1));
     let refused = video.press(control_id, &frame, hold(limit - 1));
-    video.assert_held_back(control_id, &refused, code, &long(limit - 1, limit - 1));
+    video.assert_held_back(control_id, &refused, code, &lengths(limit - 1, limit - 1));
     assert_eq!(
         video.state().close_count.load(Ordering::Acquire),
         closes,
@@ -1317,6 +1368,11 @@ fn s6_v9_presence_keeps_the_grant_for_its_own_time_which_a_press_counts_anew() {
     assert_refused(
         &video.press(control_id, &video.frame(), outside),
         "live_view_control_point_outside",
+    );
+    let no_window_lasts = drag(30_000 - MARGIN_MS);
+    assert_refused(
+        &video.press(control_id, &video.frame(), no_window_lasts),
+        OUTLASTS,
     );
     assert_eq!(video.end(), Some(GRANT_MS));
     assert_eq!(there(), (true, after(GRANT_MS)));
@@ -1649,17 +1705,10 @@ fn s6_v13_nothing_is_pressed_on_a_device_that_is_not_the_windows() {
         let refused = video.press(control_id, &frame, gesture);
         video.assert_unsent(control_id, &refused, code, &json!({}));
     }
-    // One that is not over when the window is.
+    // One that is not over when the window's lease is: the window is kept for it.
     let window_ms = longest_lease().ttl_ms;
     video.managed.clock.advance(window_ms - 1_000);
-    let refused = video.press(control_id, &frame, hold(1_000));
-    video.assert_unsent(
-        control_id,
-        &refused,
-        "live_view_control_unavailable",
-        &json!({}),
-    );
-    pressed(&video.press(control_id, &frame, hold(999)));
+    pressed(&video.press(control_id, &frame, hold(1_000)));
     assert_eq!(gestures(&video.managed).len(), 1);
 
     // The grant ends while nobody is there, and with it the control.
@@ -1828,4 +1877,87 @@ fn s6_v16_a_lost_link_and_a_lease_asked_for_meanwhile_hold_a_press_back_and_end_
     host.end_connection_for_test(other)
         .expect("the other leaves");
     video.done();
+}
+
+#[test]
+fn s6_v17_a_press_keeps_its_window_for_its_gesture_and_the_answer() {
+    /// The longest drag a window lasts for.
+    const LONGEST_MS: u64 = 30_000 - MARGIN_MS - 1;
+
+    for (console, gesture, takes_ms) in [
+        (4_762, hold(8_000), 8_000),
+        (4_763, drag(LONGEST_MS), LONGEST_MS),
+        (4_764, TAP, 0),
+    ] {
+        let video = Video::brief(console, json!({}));
+        let control_id = video.take();
+        let frame = video.frame();
+        let began = video.now();
+        assert_eq!(video.window.expires_at_unix_ms, began + BRIEF_MS);
+        // The finger stays down for as long as the gesture says.
+        let clock = Arc::clone(&video.managed.clock);
+        *video.state().input_hook.lock().expect("the gesture") =
+            Some(Box::new(move || clock.advance(takes_ms)));
+        pressed(&video.press(control_id, &frame, gesture));
+        assert_eq!(gestures(&video.managed).len(), 1);
+        assert_eq!(video.now(), began + takes_ms);
+        // The window went through all of it, and has the margin left for the console to renew it in.
+        // The tap needed no more than the window had, which stayed as it was.
+        video.assert_stays(control_id);
+        video.assert_ends_at(if takes_ms == 0 {
+            began + BRIEF_MS
+        } else {
+            began + takes_ms + MARGIN_MS
+        });
+        assert_refused(
+            &video.press(control_id, &frame, TAP),
+            "live_view_control_invalid",
+        );
+        assert_eq!(video.managed.claims(), (None, vec![]));
+        video.done();
+    }
+}
+
+#[test]
+fn s6_v18_a_gesture_no_window_lasts_for_is_refused_and_the_next_press_is_made() {
+    /// The margin the file sets, and what a gesture has to stay under with it.
+    const SET_MS: u64 = 2_000;
+    const LIMIT_MS: u64 = 28_000;
+    const HOLD_MS: u64 = 8_000;
+
+    let video = Video::brief(4_765, json!({ "press_margin_ms": SET_MS }));
+    let control_id = video.take();
+    let frame = video.frame();
+    let refused = video.press(control_id, &frame, drag(LIMIT_MS));
+    assert_refused(&refused, OUTLASTS);
+    // Nothing is asked in between: the window still has the phone.
+    pressed(&video.press(control_id, &frame, TAP));
+    assert_eq!(gestures(&video.managed), [InputAction::Tap { x: 3, y: 2 }]);
+    video.assert_unsent(control_id, &refused, OUTLASTS, &lengths(LIMIT_MS, LIMIT_MS));
+    assert_eq!(video.end(), Some(GRANT_MS));
+    video.assert_ends_at(video.window.expires_at_unix_ms);
+    video.done();
+
+    // Time goes by once a press was aimed and its window kept: with no more left than the gesture takes
+    // it is not made, and with a millisecond more it is.
+    for (console, late_ms) in [(4_766, MARGIN_MS), (4_767, MARGIN_MS - 1)] {
+        let video = Video::brief(console, json!({}));
+        let control_id = video.take();
+        let frame = video.frame();
+        let clock = Arc::clone(&video.managed.clock);
+        video
+            .host()
+            .run_on_next_aimed_press_for_test(Box::new(move || clock.advance(late_ms)))
+            .expect("the next press");
+        let answered = video.press(control_id, &frame, hold(HOLD_MS));
+        if late_ms == MARGIN_MS {
+            assert_refused(&answered, OUTLASTS);
+            pressed(&video.press(control_id, &frame, TAP));
+            video.assert_unsent(control_id, &answered, OUTLASTS, &lengths(HOLD_MS, HOLD_MS));
+        } else {
+            pressed(&answered);
+        }
+        assert_eq!(gestures(&video.managed).len(), 1);
+        video.done();
+    }
 }

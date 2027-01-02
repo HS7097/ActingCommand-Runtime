@@ -3174,7 +3174,7 @@ window that took the device over keeps it, and how old a picture a person may ac
 ([live-view.md](live-view.md), "Window control"); a file that does not name `control` keeps its
 revision. Revision 86 of the same release adds twelve to them, of control on the window's live video
 itself ([live-view.md](live-view.md), "Control on the live video"): `control.presence_alone_ms` and
-all that follow it in the table.
+those that follow it in the table, but for the last, `control.press_margin_ms`, which is revision 88's.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
@@ -3202,6 +3202,7 @@ all that follow it in the table.
 | `live_view.control.picture_after_ms` | milliseconds `0..=5000`: how long after a press the picture after it is taken; 0 takes none | `400` | yes |
 | `live_view.control.picture_queue_max` | integer `1..=32`: the most pictures of presses that wait to be stored, of all windows together; the windows opened with different values go by the one pressed on last | `8` | yes |
 | `live_view.control.picture_stop_within_ms` | milliseconds `0..=9000`: how long the Runtime's stop goes on storing them; what is left then is recorded as not stored | `5000` | yes |
+| `live_view.control.press_margin_ms` | milliseconds `1000..=10000`: how much longer than its gesture a press on the live video keeps the window's lease at least, for what comes before the finger and for the answer; 30 000 less this is what a gesture has to stay under (`live_view_control_gesture_outlasts_window`) | `5000` | yes |
 
 - A read-only video window (`OpenLiveView.request.window_for`, `runtime-client` 47) asks for
   a stream independently of `instances`. It shares the device's stream and does not start or
@@ -3212,7 +3213,8 @@ all that follow it in the table.
   `section_check`. A refresh or a gesture renews only once less than half of it is left, so what is
   started then has to end within half of it. Hence its least, a minute: an iPhone's first refresh also
   looks for the phone and at its screen, and a ledger that is slow to take the records of a grant or a
-  hand-over must not outlast the lease they are about.
+  hand-over must not outlast the lease they are about. Half of that least is as long as a window's
+  longest lease, so a press that its window lasts for has the time of the hold as well.
 - **The frames kept** (`control.picture_keep_ms`, `picture_fine_ms`, `picture_fine_step_ms`,
   `picture_coarse_step_ms`) are 120 a window at most, or `picture_keep_ms` is refused
   `section_check`: the fine time divided by its step, the rest of the time by the other, each rounded
