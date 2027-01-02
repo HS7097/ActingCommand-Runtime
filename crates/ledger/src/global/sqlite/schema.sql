@@ -118,3 +118,23 @@ CREATE TABLE IF NOT EXISTS ledger_run_facts_extent (
     from_sequence INTEGER NOT NULL,
     through_sequence INTEGER NOT NULL
 ) STRICT;
+-- Workflow #285 M1 (ledger observer §11.10): the usage tally, by segment (65536 consecutive
+-- sequences from 1) and event type how many records were counted as they were written and how many
+-- bytes their canonical records take, and by segment how many were counted and how far. An older
+-- database gets them at its first writer open (`IF NOT EXISTS`), which counts nothing back. No
+-- `ledger_view_*` name. Segments, records and bytes are plain counts, not `ordered-u64-v1`.
+CREATE TABLE IF NOT EXISTS ledger_usage_tally (
+    segment INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    warning INTEGER NOT NULL CHECK (warning IN (0, 1)),
+    records INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    PRIMARY KEY (segment, event_type, warning)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS ledger_usage_segments (
+    segment INTEGER PRIMARY KEY,
+    records INTEGER NOT NULL,
+    through_sequence INTEGER NOT NULL,
+    first_timestamp_unix_ms INTEGER NOT NULL,
+    last_timestamp_unix_ms INTEGER NOT NULL
+) STRICT;

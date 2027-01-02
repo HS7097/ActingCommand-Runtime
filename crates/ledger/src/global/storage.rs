@@ -308,6 +308,12 @@ pub(super) trait DurableStorage: Send + 'static {
             LedgerLocation::ReadBackLedgerWrite.location(),
         ))
     }
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): whether the last write failed with
+    /// counts of the usage tally in it, so that they may be what it failed for; the next write
+    /// carries none. A store that keeps no tally never says so.
+    fn failed_with_counts(&self) -> bool {
+        false
+    }
     fn close(&mut self) -> GlobalLedgerResult<()>;
 }
 
@@ -318,6 +324,34 @@ pub(super) struct BatchWrite<'a> {
     pub(super) rows: &'a IndexRows,
     pub(super) work: Option<&'a dyn super::LedgerTransactionWork>,
     pub(super) sync: CommitSync,
+}
+
+/// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): the one attempt of a write that gets
+/// no other (an offline writer's, or `write_attempts` 1). Only when it could not be written with
+/// counts of the usage tally in it is the batch read back, as before a retry, and, when it is not
+/// there, written once more without them: no batch fails for its counts. When the read back fails,
+/// the write fails as it did, the read's failure in its detail.
+fn persist_once<B: DurableStorage>(
+    backend: &mut B,
+    write: &BatchWrite<'_>,
+) -> GlobalLedgerResult<Option<u64>> {
+    let failed = match backend.persist_batch(write) {
+        Err(error) if error.is_write_failure() && backend.failed_with_counts() => error,
+        written => return written,
+    };
+    match backend.read_back_batch(write.events) {
+        Ok(ReadBack::Committed) => Ok(None),
+        Ok(ReadBack::Absent) => backend.persist_batch(write),
+        Err(unread) => {
+            let detail = format!(
+                "{}; read_back={}@{}",
+                failed.detail().unwrap_or("sqlite_error"),
+                unread.code(),
+                unread.operation()
+            );
+            Err(failed.with_detail(detail))
+        }
+    }
 }
 
 /// Workflow #383 AO-1, AO-2 (`contracts/ledger-observer.md` §9.1): one batch's write. Without a
@@ -335,7 +369,7 @@ pub(super) fn persist_batch_retried<B: DurableStorage>(
     held: Vec<super::write_failure::HeldRecord>,
 ) -> GlobalLedgerResult<Option<u64>> {
     let Some(state) = failure else {
-        return backend.persist_batch(write);
+        return persist_once(backend, write);
     };
     state.hold(held)?;
     let attempts = state.plan().policy().write_attempts();
@@ -357,7 +391,11 @@ pub(super) fn persist_batch_retried<B: DurableStorage>(
             }
         }
         state.begin_attempt(attempt)?;
-        let written = backend.persist_batch(write);
+        let written = if attempts == 1 {
+            persist_once(backend, write)
+        } else {
+            backend.persist_batch(write)
+        };
         if state.end_attempt() {
             // The probe found this attempt stalled and dumped it (T8).
             return Err(super::write_failure::sealed_error());

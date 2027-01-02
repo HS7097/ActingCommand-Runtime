@@ -8334,6 +8334,14 @@
       "since": "0.12.193",
       "description": "Copying the write-ahead log into the database file in the background: checking the copy's settings, taking the copying over from the commits, copying on a thread and a connection of its own, measuring the log against its limit, and ending the thread when the ledger closes or its open fails."
     },
+    "ledger_usage_tally": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "Counting the ledger's records and their bytes by event type: creating the counts' tables at the writer open and taking the counting up from the newest records' lengths, writing the counts with a ledger batch and at the close, and reading them. A count that cannot be written never fails a ledger write."
+    },
     "ledger_attempt_watch": {
       "owner": "ledger",
       "layer": "store",

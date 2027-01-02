@@ -580,7 +580,8 @@ its own.
   - The rules hold for the running Runtime's writer, opened with a *failure plan*: the write
     policy of §15, the two dump places and the sink that reports and stops
     (`LedgerMaintenance::open_writer_timed` with a plan). An offline writer (§6) has no plan:
-    one attempt, and its first failure ends it as before.
+    one attempt, and its first failure ends it as before (but for a batch that failed with counts
+    of the usage tally in it, §11.10).
   - A batch is one record. The unflushed records are the record in flight and the plain appends
     still queued for the writer. A joint record (`append_transaction`, G15's work) is never
     dumped: its state work rolls back with it, so neither took effect, and its caller gets
@@ -1371,6 +1372,38 @@ Workflow #468 S4a: `QueryRuns` reads it, the extent and the rows inside it only,
 transaction, to choose a page's runs ([global-ledger-query.md](global-ledger-query.md), "QueryRuns
 by the run index"); its rows come from each run's own records, and the instances whose entry
 facts it reads from the link rows, never from this table.
+
+### 11.10 The usage tally (Workflow #285 M1, since 0.12.205)
+
+Two derived tables that say what the ledger's records take, without reading the ledger for it. A
+segment is 65,536 consecutive sequences from 1. `ledger_usage_tally` holds, by segment, event type
+and whether the severity is warning or above, the records and the bytes of their
+`canonical_record`; `ledger_usage_segments` holds, by segment, how many records were counted, the
+last one and the first and last time among them. It only counts: nothing is deleted or moved.
+Like §11.7 it has no `ledger_view_` name and leaves the four-table count alone, so an older build
+opens, writes and scrubs the root unchanged and no revision is raised. What a segment is goes with
+the tables' names, as in §11.9.
+
+- **Written** by the writer: it adds each committed batch in memory, and once 1,024 records wait the
+  next batch takes the counts to the tables in its own transaction, under a savepoint (a joint
+  record's batch never does); a clean close writes the rest. **A count never fails a batch or a
+  close.** Counts that cannot be written are taken back and wait for the next write, and the batch
+  commits as always. A batch that could not be written with counts in its transaction (a write
+  failure of §9.1, its commit's included) is read back and written again without them: by the retry
+  of §9.1, or, for a write of one attempt (an offline writer's, `write_attempts` 1), once more
+  within that attempt; what fails then is the batch's own. Either way the counts wait, and the line
+  is `actingd ledger usage_tally=failed cause=<code> cause_operation=<operation>
+  waiting_records=<n> detail="<…>"`, the failure's own detail with SQLite's extended code (`none`
+  when it has none), once until the tables take some again. When 4,096 records wait they are given
+  up: `actingd ledger usage_tally=uncounted from_sequence=<…> through_sequence=<…>`.
+- **The open** counts the records after the last one counted from their types, severities, times and
+  lengths when there are at most 4,096 of them, and reads no record. A longer stretch (an older
+  build wrote it) is not counted and is the same `usage_tally=uncounted` line. A root without the
+  tables gets them empty: its history is not counted, and no line says so.
+- **Read** by `GlobalLedger::usage_tally`. A segment is `complete` only when as many records were
+  counted as the ledger holds of it; that is worked out at the read and stored nowhere, so no
+  writer can leave a segment that only looks complete. The newest segment trails the head by what
+  still waits in the writer's memory. A segment that is not listed is not known, never empty.
 
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 
