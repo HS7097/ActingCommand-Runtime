@@ -31,10 +31,10 @@
 //!   plan's watermark on the new database tells the facts the old one told, and a start loads the same
 //!   from both. Of the facts through it a mark keeps one from among those that go, and two readings were
 //!   published between what ended the one before them and its `fact.invalidated`, one of which comes
-//!   after the watermark. One step ends a reading and by its own record one it adjusted, and a reading of
-//!   another key, which goes, stands between the step and both `fact.invalidated`: of all that goes the
-//!   start on the old database reads that one alone, and the one on the new database loads the same
-//!   without it.
+//!   after the watermark. One step ends a reading and by its own record one it adjusted, and an old
+//!   reading of another key stands before each of the two `fact.invalidated`: the one before the
+//!   adjusted reading's goes; the other the start of a Runtime on a copy of the root reads, so it stays,
+//!   by the plan's rule for that alone, and with that start's log the new database passes, which has it.
 
 use super::super::gate_285_r3::{ONE, TWO, ends, loaded, published, snapshots, told};
 use super::super::gate_285_r6::{change, changed, lab};
@@ -127,7 +127,11 @@ fn everything(root: &Path) -> (BTreeMap<PathBuf, Vec<u8>>, Vec<u8>) {
 
 /// The sequences of the plan in `folder` that would go.
 fn goes(folder: &Path) -> Vec<u64> {
-    let bits = fs::read(folder.join("plan.bits")).expect("plan.bits");
+    sequences(&fs::read(folder.join("plan.bits")).expect("plan.bits"))
+}
+
+/// The sequences whose bits are set, as a plan and the log of a start have them.
+fn sequences(bits: &[u8]) -> Vec<u64> {
     (0_u64..)
         .zip(
             bits.iter()
@@ -135,6 +139,43 @@ fn goes(folder: &Path) -> Vec<u64> {
         )
         .filter_map(|(at, set)| set.then_some(at + 1))
         .collect()
+}
+
+/// A Runtime on a copy of the closed `root`, and the copy. Its start authenticates the newest record
+/// alone: the whole of so short a ledger would be its tail otherwise. With `log` it says there what it
+/// read.
+fn rehearsed(
+    root: &TempDir,
+    instance: InstanceId,
+    log: Option<&Path>,
+) -> (RuntimeHostResult<RuntimeHost>, TempDir) {
+    let copy = TempDir::new().expect("a copy of the root");
+    write_files(copy.path(), files(root.path()));
+    let explicit = |key: &str, value| ConfigParameter {
+        key: key.to_owned(),
+        value,
+        source: ConfigParameterSource::Explicit,
+        settable: false,
+    };
+    let mut parameters = vec![explicit(OPEN_VERIFY_TAIL_RECORDS, FactScalar::Integer(1))];
+    parameters.extend(log.map(|log| {
+        let path = FactScalar::String(log.display().to_string());
+        explicit(START_READ_LOG_PATH, path)
+    }));
+    actingcommand_runtime_config::annotate_settable(&mut parameters)
+        .expect("every key is in the key table");
+    let host = RuntimeHost::start(
+        config(&copy).with_config_manifest(RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        }),
+        Arc::new(FakeProvider::one(
+            "node.a",
+            instance,
+            Arc::new(FakeState::default()),
+        )),
+    );
+    (host, copy)
 }
 
 /// A number read from the new database in `folder`, with the key of `root`.
@@ -721,18 +762,20 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     published(&fixture, 70, one, &["env.beta"], "beta-2", Vec::new());
     gone.push(fixture.step_finished(80, two.1).sequence());
     fixture.persist_pending(90, &["env.beta"]);
-    // A step ends one reading and adjusts another, and a reading of a third key, which a later one
-    // replaces, comes before the `fact.invalidated` of both: a start looks at it for the first alone.
+    // A step ends one reading and adjusts another, and two readings of a third key, which a later one
+    // replaces, come after it: one before the `fact.invalidated` of the first, which a start looks at,
+    // and one before that of the adjusted reading, where a start looks at none.
     let keys = ["resource.zeta"];
     let adjusted = published(&fixture, 91, one, &keys, "zeta", Vec::new());
     published(&fixture, 92, one, &["env.epsilon"], "epsilon", ends());
     let step = fixture.step_finished(93, one.1).sequence();
-    let looked_at = published(&fixture, 94, two, &["env.gamma"], "gamma-0", Vec::new());
-    gone.extend([step, looked_at]);
-    fixture.invalidate_adjusted(95, ONE, keys[0], adjusted, step);
-    fixture.persist_pending(96, &["env.epsilon"]);
+    let looked_at = published(&fixture, 94, two, &["env.gamma"], "gamma-a", Vec::new());
+    fixture.persist_pending(95, &["env.epsilon"]);
+    let passed_over = published(&fixture, 96, two, &["env.gamma"], "gamma-b", Vec::new());
+    fixture.invalidate_adjusted(97, ONE, keys[0], adjusted, step);
+    gone.extend([step, passed_over]);
     // A reading of the other application, which ends after the watermark.
-    published(&fixture, 97, two, &["env.gamma"], "gamma-1", ends());
+    published(&fixture, 98, two, &["env.gamma"], "gamma-1", ends());
     // And another new reading, at the watermark: the `fact.invalidated` of the old one comes after it.
     gone.push(published(
         &fixture,
@@ -749,7 +792,18 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     let written = published(&fixture, 330, two, &["env.gamma"], "gamma-2", Vec::new());
     let root = fixture.closed();
     // The start line of a ledger lies after what ran before its latest starts.
-    five_starts_on(&root, instance_id());
+    let instance = instance_id();
+    five_starts_on(&root, instance);
+
+    // The rehearsal: the start of a Runtime on a copy says what it read, that publication among it.
+    let desk = TempDir::new().expect("a folder for the list and the log");
+    let start_read_log = desk.path().join("start-reads.bits");
+    let (host, _copy) = rehearsed(&root, instance, Some(&start_read_log));
+    host.expect("a start that says what it read")
+        .close()
+        .expect("and its close");
+    let rehearsal = sequences(&fs::read(&start_read_log).expect("what it read"));
+    assert!(rehearsal.contains(&looked_at), "{rehearsal:?}");
 
     // Every position through what was written above; and after it those of the fact records of the
     // Runtimes, where alone an answer changes: no reading active from there on lists what ends it.
@@ -781,10 +835,9 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     };
     let before = told_by(&source);
     let (load, read) = loaded_reading(&source);
-    let read_and_gone = gone.iter().filter(|sequence| read.contains(*sequence));
     assert!(
-        read_and_gone.eq([&looked_at]),
-        "what the start read of {gone:?}: {read:?}"
+        read.contains(&looked_at) && gone.iter().all(|sequence| !read.contains(sequence)),
+        "what the start read of {gone:?} and of {looked_at}: {read:?}"
     );
     let at_the_watermark = ["seed", "beta-2", "delta-2", "gamma-1"];
     assert_eq!(snapshots(&source, kept_from), at_the_watermark);
@@ -799,7 +852,6 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     );
     let root = source.closed();
 
-    let desk = TempDir::new().expect("a folder for the list");
     let list = desk.path().join("holds.json");
     let exported = LedgerHoldsFile::new(vec![LedgerHold {
         name: "one-fact".to_owned(),
@@ -823,11 +875,28 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     let mut of_plan = super::before(folder.path(), BASE_MS + 200);
     of_plan["holds_file"] = serde_json::json!(list);
     let planned = plan(&root, of_plan).expect("a plan");
+    let written_plan = stored(folder.path());
     assert_eq!(
-        stored(folder.path())["plan"]["fact_watermark"],
+        written_plan["plan"]["fact_watermark"],
         serde_json::json!(kept_from)
     );
-    assert_eq!(goes(folder.path()), gone, "the marked one is none of them");
+    assert_eq!(
+        goes(folder.path()),
+        gone,
+        "neither the marked one nor the one a start looks at is among them"
+    );
+    let for_the_start = written_plan["plan"]["kept"]
+        .as_array()
+        .expect("what each rule keeps")
+        .iter()
+        .filter(|kept| kept["rule"] == "looked_at_by_start")
+        .map(|kept| kept["kept"]["records"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        for_the_start,
+        [serde_json::json!(1)],
+        "that one stays by that rule alone: {written_plan}"
+    );
 
     let out = TempDir::new().expect("an empty folder");
     let members = serde_json::json!({
@@ -836,10 +905,22 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
         "out_dir": out.path(),
         "no_frames_in": FRAME_FOLDERS,
         "holds_file": list,
+        "start_read_log": start_read_log,
     });
-    let receipt = build(&root, &members).expect("a new database");
-    assert!(receipt.qualified, "{receipt:?}");
+    let receipt = build(&root, &members).expect("the start read none of what is gone");
+    assert!(
+        receipt.qualified
+            && receipt
+                .checks
+                .contains(&LedgerReclaimCheck::StartReadsPresent),
+        "{receipt:?}"
+    );
     assert_eq!(receipt.removed.records, gone.len() as u64);
+    assert_eq!(
+        [looked_at, passed_over].map(|sequence| rows_of(root.path(), out.path(), sequence)),
+        [1, 0],
+        "of the two readings of the third key the one a start looks at is there"
+    );
 
     // In the place of the old one, with the key and everything else of its root.
     let place = TempDir::new().expect("a root of its own");
@@ -859,7 +940,8 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     for ((position, before), after) in positions.iter().zip(&before).zip(&after) {
         assert_eq!(after, before, "at {position}");
     }
-    // And so does a start, which has neither the step here nor the record the other looked at after it.
+    // And so does a start, which has no step here to look for a newer reading after: it looks at the last
+    // publication before each `fact.invalidated` that is there.
     assert_eq!(loaded(&rebuilt), load);
     let refused = told(&rebuilt, kept_from - 1).expect_err("before the watermark nothing is told");
     assert_eq!(refused.code(), "fact_history_reclaimed");
@@ -873,52 +955,21 @@ fn r4_h6_what_a_start_reads_is_told_when_asked_and_is_none_of_what_goes() {
     let out = TempDir::new().expect("an empty folder");
     let (folder, mut members) = planned(&root, out.path());
     let desk = TempDir::new().expect("a folder for the log");
-    // A Runtime on a copy of the root, whose start authenticates the newest record alone: the whole of
-    // so short a ledger would be its tail otherwise.
-    let rehearsed = |log: Option<&Path>| {
-        let copy = TempDir::new().expect("a copy of the root");
-        write_files(copy.path(), files(root.path()));
-        let explicit = |key: &str, value| ConfigParameter {
-            key: key.to_owned(),
-            value,
-            source: ConfigParameterSource::Explicit,
-            settable: false,
-        };
-        let mut parameters = vec![explicit(OPEN_VERIFY_TAIL_RECORDS, FactScalar::Integer(1))];
-        parameters.extend(log.map(|log| {
-            let path = FactScalar::String(log.display().to_string());
-            explicit(START_READ_LOG_PATH, path)
-        }));
-        actingcommand_runtime_config::annotate_settable(&mut parameters)
-            .expect("every key is in the key table");
-        let host = RuntimeHost::start(
-            config(&copy).with_config_manifest(RuntimeConfigManifest {
-                subsystems: Vec::new(),
-                parameters,
-            }),
-            Arc::new(FakeProvider::one(
-                "node.a",
-                instance,
-                Arc::new(FakeState::default()),
-            )),
-        );
-        (host, copy)
-    };
-    let (host, _copy) = rehearsed(None);
+    let (host, _copy) = rehearsed(&root, instance, None);
     host.expect("a start without the key")
         .close()
         .expect("and its close");
     assert!(empty(desk.path()), "without the key nothing is written");
 
     let missing = desk.path().join("missing").join("start-reads.bits");
-    let (refused_start, _copy) = rehearsed(Some(&missing));
+    let (refused_start, _copy) = rehearsed(&root, instance, Some(&missing));
     let refusal = refused_start
         .err()
         .expect("a rehearsal without its log has shown nothing");
     assert_eq!(refusal.code(), "ledger_start_reads_write_failed");
 
     let path = desk.path().join("start-reads.bits");
-    let (host, _copy) = rehearsed(Some(&path));
+    let (host, _copy) = rehearsed(&root, instance, Some(&path));
     let host = host.expect("a start that says what it read");
     let at_start = fs::read(&path).expect("written before the start returned");
     assert!(at_start.iter().any(|byte| *byte != 0));
