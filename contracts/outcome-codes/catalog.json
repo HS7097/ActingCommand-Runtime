@@ -1015,7 +1015,7 @@
     },
     "field": {
       "type": "pointer",
-      "description": "A JSON pointer to a configuration member, with array indexes; or, for ledger-maintenance verify's frame query check, to the member of a frame's answer that differs from the full view (empty: the whole answer); or, for its reclaim-plan and reclaim-build, to a member of the request, of a copy's mark or of a plan's plan.json (empty: the whole file)."
+      "description": "A JSON pointer to a configuration member, with array indexes; or, for ledger-maintenance verify's frame query check, to the member of a frame's answer that differs from the full view (empty: the whole answer); or, for its reclaim commands, to a member of the request, of a copy's mark or of a plan's plan.json (empty: the whole file)."
     },
     "planned": {
       "type": "boolean",
@@ -1303,7 +1303,7 @@
     },
     "name": {
       "type": "name",
-      "description": "The name of an entry under a folder; or, for ledger-maintenance reclaim-build, of a check a new database did not pass."
+      "description": "The name of an entry under a folder; or, for ledger-maintenance's reclaim-build, reclaim-swap, reclaim-undo and reclaim-restore, of a check a database did not pass."
     },
     "fate": {
       "type": "vocab:fate",

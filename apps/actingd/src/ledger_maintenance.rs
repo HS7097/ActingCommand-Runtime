@@ -4,8 +4,9 @@ use super::*;
 use actingcommand_host_metrics::console_interrupt;
 use actingcommand_runtime_host::{
     LedgerMaintenanceFailure, LedgerMaintenanceOperation, LedgerMaintenanceRequest,
-    LedgerReclaimBuildRequest, LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimPlanRequest,
-    LedgerReclaimProgress, LedgerStructureProgress, RuntimeHostConfig,
+    LedgerReclaimBuildRequest, LedgerReclaimComparison, LedgerReclaimJudged, LedgerReclaimPass,
+    LedgerReclaimPlanRequest, LedgerReclaimProgress, LedgerReclaimRestoreRequest,
+    LedgerReclaimSwapRequest, LedgerReclaimUndoRequest, LedgerStructureProgress, RuntimeHostConfig,
 };
 
 /// Workflow #378 A6a (model section 7.4): the ledger-maintenance report, the receipt's members
@@ -25,6 +26,9 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         Some("archive-plan") => return archive_plan(&arguments[2..]),
         Some("reclaim-plan") => return reclaim_plan(&arguments[2..]),
         Some("reclaim-build") => return reclaim_build(&arguments[2..]),
+        Some("reclaim-swap") => return reclaim_swap(&arguments[2..]),
+        Some("reclaim-undo") => return reclaim_undo(&arguments[2..]),
+        Some("reclaim-restore") => return reclaim_restore(&arguments[2..]),
         Some("dry-run") => LedgerMaintenanceOperation::DryRun,
         Some("import") => LedgerMaintenanceOperation::Import,
         Some("verify") => LedgerMaintenanceOperation::Verify,
@@ -239,9 +243,78 @@ fn reclaim_build(options: &[std::ffi::OsString]) -> Result<Reported, ActingdErro
     let config = load_config(config, false)?;
     let look = reclaim_look("reclaim-build", request.progress_interval_ms());
     let judged = |judged: &LedgerReclaimJudged| write_stderr(&judged_line(judged));
-    let receipt = RuntimeHost::ledger_reclaim_build(config, &request, look, judged)
+    let compared = |comparison: &LedgerReclaimComparison| write_stderr(&compared_line(comparison));
+    let receipt = RuntimeHost::ledger_reclaim_build(config, &request, look, judged, compared)
         .map_err(reclaim_refused)?;
     completed(&receipt)
+}
+
+/// Workflow #285 R5: puts a database that passed `reclaim-build` in the place of the root's own. Its
+/// options, its lines on stderr and Ctrl+C are those of `reclaim-plan`, as of the two after it; once a
+/// file was moved Ctrl+C no longer stops it.
+fn reclaim_swap(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let (config, request) = reclaim_files(options)?;
+    let request = LedgerReclaimSwapRequest::read(request).map_err(reclaim_refused)?;
+    let config = load_config(config, false)?;
+    let look = reclaim_look("reclaim-swap", request.progress_interval_ms());
+    let receipt =
+        RuntimeHost::ledger_reclaim_swap(config, &request, look).map_err(reclaim_refused)?;
+    completed(&receipt)
+}
+
+/// Workflow #285 R5: puts the old database back. The report of a refusal lists the first records that
+/// would be lost.
+fn reclaim_undo(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let (config, request) = reclaim_files(options)?;
+    let request = LedgerReclaimUndoRequest::read(request).map_err(reclaim_refused)?;
+    let config = load_config(config, false)?;
+    let look = reclaim_look("reclaim-undo", request.progress_interval_ms());
+    let receipt = RuntimeHost::ledger_reclaim_undo(config, &request, look).map_err(|error| {
+        let records = serde_json::to_value(error.records_not_to_be_lost())
+            .ok()
+            .filter(|records| {
+                records
+                    .as_array()
+                    .is_some_and(|records| !records.is_empty())
+            });
+        let refused = reclaim_refused(error);
+        match records {
+            Some(records) => refused.with_report("records", records),
+            None => refused,
+        }
+    })?;
+    completed(&receipt)
+}
+
+/// Workflow #285 R5: writes reclaimed records back from the old database.
+fn reclaim_restore(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let (config, request) = reclaim_files(options)?;
+    let request = LedgerReclaimRestoreRequest::read(request).map_err(reclaim_refused)?;
+    let config = load_config(config, false)?;
+    let look = reclaim_look("reclaim-restore", request.progress_interval_ms());
+    let receipt =
+        RuntimeHost::ledger_reclaim_restore(config, &request, look).map_err(reclaim_refused)?;
+    completed(&receipt)
+}
+
+/// How the comparison of the two databases came out, said once, while the check of the new file's
+/// structure may still run: whoever sees that it did not pass need not wait for that.
+pub(super) fn compared_line(comparison: &LedgerReclaimComparison) -> String {
+    let failed = comparison
+        .checks
+        .iter()
+        .filter(|check| !check.passed)
+        .map(|check| check.check.as_str())
+        .collect::<Vec<_>>();
+    let failed = if failed.is_empty() {
+        "none".to_owned()
+    } else {
+        failed.join(",")
+    };
+    format!(
+        "INFO actingd: ledger-maintenance reclaim-build compared the two databases, no answer yet: passed={} checks_not_passed={failed}\n",
+        comparison.passed()
+    )
 }
 
 /// What of the plan goes now, said once, before the new database is begun: whoever sees that it is

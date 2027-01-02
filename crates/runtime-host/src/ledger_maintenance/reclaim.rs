@@ -19,6 +19,8 @@
 //! itself; the request may name an exported list beside it, for a copy older than a mark.
 
 pub(crate) mod build;
+pub(crate) mod place;
+pub(crate) mod restore;
 
 use super::{LedgerMaintenanceFailure, Result, failure, finish, hold};
 use crate::RuntimeClock;
@@ -362,23 +364,31 @@ struct Known {
     holds: Vec<LedgerReclaimHold>,
 }
 
-fn known(database: &Arc<RuntimeDatabase>, dump_waits: bool) -> Result<Known> {
-    let row = |key: &str| format!("runtime_facts/runtime/{key}");
-    let (settlement, holds) = (
-        row(CONTAINED_SETTLEMENT_FACT_KEY),
-        row(LEDGER_HOLDS_FACT_KEY),
-    );
+/// The row of the index table that names the latest record of the Runtime's own fact `key`.
+fn row_of(key: &str) -> String {
+    format!("runtime_facts/runtime/{key}")
+}
+
+/// A reader of `database` at its head, which has `rows` of the index table.
+fn reader_of(database: &Arc<RuntimeDatabase>, rows: &[String]) -> Result<LedgerReportReader> {
+    let index = rows
+        .iter()
+        .map(|row| (LedgerIndexRole::State, row.as_str()))
+        .collect::<Vec<_>>();
     let now = Instant::now();
-    let reader = LedgerReportReader::open(
+    LedgerReportReader::open(
         Arc::clone(database),
-        &[
-            (LedgerIndexRole::State, settlement.as_str()),
-            (LedgerIndexRole::State, holds.as_str()),
-        ],
+        &index,
         now.checked_add(NO_DEADLINE).unwrap_or(now),
         DEFAULT_REPORT_CHECK_VM_STEPS,
     )?
-    .ok_or_else(unread)?;
+    .ok_or_else(unread)
+}
+
+fn known(database: &Arc<RuntimeDatabase>, dump_waits: bool) -> Result<Known> {
+    let rows = [CONTAINED_SETTLEMENT_FACT_KEY, LEDGER_HOLDS_FACT_KEY].map(row_of);
+    let reader = reader_of(database, &rows)?;
+    let [settlement, holds] = rows;
     let state = RuntimeStateStore::reading_rows(Arc::clone(database));
     // The start that last settled the direct runs of earlier starts: the next one reads the runs from
     // there on.

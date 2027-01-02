@@ -41,6 +41,16 @@ const DEVICE_SYSTEM_AVAILABILITY_SNAPSHOT_PREFIX: &str = "device_system:";
 /// `emulator_discovery:<the refusal's code>`, beside `device_system:`.
 const EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR: &str = "runtime.emulator-discovery";
 const EMULATOR_DISCOVERY_AVAILABILITY_SNAPSHOT_PREFIX: &str = "emulator_discovery:";
+/// Workflow #285 R5: every `source_detector` above, the sources the Runtime names itself as in the
+/// three policy instance facts, which `reclaim-undo` tells its own ones by. One more of them belongs here.
+pub(crate) const POLICY_INSTANCE_FACT_DETECTORS: [&str; 6] = [
+    POLICY_INSTANCE_SEED_DETECTOR,
+    BACKEND_SELFCHECK_AVAILABILITY_DETECTOR,
+    DEVICE_LINK_AVAILABILITY_DETECTOR,
+    DEVICE_STATE_AVAILABILITY_DETECTOR,
+    DEVICE_SYSTEM_AVAILABILITY_DETECTOR,
+    EMULATOR_DISCOVERY_AVAILABILITY_DETECTOR,
+];
 
 // Workflow #392 DA-A (model 392 v1.1, section 8.1): the instance's display, recorded and never
 // checked. `display.aspect` has no reader in the Runtime (architecture guard DA-A-T3).

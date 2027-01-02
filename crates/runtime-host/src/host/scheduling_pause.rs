@@ -16,7 +16,9 @@ use actingcommand_contract::{
 };
 
 /// The runtime fact holding the operator's scheduling pauses.
-pub(super) const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
+pub(crate) const SCHEDULING_PAUSE_FACT_KEY: &str = "host.scheduling_pause";
+/// The one member of a pause's row that names the start that restored it and nothing that was set.
+pub(crate) const PAUSE_ROW_RESTORED_FROM: &str = "restored_from_owner_epoch";
 
 /// Where a held pause came from: the owner epoch it was set in and, for a restored pause, the
 /// owner epoch before the start that restored it.
@@ -75,7 +77,7 @@ pub(super) fn pause_row(
     }
     if let Some(previous) = &origin.restored_from_owner_epoch {
         row.insert(
-            "restored_from_owner_epoch".to_owned(),
+            PAUSE_ROW_RESTORED_FROM.to_owned(),
             FactScalar::String(previous.clone()),
         );
     }

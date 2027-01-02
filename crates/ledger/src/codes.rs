@@ -193,6 +193,21 @@ actingcommand_contract::outcome_codes! {
         /// records, and `limit_count` at least have to. `ledger_sequence` is the start line, from which
         /// on everything stays. Nothing was written.
         LedgerReclaimShortfall => "ledger_reclaim_shortfall": error / none,
+        /// Workflow #285 R5 (since 0.12.206): a database was not put in the place of the Runtime's
+        /// own, for it did not pass the check `name`. Neither file was moved.
+        LedgerReclaimPlaceRefused => "ledger_reclaim_place_refused": error / none,
+        /// Workflow #285 R5 (since 0.12.206): the state root and the two folders beside it do not
+        /// have the database files that a swap or its undoing leaves at any of its steps. No file was
+        /// moved.
+        LedgerReclaimFilesUnexpected => "ledger_reclaim_files_unexpected": error / none,
+        /// Workflow #285 R5 (since 0.12.206): the old database was not put back, for the new one has
+        /// `count` records since the swap that may not be lost, the first of them at
+        /// `ledger_sequence`. No file was moved.
+        LedgerReclaimUndoRefused => "ledger_reclaim_undo_refused": error / none,
+        /// Workflow #285 R5 (since 0.12.206): the database a record was to be written back from is not
+        /// the one this ledger was made from, or this ledger is none that was: the check `name`.
+        /// Nothing was written.
+        LedgerReclaimSourceMismatch => "ledger_reclaim_source_mismatch": error / none,
         /// Warning (since 0.12.206, Workflow #285 R9a, `contracts/ledger-observer.md` §11.12). A row
         /// that says what was reclaimed of one run's records does not read, so the run's answer cannot
         /// say whether a step it lacks, or what one recognized, was reclaimed or never recorded. Only
@@ -582,6 +597,12 @@ actingcommand_contract::outcome_locations! {
         LedgerReclaimBuild => "ledger_reclaim_build",
         /// Workflow #285 R4: comparing a database written anew with the one it was made from.
         LedgerReclaimCompare => "ledger_reclaim_compare",
+        /// Workflow #285 R5: putting a database written anew in the place of a stopped root's own.
+        LedgerReclaimSwap => "ledger_reclaim_swap",
+        /// Workflow #285 R5: putting the old database back.
+        LedgerReclaimUndo => "ledger_reclaim_undo",
+        /// Workflow #285 R5: writing reclaimed records back from the old database.
+        LedgerReclaimRestore => "ledger_reclaim_restore",
         /// Workflow #285 (since 0.12.206): where a time stands among the ledger's records, where a
         /// run's records lie, or what was reclaimed of them, by point reads on a read-only connection.
         LedgerPointRead => "ledger_point_read",

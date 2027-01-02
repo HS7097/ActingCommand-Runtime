@@ -155,13 +155,24 @@ impl Book {
 
     /// A record as it is written.
     fn push(&mut self, at: u64, origin: EventOrigin, payload: EventPayloadDraft) -> u64 {
+        self.linked(at, origin, EventLinksDraft::default(), payload)
+    }
+
+    /// The same with `links`.
+    fn linked(
+        &mut self,
+        at: u64,
+        origin: EventOrigin,
+        links: EventLinksDraft,
+        payload: EventPayloadDraft,
+    ) -> u64 {
         let sequence = self.first + self.events.len() as u64;
         let draft = EventDraft::new(
             self.ids.mint_event_id().expect("event id"),
             at,
             EventSeverity::Info,
             origin,
-            EventLinksDraft::default(),
+            links,
             payload,
         )
         .sanitize(&self.fingerprinter)

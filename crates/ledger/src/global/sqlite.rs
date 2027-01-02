@@ -95,13 +95,13 @@ pub use release_source::*;
 const FORMAL_FORMAT_VERSION: i64 = 2;
 /// Workflow #285 R2 (`contracts/ledger-observer.md` §11.12): format 2 with the four tables of the
 /// reclaimed records beside the ledger's own (`reclaimed`); a ledger has the number and the tables,
-/// or neither. This build reads such a ledger, and only `ledger-maintenance reclaim-build` writes one
-/// (Workflow #285 R4), into a folder beside the state root and without the key, where no Runtime can
-/// open it; so the anchor's revision is not raised for it: no older reader can meet one. It is raised
-/// at the latest in the version that can put a ledger of this format in the place of a Runtime's own,
-/// which is a later one than the first that writes such a file. Once one is in use an older build refuses it
-/// (`ledger_schema_incomplete`), and the installer, which compares the revisions and never looks at a
-/// ledger's format, keeps that build out by the revision alone.
+/// or neither. `ledger-maintenance reclaim-build` writes one (Workflow #285 R4), into a folder beside the
+/// state root and without the key, where no Runtime can open it, and `reclaim-swap` puts it in the place
+/// of a Runtime's own (Workflow #285 R5). Ledger revision 22 is this: it is raised now, in the version
+/// that can do the second, and not when such a ledger was first read or written, for until then no older
+/// reader could meet one. From here on one can: an older build refuses it (`ledger_schema_incomplete`),
+/// and the installer, which compares the revisions and never looks at a ledger's format, keeps that build
+/// out by the revision alone. So going back below 22 is refused whether or not a ledger was swapped.
 const RECLAIMED_FORMAT_VERSION: i64 = 3;
 /// The format v0.11 wrote (ledger revision 2). A database whose ledger tables exist under it is
 /// refused with `ledger_format_unsupported` after reading only its format and before any ledger

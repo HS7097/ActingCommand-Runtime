@@ -199,6 +199,11 @@ use std::sync::atomic::AtomicUsize;
 /// The record's `schema_version`; the book's own version is in its header row.
 const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
 
+/// Workflow #285 R5: how the `source_snapshot_id` of the book a start ends begins
+/// ([`HostShared::end_resource_books_on_start`]), which `reclaim-undo` tells it from every other write of a
+/// book by.
+pub(crate) const RESTART_SNAPSHOT_BEGINS: &str = "resource_book:restart:start-";
+
 /// Workflow #522 BOOK-B4b-4a: what the subject of the write that ends the rows of a run without a
 /// terminal says after the run (`resource_book:run_unbooked:<run>/no_terminal`).
 const NO_TERMINAL: &str = "no_terminal";

@@ -54,6 +54,10 @@ use actingcommand_runtime_config::ledger_observer::{
 };
 use actingcommand_runtime_database::INTEGRITY_KEY_FILE;
 
+// Workflow #285 R5: such a database in the place of the old one, and back.
+#[path = "gate_285_reclaim_swap.rs"]
+mod gate_285_reclaim_swap;
+
 const BUILD_SCHEMA: &str = "actingcommand.ledger-reclaim-build-request.v1";
 const OPERATION: actingcommand_contract::outcome::Location =
     DatabaseLocation::OpenExistingDatabase.location();
@@ -99,7 +103,7 @@ fn build_looked_at(
     members: &serde_json::Value,
     look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
 ) -> Answer {
-    RuntimeHost::ledger_reclaim_build(config(root), &asked(members)?, look, |_| {})
+    RuntimeHost::ledger_reclaim_build(config(root), &asked(members)?, look, |_| {}, |_| {})
 }
 
 /// A plan of `root` in a folder of its own, and the members of the request that carries it out into
@@ -284,6 +288,7 @@ fn r4_h1_a_stopped_root_gives_a_database_a_runtime_starts_on() {
             "runs",
             "structure",
             "tables",
+            "wait",
         ]
     );
     assert!(
@@ -700,6 +705,7 @@ fn r4_h8_a_root_that_keeps_everything_now_is_told_first_and_nothing_is_written()
         &asked(&members).expect("a whole request"),
         |_| false,
         |judged| told = Some(*judged),
+        |_| panic!("there is nothing to compare"),
     )
     .expect_err("nothing of the plan goes");
     let told = told.expect("what of the plan goes now");

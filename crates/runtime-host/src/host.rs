@@ -219,6 +219,8 @@ mod emulator_status;
 mod emulator_watch;
 mod evidence_export;
 mod facts;
+// Workflow #285 R5: `reclaim-undo` tells the facts a Runtime publishes of its own instances by these.
+pub(crate) use facts::POLICY_INSTANCE_FACT_DETECTORS;
 // IDLE-1 (Alice's ruling 41): the idle action of an instance with no task soon, and its wake.
 mod idle;
 // #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
@@ -415,6 +417,10 @@ pub(crate) use unavailable_probe::UnavailableForTest;
 mod schedule_explanation_read;
 // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own start.
 mod scheduling_pause;
+// Workflow #285 R5: `reclaim-undo` tells the book a start ended from one written for anything else.
+pub(crate) use resource_book::RESTART_SNAPSHOT_BEGINS;
+// Workflow #285 R5: `reclaim-undo` holds the pauses a start recorded again against the old ledger's.
+pub(crate) use scheduling_pause::{PAUSE_ROW_RESTORED_FROM, SCHEDULING_PAUSE_FACT_KEY};
 // PAUSE-EXPIRY: a tool's instance hold with a deadline, lifted by the lease sweep once it comes.
 mod pause_expiry;
 // Workflow #453 S2: an entry that declares `start_paused` is held at the first start that sees it,
@@ -2002,13 +2008,15 @@ impl RuntimeHost {
     /// beside a stopped root, or a marked copy of one, without the records of an approved plan, and
     /// compares the two; with the request's `compare` it only compares them again. The root is only
     /// read, and the new database is put nowhere. `look` is asked while it runs, and stops it with
-    /// `true`; `judged` is told, before anything is written, what of the plan goes now; see
+    /// `true`; `judged` is told, before anything is written, what of the plan goes now, and `compared`
+    /// how the comparison came out, while the check of the new file's structure may still run; see
     /// `contracts/ledger-maintenance.md`, "A database without the reclaimed records".
     pub fn ledger_reclaim_build(
         config: RuntimeHostConfig,
         request: &crate::LedgerReclaimBuildRequest,
         look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
         judged: impl FnOnce(&crate::LedgerReclaimJudged),
+        compared: impl FnOnce(&crate::LedgerReclaimComparison),
     ) -> Result<crate::LedgerReclaimBuildReceipt, crate::LedgerMaintenanceFailure> {
         crate::ledger_maintenance::reclaim::build::run(
             &config.state_root,
@@ -2016,7 +2024,65 @@ impl RuntimeHost {
             &config.secret_fingerprint_salt,
             config.clock,
             request,
-            (look, judged),
+            (look, judged, compared),
+        )
+    }
+
+    /// Offline `actingd ledger-maintenance reclaim-swap` (Workflow #285 R5): puts a database
+    /// `reclaim-build` wrote, and only one that passed it, in the place of a stopped root's own, which it
+    /// moves whole into a folder of its own. `look` is asked while it runs, and stops it with `true` as
+    /// long as no file was moved; see `contracts/ledger-maintenance.md`, "Putting the new database in its
+    /// place".
+    pub fn ledger_reclaim_swap(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerReclaimSwapRequest,
+        look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+    ) -> Result<crate::LedgerReclaimPlaceReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::reclaim::place::swap(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            look,
+        )
+    }
+
+    /// Offline `actingd ledger-maintenance reclaim-undo` (Workflow #285 R5): puts the old database back,
+    /// where the new one was given nothing since that may not be lost
+    /// (`LedgerMaintenanceFailure::records_not_to_be_lost` otherwise). `look` as of the swap; see
+    /// `contracts/ledger-maintenance.md`, "Putting the old one back".
+    pub fn ledger_reclaim_undo(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerReclaimUndoRequest,
+        look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+    ) -> Result<crate::LedgerReclaimPlaceReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::reclaim::place::undo(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            look,
+        )
+    }
+
+    /// Offline `actingd ledger-maintenance reclaim-restore` (Workflow #285 R5): writes reclaimed records
+    /// back into a stopped root's ledger from the database it was made from, which is only read. `look`
+    /// is asked while it runs, and the first `true` stops it after what was written whole; see
+    /// `contracts/ledger-maintenance.md`, "Writing reclaimed records back".
+    pub fn ledger_reclaim_restore(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerReclaimRestoreRequest,
+        look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+    ) -> Result<crate::LedgerReclaimRestoreReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::reclaim::restore::run(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            look,
         )
     }
 

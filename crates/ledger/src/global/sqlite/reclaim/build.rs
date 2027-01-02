@@ -25,6 +25,7 @@ use super::super::{
     sequence_discontinuity, sql_error, stored_format, stored_record_hash,
     usage_tally::{self, CountedRecord, Counts, last_of, segment_of},
 };
+use super::compare::{LedgerReclaimCheck, counted_before};
 use super::judge::{Bits, WALK, count, judge, ordered, severities, text};
 use super::plan::mismatch;
 use super::{
@@ -253,6 +254,15 @@ fn write(
     let head = now.head_sequence;
     let tally = copy_records(database, (source, target), (&removed, head), watch)?;
     let tallied = usage_tally::has_tables(source)?;
+    // The comparison asks the same at the end of an hour more. Every record of the old ledger was
+    // counted just now, so a count of its own that is another is known here.
+    if tallied && let Some(found) = counted_before(source, &tally.counted.of_every_record())? {
+        return Err(LedgerReclaimCheck::UsageAccounted.mismatch(
+            BUILD,
+            1,
+            format!("{}: {found}", LedgerReclaimCheck::UsageAccounted.as_str()),
+        ));
+    }
     copy_tables((source, target), &schema, (&removed, tallied), watch)?;
     if tallied {
         usage_tally::write_counts(target, &tally.counted)?;
@@ -362,18 +372,21 @@ pub(super) fn schema_of(connection: &Connection) -> rusqlite::Result<Vec<SchemaO
 }
 
 /// A read of the old database and the write of the same columns into the new one.
-struct Transfer<'s, 't> {
+pub(super) struct Transfer<'s, 't> {
     read: Statement<'s>,
     write: Statement<'t>,
     columns: usize,
+    /// Whose work it is, for a failure to say.
+    operation: LedgerLocation,
 }
 
 impl<'s, 't> Transfer<'s, 't> {
     /// The rows of `table` that `which` selects, with every column it has.
-    fn of(
+    pub(super) fn of(
         (source, target): (&'s Connection, &'t Connection),
         table: &str,
         which: &str,
+        operation: LedgerLocation,
     ) -> rusqlite::Result<Self> {
         let table = quoted(table);
         let read = source.prepare(&format!("SELECT * FROM {table} {which}"))?;
@@ -387,33 +400,39 @@ impl<'s, 't> Transfer<'s, 't> {
             read,
             write,
             columns,
+            operation,
         })
     }
 
     /// The same of a table of the records, whose columns are `columns` and no others: they are read by
     /// their places.
-    fn of_records(
+    pub(super) fn of_records(
         both: (&'s Connection, &'t Connection),
         table: &str,
         columns: &str,
         which: &str,
+        operation: LedgerLocation,
     ) -> GlobalLedgerResult<Self> {
-        let transfer = Self::of(both, table, which).map_err(sql_failed)?;
+        let transfer = Self::of(both, table, which, operation)
+            .map_err(|error| sql_error(error, operation.location()))?;
         if transfer.read.column_names() != columns.split(',').collect::<Vec<_>>() {
-            return Err(
-                failure(LedgerCode::LedgerSchemaIncomplete.code(), BUILD.location())
-                    .with_detail(format!("table={table}")),
-            );
+            return Err(failure(
+                LedgerCode::LedgerSchemaIncomplete.code(),
+                operation.location(),
+            )
+            .with_detail(format!("table={table}")));
         }
         Ok(transfer)
     }
 
     /// Writes each row read with `values` that `stays` lets through, value for value.
-    fn run(
+    pub(super) fn run(
         &mut self,
         values: &[SqlValue],
         mut stays: impl FnMut(&Row<'_>) -> GlobalLedgerResult<bool>,
     ) -> GlobalLedgerResult<()> {
+        let operation = self.operation;
+        let sql_failed = |error| sql_error(error, operation.location());
         let mut rows = self
             .read
             .query(params_from_iter(values.iter()))
@@ -431,7 +450,7 @@ impl<'s, 't> Transfer<'s, 't> {
             if self.write.raw_execute().map_err(sql_failed)? != 1 {
                 return Err(failure(
                     LedgerCode::LedgerInsertIncomplete.code(),
-                    BUILD.location(),
+                    operation.location(),
                 ));
             }
         }
@@ -618,10 +637,15 @@ fn copy_records(
     let both = (source, target);
     let mut columns = source.prepare(WALK).map_err(sql_failed)?;
     let [event_rows, link_rows, artifact_rows] = RECORD_TABLES;
-    let mut events = Transfer::of_records(both, event_rows, EVENT_COLUMNS, OF_STRETCH)?;
-    let mut links = Transfer::of_records(both, link_rows, LINK_COLUMNS, OF_STRETCH)?;
-    let mut artifacts =
-        Transfer::of_records(both, artifact_rows, ARTIFACT_COLUMNS, ARTIFACTS_OF_STRETCH)?;
+    let mut events = Transfer::of_records(both, event_rows, EVENT_COLUMNS, OF_STRETCH, BUILD)?;
+    let mut links = Transfer::of_records(both, link_rows, LINK_COLUMNS, OF_STRETCH, BUILD)?;
+    let mut artifacts = Transfer::of_records(
+        both,
+        artifact_rows,
+        ARTIFACT_COLUMNS,
+        ARTIFACTS_OF_STRETCH,
+        BUILD,
+    )?;
 
     let mut tally = Tally::default();
     let mut previous = None;
@@ -659,7 +683,7 @@ fn copy_records(
 /// The hash of the record of `row`, whose bytes, tag and predecessor's hash are what the ledger wrote.
 /// `previous` is the record written before it; where that is not its predecessor, which goes, that one's
 /// hash is read.
-fn authenticated(
+pub(super) fn authenticated(
     database: &RuntimeDatabase,
     source: &Connection,
     row: &Row<'_>,
@@ -705,8 +729,8 @@ fn copy_tables(
     watch.begin(LedgerReclaimPass::Tables, tables.len() as u64);
     for (written, table) in (1_u64..).zip(tables) {
         watch.go_on()?;
-        let mut transfer =
-            Transfer::of((source, target), &table.name, "NOT INDEXED").map_err(sql_failed)?;
+        let mut transfer = Transfer::of((source, target), &table.name, "NOT INDEXED", BUILD)
+            .map_err(sql_failed)?;
         let of_record = if table.name == FRAME_REFS {
             Some(transfer.read.column_index("sequence").map_err(sql_failed)?)
         } else {
