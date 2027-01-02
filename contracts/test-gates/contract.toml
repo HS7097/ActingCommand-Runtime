@@ -1628,3 +1628,13 @@ tests = [
     "actingcommand-adb-gate-link::lib::wmi::tests::wmi_says_why_it_starts_nothing_and_is_not_waited_for_without_end",
 ]
 incident = ["the gate the scheduled task could not start, 12-28"]
+
+# The retention class of every event type (since 0.12.205; Workflow #285, the metering step): every token of the catalog's event_type vocabulary answers one, a Warning makes key evidence of the three classes a profile decides about and of nothing else; the state in effect and what a start rebuilds it from, pauses and budgets, command records and the operations recorded before they act, gaps and recovery boundaries, the evidence of spending and what keeps a file are in no profile's class; the task summaries, the steps, the readings, the whole fact table and the single frames are where the design and the coordinator put them. A type without a class does not compile
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::retention_class::gate_285_classes::m285_every_event_type_has_a_class_and_a_warning_makes_key_evidence",
+    "actingcommand-contract::lib::retention_class::gate_285_classes::m285_what_no_profile_decides_alone_is_in_no_profiles_class",
+    "actingcommand-contract::lib::retention_class::gate_285_classes::m285_the_types_the_design_names_are_in_its_classes",
+]
+incident = []

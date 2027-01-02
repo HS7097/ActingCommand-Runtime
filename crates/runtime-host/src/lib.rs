@@ -125,6 +125,12 @@ pub use state_root_installation::{
     StateRootInstallation, check_state_root_installation, installation_root_at,
     installation_root_of_config,
 };
+// Workflow #285 (since 0.12.205): what a retention profile would mean for what is stored, pure.
+#[allow(
+    dead_code,
+    reason = "the read face that answers it is a later slice; until then its tests are its callers"
+)]
+mod storage_preview;
 mod strategy;
 mod suspension_lift;
 mod suspension_report;

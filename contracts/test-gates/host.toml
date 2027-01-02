@@ -9274,3 +9274,17 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator",
 ]
 incident = ["12-28 an emulator known by its number alone"]
+
+# What a retention profile would mean for what is stored (since 0.12.205; Workflow #285, the metering step), pure: the approved design's example, 5 GiB with 3.5 GiB fixed and 0.75 GiB a day, answers two days and 6 GiB to go from the database, none of it given back to the disk; a fixed part over the target is over by what it is over, every look-back 0 and nothing negative; a class that was not measured, or whose growth was seen for under six hours, has a cause and no number, what comes after it is at most, and a sum with an unmeasured part is at least; each profile's preset numbers answer for one and the same use, the developer's only once a target is named
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_the_designs_example_answers_two_days",
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_a_fixed_part_over_the_target_is_said_and_nothing_is_pretended",
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_what_is_not_known_has_a_cause_and_no_number",
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_the_light_profile_over_one_use",
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_the_standard_profile_over_one_use",
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_the_detailed_profile_over_one_use",
+    "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_the_developer_profile_answers_once_a_target_is_named",
+]
+incident = []
