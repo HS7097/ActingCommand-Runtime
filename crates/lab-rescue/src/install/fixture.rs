@@ -1394,6 +1394,8 @@ pub(super) struct FakeRuntime {
     pub(super) hot_connection_failure: Cell<Option<super::journal::StepKind>>,
     /// What the ledger holds of a hot-only apply whose reply was lost (none by default).
     pub(super) hot_terminal: RefCell<Option<HandsetBindingTerminal>>,
+    /// That ledger cannot be read for it (unset by default).
+    pub(super) hot_terminal_fails: Cell<bool>,
     /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
     /// id (none by default), and whether an apply that registers its instance records its link
     /// `unwatched` (a handset whose watch could not start; unset by default).
@@ -1698,6 +1700,7 @@ impl FakeRuntime {
             hot_overrides_at: Cell::new(None),
             hot_connection_failure: Cell::new(None),
             hot_terminal: RefCell::new(None),
+            hot_terminal_fails: Cell::new(false),
             links: RefCell::new(BTreeMap::new()),
             unwatches_added: Cell::new(false),
             instance_ids: RefCell::new(BTreeMap::new()),
@@ -2345,7 +2348,7 @@ impl RuntimeLink for FakeRuntime {
         _request: actingcommand_contract::RequestId,
         _correlation: actingcommand_contract::CorrelationId,
     ) -> Result<Option<HandsetBindingTerminal>, Outcome> {
-        if !self.running.get() {
+        if !self.running.get() || self.hot_terminal_fails.get() {
             return Err(refused());
         }
         Ok(self.hot_terminal.borrow().clone())

@@ -284,6 +284,8 @@ struct Binding {
     answer: Cell<FakeChange>,
     event: Cell<Option<TerminalEvent>>,
     visible: Cell<bool>,
+    /// The ledger cannot be read for the terminal.
+    unreadable: Cell<bool>,
     calls: RefCell<Vec<&'static str>>,
     asked: usize,
 }
@@ -338,6 +340,7 @@ fn guarded_on(base: &Path, name: &str, bound: bool, revision: u64) -> (FakeHost,
         answer: Cell::new(FakeChange::Moved(TARGET)),
         event: Cell::new(None),
         visible: Cell::new(true),
+        unreadable: Cell::new(false),
         calls: RefCell::new(Vec::new()),
         asked: request_words(&host).len(),
     });
@@ -782,6 +785,9 @@ impl BindingSession for Rc<Binding> {
         assert_eq!((request, correlation), (sent, linked));
         assert_eq!(owner, self.current.borrow().owner_epoch);
         assert_eq!(json!(instance), ID_A);
+        if self.unreadable.get() {
+            return Err(refused());
+        }
         if !self.visible.get() {
             return Ok(None);
         }
@@ -3239,6 +3245,7 @@ fn stopped_binding(base: &Path, kind: &str, stop: &str, case: &str) -> StoppedBi
         "before the swap" => host.crash_between_renames.set(Some(1)),
         "before the send" => host.crash_after.set(Some(1)),
         "unanswered" => phone.answer.set(FakeChange::Lost { applied: false }),
+        "applied unanswered" => phone.answer.set(FakeChange::Lost { applied: true }),
         "answered" => phone.visible.set(false),
         other => panic!("{other}"),
     }
@@ -3255,19 +3262,30 @@ fn stopped_binding(base: &Path, kind: &str, stop: &str, case: &str) -> StoppedBi
     (host, phone, old, id)
 }
 
+/// Another hand's write of the binding file of `root`: the same rows, other bytes. Both files after it.
+fn their_write(root: &Path) -> Files {
+    let file = binding_file(root).expect("the binding file");
+    let mut bytes = fs::read(&file).expect("its bytes");
+    bytes.push(b'\n');
+    fs::write(&file, bytes).expect("another hand's write");
+    files(root)
+}
+
 // Goes red when an operation whose Runtime is gone cannot be settled, which keeps every start, release
-// and placement waiting for it: under another owner, whether or not the ledger holds the request, by what
-// that owner uses and the file together and never by one of them; with no Runtime, by the file from before
-// put back whatever was answered. And when the watchdog's reading of these very journals lets a start go on
-// beside any state but the one that owes only its answer.
+// and placement waiting for it: under another owner, whether or not the ledger holds the request or can be
+// read, by what that owner uses and the file together and never by one of them; with no Runtime, a recorded
+// success by its file left in place, an undo of it refused, and anything else by the file from before, the
+// request taken or not. When another change's file keeps the operation unfinished for good, or is moved by
+// it. And when the watchdog's reading of these very journals passes any state but the two it names.
 #[test]
 fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back() {
-    use crate::watchdog::install_state::awaits_only_its_answer;
+    use crate::watchdog::install_state::{awaits_only_its_answer, owes_only_its_end};
     const KINDS: [&str; 4] = ["first bind", "bind", "unbind", "group"];
-    const STOPS: [&str; 4] = [
+    const STOPS: [&str; 5] = [
         "before the swap",
         "before the send",
         "unanswered",
+        "applied unanswered",
         "answered",
     ];
     let temp = TempDir::new().expect("tempdir");
@@ -3275,20 +3293,44 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
         rescue_line(host, root, "op resume", json!({"op": id}))
     };
 
-    // No Runtime runs: the file from before, byte for byte, and nothing said to have taken effect.
+    // No Runtime runs. A recorded success stays with its file; of any other the file from before goes
+    // back, byte for byte, and nothing is said to have taken effect.
     for kind in KINDS {
         for stop in STOPS {
             for command in ["op resume", "undo"] {
                 let label = format!("{kind}, {stop}, {command}");
                 let (host, phone, old, id) = stopped_binding(temp.path(), kind, stop, command);
                 let root = &phone.root;
+                let installed = files(root);
                 assert_eq!(
                     awaits_only_its_answer(root, &id),
-                    stop == "unanswered",
+                    stop.ends_with("unanswered"),
                     "{label}"
                 );
+                assert_eq!(owes_only_its_end(root, &id), stop == "answered", "{label}");
                 host.runtime.running.set(false);
                 let (line, exit) = rescue_line(&host, root, command, json!({"op": id}));
+                if stop == "answered" {
+                    let (line, exit) = if command == "undo" {
+                        assert_ne!(exit, 0, "{label}: {line}");
+                        assert!(line.to_string().contains("change_applied"), "{line}");
+                        assert_eq!(line["next"], json!({"resume": ["op", "resume", id]}));
+                        assert!(unfinished(root), "{label}");
+                        assert_eq!(files(root), installed, "{label}");
+                        resume(&host, root, &id)
+                    } else {
+                        (line, exit)
+                    };
+                    assert_eq!(exit, 0, "{label}: {line}");
+                    assert_eq!(line["applied"], true, "{label}: {line}");
+                    assert_eq!(line["settled_by"], "answered", "{label}: {line}");
+                    assert_eq!(files(root), installed, "{label}");
+                    assert!(!unfinished(root), "{label}");
+                    let journal = journal_of(root, &id);
+                    assert_eq!(step_of(&journal, "swap_file")["state"], "done", "{label}");
+                    phone.check_calls(&host, &[]);
+                    continue;
+                }
                 if command == "undo" {
                     assert_eq!(exit, 0, "{label}: {line}");
                     assert_eq!(top_code(&line), "install_command_done", "{label}: {line}");
@@ -3369,6 +3411,23 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
         }
     }
 
+    // That owner's ledger cannot be read: said in the answer and the record, and no reason to leave the
+    // operation unfinished.
+    let (host, phone, _, id) = stopped_binding(temp.path(), "bind", "unanswered", "unreadable");
+    let root = &phone.root;
+    phone.unreadable.set(true);
+    phone.starts_again(&host);
+    let (line, exit) = resume(&host, root, &id);
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["settled_by"], "in_use", "{line}");
+    assert_eq!(line["lookup_failed"]["code"], "shutdown_wait_timeout");
+    let journal = journal_of(root, &id);
+    let proof = &step_of(&journal, "apply_binding")["evidence"];
+    assert_eq!(proof["lookup_failed"], line["lookup_failed"], "{journal}");
+    assert!(proof["ledger"].is_null(), "{journal}");
+    assert!(!unfinished(root));
+    phone.check_calls(&host, &["terminal"]);
+
     // Stopped before the send, its swap not recorded or recorded, and another owner started on what
     // the file says then. Nothing was sent, so nothing is looked up.
     for (stop, applied) in [("before the swap", false), ("before the send", true)] {
@@ -3388,17 +3447,15 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
     }
 
     // One side alone settles nothing: this owner still on the file from before, the candidate in
-    // place; or started on the candidate, another hand's file in place since. Nothing is moved.
+    // place; or started on the candidate, another hand's file in place since. Nothing is moved. Once
+    // that owner is gone too, the candidate goes back and the other hand's file stays.
     for theirs in [false, true] {
         let case = if theirs { "theirs" } else { "apart" };
         let (host, phone, old, id) = stopped_binding(temp.path(), "bind", "unanswered", case);
         let root = &phone.root;
         if theirs {
             phone.starts_again(&host);
-            let file = binding_file(root).expect("the binding file");
-            let mut bytes = fs::read(&file).expect("the candidate");
-            bytes.push(b'\n');
-            fs::write(&file, bytes).expect("another hand's write");
+            their_write(root);
         } else {
             phone.current.borrow_mut().owner_epoch = an_epoch();
         }
@@ -3410,13 +3467,75 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
             assert_eq!(files(root), there, "{case}");
             assert!(unfinished(root), "{case}");
         }
-        // Nor does the end of that owner make another hand's file ours to replace.
         host.runtime.running.set(false);
         let (line, exit) = resume(&host, root, &id);
-        assert_ne!(exit, 0, "{case}: {line}");
-        assert_eq!(unfinished(root), theirs, "{case}");
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            line["settled_by"],
+            if theirs { "superseded" } else { "returned" },
+            "{case}: {line}"
+        );
+        assert!(!unfinished(root), "{case}");
         assert_eq!(files(root), if theirs { there } else { old }, "{case}");
     }
+
+    // Another change made directly meanwhile, which whoever answers uses: this one ends as overtaken,
+    // whatever it was answered and whichever command asks, and that change stays. So it does with no
+    // Runtime, and where somebody put the file from before back after a recorded success.
+    for (case, stop, owner, command) in [
+        ("sent, a later owner", "unanswered", "later", "op resume"),
+        ("answered, a later owner", "answered", "later", "undo"),
+        ("answered, its own owner", "answered", "own", "op resume"),
+        ("unsent, its own owner", "before the send", "own", "undo"),
+        ("sent, none", "unanswered", "none", "undo"),
+        ("answered, none", "answered", "none", "op resume"),
+        ("answered, put back", "answered", "put back", "op resume"),
+    ] {
+        let name = case.replace(',', "");
+        let (host, phone, old, id) = stopped_binding(temp.path(), "bind", stop, &name);
+        let root = &phone.root;
+        let there = if owner == "put back" {
+            let file = binding_file(root).expect("the binding file");
+            fs::write(file, old.1.as_ref().expect("its bytes before")).expect("put back by hand");
+            files(root)
+        } else {
+            their_write(root)
+        };
+        phone.visible.set(true);
+        match owner {
+            "later" => phone.starts_again(&host),
+            "own" => phone.current.borrow_mut().file = binding_version(&phone.state),
+            _ => host.runtime.running.set(false),
+        }
+        let (line, exit) = rescue_line(&host, root, command, json!({"op": id}));
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "bindings_changed",
+            "{case}: {line}"
+        );
+        assert_eq!(line["settled_by"], "superseded", "{case}: {line}");
+        assert_eq!(line["applied"], false, "{case}: {line}");
+        assert!(line["note"].is_string(), "{case}: {line}");
+        assert!(line.get("next").is_none(), "{case}: {line}");
+        assert_eq!(files(root), there, "{case}");
+        assert!(!unfinished(root), "{case}");
+    }
+
+    // Ended so and not yet retired: nothing of it is left to compare.
+    let (host, phone, _, id) = stopped_binding(temp.path(), "bind", "answered", "retire overtaken");
+    let root = &phone.root;
+    let there = their_write(root);
+    host.runtime.running.set(false);
+    host.crash_before_retire.set(true);
+    let (line, exit) = resume(&host, root, &id);
+    assert_ne!(exit, 0, "{line}");
+    assert!(unfinished(root));
+    let (line, exit) = resume(&host, root, &id);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(line["settled_by"], "superseded", "{line}");
+    assert_eq!(files(root), there);
+    assert!(!unfinished(root));
 
     // The stopped rule first: an actingd under the root keeps the file from being moved.
     let (host, phone, old, id) = stopped_binding(temp.path(), "bind", "unanswered", "running");
@@ -3448,8 +3567,9 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
     phone.starts_again(&host);
     let (line, exit) = resume(&host, root, &id);
     assert_eq!(exit, 1, "{line}");
-    assert_eq!(top_value(&line, "install_refusal"), "runtime_not_running");
+    assert_eq!(top_value(&line, "install_refusal"), "post_check_failed");
     assert_eq!(line["settled_by"], "in_use", "{line}");
+    assert!(line["note"].is_string(), "{line}");
     assert_eq!(files(root), old);
     assert!(!unfinished(root));
 
@@ -3466,6 +3586,7 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
         let installed = files(root);
         assert!(unfinished(root), "{case}");
         assert!(!awaits_only_its_answer(root, &id), "{case}");
+        assert!(!owes_only_its_end(root, &id), "{case}");
         host.runtime.running.set(false);
         if later {
             phone.starts_again(&host);
