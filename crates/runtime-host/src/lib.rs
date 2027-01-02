@@ -67,12 +67,18 @@ pub use ledger_maintenance::{
         LEDGER_RECLAIM_WRITTEN_SCHEMA, LedgerReclaimBuildReceipt, LedgerReclaimBuildRecord,
         LedgerReclaimBuildRequest, LedgerReclaimBuildSource, LedgerReclaimRoot,
     },
+    reclaim::place::{
+        LedgerReclaimPlaceReceipt, LedgerReclaimSwapRequest, LedgerReclaimUndoRequest,
+    },
+    reclaim::restore::{LedgerReclaimRestoreReceipt, LedgerReclaimRestoreRequest},
     reclaim::{LedgerReclaimPlanReceipt, LedgerReclaimPlanRequest},
     structure::LedgerStructureReceipt,
 };
-// `ledger-maintenance reclaim-plan` and `reclaim-build`: how far they are, and what of a plan goes now.
+// The reclaim commands of `ledger-maintenance`: how far they are, what of a plan goes now, how a
+// comparison came out, and a record that keeps a swap from being undone.
 pub use actingcommand_ledger::{
-    LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimStartLine,
+    LedgerReclaimComparison, LedgerReclaimJudged, LedgerReclaimLoss, LedgerReclaimPass,
+    LedgerReclaimProgress, LedgerReclaimStartLine,
 };
 // `ledger-maintenance verify --structure`: how far the check is, and what it found.
 pub use actingcommand_runtime_database::{

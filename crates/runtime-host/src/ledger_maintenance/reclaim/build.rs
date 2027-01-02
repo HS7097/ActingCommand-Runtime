@@ -317,31 +317,31 @@ impl LedgerReclaimBuildRecord {
     /// `/out_dir`.
     pub fn read(folder: &Path) -> std::result::Result<Self, LedgerMaintenanceFailure> {
         const FIELD: &str = "/out_dir";
-        let unqualified = |why: &str| {
-            let mut refused = refused(FIELD);
-            refused
-                .cause
-                .push_str(&format!(": no qualified database: {why}"));
-            refused
-        };
-        let file: BuildFile = read_json(
-            &folder.join(LEDGER_RECLAIM_BUILD_FILE),
-            MAX_RECORD_BYTES,
-            FIELD,
-        )?;
-        if file.schema != LEDGER_RECLAIM_BUILD_SCHEMA || !file.qualified {
-            return Err(unqualified("build.json says no such thing"));
-        }
-        if file.build_sha256 != file.build.sha256()? {
-            return Err(unqualified("build.json is not as it was written"));
-        }
+        let build = Self::told(folder, FIELD)?;
         let length = fs::metadata(folder.join(DATABASE_FILE))
             .map_err(|error| refused_io(FIELD, IoOp::Metadata, &error))?
             .len();
-        if file.build.database.relative_path != DATABASE_FILE
-            || file.build.database.byte_count != length
+        if build.database.byte_count != length {
+            return Err(unqualified(FIELD, "the file is of another length"));
+        }
+        Ok(build)
+    }
+
+    /// What the `build.json` in `folder` says, whole, whether the database is still beside it or was put
+    /// in its place (Workflow #285 R5); `field` is the member of the request that names the folder.
+    pub(super) fn told(folder: &Path, field: &'static str) -> Result<Self> {
+        let file: BuildFile = read_json(
+            &folder.join(LEDGER_RECLAIM_BUILD_FILE),
+            MAX_RECORD_BYTES,
+            field,
+        )?;
+        if file.schema != LEDGER_RECLAIM_BUILD_SCHEMA || !file.qualified {
+            return Err(unqualified(field, "build.json says no such thing"));
+        }
+        if file.build_sha256 != file.build.sha256()?
+            || file.build.database.relative_path != DATABASE_FILE
         {
-            return Err(unqualified("the file is of another length"));
+            return Err(unqualified(field, "build.json is not as it was written"));
         }
         Ok(file.build)
     }
@@ -367,6 +367,15 @@ impl LedgerReclaimBuildRecord {
     }
 }
 
+/// The folder the member `field` names holds no database to use.
+fn unqualified(field: &'static str, why: &str) -> LedgerMaintenanceFailure {
+    let mut refused = refused(field);
+    refused
+        .cause
+        .push_str(&format!(": no qualified database: {why}"));
+    refused
+}
+
 /// A file of the folder that is not there yet, whole on the disk.
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     OpenOptions::new()
@@ -389,6 +398,7 @@ struct WrittenFile {
     plan_sha256: String,
     /// Where the ledger ends.
     head_sequence: u64,
+    head_sha256: Option<String>,
     left: LedgerReclaimAmount,
     removed: LedgerReclaimAmount,
     spared_records: u64,
@@ -432,19 +442,37 @@ impl Standing {
             Self::Written(file) => &file.plan_sha256,
         }
     }
+
+    /// Where the ledger ended that it was made from.
+    fn head(&self) -> (u64, &Option<String>) {
+        match self {
+            Self::Qualified(record) => (record.head_sequence, &record.head_sha256),
+            Self::Written(file) => (file.head_sequence, &file.head_sha256),
+        }
+    }
+
+    /// How much was written, and how much was left out.
+    fn amounts(&self) -> (LedgerReclaimAmount, LedgerReclaimAmount) {
+        match self {
+            Self::Qualified(record) => (record.left, record.removed),
+            Self::Written(file) => (file.left, file.removed),
+        }
+    }
 }
 
 /// `look` is asked while the command runs; the first `true` stops it, and then there is no
-/// `build.json`. `judged` is told, before anything is written, what of the plan goes now.
+/// `build.json`. `judged` is told, before anything is written, what of the plan goes now, and `compared`
+/// how the comparison came out, while the check of the structure may still run.
 pub(crate) fn run(
     root: &Path,
     installation_root: Option<&Path>,
     salt: &[u8],
     clock: Arc<dyn RuntimeClock>,
     request: &LedgerReclaimBuildRequest,
-    (look, judged): (
+    (look, judged, compared): (
         impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
         impl FnOnce(&LedgerReclaimJudged),
+        impl FnOnce(&LedgerReclaimComparison),
     ),
 ) -> Result<LedgerReclaimBuildReceipt> {
     let watch = LedgerReclaimWatch::new(look);
@@ -465,7 +493,7 @@ pub(crate) fn run(
                     start_reads,
                     watch,
                 }
-                .run(given, &*clock, judged)
+                .run(given, &*clock, (judged, compared))
             },
         )
     })
@@ -485,7 +513,10 @@ impl Work<'_> {
         self,
         given: Given<'_>,
         clock: &dyn RuntimeClock,
-        judged: impl FnOnce(&LedgerReclaimJudged),
+        told: (
+            impl FnOnce(&LedgerReclaimJudged),
+            impl FnOnce(&LedgerReclaimComparison),
+        ),
     ) -> Result<LedgerReclaimBuildReceipt> {
         let request = self.request;
         admit_frames(&request.no_frames_in, &given.files)?;
@@ -505,8 +536,16 @@ impl Work<'_> {
         let waits = dump_waits(given.maintenance)?;
         let at_unix_ms = clock.sample()?.unix_ms;
 
-        let (written, mut comparison) =
-            self.compared(&given, (waits, at_unix_ms), &source, judged)?;
+        let (written, mut comparison) = self.compared(
+            &given,
+            (waits, at_unix_ms),
+            (&source, standing.as_ref()),
+            told,
+        )?;
+        if self.watch.stopped() {
+            // What the comparison found is the answer, although nobody waited for the rest.
+            return Err(self.refused(&comparison).unwrap_or_else(|| self.stopped()));
+        }
         // Nothing has either database open any more.
         let database = file_of(&given.out_dir.join(DATABASE_FILE), &self.watch)?;
         if let Some(Standing::Qualified(recorded)) = &standing {
@@ -519,19 +558,10 @@ impl Work<'_> {
             LedgerReclaimCheck::SourceUnchanged,
             before.difference(&after),
         );
-        let (steps, elapsed_ms) = (self.watch.steps(), self.watch.elapsed_ms());
-        if let Some(refusal) = comparison.refusal() {
-            let mut failure = LedgerMaintenanceFailure::from(refusal);
-            let took = steps
-                .iter()
-                .map(|step| format!("{}={}", step.pass.as_str(), step.elapsed_ms))
-                .collect::<Vec<_>>();
-            failure.cause.push_str(&format!(
-                "; the new database stays in its folder, and the same request with compare holds it against the root again without writing it once more; milliseconds: {} in all={elapsed_ms}",
-                took.join(" ")
-            ));
-            return Err(failure);
+        if let Some(refused) = self.refused(&comparison) {
+            return Err(refused);
         }
+        let (steps, elapsed_ms) = (self.watch.steps(), self.watch.elapsed_ms());
         if self.watch.asks_to_stop() {
             return Err(self.stopped());
         }
@@ -587,13 +617,19 @@ impl Work<'_> {
         &self,
         given: &Given<'_>,
         (waits, at_unix_ms): (bool, u64),
-        from: &LedgerReclaimBuildSource,
-        judged: impl FnOnce(&LedgerReclaimJudged),
+        (from, standing): (&LedgerReclaimBuildSource, Option<&Standing>),
+        (judged, told): (
+            impl FnOnce(&LedgerReclaimJudged),
+            impl FnOnce(&LedgerReclaimComparison),
+        ),
     ) -> Result<(Option<LedgerReclaimBuilt>, LedgerReclaimComparison)> {
         let request = self.request;
         let source = given.maintenance.open_for_reclaim()?;
         let of_source = known(&source, waits)?;
         admit_head(given.copy, &of_source)?;
+        if let Some(standing) = standing {
+            self.same_ledger(given, &source, standing)?;
+        }
         let written = if request.compare {
             None
         } else {
@@ -657,24 +693,116 @@ impl Work<'_> {
             let compared = given
                 .maintenance
                 .reclaim_compare(&source, &built, inputs, &self.watch);
-            self.watch.leave();
-            if !matches!(compared, Ok(Some(_))) {
+            if let Ok(Some(comparison)) = &compared {
+                // Whoever sees that it did not pass need not wait for the structure.
+                told(comparison);
+                self.watch.begin(LedgerReclaimPass::Wait, 0);
+                self.watch.asks_to_stop();
+            } else {
                 // Nobody asks any more what SQLite finds.
                 given_up.store(true, Ordering::SeqCst);
             }
             (compared, checked.join())
         });
+        self.watch.leave();
         let checked = checked.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        let mut comparison = compared?.ok_or_else(|| self.stopped())?;
-        let found = match checked {
-            Ok(StructureCheck::Sound) => None,
-            Ok(StructureCheck::Damaged(damage)) => Some(damage.findings.join("; ")),
-            Ok(StructureCheck::Stopped) => return Err(self.stopped()),
+        // What it found, and whether it found it out: a check that was stopped says nothing.
+        let (found, looked_at) = match checked {
+            Ok(StructureCheck::Sound) => (None, true),
+            Ok(StructureCheck::Damaged(damage)) => (Some(damage.findings.join("; ")), true),
+            Ok(StructureCheck::Stopped) => {
+                let stopped = "it was not looked at to its end".to_owned();
+                (Some(stopped), false)
+            }
             // A check that could not be made is not passed, and what the others found is told too.
-            Err(error) => Some(error.to_string()),
+            Err(error) => (Some(error.to_string()), true),
         };
-        comparison.add(LedgerReclaimCheck::StructureSound, found);
+        // Where the comparison did not come to its end, what SQLite had found until then is said all the
+        // same: pages that do not fit together are what it may have broken off at.
+        let broke_off = |mut failure: LedgerMaintenanceFailure| {
+            if looked_at && let Some(found) = &found {
+                failure
+                    .cause
+                    .push_str(&format!("; the structure of the new file: {found}"));
+            }
+            failure.cause.push_str(&self.what_is_left());
+            failure
+        };
+        let mut comparison = match compared {
+            Ok(Some(comparison)) => comparison,
+            Ok(None) => return Err(broke_off(self.stopped())),
+            Err(error) => return Err(broke_off(error.into())),
+        };
+        let amounts = (comparison.left, comparison.removed);
+        if let Some(written) = standing.map(Standing::amounts)
+            && written != amounts
+        {
+            comparison.add(
+                LedgerReclaimCheck::RecordsAccounted,
+                Some(format!("written={written:?} found={amounts:?}")),
+            );
+        }
+        // A check nobody waited for refuses no database by itself: then the command was only stopped.
+        if looked_at || !comparison.passed() {
+            comparison.add(LedgerReclaimCheck::StructureSound, found);
+        }
         Ok((written, comparison))
+    }
+
+    /// The root's ledger still ends where the one did that the new database was made from. Where a Runtime
+    /// ran since, the comparison would read both to their ends to say no more than that.
+    fn same_ledger(
+        &self,
+        given: &Given<'_>,
+        source: &RuntimeDatabase,
+        standing: &Standing,
+    ) -> Result<()> {
+        let now = given
+            .maintenance
+            .reclaim_standing(source, LedgerLocation::LedgerReclaimCompare)?;
+        let (head_sequence, head_sha256) = standing.head();
+        if (now.head_sequence, &now.head_sha256) == (head_sequence, head_sha256) {
+            return Ok(());
+        }
+        let mut comparison = LedgerReclaimComparison {
+            checks: Vec::new(),
+            head_sequence: now.head_sequence,
+            head_sha256: now.head_sha256,
+            left: LedgerReclaimAmount::default(),
+            removed: LedgerReclaimAmount::default(),
+        };
+        comparison.add(
+            LedgerReclaimCheck::HeadSame,
+            Some(format!(
+                "the old ledger ends at {} now, and ended at {head_sequence} when the new one was made; nothing was compared",
+                now.head_sequence
+            )),
+        );
+        Err(comparison
+            .refusal()
+            .map_or_else(|| self.stopped(), LedgerMaintenanceFailure::from))
+    }
+
+    /// The refusal of a comparison that did not pass, with what its folder is still good for.
+    fn refused(&self, comparison: &LedgerReclaimComparison) -> Option<LedgerMaintenanceFailure> {
+        let mut failure = LedgerMaintenanceFailure::from(comparison.refusal()?);
+        failure.cause.push_str(&self.what_is_left());
+        Some(failure)
+    }
+
+    /// What can be done with a database that was written to its end, and how long each pass took.
+    fn what_is_left(&self) -> String {
+        let took = self
+            .watch
+            .steps()
+            .iter()
+            .map(|step| format!("{}={}", step.pass.as_str(), step.elapsed_ms))
+            .collect::<Vec<_>>();
+        format!(
+            "; the new database stays in its folder, and the same request with compare holds it against the root again without writing it once more; milliseconds: {} in all={}",
+            took.join(" "),
+            self.watch.elapsed_ms()
+        )
     }
 
     /// Writes `written.json` beside a new database that was written to its end.
@@ -687,6 +815,7 @@ impl Work<'_> {
             schema: LEDGER_RECLAIM_WRITTEN_SCHEMA.to_owned(),
             plan_sha256: self.request.plan_sha256.clone(),
             head_sequence: written.head_sequence,
+            head_sha256: written.head_sha256.clone(),
             left: written.left,
             removed: written.removed,
             spared_records: written.spared_records,
@@ -741,13 +870,13 @@ fn side(known: Known) -> LedgerReclaimSide {
 /// The root's database as the file system and its log tell it: the file by its length and the time it
 /// was last written, which every write to it moves, and the log, which is short, by its bytes.
 #[derive(PartialEq)]
-struct SourceFiles {
+pub(super) struct SourceFiles {
     database: (u64, Option<SystemTime>),
     log: MaintenanceFile,
 }
 
 impl SourceFiles {
-    fn of(root: &Path, watch: &LedgerReclaimWatch) -> Result<Self> {
+    pub(super) fn of(root: &Path, watch: &LedgerReclaimWatch) -> Result<Self> {
         let database = fs::metadata(root.join(DATABASE_FILE)).map_err(|error| {
             super::super::io(
                 HostLocation::ValidateLedgerMaintenance,
@@ -762,7 +891,7 @@ impl SourceFiles {
     }
 
     /// The same for whoever asks later, of a root that is the copy `copy` or a stopped one.
-    fn told(&self, copy: Option<&CopyRecord>) -> LedgerReclaimBuildSource {
+    pub(super) fn told(&self, copy: Option<&CopyRecord>) -> LedgerReclaimBuildSource {
         let (database_bytes, modified) = self.database;
         LedgerReclaimBuildSource {
             root: match copy {
@@ -792,7 +921,7 @@ impl SourceFiles {
 
 /// A file's length and digest. One that is not there is an empty one: reading a database whose log was
 /// merged leaves an empty log.
-fn file_of(path: &Path, watch: &LedgerReclaimWatch) -> Result<MaintenanceFile> {
+pub(super) fn file_of(path: &Path, watch: &LedgerReclaimWatch) -> Result<MaintenanceFile> {
     let failed = |io_op: IoOp| {
         move |error: std::io::Error| {
             super::super::io(HostLocation::ValidateLedgerMaintenance, io_op, &error)

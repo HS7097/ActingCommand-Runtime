@@ -19,6 +19,8 @@
 //! itself; the request may name an exported list beside it, for a copy older than a mark.
 
 pub(crate) mod build;
+pub(crate) mod place;
+pub(crate) mod restore;
 
 use super::{LedgerMaintenanceFailure, Result, failure, finish, hold};
 use crate::RuntimeClock;

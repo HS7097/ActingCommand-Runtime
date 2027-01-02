@@ -132,6 +132,8 @@ pub struct LedgerMaintenanceFailure {
     cause: String,
     /// What `verify --structure` found wrong.
     structure: Option<Box<actingcommand_runtime_database::StructureDamage>>,
+    /// Workflow #285 R5: of a refused `reclaim-undo` the first records that may not be lost.
+    records: Vec<actingcommand_ledger::LedgerReclaimLoss>,
 }
 
 impl LedgerMaintenanceFailure {
@@ -140,6 +142,7 @@ impl LedgerMaintenanceFailure {
             outcome,
             cause,
             structure: None,
+            records: Vec::new(),
         }
     }
 
@@ -152,6 +155,12 @@ impl LedgerMaintenanceFailure {
     /// What `verify --structure` found wrong with the file; `None` for every other failure.
     pub fn structure_damage(&self) -> Option<&actingcommand_runtime_database::StructureDamage> {
         self.structure.as_deref()
+    }
+
+    /// The first records since a swap that may not be lost, where `reclaim-undo` was refused for them
+    /// (Workflow #285 R5); none for every other failure.
+    pub fn records_not_to_be_lost(&self) -> &[actingcommand_ledger::LedgerReclaimLoss] {
+        &self.records
     }
 
     /// The failure with a link of `relation` (Workflow #378 A6a): a link whose outcome is fatal
