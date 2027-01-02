@@ -40,10 +40,25 @@ run recorded on that frame: each target with whether it passed.
 A frame is listed, but not compared, in these cases:
 - the run recorded no recognition on it (`no_original_record`);
 - the retention rules removed its material (`material_missing`, Workflow #375);
-- since 0.12.206 (Workflow #285; [ledger-observer.md](ledger-observer.md) §11.12), the ledger has no
-  recognition on it, and the run's were taken out of the ledger because their look-back is over
-  (`original_record_reclaimed`), or whether they were could not be read (`original_record_not_known`).
-  The command asks this of the state root before it says of any frame that the run recorded none.
+- since 0.12.206 (Workflow #285; [ledger-observer.md](ledger-observer.md) §11.12), the recognition the
+  run recorded on it was taken out of the ledger because its look-back is over
+  (`original_record_reclaimed`), or it is not known whether there was one (`original_record_not_known`).
+
+Before it says of any frame that the run recorded none, the command asks the state root what was
+reclaimed of the run. Where no recognition of it was, that is so. Where some was, or that could not be
+read, a frame without a recognition is told by what is left:
+
+| The frame's file | The run's capture summary | `status` |
+|---|---|---|
+| there, in `artifacts` or `kept`: a reclaiming takes no record that names it | whatever it says | `no_original_record` |
+| gone | the run began no recognition on it | `no_original_record` |
+| gone | the run began one on it | `original_record_reclaimed`, or `original_record_not_known` where what was reclaimed could not be read |
+| gone | there is none, or the frame is the last of a run that did not succeed, which may have ended before that recognition had a result | `original_record_not_known` |
+
+Where it cannot be told whether the file is there, only a summary that says that no recognition was begun
+decides it; else it is `original_record_not_known`. The summary does not say how a recognition ended: one
+that failed within the run, which then recognized another frame, is taken for one whose record was taken
+out once the frame's file is gone.
 
 ## Comparison
 

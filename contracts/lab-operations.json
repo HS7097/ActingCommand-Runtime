@@ -253,7 +253,7 @@
         {"name": "limit", "form": "option", "type": "integer", "required": false, "note": "1 to 100; default 20, 100 with detail summary"}
       ],
       "help": "Reads what one run did, step by step: each step's page, targets, action and frames; reclaimed says which of its records expired and were taken out.",
-      "output": "the run's evidence: steps, frames and their material references; reclaimed? (#285), as a row of runs has it: with it, steps, or the targets a step recognized, may be missing because they were taken out; a step whose own recognition is gone is given none of an earlier step's",
+      "output": "the run's evidence: steps, frames and their material references; reclaimed? (#285), as a row of runs has it: with it, steps, or the targets a step recognized, may be missing because they were taken out; a step whose own recognition is gone is given none from before the step before it, and none of another page than it started from",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
@@ -262,7 +262,7 @@
       "source": ["actinglab lab evidence"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "#285 (0.12.206): reclaimed is asked as runs asks it, once the run's records are read and whether or not the run ended; no frame is taken out so, but a step without an input names the frame it decided on by what it recognized, and lacks that reference with its targets; where recognitions of the run are gone, a step without an input whose last one left is from before the step before it began lacks both too, for its own may be gone (with every record there, or where that is not known, it is the one the step decided on, as ever); Workflow #501 L-1 (ledger revision 14): a step an external runner performed carries external {runner, device_access}, as its start recorded it, after page in its whole, referenced and summary rows alike, and after it, when its information probe was on, probe, the probe summary its effect recorded, as recorded (the read takes the run's task.effect_completed records too), or, for the external step the run ended in whose program did not exit on its own and so has no effect, the one the run's failed or cancelled terminal recorded, beside the run's failure; a native step's rows are unchanged, byte for byte"
+      "notes": "#285 (0.12.206): reclaimed is asked as runs asks it, once the run's records are read and whether or not the run ended; no frame is taken out so, but a step without an input names the frame it decided on by what it recognized, and lacks that reference with its targets; where recognitions of the run are gone, a step without an input whose last one left is from before the step before it began, or recognized another page than the step started from, lacks both too, for its own may be gone; one of the same page made since the step before it began is given for its own (with every record there, or where that is not known, the last one is the one the step decided on, as ever); Workflow #501 L-1 (ledger revision 14): a step an external runner performed carries external {runner, device_access}, as its start recorded it, after page in its whole, referenced and summary rows alike, and after it, when its information probe was on, probe, the probe summary its effect recorded, as recorded (the read takes the run's task.effect_completed records too), or, for the external step the run ended in whose program did not exit on its own and so has no effect, the one the run's failed or cancelled terminal recorded, beside the run's failure; a native step's rows are unchanged, byte for byte"
     },
     {
       "name": "material",
@@ -320,7 +320,7 @@
         {"name": "no_frames", "form": "switch", "type": "boolean", "required": false, "note": "no frame and nothing read from one (text, values, labels) in the archive; the summary says what is missing"}
       ],
       "help": "Writes one problem report archive: the newest failed or unfinished runs of a window with its error rows, or one run by its id, with steps, scores and frames.",
-      "output": "the archive written: its path, sha256 and size, the view, the instances and the window (null for view run), the runs, the frames and what was left out; in the archive a step, a target or a geometry observation that was not found is said to be reclaimed, with how many of the run's records were taken out and when, or not known where that was not read, and never recorded only where no record of its kind was taken out",
+      "output": "the archive written: its path, sha256 and size, the view, the instances and the window (null for view run), the runs, the frames and what was left out; in the archive a step, a target or a geometry observation that was not found is said to be reclaimed, with how many of the run's records were taken out and when, or not known where that was not read, and never recorded only where no record of its kind was taken out, which it also says of a kind that was only chosen so far",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
@@ -3574,7 +3574,7 @@
         {"name": "zip", "form": "option", "type": "file", "required": false, "note": "a published .zip; not with package"}
       ],
       "help": "Replays the frames a run's ledger kept through a new package's recognition and compares each target with the run's original record.",
-      "output": "as today's command; a frame without an original record says why by its status: no_original_record (the run recorded none), original_record_reclaimed (the run's recognitions expired and were taken out of the ledger) or original_record_not_known (which of the two was not read); reclaimed? (#285), as a row of runs has it, is there when one of them was asked about and something was said",
+      "output": "as today's command; a frame without an original record says why by its status: no_original_record (the run recorded none), original_record_reclaimed (the run recognized it, and that record expired and was taken out of the ledger) or original_record_not_known (which of the two cannot be told); reclaimed? (#285), as a row of runs has it, is there when one of them was asked about and something was said",
       "writes": false,
       "irreversible": false,
       "runtime": "offline",
@@ -3583,7 +3583,7 @@
       "source": ["actinglab recognition-regression"],
       "slice": "LAB-2",
       "status": "planned",
-      "notes": "#285 (0.12.206): what was reclaimed is read of the state root itself, offline, only where a frame has no original record; the answer about a run without reclaimed records is as before, byte for byte; #285 S2 (0.12.205; contracts/recognition-regression.md): it reads the state root's ledger whole, so one whose database files are longer than 4 GiB together is refused before it is opened (state_database_whole_read_too_large, with both sizes)"
+      "notes": "#285 (0.12.206): what was reclaimed is read of the state root itself, offline, only where a frame has no original record; where some was, or that is not known, such a frame whose file is there has none recorded, for a reclaiming takes no record that names it, and one whose file is gone is told by the run's capture summary; the answer about a run without reclaimed records is as before, byte for byte; #285 S2 (0.12.205; contracts/recognition-regression.md): it reads the state root's ledger whole, so one whose database files are longer than 4 GiB together is refused before it is opened (state_database_whole_read_too_large, with both sizes)"
     },
     {
       "name": "replay",

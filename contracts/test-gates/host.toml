@@ -2778,6 +2778,15 @@ tests = [
 ]
 incident = ["#285 R9a"]
 
+# What is left of a run is not taken for what is gone (#285, since 0.12.206; contracts/ledger-observer.md section 11.12), on a real Runtime host over a closed formal root of two runs, before and after one recognition of each was taken out: run evidence gives a run's first step, whose own recognition is gone, no target of the entry's other page that is left, and the report of it has then no target to show; the step that started the application, whose own recognized no page, keeps it, and the step after it, whose own is gone, gets none of it; the rest of each answer is as before. A Runtime whose shutdown was accepted answers ReclaimedRuns, while a request that is none of the ledger reads it still answers is refused runtime_unavailable
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_said::said_a_first_step_is_given_no_recognition_of_another_page_for_its_own",
+    "actingcommand-runtime-host::lib::tests::gate_285_said::said_a_runtime_that_stops_still_answers_what_was_reclaimed",
+]
+incident = ["#285 R9a"]
+
 # The facts at an earlier ledger position (#285 R3, since 0.12.206; contracts/instance-fact-store.md, "History without some records"), on ledgers written as the host writes them: with every record there, a candidate's and a formal ledger tell at every position what a replay of every record tells, read from the fact records, the inputs and the listed types alone (a); with the triggers reclaimed every position tells the same, the ones between a trigger and its fact.invalidated too, and so does a start's load (b); with publications and triggers reclaimed through a position, only the latest fact record of each key kept, every position from it on tells the same, a key whose fact.invalidated has lost its publication having no reading, and an earlier one is refused fact_history_reclaimed, not fatal, with that position (c); with reclaimed records on both sides of a position it is told where two later publications place the trigger and refused where nothing does (d); a Runtime whose ledger is without a trigger starts, projects its policy inputs around it as before, denies an earlier position in both projections and goes on (e). With older records of a key left beside the latest one, as a hold leaves them, every position from the kept one on tells the same and nothing is fatal: a snapshot published again with the record between gone, while two such publications after the kept position with nothing between them are fatal still (f); the record between ended by a trigger that is there and that the earlier publication lists too (g); the second publication gone as well, its fact.invalidated naming a trigger the first does not list (h); a fact.invalidated of another snapshot than the active reading's ends an older reading and leaves a newer one, told by its trigger or by nothing being gone between the two (i). A trigger of a type no reclaiming takes today is gone and every position tells the same (j); a trigger neither there nor reclaimed refuses the position sequence_discontinuity, not fatal (k)
 [[gate]]
 coverage = "Y"

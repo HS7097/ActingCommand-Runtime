@@ -220,8 +220,9 @@ held and while preparing. Otherwise a held new Runtime could not even bind a cha
 Workflow #434 LAB-6S4a (0.12.63) deletes `InstallTransition`, `UpgradeState` and `UpgradeStateStatus` (the last two
 never answered more than `not_implemented`), and with them the drain and the held start; a
 Runtime that stops still takes the lifecycle control kinds that remain (`Health`,
-`BindChannel`, `RequestShutdown`, and the reads `RuntimeFactSnapshot`, `QueryEvents` and
-`ReadMaterial`).
+`BindChannel`, `RequestShutdown`, and the reads `RuntimeFactSnapshot`, `QueryEvents`,
+`ReadMaterial`, since 0.12.179 `QueryRuns` and, since 0.12.206 (Workflow #285), `ReclaimedRuns`, which
+is asked right after a run is read).
 
 ### A shutdown request that finds work in flight
 
@@ -2071,7 +2072,8 @@ because its look-back is over, or was never recorded.
   class that is not in `classes`. A run without `reclaimed` lost nothing so.
 - `ReclaimedRuns {runs}` (general, read, recording nothing, on the UI list): 1 to 100 run ids, each once. It
   answers `reclaimed_runs_read {view}`: `runs`, each `{run_id, reclaimed}`, of those alone that have it, in
-  their order. Ask it after the run was read: nothing taken out meanwhile goes unsaid.
+  their order. Ask it after the run was read: nothing taken out meanwhile goes unsaid. It is answered
+  while the Runtime prepares and while it stops, as `QueryRuns` is ("Lifecycle control" above).
 - `QueryRuns` with `with_reclaimed` puts `reclaimed` into its rows, read with them at once.
 - A client sends either only to a Runtime whose manifest declares `runtime-client` 58 or later; one below
   ends the connection, which the client reports as `runtime_operation_unsupported`.

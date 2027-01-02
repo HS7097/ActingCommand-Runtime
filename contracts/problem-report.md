@@ -146,13 +146,16 @@ not find that there was none:
   records were taken out, how far that is and when it was last written, and each of the three places
   says "reclaimed". Of a run whose steps were reclaimed the page of the first step still found is not
   called the page the run started on (`run_started_on_page` is null).
+- **Its kind was only chosen** (`marked`, and no record of it taken out yet): the section has the line "To
+  be reclaimed", which says so, and everything else is as where nothing is said of its kind.
 - **That was not read**: the line "Reclaimed" has the code, and each of the three places says "not
   known".
 
 `reclaimed`, as `run show` has it, then stands in the run's row of `summary.json` and in its `run.json`,
 `steps.json`, `scores.json` and `geometry.json`. Where recognitions of the run are gone, a step that
 names no frame by its input has no targets when the last recognition left is from before the step
-before it began (`run evidence` does the same), and the failing step's scores are never that one's.
+before it began or recognized another page than the step started from (`run evidence` does the same), and
+the failing step's scores are never that one's.
 
 Never read: a ledger, database, lock or state file directly (no `actingd suspended`, no
 `check-config`, no `actingledger`); the state root's key file, the private device bindings. The
