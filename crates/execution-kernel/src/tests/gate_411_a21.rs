@@ -17,6 +17,11 @@ use serde_json::{Value, json};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::FileOptions};
 
+// Since 0.12.206: how many anchor matches a layout's second suppression left out, in the row of its
+// projection, over this module's page.
+#[path = "gate_instance_suppress_observe.rs"]
+mod gate_instance_suppress_observe;
+
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 48;
 const BACKGROUND: [u8; 3] = [60, 60, 60];

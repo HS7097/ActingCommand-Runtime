@@ -151,6 +151,11 @@ pub struct SelectionDryRun {
     /// run's answer is what it was.
     #[serde(skip)]
     pub name_reads: Vec<CandidateNameRead>,
+    /// Since 0.12.206 (`contracts/candidate-projection.md`, "Generation"): how many anchor matches
+    /// of the frame the layout's `instance_suppress_iou_milli` left out, 0 among them, which the
+    /// projection cannot show; absent for a layout that does not declare it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppressed_instances: Option<usize>,
 }
 
 /// The `select` of a task operation: `{layout_id, policy: {path}, scan?, on_empty?, confirm?,
@@ -1756,7 +1761,8 @@ struct Pinned<'a> {
 /// EMPTY-CONFIRM: one frame's decision in a single-frame select's attempt, with the record it
 /// writes (its `confirmation` set once the attempt knows it), the unknown check and passed-over
 /// cells beside it, and the `passed_over_key` it ends on when every unknown instance was passed
-/// over (Workflow #482 K1-S2).
+/// over (Workflow #482 K1-S2). Since 0.12.206 also how many anchor matches of the frame the
+/// layout's `instance_suppress_iou_milli` left out, which the record does not hold.
 struct Decided {
     projection: CandidateProjection,
     origins: Vec<PackPoint>,
@@ -1764,6 +1770,7 @@ struct Decided {
     record: TaskSelectionRecord,
     checked: Option<(TaskSelectionUnknownCheck, Vec<PassedOverCell>)>,
     passed_over_end: Option<String>,
+    suppressed_instances: Option<usize>,
 }
 
 /// EMPTY-CONFIRM: the frame that confirms a one-frame end and the layout's projection on it.
@@ -1860,6 +1867,7 @@ impl Decided {
             record,
             checked,
             passed_over_end,
+            suppressed_instances: judged.suppressed_instances(),
         })
     }
 
@@ -2501,6 +2509,7 @@ impl PreparedContainedTask {
         let Decided {
             mut record,
             checked,
+            suppressed_instances,
             ..
         } = decided;
         record.confirmation = confirmation;
@@ -2516,6 +2525,15 @@ impl PreparedContainedTask {
             selection: Box::new(record),
             run_ending,
         });
+        // Since 0.12.206: beside the decision's record, which has no place for it, how many anchor
+        // matches of its frame the layout's second suppression left out; nothing for a layout that
+        // declares none.
+        let recorded = match (recorded, suppressed_instances) {
+            (Ok(()), Some(suppressed)) => {
+                runtime.record_suppressed_instances(step_index, suppressed)
+            }
+            (recorded, _) => recorded,
+        };
         // Workflow #482 K1-S1: after the decision's record, the row of what a step that passes
         // over passed over (`selection_passed_over`, 0 included), for every end but a run-ending
         // one.
@@ -3718,7 +3736,7 @@ pub(super) fn dry_run_select_with_facts(
         None => &prepared.policy,
     };
     // Workflow #463 SEL-GRID G2: the same projection, with what each name's read saw.
-    let (candidate_projection, name_reads) = task
+    let (candidate_projection, name_reads, suppressed_instances) = task
         .evaluator
         .scene_context(&scene)
         .project_candidates_read(&prepared.layout_id)
@@ -3742,6 +3760,7 @@ pub(super) fn dry_run_select_with_facts(
         decision,
         policy_override: policy_override.is_some(),
         name_reads,
+        suppressed_instances,
     })
 }
 

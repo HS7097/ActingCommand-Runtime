@@ -234,6 +234,7 @@ impl ScanSource for Fake {
             start_check: view.start,
             end_check: view.end,
             frame_id: None,
+            suppressed_instances: None,
         })
     }
 
@@ -846,6 +847,7 @@ fn l3_a_frame_aligns_against_the_content_map_within_the_return_window() {
         start_check: false,
         end_check: false,
         frame_id: None,
+        suppressed_instances: None,
     };
     assert_eq!(
         session

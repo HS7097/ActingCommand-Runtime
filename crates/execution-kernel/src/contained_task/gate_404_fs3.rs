@@ -33,6 +33,11 @@ use std::io::{Cursor, Write};
 use std::time::{Duration, Instant};
 use zip::{ZipWriter, write::FileOptions};
 
+// Since 0.12.206: what the offline tools say of a layout's second suppression in a single-frame
+// select, over this module's package.
+#[path = "gate_instance_suppress_select.rs"]
+mod gate_instance_suppress_select;
+
 const WIDTH: u32 = 96;
 const HEIGHT: u32 = 72;
 const TRACK_PX: u32 = 8;

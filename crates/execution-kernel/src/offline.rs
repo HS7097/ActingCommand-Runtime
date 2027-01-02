@@ -864,6 +864,12 @@ pub struct OfflineReplayStep {
     /// end stood unconfirmed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection: Option<Box<actingcommand_contract::TaskSelectionRecord>>,
+    /// Since 0.12.206 (`contracts/candidate-projection.md`, "Generation"): of the frame `selection`
+    /// was decided on, how many anchor matches the layout's `instance_suppress_iou_milli` left
+    /// out, 0 among them; absent for every other step, a layout that does not declare the member
+    /// and a select over a scan included (a scan's replay gives the count of each viewport).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppressed_instances: Option<usize>,
     /// The inputs the step would have sent, in order.
     pub effects: Vec<OfflineReplayEffect>,
     /// The page the step finished on; `None` when the run ended inside the step.
@@ -1344,6 +1350,7 @@ where
                     from_page,
                     destinations,
                     selection: None,
+                    suppressed_instances: None,
                     effects: Vec::new(),
                     reached_page: None,
                 });
@@ -1428,6 +1435,18 @@ where
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// Since 0.12.206: the count of the frame the step's latest decision record was decided on.
+    fn record_suppressed_instances(
+        &mut self,
+        step_index: u32,
+        suppressed: usize,
+    ) -> Result<(), Self::Error> {
+        self.step(step_index)
+            .ok_or_else(step_not_started::<E>)?
+            .suppressed_instances = Some(suppressed);
         Ok(())
     }
 }

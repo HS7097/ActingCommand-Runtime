@@ -5,7 +5,7 @@
 // registers a standby package (the use `standby`) takes the `package` revision 59, which
 // `standard-pack build`'s revision table reads from its bytes: every reader before it refuses the
 // whole file. A bundle that registers none, and the word anywhere else in it, keep their revision.
-// This build declares [3, 59]. Every name is made up.
+// This build declares [3, 60]. Every name is made up.
 
 use super::*;
 use actingcommand_contract::{STANDBY_PACKAGE_REVISION, package_edge_holds};
@@ -44,7 +44,7 @@ fn sb_r1_a_registered_standby_package_needs_package_59() {
         "../../../../distribution/windows/component-interfaces.json"
     ))
     .expect("the build's declaration is JSON");
-    assert_eq!(declared["speaks"]["package"], json!([3, 59]));
+    assert_eq!(declared["speaks"]["package"], json!([3, 60]));
     assert!(package_edge_holds([3, 59], [59, 59]));
     assert!(!package_edge_holds([3, 58], [59, 59]));
 }

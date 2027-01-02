@@ -256,7 +256,9 @@ pub(crate) fn for_people(invocation: &crate::OwnInvocation) -> bool {
 /// what it gives the list and one for each of its reads (the mark, the text as read in quotes, its
 /// confidence, why it names no key, the nearest wanted key and alias, the distance and the limit;
 /// Workflow #503 LIST-B: for a picture, the best key and the best `other` entry with their targets
-/// and scores, the threshold and the margin, [`picture_text`]).
+/// and scores, the threshold and the margin, [`picture_text`]). Since 0.12.206, over a layout that
+/// declares `instance_suppress_iou_milli`, also a line of how many anchor matches that left out of
+/// each viewport ([`left_out`]).
 /// `None` for a line that holds no checked step (a usage refusal), which prints as every own
 /// command's does.
 pub(crate) fn people(exit: &Exit) -> Option<String> {
@@ -327,6 +329,11 @@ fn step_lines(step: &Value, lines: &mut Vec<String>) {
         "  wanted keys no card showed: {}",
         listed(summary.and_then(|summary| summary.get("wanted_not_shown")))
     ));
+    if let Some(counts) = left_out(step.get("viewports")) {
+        lines.push(format!(
+            "  anchor matches left out by instance_suppress_iou_milli: {counts}"
+        ));
+    }
     for position in items(step.get("positions")) {
         lines.push(format!(
             "  position {} (axis {}, cross {}): {}",
@@ -353,6 +360,22 @@ fn step_lines(step: &Value, lines: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// Since 0.12.206 (`contracts/resource-readings.md`, "List readings", "Offline"): how many anchor
+/// matches the layout's `instance_suppress_iou_milli` left out of each coverage viewport, in order,
+/// 0 among them; `None` for a layout that does not declare it, whose viewports carry no count.
+fn left_out(viewports: Option<&Value>) -> Option<String> {
+    let counts = items(viewports)
+        .iter()
+        .enumerate()
+        .filter_map(|(index, viewport)| {
+            viewport
+                .get("suppressed_instances")
+                .map(|count| format!("{} in viewport {index}", shown(Some(count))))
+        })
+        .collect::<Vec<_>>();
+    (!counts.is_empty()).then(|| counts.join(", "))
 }
 
 /// Workflow #503 LIST-B: one judged read of a layout's picture pool: its mark, why it names no
