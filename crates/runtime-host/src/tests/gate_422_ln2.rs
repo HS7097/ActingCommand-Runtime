@@ -8,6 +8,7 @@
 // The test-only replay is the start's reducer over every event, as the start ran it before LN-2.
 // The rows: the synthetic ledger of LN-1, fixtures with input boundaries, and a doctored row.
 
+use super::gate_285_r3::{ONE, published, scopes};
 use super::*;
 use crate::fact_store::{FactStoreView, InstanceFactStore, TAGGED_STATE_PREFIXES};
 use actingcommand_contract::{
@@ -571,6 +572,148 @@ fn ln2_b_the_tagged_load_equals_the_replay_with_input_boundaries() {
             "{loaded:?}"
         );
     }
+    fixture.ledger.close().expect("close");
+}
+
+// Workflow #285 (`contracts/ledger-observer.md` §11.5 step 2): a reading published after what ended the
+// one before it and before that one's `fact.invalidated`, which is then the key's last record. The load
+// equals the replay and has the reading: in each of the three scopes, and of a publication of two keys
+// whose other key's row names it. One that has ended in turn is not active: its `fact.invalidated` was
+// written before that of the older one, whose snapshot sorts after its own, or was not written yet. An
+// adjustment's `fact.invalidated`, which other keys' readings can precede, hides nothing.
+#[test]
+fn ln2_d_a_reading_whose_forerunners_end_was_written_after_it_is_loaded() {
+    for mut fixture in [Fixture::new(), Fixture::formal()] {
+        let one = (ONE, fixture.instance());
+        let step = || vec![EventType::TaskStepFinished];
+        for (scope, from_ms) in scopes().into_iter().zip([0_u64, 100, 200]) {
+            for (at_ms, snapshot, listed) in [(20, "alpha-1", step()), (50, "alpha-2", Vec::new())]
+            {
+                let at_ms = from_ms + at_ms;
+                let keys = ["env.alpha"];
+                let scope = scope.clone();
+                fixture.publish_in(scope, at_ms, &keys, snapshot, at_ms - 10, listed, &[one.1]);
+                if snapshot == "alpha-1" {
+                    fixture.step_finished(at_ms + 20, one.1);
+                }
+            }
+            fixture.persist_pending(from_ms + 60, &["env.alpha"]);
+        }
+
+        published(&fixture, 320, one, &["env.beta"], "beta", step());
+        fixture.step_finished(340, one.1);
+        let pair = ["env.beta", "env.gamma"];
+        published(&fixture, 350, one, &pair, "pair", Vec::new());
+        fixture.persist_pending(360, &["env.beta"]);
+
+        let base = published(&fixture, 420, one, &["resource.delta"], "delta", Vec::new());
+        let adjusted = fixture.step_finished(440, one.1).sequence();
+        published(&fixture, 450, one, &["env.other"], "other", Vec::new());
+        fixture.invalidate_adjusted(460, ONE, "resource.delta", base, adjusted);
+
+        let takeover = || vec![EventType::RuntimeTakeover];
+        published(&fixture, 520, one, &["env.ended"], "ended-b", step());
+        fixture.step_finished(540, one.1);
+        published(&fixture, 550, one, &["env.ended"], "ended-a", takeover());
+        fixture.takeover(560);
+        fixture.persist_pending(570, &["env.ended"]);
+
+        published(&fixture, 620, one, &["env.pending"], "pending-a", step());
+        fixture.step_finished(640, one.1);
+        published(
+            &fixture,
+            650,
+            one,
+            &["env.pending"],
+            "pending-b",
+            takeover(),
+        );
+        fixture.persist_pending(660, &["env.pending"]);
+        let trigger = fixture.takeover(680).sequence();
+
+        let (loaded, replayed) = load_and_replay(&fixture.ledger, &fixture.state);
+        assert_eq!(loaded, replayed);
+
+        // The scenarios left what they set out to leave.
+        let active = loaded
+            .active
+            .iter()
+            .map(|active| {
+                (
+                    active.record.key.as_str(),
+                    active.record.source_snapshot_id.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            active,
+            [
+                ("env.alpha", "alpha-2"),
+                ("env.beta", "pair"),
+                ("env.gamma", "pair"),
+                ("env.other", "other"),
+                ("env.alpha", "alpha-2"),
+                ("env.alpha", "alpha-2"),
+            ]
+        );
+        let ended = loaded
+            .tombstones
+            .iter()
+            .map(|((_, key), (data, _))| (key.as_str(), data.source_snapshot_id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ended,
+            [
+                ("env.ended", "ended-b"),
+                ("env.pending", "pending-b"),
+                ("resource.delta", "delta"),
+            ],
+            "the last one written, or known, of each key without a reading"
+        );
+        let pending = loaded
+            .pending
+            .iter()
+            .map(|(data, _, trigger)| (data.source_snapshot_id.as_str(), *trigger))
+            .collect::<Vec<_>>();
+        assert_eq!(pending, [("pending-b", trigger)]);
+        fixture.ledger.close().expect("close");
+    }
+}
+
+// The load reads nothing a reclaiming may take (`contracts/ledger-maintenance.md`, `start_read_log`): the
+// last publication before an adjustment's `fact.invalidated` is another key's, which has a later one, so
+// it is looked at and not counted among the records the start needs; the reading it finds is.
+#[test]
+fn ln2_e_a_start_counts_no_publication_it_only_looked_at_among_those_it_needs() {
+    let mut fixture = Fixture::formal();
+    let one = (ONE, fixture.instance());
+    let keys = ["resource.alpha"];
+    let base = published(&fixture, 20, one, &keys, "alpha", Vec::new());
+    let adjusted = fixture.step_finished(40, one.1).sequence();
+    let looked_at = published(&fixture, 50, one, &["env.beta"], "beta-1", Vec::new());
+    fixture.invalidate_adjusted(60, ONE, keys[0], base, adjusted);
+    let listed = vec![EventType::TaskStepFinished];
+    published(&fixture, 120, one, &["env.beta"], "beta-2", listed);
+    fixture.step_finished(140, one.1);
+    let needed = published(&fixture, 150, one, &["env.beta"], "beta-3", Vec::new());
+    fixture.persist_pending(160, &["env.beta"]);
+
+    fixture.database.keep_read_rows();
+    let loaded = InstanceFactStore::recover(&fixture.ledger, Arc::clone(&fixture.state))
+        .expect("the tagged load")
+        .view_for_test();
+    let read = fixture
+        .database
+        .read_rows()
+        .expect("the rows read are kept");
+    let counted = |sequence: u64| {
+        let at = usize::try_from(sequence - 1).expect("a small ledger");
+        read.get(at / 8)
+            .is_some_and(|byte| byte & (1 << (at % 8)) != 0)
+    };
+    assert_eq!(key_of(&loaded, "env.beta").len(), 1, "{loaded:?}");
+    assert!(counted(needed), "the reading the start found");
+    assert!(!counted(looked_at), "the one it found to be another key's");
     fixture.ledger.close().expect("close");
 }
 

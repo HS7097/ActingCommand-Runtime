@@ -6,6 +6,12 @@
 //! row's event id, it carries the row's key, and its stored hash is the row's `value_sha256`. A
 //! row that disagrees stops the read with the fatal `ledger_tag_index_mismatch`: the persisted
 //! state breaks an invariant and would break it again at every start.
+//!
+//! Workflow #285: the latest record of a fact is not always the one that tells it. A publication takes
+//! effect before it is written, and a record another thread writes in between can end the reading
+//! before it; that reading's `fact.invalidated` is then written after the newer publication, and the row
+//! names it. Beside such a row's record the publication it hides is read too
+//! ([`LedgerTaggedState::overtaken`]).
 
 use super::history::HistorySelection;
 use super::read_work::ReadWork;
@@ -13,8 +19,8 @@ use super::storage::{DurableStorage, EventStore};
 use super::{GlobalLedgerError, GlobalLedgerResult};
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
-use actingcommand_contract::EventQuery;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{EventPayload, EventQuery, FactPayload};
 
 /// One `state` row of the index table as stored (§11.1), with the stored hash of the record its
 /// sequence names; `record_sha256` is `None` when no record has that sequence.
@@ -40,13 +46,17 @@ pub struct LedgerTaggedRecord {
 pub struct LedgerTaggedState {
     pub through_sequence: u64,
     pub records: Vec<LedgerTaggedRecord>,
+    /// Workflow #285 (§11.5 step 2): the `fact.published` of a fact whose latest record, which
+    /// `records` has, is the `fact.invalidated` of an older reading and stands after it. Whether that
+    /// newer reading has ended meanwhile, by a `fact.invalidated` between the two, is not said here.
+    pub overtaken: Vec<LedgerTaggedRecord>,
 }
 
 impl<B: DurableStorage> EventStore<B> {
-    /// The tagged state under `prefixes`: index rows plus as many point reads of the store,
-    /// whatever the ledger's length. Each row counts on `work`; a spent budget answers
-    /// `ledger_read_budget_exceeded` (#411 A51). A store that keeps no index (the test-only
-    /// segment store) cannot answer.
+    /// The tagged state under `prefixes`: index rows plus as many point reads of the store, and a few
+    /// more for a fact whose latest record is a `fact.invalidated`, whatever the ledger's length. Each
+    /// row counts on `work`; a spent budget answers `ledger_read_budget_exceeded` (#411 A51). A store
+    /// that keeps no index (the test-only segment store) cannot answer.
     pub(super) fn tagged_state(
         &self,
         prefixes: &[String],
@@ -63,6 +73,7 @@ impl<B: DurableStorage> EventStore<B> {
         let all = EventQuery::default();
         let selection = HistorySelection::of(&all);
         let mut records = Vec::with_capacity(rows.len());
+        let mut overtaken = Vec::new();
         for row in rows {
             if !work.visit() {
                 return Err(ReadWork::exceeded(operation));
@@ -83,6 +94,27 @@ impl<B: DurableStorage> EventStore<B> {
                 return Err(mismatch(&row));
             };
             self.retention.annotate_event(&mut event);
+            if let EventPayload::Fact(FactPayload::Invalidated(invalidated)) = event.payload()
+                && let Some(published) = self.backend.overtaken_publication(
+                    &row.key,
+                    row.sequence,
+                    invalidated.invalidation(),
+                )?
+            {
+                let hidden = self.backend.history_page(
+                    &selection,
+                    (published.saturating_sub(1), published),
+                    1,
+                    &self.retention,
+                )?;
+                for mut event in hidden {
+                    self.retention.annotate_event(&mut event);
+                    overtaken.push(LedgerTaggedRecord {
+                        key: row.key.clone(),
+                        event,
+                    });
+                }
+            }
             records.push(LedgerTaggedRecord {
                 key: row.key,
                 event,
@@ -97,6 +129,7 @@ impl<B: DurableStorage> EventStore<B> {
         Ok(LedgerTaggedState {
             through_sequence,
             records,
+            overtaken,
         })
     }
 }

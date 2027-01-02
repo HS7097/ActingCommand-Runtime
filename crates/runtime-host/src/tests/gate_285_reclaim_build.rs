@@ -33,7 +33,7 @@
 //!   published between what ended the one before them and its `fact.invalidated`, one of which comes
 //!   after the watermark.
 
-use super::super::gate_285_r3::{ONE, ends, loaded, published, snapshots, told};
+use super::super::gate_285_r3::{ONE, TWO, ends, loaded, published, snapshots, told};
 use super::super::gate_285_r6::{change, changed, lab};
 use super::super::gate_422_ln2::{BASE_MS, Fixture};
 use super::*;
@@ -691,7 +691,7 @@ fn r4_h8_a_root_that_keeps_everything_now_is_told_first_and_nothing_is_written()
 #[test]
 fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told() {
     let mut fixture = Fixture::formal();
-    let (one, two) = ((ONE, fixture.instance()), fixture.instance());
+    let (one, two) = ((ONE, fixture.instance()), (TWO, fixture.instance()));
     // A snapshot published, replaced and published again: the mark keeps the first publication, which
     // then stands right before the last one of its snapshot.
     let marked = published(&fixture, 20, one, &["env.alpha"], "seed", Vec::new());
@@ -716,9 +716,11 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     ));
     gone.push(fixture.step_finished(60, one.1).sequence());
     published(&fixture, 70, one, &["env.beta"], "beta-2", Vec::new());
-    gone.push(fixture.step_finished(80, two).sequence());
+    gone.push(fixture.step_finished(80, two.1).sequence());
     fixture.persist_pending(90, &["env.beta"]);
-    // Another, whose `fact.invalidated` comes after the watermark.
+    // A reading of the other application, which ends after the watermark.
+    published(&fixture, 95, two, &["env.gamma"], "gamma-1", ends());
+    // And another new reading, at the watermark: the `fact.invalidated` of the old one comes after it.
     gone.push(published(
         &fixture,
         100,
@@ -728,12 +730,10 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
         ends(),
     ));
     gone.push(fixture.step_finished(110, one.1).sequence());
-    published(&fixture, 120, one, &["env.delta"], "delta-2", Vec::new());
-    // The watermark, and a reading at it that ends after it.
-    let kept_from = published(&fixture, 130, one, &["env.gamma"], "gamma-1", ends());
-    fixture.step_finished(300, one.1);
+    let kept_from = published(&fixture, 120, one, &["env.delta"], "delta-2", Vec::new());
+    fixture.step_finished(300, two.1);
     fixture.persist_pending(310, &["env.delta", "env.gamma"]);
-    let written = published(&fixture, 330, one, &["env.gamma"], "gamma-2", Vec::new());
+    let written = published(&fixture, 330, two, &["env.gamma"], "gamma-2", Vec::new());
     let root = fixture.closed();
     // The start line of a ledger lies after what ran before its latest starts.
     five_starts_on(&root, instance_id());
@@ -769,6 +769,15 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     let (before, load) = (told_by(&source), loaded(&source));
     let at_the_watermark = ["seed", "beta-2", "delta-2", "gamma-1"];
     assert_eq!(snapshots(&source, kept_from), at_the_watermark);
+    let head = source.ledger.latest_sequence().expect("the head");
+    let at_the_head = told(&source, head).expect("the facts at the head");
+    assert!(
+        load.active
+            .iter()
+            .map(|active| &active.record)
+            .eq(&at_the_head),
+        "a start has what the head tells: {load:?}"
+    );
     let root = source.closed();
 
     let desk = TempDir::new().expect("a folder for the list");

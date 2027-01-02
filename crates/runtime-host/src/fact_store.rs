@@ -17,8 +17,9 @@ use actingcommand_contract::{
     RuntimeErrorCode, priority_offset_task_id,
 };
 use actingcommand_ledger::{
-    GlobalLedger, GlobalLedgerResult, LedgerCode, LedgerRecordSide, LedgerTransactionWork,
-    PersistedEvent, TransactionStateObservation, TransactionWorkError, instance_fact_state_key,
+    GlobalLedger, GlobalLedgerResult, LedgerCode, LedgerRecordSide, LedgerTaggedRecord,
+    LedgerTransactionWork, PersistedEvent, TransactionStateObservation, TransactionWorkError,
+    instance_fact_state_key,
 };
 use actingcommand_policy::{
     CompiledCatalog, EvaluationFacts, EvaluationResources, FactComparand,
@@ -709,6 +710,33 @@ fn persisted_tombstone(
     }))
 }
 
+/// Workflow #285: the `fact.invalidated` that ended the reading `publication` holds of its key, which
+/// the State's tombstone of it names; `None` while none was written.
+fn end_of_reading(
+    ledger: &GlobalLedger,
+    state: &RuntimeStateStore,
+    publication: &LedgerTaggedRecord,
+) -> RuntimeHostResult<Option<PersistedEvent>> {
+    let EventPayload::Fact(FactPayload::Published(payload)) = publication.event.payload() else {
+        return Ok(None);
+    };
+    let Some(record) = payload
+        .records()
+        .find(|record| instance_fact_state_key(&record.scope, &record.key) == publication.key)
+    else {
+        return Ok(None);
+    };
+    persisted_tombstone(
+        state,
+        ledger,
+        &record.scope,
+        &record.key,
+        &record.source_snapshot_id,
+    )?
+    .map(|tombstone| original_at(ledger, tombstone.sequence))
+    .transpose()
+}
+
 #[derive(Default)]
 struct HistoricalFactProjection {
     active: BTreeMap<FactIdentity, (FactRecord, u64, EventId)>,
@@ -1169,6 +1197,10 @@ impl InstanceFactStore {
     /// a fact whose invalidation was not written yet becomes the pending invalidation replay
     /// makes. Today's reducer then applies the records and the triggers in ledger order. The
     /// `latest_observed` of a key whose latest record is an invalidation is its invalidation time.
+    ///
+    /// Workflow #285: a key's latest record can be the `fact.invalidated` of an older reading, written
+    /// after the publication of the newer one (`LedgerTaggedState::overtaken`). Then that publication
+    /// is loaded as well, or, when its own `fact.invalidated` lies between the two, that record.
     pub(crate) fn recover(
         ledger: &GlobalLedger,
         state: Arc<RuntimeStateStore>,
@@ -1177,8 +1209,18 @@ impl InstanceFactStore {
             .tagged_state(&TAGGED_STATE_PREFIXES)
             .map_err(tagged_state_error)?;
         let through = tagged.through_sequence;
+        let mut records = tagged.records;
+        for overtaken in tagged.overtaken {
+            records.push(match end_of_reading(ledger, &state, &overtaken)? {
+                Some(event) => LedgerTaggedRecord {
+                    key: overtaken.key,
+                    event,
+                },
+                None => overtaken,
+            });
+        }
         let mut events = BTreeMap::<u64, LoadedEvent>::new();
-        for record in tagged.records {
+        for record in records {
             events
                 .entry(record.event.sequence())
                 .or_insert_with(|| (record.event, Some(BTreeSet::new())))

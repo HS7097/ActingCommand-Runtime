@@ -30,7 +30,8 @@
 // - (k) A trigger that is neither there nor reclaimed: damage, by its own code, and not fatal.
 // - (l) The trigger of an old reading is gone, and so is a record between the new reading and the old
 //   one's `fact.invalidated`, in each of the three scopes and on both sides of the kept position: the
-//   new reading stays. This is what the last publication of each key being there is needed for.
+//   new reading stays. This is what the last publication of each key being there is needed for, and a
+//   start's load finds it there too.
 // - (m) While no fact record is gone, a reading whose trigger is gone ends by its own
 //   `fact.invalidated` also where a newer one replaced it first; a `fact.invalidated` whose publication
 //   was lost is fatal, with another reading active or none, with the code of a ledger of format 2.
@@ -52,7 +53,7 @@ use actingcommand_ledger::{ReclaimForTest, reclaim_facts_through_for_test, recla
 use actingcommand_runtime_database::RuntimeDatabase;
 
 pub(super) const ONE: &str = "alias-one";
-const TWO: &str = "alias-two";
+pub(super) const TWO: &str = "alias-two";
 const REFUSED: &str = "fact_history_reclaimed";
 
 /// What ends the facts of these histories: a step's end, whose records may be reclaimed, and a
@@ -171,16 +172,9 @@ pub(super) fn published(
         .sequence()
 }
 
-/// Publishes `env.alpha` under `snapshot` for the application `instance` in a scope of each kind, one
-/// after the other from `at_ms` on, and answers the publications' sequences.
-fn published_everywhere(
-    fixture: &Fixture,
-    at_ms: u64,
-    instance: IssuedInstanceId,
-    snapshot: &str,
-    invalidate_on: &[EventType],
-) -> Vec<u64> {
-    let scopes = [
+/// A scope of each kind, in the order a store has them.
+pub(super) fn scopes() -> [FactScope; 3] {
+    [
         FactScope::Instance {
             instance_id: ONE.to_owned(),
         },
@@ -190,8 +184,19 @@ fn published_everywhere(
         FactScope::Game {
             game_id: "game-one".to_owned(),
         },
-    ];
-    scopes
+    ]
+}
+
+/// Publishes `env.alpha` under `snapshot` for the application `instance` in a scope of each kind, one
+/// after the other from `at_ms` on, and answers the publications' sequences.
+fn published_everywhere(
+    fixture: &Fixture,
+    at_ms: u64,
+    instance: IssuedInstanceId,
+    snapshot: &str,
+    invalidate_on: &[EventType],
+) -> Vec<u64> {
+    scopes()
         .into_iter()
         .zip(at_ms..)
         .map(|(scope, at_ms)| {
@@ -582,41 +587,51 @@ fn r3_k_a_lost_trigger_is_told_as_damage_not_as_reclaimed_and_stops_nothing() {
 fn r3_l_a_new_reading_stays_when_nothing_tells_where_the_trigger_of_the_old_one_lay() {
     let mut fixture = Fixture::formal();
     let (one, two) = (fixture.instance(), fixture.instance());
-    // One step ends the old reading of two keys, and each new one is published before the
-    // `fact.invalidated` of the old. A step of another application lies between the two.
-    let mut gone = published_everywhere(&fixture, 20, one, "alpha-1", &ends());
-    gone.push(published(
-        &fixture,
-        30,
-        (ONE, one),
-        &["env.beta"],
-        "beta-1",
-        ends(),
-    ));
-    gone.push(fixture.step_finished(40, one).sequence());
-    published_everywhere(&fixture, 50, one, "alpha-2", &[]);
-    gone.push(fixture.step_finished(60, two).sequence());
-    fixture.persist_pending(70, &["env.alpha"]);
-    // Of the other key the `fact.invalidated` comes after the kept position.
-    let kept_from = published(
-        &fixture,
-        80,
-        (ONE, one),
-        &["env.beta"],
-        "beta-2",
-        Vec::new(),
-    );
-    gone.push(fixture.step_finished(90, two).sequence());
-    fixture.persist_pending(100, &["env.beta"]);
+    // A step ends the old reading, the new one is published before the `fact.invalidated` of the old,
+    // and a step of another application lies between those two: in one scope after the other.
+    let mut gone = Vec::new();
+    for (scope, from_ms) in scopes().into_iter().zip([0_u64, 100, 200]) {
+        let publish = |fixture: &Fixture, at_ms: u64, snapshot: &str, listed: Vec<EventType>| {
+            fixture
+                .publish_in(
+                    scope.clone(),
+                    at_ms,
+                    &["env.alpha"],
+                    snapshot,
+                    at_ms - 10,
+                    listed,
+                    &[one],
+                )
+                .sequence()
+        };
+        gone.push(publish(&fixture, from_ms + 20, "alpha-1", ends()));
+        gone.push(fixture.step_finished(from_ms + 40, one).sequence());
+        publish(&fixture, from_ms + 50, "alpha-2", Vec::new());
+        gone.push(fixture.step_finished(from_ms + 60, two).sequence());
+        fixture.persist_pending(from_ms + 70, &["env.alpha"]);
+    }
+    // Of another key the `fact.invalidated` comes after the kept position.
+    let beta = |fixture: &Fixture, at_ms: u64, snapshot: &str, listed: Vec<EventType>| {
+        published(fixture, at_ms, (ONE, one), &["env.beta"], snapshot, listed)
+    };
+    gone.push(beta(&fixture, 320, "beta-1", ends()));
+    gone.push(fixture.step_finished(340, one).sequence());
+    let kept_from = beta(&fixture, 350, "beta-2", Vec::new());
+    gone.push(fixture.step_finished(360, two).sequence());
+    fixture.persist_pending(370, &["env.beta"]);
 
     assert_told_without(&fixture, &gone, kept_from);
+    let readings = ["alpha-2", "beta-2", "alpha-2", "alpha-2"];
     for position in [kept_from, head(&fixture)] {
-        assert_eq!(
-            snapshots(&fixture, position),
-            ["alpha-2", "beta-2", "alpha-2", "alpha-2"],
-            "at {position}"
-        );
+        assert_eq!(snapshots(&fixture, position), readings, "at {position}");
     }
+    // A start has them too, each found before the `fact.invalidated` that is its key's last record.
+    let loaded = loaded(&fixture)
+        .active
+        .into_iter()
+        .map(|active| active.record.source_snapshot_id)
+        .collect::<Vec<_>>();
+    assert_eq!(loaded, readings);
     fixture.ledger.close().expect("close the ledger");
 }
 

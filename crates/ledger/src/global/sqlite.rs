@@ -2018,6 +2018,15 @@ impl DurableStorage for SqliteStorage {
         Some(tagged::state_index_rows(&self.database, prefixes))
     }
 
+    fn overtaken_publication(
+        &self,
+        key: &str,
+        invalidated_at: u64,
+        ended: &actingcommand_contract::FactInvalidationEventData,
+    ) -> GlobalLedgerResult<Option<u64>> {
+        tagged::overtaken_publication(&self.database, key, invalidated_at, ended)
+    }
+
     fn history_page(
         &self,
         selection: &HistorySelection<'_>,
@@ -4458,7 +4467,8 @@ struct RowReader<'a> {
     /// Workflow #285 R2: what tells a reclaimed record from a lost one.
     reclaimed: Reclaimed<'a>,
     /// Workflow #285 R4: whether what it reads is something a Runtime needs, which the log of the
-    /// rows read counts; the background check's readers read every row there is and say no.
+    /// rows read counts; the background check's readers read every row there is and say no, and so
+    /// does the look at the publication before the end of a fact (`tagged::overtaken_publication`).
     noted: bool,
 }
 

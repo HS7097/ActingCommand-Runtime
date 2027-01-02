@@ -82,6 +82,11 @@ AO-3 implements the entry, the revisions and the gate order; AO-6 the start load
     active record, pending invalidations (a fact whose trigger came before the stop but whose
     `fact.invalidated` was not written) and position. A tombstone older than its key's latest
     record is no longer in memory; the State document's tombstone still refuses the snapshot.
+  - **A reading its forerunner's end was written after** (Workflow #285, since 0.12.206). The last record
+    of a key can be the `fact.invalidated` of an older reading, written after the publication of the
+    newer one (ledger-observer.md §11.5 step 2). The load finds that publication and has the newer
+    reading, as the replay does; before 0.12.206 a start lost it. In every other order the load gives
+    what it gave.
 - The projection below reads the store at the evaluation's revision pair instead of a
   `ledger_position` (AO-4; the `input_ledger_position` member of the dispatch intent follows
   [the v0.12.0 plan](v012-register.md)).

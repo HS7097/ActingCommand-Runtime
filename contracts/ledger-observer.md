@@ -928,7 +928,8 @@ CREATE TABLE ledger_index (
   or continued task therefore reads after a restart the failure state and the round it read
   before.
 - Derived on load for the instance store: `latest_observed` = the latest record's observation
-  time; tombstones = keys whose latest record is an invalidation (in memory at most 256 a scope,
+  time; tombstones = keys whose latest record is an invalidation (since 0.12.206 such a key can have an
+  active reading all the same, §11.5 step 2; in memory at most 256 a scope,
   the oldest written dropped first; after a tombstone rolls out, a resend of the same identity is
   still refused by `latest_observed` as
   `fact_observation_not_newer`, no longer `fact_source_snapshot_invalidated`); the input
@@ -961,7 +962,14 @@ CREATE TABLE ledger_index (
 ### 11.5 Start loading (AO-6)
 
 1. read `ledger_index` completely (rows = keys, bounded);
-2. read each `state` row's record by its `sequence` (point reads, bounded);
+2. read each `state` row's record by its `sequence` (point reads, bounded). Since 0.12.206 (Workflow
+   #285): where that is a `fact.invalidated`, a newer reading of the key can stand before it. A
+   publication takes effect before it is written, and a record another thread writes in between can end
+   the reading before it, whose `fact.invalidated` then follows the newer publication. No other
+   publication comes between the two, so only the last `fact.published` after the record that ended the
+   older reading is looked at, or before the `fact.invalidated` where that record was reclaimed; mostly
+   there is none. When it publishes the key under another snapshot, it is loaded as well, or the
+   `fact.invalidated` of that snapshot when one was written by then;
 3. check each: record key = row key and record hash = `value_sha256`; otherwise
    `ledger_tag_index_mismatch` (fatal: an invariant of persisted state is broken and would recur
    at every start);
@@ -972,7 +980,8 @@ CREATE TABLE ledger_index (
 6. report `ledger_tagged_state_loaded` (info; counts per source, records read, elapsed).
 
 Then both stores open a new lineage and G16 writes the base record (§12 step 7). The read volume
-equals index rows plus as many point reads, whatever the ledger's length (test AO6-a). The load
+equals index rows plus as many point reads, and a few more for a key whose record is a
+`fact.invalidated` (step 2), whatever the ledger's length (test AO6-a). The load
 time L that D2 needs (D2 A-7) is the end of step 7.
 
 | Situation | Code | Then |
@@ -2165,9 +2174,11 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   reclaim would let go") without a word around it, at the end of its start, before a client can find it,
   and again at the end of its close, whole beside its name and then in its place. The scrub reads every
   record there is and counts for none; nor does a record of which a check of the next one looked at the
-  hash alone. A file that cannot be written is `ledger_start_reads_write_failed`: it fails the start, and
-  at a close it is that close's failure. `ledger-maintenance reclaim-build` holds the file against the
-  records that are gone (`start_read_log` of its request).
+  hash alone, nor the publication a start finds before a key's `fact.invalidated` (§11.5 step 2) when it
+  is another key's: without it the start finds the same. A file that cannot be written is
+  `ledger_start_reads_write_failed`: it fails the start, and at a close it is that close's failure.
+  `ledger-maintenance reclaim-build` holds the file against the records that are gone (`start_read_log`
+  of its request).
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
