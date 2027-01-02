@@ -711,14 +711,34 @@ impl ExecutionKernel {
         self.provider.read_instance_state(instance_alias)
     }
 
-    /// Since 0.12.200: the name the emulator under the instance's number has now, `None` when the
-    /// vendor tool's answer names none: one bounded read, driven like
-    /// [`Self::read_emulator_instance_state`].
-    pub fn read_emulator_instance_name(
+    /// Since 0.12.200: which emulator is under the instance's number now, by the name in the vendor
+    /// tool's answer, `None` when it names none: one bounded read, driven like
+    /// [`Self::read_emulator_instance_state`]; since 0.12.205 the whole answer.
+    pub fn read_emulator_instance_identity(
         &self,
         instance_alias: &str,
-    ) -> actingcommand_device::DeviceResult<Option<String>> {
-        self.provider.read_instance_name(instance_alias)
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::InstanceState> {
+        self.provider.read_instance_identity(instance_alias)
+    }
+
+    /// Since 0.12.205: one ADB probe of a discovery-bound instance at the port its vendor's tool
+    /// reports (`ExecutionBackendProvider::probe_reported_adb_until`), bound to it or not, driven and
+    /// told like [`Self::probe_adb_baseline_until`].
+    pub fn probe_reported_adb_until(
+        &self,
+        instance_alias: &str,
+        adb_port: u16,
+        deadline: Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> ExecutionKernelResult<()> {
+        self.provider
+            .probe_reported_adb_until(instance_alias, adb_port, deadline, stopped)
+            .map_err(|error| {
+                ExecutionKernelError::device(
+                    ExecutionKernelCode::ApplicationAdbBaselineFailed.code(),
+                    &error,
+                )
+            })
     }
 
     /// Re-runs the provider's instance discovery on demand, driven on the provider directly

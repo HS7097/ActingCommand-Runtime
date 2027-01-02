@@ -2635,22 +2635,42 @@ impl ExecutionBackendProvider for FakeProvider {
     }
 
     /// Since 0.12.200: the name the test scripted under the instance's number; for a fake the
-    /// controller does not place, the name its registration's binding has.
-    fn read_instance_name(&self, instance_alias: &str) -> DeviceResult<Option<String>> {
+    /// controller does not place, the name its registration's binding has. Since 0.12.205 in a whole
+    /// answer, a stopped emulator's unless the test scripted another.
+    fn read_instance_identity(&self, instance_alias: &str) -> DeviceResult<crate::InstanceState> {
         let Some(entry) = self.entries.get(instance_alias) else {
             return Err(DeviceError::fatal("fake instance is not registered"));
         };
         if entry.state.emulator_control.load(Ordering::Acquire) {
-            return entry.state.emulator.read_name();
+            return entry.state.emulator.read_identity();
         }
-        Ok(self
+        let instance_name = self
             .resolve_registered(instance_alias)
             .and_then(|resolved| {
                 resolved
                     .adb_endpoint()?
                     .discovered_binding()
                     .map(|binding| binding.instance_name().to_owned())
-            }))
+            });
+        Ok(crate::InstanceState {
+            instance_name,
+            ..emulator_controller::stopped_state()
+        })
+    }
+
+    /// Since 0.12.205: adbd answers at the port a status reports as it answers the baseline's probe,
+    /// bound or not; the port is noted.
+    fn probe_reported_adb_until(
+        &self,
+        instance_alias: &str,
+        adb_port: u16,
+        _deadline: std::time::Instant,
+        _stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry.state.emulator.note_reported_probe(adb_port);
+        }
+        self.probe_adb_baseline(instance_alias)
     }
 
     /// Workflow #383 AO-4q: the scripted discovery answer, else the typed refusal of a provider

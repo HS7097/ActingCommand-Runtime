@@ -536,13 +536,23 @@ impl HostShared {
         if matches!(verdict, EmulatorNameVerdict::Its)
             && let Some(read) = confirmation
         {
-            if !read.satisfies(actingcommand_contract::EmulatorInstanceAction::Start) {
+            // Since 0.12.205 (`emulator_status.rs`): up despite a launch error is ready as the
+            // control's own wait takes it, and ADB is asked next.
+            let started_late = read.started_despite_launch_error();
+            if !started_late
+                && !read.satisfies(actingcommand_contract::EmulatorInstanceAction::Start)
+            {
                 let detail = "the named emulator is not ready on the confirming read";
                 self.note_emulator_unnamed(instance_id, alias, detail)?;
                 return Ok(EmulatorNameVerdict::Unsettled(detail.to_owned()));
             }
             outcome.process_started = read.process_started;
-            outcome.running = read.running();
+            outcome.running = started_late || read.running();
+            outcome.launch_err_code = if started_late {
+                read.launch_err_code
+            } else {
+                0
+            };
             outcome.adb_port = read.adb_port;
             outcome.player_state = read.player_state;
             outcome.instance_name = read.instance_name;
@@ -558,16 +568,31 @@ impl HostShared {
         instance_id: InstanceId,
         alias: &str,
     ) -> RuntimeHostResult<EmulatorNameVerdict> {
+        self.check_emulator_identity(instance_id, alias)
+            .map(|(verdict, _)| verdict)
+    }
+
+    /// [`Self::check_emulator_name`], and the answer its verdict is of (since 0.12.205), which a start
+    /// asks whether that emulator is up; none when the tool gave none.
+    pub(super) fn check_emulator_identity(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<(EmulatorNameVerdict, Option<crate::InstanceState>)> {
         let Some((_, held)) = self.expected_emulator(instance_id)? else {
-            return Ok(EmulatorNameVerdict::Its);
+            return Ok((EmulatorNameVerdict::Its, None));
         };
         let execution = self.execution()?;
-        match execution.read_emulator_instance_name(alias) {
-            Ok(read_name) => {
+        match execution.read_emulator_instance_identity(alias) {
+            Ok(mut state) => {
                 lock(&self.emulator_watch, AT)?.note_read(instance_id);
-                self.judge_emulator_name(instance_id, alias, read_name.as_deref(), || {
-                    execution.read_emulator_instance_name(alias)
-                })
+                let first = state.instance_name.clone();
+                let verdict =
+                    self.judge_emulator_name(instance_id, alias, first.as_deref(), || {
+                        state = execution.read_emulator_instance_identity(alias)?;
+                        Ok(state.instance_name.clone())
+                    })?;
+                Ok((verdict, Some(state)))
             }
             Err(error) => {
                 let detail = error.to_string();
@@ -577,10 +602,11 @@ impl HostShared {
                         self.emulator_watch_read_failure(alias, AT, detail.clone()),
                     )?;
                 }
-                Ok(match held {
+                let verdict = match held {
                     Some(held) => EmulatorNameVerdict::Other(Box::new(held.refusal)),
                     None => EmulatorNameVerdict::Unread(detail),
-                })
+                };
+                Ok((verdict, None))
             }
         }
     }
@@ -808,9 +834,8 @@ impl HostShared {
                 Some(Outcome::new(HostCode::EmulatorControlUnavailable)),
             ));
         };
-        let read = match self.execution()?.read_emulator_instance_name(alias) {
-            Ok(Some(read_name)) => Ok(read_name),
-            Ok(None) => Err(UNNAMED.to_owned()),
+        let read = match self.execution()?.read_emulator_instance_identity(alias) {
+            Ok(state) => state.instance_name.ok_or_else(|| UNNAMED.to_owned()),
             Err(error) => Err(error.to_string()),
         };
         let read_name = match read {

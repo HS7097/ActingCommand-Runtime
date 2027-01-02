@@ -455,6 +455,8 @@ outcome_keys! {
     android_started: boolean,
     adb_port_present: boolean,
     device_process_present: vocab(device_process_presence),
+    // Since 0.12.205: the launch error the vendor's tool carries for an instance, by its own code.
+    launch_error_code: integer,
     // #411 A50: why a capture backend's open failed, when the backend can tell.
     capture_open_cause: vocab(capture_open_cause),
     // EMU-BIND (0.12.28): what the emulator watch asked of an instance's emulator, a restart of a

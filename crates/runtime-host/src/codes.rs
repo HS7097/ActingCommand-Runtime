@@ -1974,6 +1974,15 @@ actingcommand_contract::outcome_codes! {
         /// instance stays as last known.
         EmulatorStateReadFailed => "emulator_state_read_failed": warning / none,
         // ---- #411 A48: end
+        // ---- A status that contradicts itself (0.12.205; `contracts/emulator-control.md`): begin
+        /// Warning. The vendor's tool denies that the instance's Android started and still carries a
+        /// launch error, while its own state says that the start finished and gives an ADB port; ADB
+        /// was asked there (keys `alias`, `launch_error_code` the tool's, `adb_port`, `running`
+        /// whether ADB answered). Answered, the Runtime takes the emulator as running; silent, as the
+        /// tool says, ADB's failure its cause. A `device_state_observed` record under the instance and
+        /// a report line, once for as long as the tool goes on so and ADB's answer stays the same.
+        EmulatorStatusContradictory => "emulator_status_contradictory": warning / none,
+        // ---- A status that contradicts itself: end
         // ---- The emulator under a number (0.12.200; `contracts/provider-startup.md`): begin
         /// Error. Another emulator than the one the instance was last bound to is under its number, by
         /// its name (keys `alias`, `instance_index`, `instance_name` the name its own is to have,
