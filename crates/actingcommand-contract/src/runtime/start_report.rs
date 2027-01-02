@@ -21,7 +21,7 @@
 //! `player_holds_dropped` and `player_hold_not_durable` follow the same rule: absent when empty
 //! (or `false`), so this build reads a report of an earlier build. R-7b fills them.
 //!
-//! Workflow #374 (since 0.12.205, `runtime-client` 56): `timings` says how long each stage of the
+//! Workflow #374 (since 0.12.205, `runtime-client` 55): `timings` says how long each stage of the
 //! start took, the eighteen of the daemon's line `actingd start_stages`, and how long each
 //! instance's self-check did. Only a request that asks for it (`StartReport.with_timings`) gets
 //! it: the report refuses unknown members, so a client of an earlier revision could not read it.

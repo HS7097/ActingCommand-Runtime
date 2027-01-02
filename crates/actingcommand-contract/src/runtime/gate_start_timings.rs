@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // How long a start took, stage by stage and instance by instance, in the start report (Workflow
-// #374, since 0.12.205, `runtime-client` 56; contracts/runtime-interface.md, `StartReport`): the
+// #374, since 0.12.205, `runtime-client` 55; contracts/runtime-interface.md, `StartReport`): the
 // request member `StartReport.with_timings` and the answer member `timings`.
 // - k1: a request that does not ask is byte for byte the one of every revision before, and a
 //   reader of those passes over the member of one that does.
@@ -12,11 +12,11 @@
 use super::*;
 use serde_json::{Value, json};
 
-/// The request kind as every revision below 56 declares it: a unit variant of the internally
+/// The request kind as every revision below 55 declares it: a unit variant of the internally
 /// tagged enum.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
-enum Below56 {
+enum Below55 {
     StartReport,
 }
 
@@ -43,14 +43,14 @@ fn start_timings_k1_a_request_that_does_not_ask_keeps_its_bytes_and_one_that_doe
             == asking
     );
     assert_eq!(
-        serde_json::from_value::<Below56>(wire).expect("an earlier Runtime reads it"),
-        Below56::StartReport,
+        serde_json::from_value::<Below55>(wire).expect("an earlier Runtime reads it"),
+        Below55::StartReport,
         "the member is passed over"
     );
 }
 
-/// A report as every revision below 56 writes it.
-fn below_56() -> Value {
+/// A report as every revision below 55 writes it.
+fn below_55() -> Value {
     let owner_epoch = *IdentifierIssuer::new()
         .expect("identifier issuer")
         .mint_owner_epoch()
@@ -71,7 +71,7 @@ fn below_56() -> Value {
 
 #[test]
 fn start_timings_k2_the_answer_carries_them_only_when_they_are_there_and_they_hold_together() {
-    let wire = below_56();
+    let wire = below_55();
     let mut report: RuntimeStartReport =
         serde_json::from_value(wire.clone()).expect("an earlier Runtime's report");
     assert_eq!(report.timings, None);

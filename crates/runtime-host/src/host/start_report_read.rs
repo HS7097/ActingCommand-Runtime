@@ -12,7 +12,7 @@
 //! default that changed, and its readiness. Every admitted dispatch is counted per instance. The
 //! instances bound and the standard packs registered are read when the report is answered.
 //!
-//! Workflow #374 (since 0.12.205, `runtime-client` 56): the stages of `actingd start_stages` and
+//! Workflow #374 (since 0.12.205, `runtime-client` 55): the stages of `actingd start_stages` and
 //! how long each instance's self-check took, answered to a request that asks for them.
 
 use super::*;

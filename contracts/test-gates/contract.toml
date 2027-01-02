@@ -1293,7 +1293,7 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
-# How long a start took, the contract's half (Workflow #374, since 0.12.205; runtime-client 56; contracts/runtime-interface.md, StartReport), no Runtime and no clock. A StartReport that does not ask is the text of every revision before, and a reader of those passes over with_timings of one that does (k1). A report without timings is byte for byte the one of before; one with them reads back as it was, a stage that has not ended left out, and is refused with a total that is not its stages' sum, with an instance twice and with an alias that is none (k2).
+# How long a start took, the contract's half (Workflow #374, since 0.12.205; runtime-client 55; contracts/runtime-interface.md, StartReport), no Runtime and no clock. A StartReport that does not ask is the text of every revision before, and a reader of those passes over with_timings of one that does (k1). A report without timings is byte for byte the one of before; one with them reads back as it was, a stage that has not ended left out, and is refused with a total that is not its stages' sum, with an instance twice and with an alias that is none (k2).
 [[gate]]
 coverage = "Y"
 tests = [

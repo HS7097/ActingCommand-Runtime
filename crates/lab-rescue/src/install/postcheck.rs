@@ -553,7 +553,7 @@ pub(crate) fn evaluate(
         {
             let mut values = json!({"ready_ms": ready_ms, "owner_epoch": seen.owner_epoch});
             // Since 0.12.205: how long each stage and each instance's self-check took, where the
-            // Runtime says it (`runtime-client` 56). Shown, never judged.
+            // Runtime says it (`runtime-client` 55). Shown, never judged.
             if let Some(timings) = report.as_ref().and_then(|report| report.get("timings")) {
                 values["timings"] = timings.clone();
             }

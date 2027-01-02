@@ -1793,7 +1793,7 @@ impl RuntimeClient {
     /// then ended before the receipt header (`send_or_dropped`) does the client reconnect and, in
     /// the same owner epoch, report `runtime_operation_unsupported`. Every other failure is
     /// returned unchanged. Since 0.12.205 it asks how long the start took too, stage by stage and
-    /// instance by instance (`timings`); a Runtime below `runtime-client` 56 answers without.
+    /// instance by instance (`timings`); a Runtime below `runtime-client` 55 answers without.
     pub fn start_report(&self) -> RuntimeClientResult<actingcommand_contract::RuntimeStartReport> {
         const OPERATION: Location = ClientLocation::RuntimeStartReport.location();
         match self.send_or_dropped(OPERATION, RuntimeOperation::start_report_with_timings())? {

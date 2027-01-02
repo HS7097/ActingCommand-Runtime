@@ -279,9 +279,9 @@ pub use task_pause_lift::*;
 // requests and their answers retain their bytes; `min` stays 18, declared [18, 51].
 // Revision 52: only `ApplyInstanceChange.expected_group_binding` selects an entire named
 // group and answers `HandsetGroupBindingApplied`. Earlier requests keep their bytes: [18, 52].
-// Revision 56 (53 to 55 are other slices'): the request member `StartReport.with_timings` and the
+// Revision 55 (53 and 54 are other slices'): the request member `StartReport.with_timings` and the
 // answer member `timings` (`start_report.rs`), which only a request that asks for the start's
-// timings sends and gets. Earlier requests and their answers keep their bytes: [18, 56].
+// timings sends and gets. Earlier requests and their answers keep their bytes: [18, 55].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4655,10 +4655,10 @@ pub enum RuntimeOperation {
     /// design §4): a general read from memory that reads and records nothing in the ledger. The
     /// answer is `RuntimeResult::StartReport`.
     ///
-    /// Since 0.12.205 (`runtime-client` 56): `with_timings` asks how long each stage of the start
+    /// Since 0.12.205 (`runtime-client` 55): `with_timings` asks how long each stage of the start
     /// and each instance's self-check took too ([`StartReportTimings`], the answer's `timings`).
     /// Absent (false), the request serializes, and is answered, byte for byte as before. A Runtime
-    /// below 56 passes over the member (an internally tagged unit variant) and answers as if it
+    /// below 55 passes over the member (an internally tagged unit variant) and answers as if it
     /// were absent, so a client may send it to any Runtime that knows the operation.
     StartReport {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -5318,7 +5318,7 @@ impl RuntimeOperation {
         }
     }
 
-    /// Since 0.12.205 (`runtime-client` 56): the start report with how long each stage of the start
+    /// Since 0.12.205 (`runtime-client` 55): the start report with how long each stage of the start
     /// and each instance's self-check took.
     pub const fn start_report_with_timings() -> Self {
         Self::StartReport { with_timings: true }
@@ -8476,7 +8476,7 @@ mod gate_fact_prefix;
 mod gate_ledger_check;
 
 // Since 0.12.205: the request member `StartReport.with_timings` and the answer member `timings`
-// (`runtime-client` 56).
+// (`runtime-client` 55).
 #[cfg(test)]
 mod gate_start_timings;
 
