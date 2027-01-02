@@ -1489,6 +1489,15 @@ is read.
   Without it nothing of the run was reclaimed, and what it lacks was never recorded. A row that does not
   read is said there, `ledger_reclaimed_run_unreadable`, and a table that cannot be read by its failure's
   code; neither fails the answer. A ledger of format 2 is asked its format's number alone.
+- **Who says that there was none.** The Lab's `report export` ([problem-report.md](problem-report.md)) and
+  `recognition-regression` ([recognition-regression.md](recognition-regression.md)), which say in words or
+  by a status that a run recorded no step, target, geometry observation or recognition, ask this first and
+  say it only where nothing is said of that class: with a row it is reclaimed, and where the row or the
+  request did not read it is not known. `recognition-regression` reads the rows of its state root itself
+  (`GlobalLedger::reclaimed_runs_offline`). Nor is what is left taken for what is gone: where recognitions
+  of a run are gone (`records` above 0), `run evidence`, and with it the report, gives a step that names no
+  frame by its input none of an earlier step's (a recognition from before the step before it began). A
+  frame that is kept keeps the recognitions that name it, so one can outlive those after it.
 - **The Lab asks it with a request of its own** (`ReclaimedRuns`), once the run is read, whatever format
   the ledger has. Where that request itself fails, the answer has one member more: each run asked about
   gets a `reclaimed` with the failure's code as its `unread_code` and no class. This can happen on a

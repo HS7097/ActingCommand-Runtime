@@ -5803,8 +5803,16 @@ fn write_forbidden_adb(root: &Path, marker: &Path) -> std::path::PathBuf {
 // terminal page expects another colour loses that target on every frame the original record
 // found it on, so its error rate against the original record is 1000 per mille, while the home
 // page's targets still agree.
+// Workflow #285 (since 0.12.206; contracts/ledger-observer.md §11.12): on the same root without the
+// run's recognition facts no frame has an original record. It is said that the run recorded none only
+// where the ledger says nothing of the run; with its row that they were reclaimed, how many and when;
+// with a row that does not read that it is not known. With every record there the answer has no member
+// more than before.
 #[test]
 fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_record() {
+    use actingcommand_ledger::{ReclaimForTest, reclaim_for_test};
+    use actingcommand_runtime_database::{DatabaseLocation, RuntimeDatabase};
+    use std::collections::BTreeSet;
     use std::io::Read;
     let root = TempDir::new().expect("tempdir");
     let runtime_root = root.path().join("runtime");
@@ -5888,7 +5896,7 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
         Value::String(text) => text,
         other => other.to_string(),
     };
-    let references = client
+    let run_events = client
         .query_events(
             EventQuery {
                 request_id: Some(request_id),
@@ -5896,7 +5904,8 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
             },
             ProjectionProfile::Forensic,
         )
-        .expect("the run's events")
+        .expect("the run's events");
+    let references = run_events
         .iter()
         .filter(|event| event.event_type == EventType::ArtifactVerified)
         .flat_map(|event| {
@@ -5920,6 +5929,18 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
         })
         .collect::<Vec<_>>();
     assert!(!references.is_empty(), "the run kept no frame");
+    // Workflow #285: the run and its recognition facts, which are taken out at the end.
+    let run_id = run_events
+        .iter()
+        .find_map(|event| event.links.run_id())
+        .map(|run_id| text(json!(run_id)))
+        .expect("the run's id");
+    let recognitions = run_events
+        .iter()
+        .filter(|event| event.event_type == EventType::TaskRecognitionCompleted)
+        .map(|event| event.sequence)
+        .collect::<Vec<_>>();
+    assert!(!recognitions.is_empty(), "the run recognized nothing");
     let evidence = root.path().join("evidence.json");
     fs::write(
         &evidence,
@@ -6030,6 +6051,110 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
             "{entry}"
         );
     }
+
+    // Workflow #285: a ledger with every record is answered with the members it always had.
+    let members = |value: &Value| {
+        value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
+    let named = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let always = named(&[
+        "absent",
+        "compared",
+        "disagreements",
+        "error_rate_milli",
+        "failed",
+        "frames_material_missing",
+        "frames_referenced",
+        "frames_replayed",
+        "frames_without_original_record",
+        "gained",
+        "hits",
+        "lost",
+        "original_hits",
+        "records",
+    ]);
+    assert_eq!(members(&same["summary"]), always);
+    assert!(same.get("reclaimed").is_none(), "{same}");
+
+    // The run's recognition facts are taken out of the ledger, each sequence recorded as reclaimed.
+    // Without a row about the run, nothing says that it ever had one.
+    let change = |statement: &str| {
+        let database = RuntimeDatabase::open_existing(&runtime_root, false).expect("the database");
+        database
+            .connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("its connection")
+            .execute(statement, [])
+            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+    };
+    let database = RuntimeDatabase::open_existing(&runtime_root, false).expect("the database");
+    reclaim_for_test(&database, &recognitions, ReclaimForTest::Reclaimed)
+        .expect("take the recognition facts out");
+    drop(database);
+    let frames = json!(references.len());
+    let every_frame_is = |data: &Value, status: &str| {
+        let found = data["frames"]
+            .as_array()
+            .expect("frames")
+            .iter()
+            .map(|frame| frame["status"].as_str().expect("a status").to_owned())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(found, named(&[status]), "{data}");
+        assert_eq!(data["summary"]["frames_referenced"], frames, "{data}");
+        assert_eq!(data["summary"]["frames_replayed"], 0, "{data}");
+    };
+    let unsaid = regression(&package_path);
+    every_frame_is(&unsaid, "no_original_record");
+    assert_eq!(unsaid["summary"]["frames_without_original_record"], frames);
+    assert_eq!(members(&unsaid["summary"]), always);
+    assert!(unsaid.get("reclaimed").is_none(), "{unsaid}");
+
+    // With the row: the original records were reclaimed, so many and then; none is called missing.
+    let at_unix_ms = 1_752_147_200_000_u64;
+    change(&format!(
+        "INSERT INTO ledger_reclaimed_runs (run_id,class,state,records,at_unix_ms) VALUES ('{run_id}','observations','done',{},{})",
+        recognitions.len(),
+        (at_unix_ms ^ (1_u64 << 63)) as i64
+    ));
+    let reclaimed = regression(&package_path);
+    every_frame_is(&reclaimed, "original_record_reclaimed");
+    assert_eq!(
+        reclaimed["reclaimed"],
+        json!({"classes": [{
+            "class": "observations",
+            "state": "done",
+            "records": recognitions.len(),
+            "at_unix_ms": at_unix_ms,
+        }]})
+    );
+    let summary = &reclaimed["summary"];
+    assert_eq!(summary["frames_original_record_reclaimed"], frames);
+    assert_eq!(summary["frames_without_original_record"], 0, "{summary}");
+    assert!(
+        summary.get("frames_original_record_not_known").is_none(),
+        "{summary}"
+    );
+
+    // With a row that does not read: which of the two it is is not known.
+    change("UPDATE ledger_reclaimed_runs SET records=-1");
+    let unread = regression(&package_path);
+    every_frame_is(&unread, "original_record_not_known");
+    assert_eq!(
+        unread["reclaimed"],
+        json!({"classes": [], "unread_code": "ledger_reclaimed_run_unreadable"})
+    );
+    let summary = &unread["summary"];
+    assert_eq!(summary["frames_original_record_not_known"], frames);
+    assert_eq!(summary["frames_without_original_record"], 0, "{summary}");
 }
 
 // Workflow #410 item 1 (board #410, approved by Alice 2026-10-15; the 0.12 end). Every observe
