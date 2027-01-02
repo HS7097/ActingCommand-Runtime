@@ -13,7 +13,8 @@
 // - t2: a configuration replaced while no Runtime runs, every point, the same.
 // - t3: an undo, every point, of both: the file is at its path, whole, so every row finds the root;
 //   `op status` names `undo` alone, `op resume` is refused and moves nothing, `undo` ends it with one
-//   copy kept of what it took back.
+//   copy kept of what it took back, which its answer and the step's record name, also when the file was
+//   back before it ran (so does t11's).
 // - t4: the stop a build before 0.12.205 leaves between its two renames (the live file is the kept
 //   one): only the three rows find the root; with an actingd under it nothing is moved; then both
 //   commands end it.
@@ -43,11 +44,21 @@
 //   refused `runtime_running`; once it is stopped, both.
 // - t14: a root moved to another folder after such a stop: the copy is read beside the file, where the
 //   root lies now.
+// - t15: the automatic return to the replaced configuration, whose new start ended, every point: what is
+//   half written is never the swap's part itself but a copy beside it; no Runtime runs, and both
+//   `op resume` (the Runtime started on the file of before) and `undo` end it. Before, the part was
+//   written at its own name: a stop in that write was refused at every `op resume` for good.
+// - t16: the same four points while the Runtime runs: of the undo of a change it took, `undo` again ends
+//   it; of a change it refused, `op resume`.
 // The machine is the fake host of `fixture.rs`: no device, no sleep; every root is a temporary folder
 // with neutral files.
 
 use super::files::{self, stops};
-use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word, write_json};
+use super::fixture::{
+    BuildSpec, C1, C2, FakeChange, FakeHost, FakeStart, Skip, code, live_root, run, sha256_hex,
+    tree, word, write_json,
+};
+use super::gate_external_e3::{ADD, APPLIES, Bench};
 use super::host::{Host, RunningImage};
 use super::lock::WriterLock;
 use super::recover;
@@ -336,8 +347,8 @@ fn rolled_back(root: &Path, file: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The intent of the swap of `file` in the journal of `id`.
-fn swap_intent(root: &Path, id: &str, file: &str) -> Value {
+/// The step that swaps `file` in the journal of `id`.
+fn swap_step(root: &Path, id: &str, file: &str) -> Value {
     let journal = journal_of(root, id);
     journal["steps"]
         .as_array()
@@ -346,8 +357,47 @@ fn swap_intent(root: &Path, id: &str, file: &str) -> Value {
                 .iter()
                 .find(|step| step["kind"] == "swap_file" && step["target"] == file)
         })
-        .map(|step| step["intent"].clone())
+        .cloned()
         .unwrap_or_else(|| panic!("the swap of {file}: {journal}"))
+}
+
+/// The intent of that step.
+fn swap_intent(root: &Path, id: &str, file: &str) -> Value {
+    swap_step(root, id, file)["intent"].clone()
+}
+
+/// Whether `kept`, the list of an undo's answer or of a step it reversed, names a copy of `file` kept
+/// as `<file>.rolledback-<ms>`.
+fn names_the_copy(kept: &Value, file: &str) -> bool {
+    let named = format!("/{file}.rolledback-");
+    kept.as_array().is_some_and(|kept| {
+        kept.iter()
+            .filter_map(Value::as_str)
+            .any(|path| path.replace('\\', "/").contains(&named))
+    })
+}
+
+/// What a stop at the point `point` of the four in which the configuration swapped by `id` is put back
+/// (its part made again, then the file of before renamed over it) leaves, its copy left half by
+/// [`stopped`]: a whole file at the path, the one of before only after its own rename; the part whole or
+/// not there; what is half written beside it, under another name.
+fn assert_put_back_stopped(root: &Path, id: &str, point: usize, label: &str) {
+    let intent = swap_intent(root, id, CONFIG);
+    let holds = |path: &Path, version: &str| {
+        let bytes = fs::read(path).unwrap_or_else(|error| panic!("{label}: {error}"));
+        intent[version] == json!(sha256_hex(&bytes))
+    };
+    let version = if point < 3 { "sha256" } else { "old_sha256" };
+    assert!(holds(&root.join(CONFIG), version), "{label}: the file");
+    let part = root.join(intent["part"].as_str().expect("the part's name"));
+    let copy = files::with_suffix(&part, ".copy");
+    if point == 0 {
+        assert!(!part.exists(), "{label}: no part yet");
+        assert!(!holds(&copy, "sha256"), "{label}: half of it, beside");
+    } else {
+        assert!(holds(&part, "sha256"), "{label}: the part, whole");
+        assert!(!copy.exists(), "{label}: nothing half written");
+    }
 }
 
 /// `op resume` of an operation whose undo began is refused, and moves nothing.
@@ -556,8 +606,12 @@ fn midway_t3_an_undo_stopped_at_any_rename_is_finished_by_undo() {
             assert!(holds_build(root, C1), "{label}: {line}");
             let now = fs::read(root.join(CONFIG)).expect("the configuration");
             assert_eq!(now, made.old, "{label}");
+            assert!(names_the_copy(&line["kept"], moved), "{label}: {line}");
             for file in files {
                 assert_eq!(rolled_back(root, file).len(), 1, "{label}: {file}");
+                let step = swap_step(root, id, file);
+                let kept = &step["evidence"]["kept"];
+                assert!(names_the_copy(kept, file), "{label}: {step}");
             }
             assert_over(host, root, &label);
             point += 1;
@@ -995,6 +1049,7 @@ fn midway_t11_the_stop_of_an_undo_of_a_build_before_is_finished_by_undo() {
         let now = fs::read(root.join(CONFIG)).expect("the configuration");
         assert_eq!(now, made.old, "{case}");
         assert_eq!(rolled_back(root, file).len(), 1, "{case}");
+        assert!(names_the_copy(&line["kept"], file), "{case}: {line}");
         let runs = host.runtime.running.get();
         assert_eq!(runs, case == "restart", "{case}: {line}");
         assert_over(host, root, case);
@@ -1132,4 +1187,112 @@ fn midway_t14_a_root_moved_since_the_stop_reads_the_copy_where_it_lies_now() {
     assert_eq!(exit, 0, "{line}");
     assert_eq!(fs::read(moved.join(CONFIG)).expect("the file"), old);
     assert!(!moved.join("install").join("current.json").exists());
+}
+
+#[test]
+fn midway_t15_a_return_to_the_replaced_configuration_stopped_at_any_rename_is_finished() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        // The points of the swap before it are t9's.
+        let mut point = 4;
+        loop {
+            let label = format!("{ending}, point {point}");
+            let (host, root) = running(temp.path(), &format!("return-{way}-{point}"));
+            let (file, old, new) = candidate(temp.path(), &root);
+            // Both tries of the start on the new file.
+            let ends = FakeStart::Exits { code: 3 };
+            host.runtime.starts.borrow_mut().extend([ends, ends]);
+            let replace = json!({"file": word(&file)});
+            if !dies_at(point, || ask(&host, &root, "config replace", replace)) {
+                break;
+            }
+            assert!(!host.runtime.running.get(), "{label}: no Runtime");
+            let (id, status) = stopped(&host, &root, &label);
+            if point < 8 {
+                assert_put_back_stopped(&root, &id, point - 4, &label);
+            }
+            let stopped_at = &status["stopped_at"];
+            assert_eq!(
+                stopped_at["step"]["kind"], "reverse_files",
+                "{label}: {status}"
+            );
+            assert_eq!(stopped_at["missing"], json!([]), "{label}: {status}");
+            let resume = json!({"resume": ["op", "resume", id]});
+            assert_eq!(status["next"], resume, "{label}: {status}");
+
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            let returned = ending != "undo";
+            assert_eq!(exit, u8::from(returned), "{label}: {line}");
+            if returned {
+                assert_eq!(
+                    line["outcome"]["values"]["install_refusal"], "config_rolled_back",
+                    "{label}: {line}"
+                );
+            }
+            assert_eq!(host.runtime.running.get(), returned, "{label}: {line}");
+            let now = fs::read(root.join(CONFIG)).expect("the configuration");
+            assert_eq!(now, old, "{label}");
+            let kept = tree(&root)
+                .into_iter()
+                .any(|(name, bytes)| name.starts_with(CONFIG) && bytes == new);
+            assert!(kept, "{label}: the new file kept aside");
+            assert_over(&host, &root, &label);
+            point += 1;
+        }
+        // The part made again, the return and the part set aside, before and after.
+        assert_eq!(point, 10, "{ending}");
+    }
+}
+
+#[test]
+fn midway_t16_a_file_put_back_under_a_running_runtime_stopped_at_any_rename_is_finished() {
+    for point in 0..4 {
+        // The undo of a change the Runtime took.
+        let label = format!("undo, point {point}");
+        let bench = Bench::running(APPLIES, None);
+        let before = bench.bytes();
+        bench.added();
+        let (host, root) = (&bench.host, bench.root.as_path());
+        let undo = json!({"op": bench.operation()});
+        assert!(
+            dies_at(point, || ask(host, root, "undo", undo.clone())),
+            "{label}"
+        );
+        let (id, status) = stopped(host, root, &label);
+        assert_put_back_stopped(root, &id, point, &label);
+        assert_eq!(status["next"], json!({"undo": ["undo", id]}), "{label}");
+
+        let (line, exit) = ask(host, root, "undo", undo);
+        assert_eq!(exit, 0, "{label}: {line}");
+        assert_eq!(line["external_runner"]["applied"], true, "{label}: {line}");
+        assert_eq!(bench.bytes(), before, "{label}");
+        assert!(host.runtime.running.get(), "{label}");
+        assert_over(host, root, &label);
+
+        // A change the Runtime refused, after the four points of its swap.
+        let label = format!("refused, point {point}");
+        let bench = Bench::running(APPLIES, None);
+        let before = bench.bytes();
+        let (host, root) = (&bench.host, bench.root.as_path());
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Refused("external_runner_in_use"),
+        ]);
+        let add = bench.declared(json!({}));
+        assert!(dies_at(4 + point, || bench.confirmed(ADD, &add)), "{label}");
+        let (id, status) = stopped(host, root, &label);
+        assert_put_back_stopped(root, &id, point, &label);
+        let resume = json!(["op", "resume", id]);
+        assert_eq!(status["next"]["resume"], resume, "{label}: {status}");
+
+        let (line, exit) = ask(host, root, "op resume", json!({"op": id}));
+        assert_eq!(exit, 1, "{label}: {line}");
+        assert_eq!(
+            line["outcome"]["values"]["install_refusal"], "config_refused_by_target",
+            "{label}: {line}"
+        );
+        assert_eq!(bench.bytes(), before, "{label}");
+        assert_eq!(swap_step(root, &id, CONFIG)["state"], "undone", "{label}");
+        assert!(!bench.unfinished(), "{label}");
+    }
 }

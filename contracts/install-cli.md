@@ -48,8 +48,9 @@ INST-KEEP, since 0.12.133); `install leftovers` lists what is kept. The single-l
 - `<file>.rolledback-<ms>`: a file an undo moved aside (of the configuration and the build manifests,
   since 0.12.205, a copy of it);
 - `actingd.config.json.prev-<ms>`: a replaced configuration (INST-3);
-- `<kept file>.copy`: since 0.12.205, a kept copy of the configuration or a build manifest whose
-  writing was cut off ("Stopped while a file is replaced"); nothing reads it, and it refuses no plan;
+- `<kept file>.copy`: since 0.12.205, a kept copy of the configuration or a build manifest, or a
+  swap's part made again as its file was put back, whose writing was cut off ("Stopped while a file is
+  replaced"); nothing reads it, and it refuses no plan;
 - `<name>.new-<ms>.part`: a file or folder an operation is staging; `<name>.abandoned-<ms>` when an
   undo abandoned it; the rescue module's `instance add` (INST-5) writes its candidate so before its
   operation opens, `<ms>` the command's own milliseconds;
@@ -550,10 +551,14 @@ rename, run `actinglab emu selfcheck <instance> --accept-name "<name>"` on each 
 `.prev-<ms>`) and the part then renamed over the path in one rename, so that a stop anywhere in the
 swap leaves a file there, the old one or the new one. An undo and an automatic rollback put them back
 the same way: a copy of the new one kept first (`.rolledback-<ms2>`), then the kept old one renamed over
-the path. A rename the system refuses, another process holding the file open, changes nothing at the
-path; the command run again goes on once it is let go. Only a build before 0.12.205 still leaves no
-file there: between the two renames of its swap, and between the two by which its undo or its automatic
-rollback puts the old one back. From there:
+the path. Where the configuration or the private binding file is put back otherwise (the automatic return
+to a replaced configuration, a change a running Runtime refused, the undo of an external runner's change
+it took, the recovery of a change that allows no restart), that copy is the swap's part again
+(`<file>.new-<ms>.part`) and not a `.rolledback-`; it too is whole before it has its name, so the command
+run again goes on from a stop in its write. A rename the system refuses, another process holding the
+file open, changes nothing at the path; the command run again goes on once it is let go. Only a build
+before 0.12.205 still leaves no file there: between the two renames of its swap, and between the two by
+which its undo or its automatic rollback puts the old one back. From there:
 
 - `undo`, `op resume` and `op status`, and no other row, find the root by the folder their program lies
   in and the unfinished operation of its `current.json`, when that journal's swap names the missing file

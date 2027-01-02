@@ -111,9 +111,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
     write_through(&with_suffix(path, ".part"), path, bytes)
 }
 
-/// Since 0.12.205: writes `bytes` to `path`, the kept copy of a file that stays in its place, as
-/// [`write_atomic`] does, but through `<path>.copy`: a stop may leave that file beside the programs,
-/// where the next plan refuses every `.part` it finds.
+/// Since 0.12.205: writes `bytes` to `path`, the kept copy of a file that stays in its place or a swap's
+/// part made again as its file is put back, as [`write_atomic`] does, but through `<path>.copy`: a stop
+/// may leave that file beside the programs, where the next plan refuses every `.part` it finds.
 pub(crate) fn write_copy(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
     write_through(&with_suffix(path, ".copy"), path, bytes)
 }

@@ -1869,7 +1869,9 @@ fn file_record(path: &Path, expected: Option<&str>) -> Record {
 
 /// Workflow #479 INST-H: the done swap `intent` put back as it was before the operation. Fix round
 /// 1: its path never goes without a file: the file there (the operation's version) is copied to its
-/// part again when the part is gone, then the kept file (`old`, the version from before) is renamed
+/// part again when the part is gone (since 0.12.205 whole before it has that name,
+/// [`files::write_copy`]: a stop in its write leaves no half of a part, which every later run would
+/// refuse), then the kept file (`old`, the version from before) is renamed
 /// over it in one replacing rename. A swap that added a file where there was none has its file
 /// renamed over its part (the same bytes), leaving no file there, as before the operation. Then the
 /// part must hold the swap's SHA-256 and the path the replaced file's (no file there when the swap
@@ -1894,7 +1896,7 @@ fn unswap(command: InstallLocation, paths: &Paths, intent: &SwapIntent) -> Resul
                         return Err(refused(&dst));
                     }
                     if !part.exists() {
-                        files::copy_file(&dst, &part)?;
+                        files::write_copy(&part, &files::read_all(&dst)?)?;
                     }
                     if !file_is(&part, Some(intent.sha256.as_str())) {
                         return Err(refused(&part));

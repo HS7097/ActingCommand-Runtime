@@ -584,6 +584,19 @@ fn put_back_in_place(
     Ok(files::plain(&aside))
 }
 
+/// Since 0.12.205: what an earlier run of this undo (`ms2` is the undo's own, the same in every run) kept
+/// of the operation's version (`sha256`) of `dst` as `<dst>.rolledback-<ms2>`, when it stopped once that
+/// was done and before the step was recorded undone: the run that finds nothing left to move names it in
+/// its answer and in the step's record all the same. `None` when there is none, as for an automatic
+/// rollback run again, whose `ms2` is a new one.
+fn kept_before(dst: &Path, sha256: &str, ms2: u64) -> Option<String> {
+    (ms2..)
+        .map(|ms| files::with_suffix(dst, &format!(".rolledback-{ms}")))
+        .take_while(|aside| aside.exists())
+        .find(|aside| files::sha256_file(aside).is_ok_and(|(actual, _)| actual == sha256))
+        .map(|aside| files::plain(&aside))
+}
+
 /// Since 0.12.205: whether an undo of `operation` holds the writer lock from before it begins to after
 /// it ends, so that a free lock says none runs (`op status`, `super::recover::stand`): the kinds
 /// [`undo`], and the undo of `new` and of a change that recovers itself, take it for. An undo of any
@@ -648,6 +661,9 @@ pub(crate) fn reverse_step(
                         }
                     }
                 }
+            }
+            if evidence.is_empty() {
+                evidence.extend(kept_before(&dst, &intent.sha256, ms2));
             }
             // The part, when the swap never took it in.
             if let Some(aside) = set_aside(&paths.step(&intent.part), "abandoned", ms2)? {
