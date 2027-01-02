@@ -222,7 +222,13 @@ fn root_of_five_starts() -> TempDir {
 /// The same, of Runtimes with the instance `instance`.
 fn root_of_five_starts_with(instance: InstanceId) -> TempDir {
     let root = TempDir::new().expect("tempdir");
-    let host = started(&root, instance);
+    five_starts_on(&root, instance);
+    root
+}
+
+/// The same five on `root`, which may have a history of its own before them.
+fn five_starts_on(root: &TempDir, instance: InstanceId) {
+    let host = started(root, instance);
     for observation in 1..=4_u64 {
         host.publish_fact(FactRecord {
             scope: FactScope::Server {
@@ -246,18 +252,17 @@ fn root_of_five_starts_with(instance: InstanceId) -> TempDir {
     }
     host.close().expect("close the first Runtime");
     for _ in 0..3 {
-        started(&root, instance)
+        started(root, instance)
             .close()
             .expect("close a Runtime between");
     }
-    let host = started(&root, instance);
+    let host = started(root, instance);
     assert!(
         host.append_runtime_fact_snapshot_for_test()
             .expect("seal the facts"),
         "the start's own facts are sealed"
     );
     host.close().expect("close the last Runtime");
-    root
 }
 
 #[test]
