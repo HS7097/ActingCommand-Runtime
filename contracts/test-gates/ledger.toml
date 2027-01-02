@@ -869,6 +869,17 @@ tests = [
 ]
 incident = ["#422 LN-VERIFY"]
 
+# #285 S2 (0.12.205; contracts/runtime-database.md, "A read of the whole file"): the admission of a whole read measures the main file and its write-ahead log together and opens neither; files as long as the limit pass, one byte more is state_database_whole_read_too_large with both sizes. Of actingledger, open, chain, tail, repairs, frames, signatures and export without --performance refuse a ledger over the limit with nothing opened and nothing printed, print byte for byte the same up to the limit and with --whole-ledger, which also reads one over it, and take that flag once; signatures measures both ledgers before it reads either; events, views, facts and export --performance know no limit, check no whole file and refuse the flag
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-database::lib::gate_285_s2::s2_a_whole_read_is_admitted_by_the_length_of_both_files_and_opens_neither",
+    "actingledger::gate::whole_read::s2_a_command_that_reads_the_whole_ledger_refuses_a_large_one_before_it_opens_it",
+    "actingledger::gate::whole_read::s2_a_signature_replay_measures_both_ledgers_before_it_reads_either",
+    "actingledger::gate::whole_read::s2_a_bounded_command_knows_no_limit_and_refuses_the_flag",
+]
+incident = ["#285 S2"]
+
 # ROUT-L RL-1c fix round 3 (#411; work order rd-1027/brief-rl1c-fix3.md, re-review rd-1027/v01220-review/rl1c-fix2.md M1): the suspended report's latest time reads through the time index: MAX(timestamp_unix_ms) is one entry of ledger_view_index_time_v1 and the newest row at that time is read through the same index (timestamp_unix_ms=?), both passing the plan rule with no sort; the newest-first read of a type walks ledger_view_index_type_v1 (event_type=? AND sequence<?) with no sort and no scan, automatic or history-wide index
 [[gate]]
 coverage = "Y"

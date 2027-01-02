@@ -2156,7 +2156,9 @@ The rescue face:
 - **The initiator.** Every journal an operation of the module writes has `initiator` (§4.3 of the
   contract's words) from before its first step; an `undo` records its own initiator in the undo
   record; a resumed operation keeps the face its journal began with. `unlock` passes the initiator
-  as actingd's `--actor`.
+  as actingd's `--actor`; an unlock that is not done also answers `released` and `owner_lock`, and one
+  that got no report from actingd is `install_refusal` `unlock_unanswered` (#285 S2, since 0.12.205;
+  [actingd-unlock-owner.md](actingd-unlock-owner.md), "Through the Lab").
 - **No confirmation parameters.** `--plan <id>` for an apply, `--accept-ledger-one-way`,
   `--known-pause`, `--ack-guard`, `--ui-confirmed` and `--via` are refused
   (`actingctl_usage_invalid`, `argument_problem` `unknown`). `deploy`, `rollback`, `config replace`

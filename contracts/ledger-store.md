@@ -728,6 +728,12 @@ a proof are Unrecorded. A query with a view is refused
 (`ledger_selection_query_unsupported`). `None` means the root holds no SQLite
 ledger: a segment root is read whole by `open_evidence`, as before. `open`,
 `chain` and `export` keep the full verification; `chain` is the full check.
+Since 0.12.205 (#285 S2) they, `tail`, `repairs`, `frames` and `signatures` refuse a
+database whose files are longer than 4 GiB together before they open it
+(`state_database_whole_read_too_large`, "A read of the whole file" in
+[runtime-database.md](runtime-database.md)); `--whole-ledger`, a flag without a
+value, reads it all the same. `events`, `views`, `facts` and `export --performance`
+read a bounded part, know no such limit and refuse the flag.
 `GlobalLedger::open_range_within(root, request, deadline)` (RL-1c follow-up, #411 L1; since
 0.12.25) is `open_range` whose read is checked against `deadline` row by row, its extent check
 and head row included, as `open_selected_within` checks its own; a read the deadline passes in
@@ -1469,12 +1475,12 @@ resolves alike.
 ### Frame listing (Workflow #375 R5e)
 
 `actingledger --state-root <root> frames [--class lab|error|resource|duplicate|default|due|running|all]
-[--before <YYYY-MM-DD>] [--instance <id>] [--run <id>] [--error-sequence <n>] [--paths]`
-lists the frames read-only. It opens the ledger as `events` does (no material read), takes
-the switches from the latest `config.parameters.top_level` runtime fact, which actingd
-writes at each start, and evaluates the frame classes above at the tool's clock, so it
-classes as the running actingd does. It stats only the frames it prints, then walks
-`kept\` for the folder sizes by the walk's rules above (`.moves` skipped); a frame moved
+[--before <YYYY-MM-DD>] [--instance <id>] [--run <id>] [--error-sequence <n>] [--paths]
+[--whole-ledger]` lists the frames read-only. It reads the whole ledger, one over 4 GiB only with
+`--whole-ledger` (#285 S2), and no material, takes the switches from the latest
+`config.parameters.top_level` runtime fact, which actingd writes at each start, and evaluates the
+frame classes above at the tool's clock, so it classes as the running actingd does. It stats only
+the frames it prints, then walks `kept\` for the folder sizes by the walk's rules above (`.moves` skipped); a frame moved
 between the two is found by the walk, and a frame found in both places counts
 `in_folder`. It writes nothing and reads no file contents.
 

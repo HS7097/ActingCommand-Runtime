@@ -54,6 +54,13 @@ artifact reader. It returns a derived report with both native storage snapshots
 and the shared match page. It takes no writer lock, repairs nothing and records
 no matching event. The existing evidence ZIP `replay` command retains its contract.
 
+Each opening has SQLite check the whole database file and keeps every event in memory, far more than
+a match can use of a long history. Since 0.12.205 (#285 S2) a root whose main file and write-ahead log
+are longer than a limit together is refused before anything of it is read, with
+`state_database_whole_read_too_large` (`actual_bytes`, `limit_bytes`): 512 MiB for the input root of
+a running Runtime's match, its own state root among them, which answers the request `denied` and
+records nothing; 4 GiB for each of B's two roots, unless `--whole-ledger` is given.
+
 Each prefix contains events from sequence 1 through the requested inclusive bound,
 up to 16,384 events and 32 MiB of canonical event JSON plus newlines. The matcher
 builds its retained prefix and SHA-256 in one bounded traversal; the native B

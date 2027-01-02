@@ -51,7 +51,23 @@ ledger's keyed meta row, the end of its rows, its newest records and its indexes
 each authenticated ([ledger-store.md](ledger-store.md#open-ownership-and-append-durability));
 `ledger-maintenance verify --full` and the background re-check (LN-9) keep the whole-file
 check. A fresh root's construction below still runs it, over the database it has
-just created.
+just created. `actingd unlock-owner` opens through it too since 0.12.205 (#285 S2), for the one record
+it writes ([actingd-unlock-owner.md](actingd-unlock-owner.md)).
+
+**A read of the whole file** (#285 S2, since 0.12.205). `RuntimeDatabase::admit_whole_read(root,
+limit_bytes)` adds the lengths of the main file and its write-ahead log, opens neither, and refuses
+files longer than the limit with `state_database_whole_read_too_large` (`actual_bytes`,
+`limit_bytes`); files as long as the limit pass. A command that has the whole file checked, or keeps
+every record in memory, asks it first, for no deadline stops that check:
+
+- `ledger-maintenance verify --full` and `--frame-query` of a formal root: 4 GiB, and then no read but
+  the keyed meta row that says the root is a formal one
+  ([ledger-maintenance.md](ledger-maintenance.md));
+- `actingledger`'s `open`, `chain`, `tail`, `repairs`, `frames`, `signatures` (each of its two roots)
+  and `export` without `--performance`: 4 GiB, unless `--whole-ledger` is given
+  ([ledger-store.md](ledger-store.md));
+- a signature match of the running Runtime: 512 MiB of its input root
+  ([diagnostic-signatures.md](diagnostic-signatures.md)).
 
 **One table at a time** (since 0.12.200; until then #422 LN-9's `RuntimeDatabase::quick_check`, one
 `PRAGMA quick_check(1)` over the whole file). `RuntimeDatabase::tables(connection, operation)` names
