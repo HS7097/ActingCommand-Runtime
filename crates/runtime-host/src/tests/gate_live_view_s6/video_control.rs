@@ -17,16 +17,18 @@
 //   there since. A touch that does not open, or does not say its screen: no takeover, the touch's own
 //   code. A phone may take its pictures another way than its touch.
 // - s6_v4: a phone turned by half a turn is not pressed on, one turned to its side is not until the
-//   window shows it, and each refusal leaves the window the phone and the next press the new screen.
+//   window shows it, and each refusal leaves the window the phone and the next press the new screen. A
+//   turn the window shows by now takes no press: the first one on the new picture is made.
 // - s6_v5: a screen that stands still may be pressed on for ever and held for long; a frame too old, a
 //   video too far behind and a screen that changed under a long hold are refused, before the intent or,
 //   if it happens only then, just before the finger. The picture of a press refused there is stored.
+//   When the video was gone for a while, the frame it left is refused and the new one's is not.
 // - s6_v6: a hold longer than the touch can make is refused before anything is written, on a phone and
 //   on an emulator; one that only then turns out too long for an emulator's command is refused with the
 //   session open.
 // - s6_v7: once the session that read the screen is gone, whoever closed it, the next press confirms the
-//   device and reads the screen again; turned meanwhile, it is not pressed on; with somebody at the
-//   device it is not waited for.
+//   device and reads the screen again; turned meanwhile, it is not pressed on, unless the window shows
+//   the turn; with somebody at the device it is not waited for.
 // - s6_v8: an emulator that is another one by then is given back. Another window's check under way is
 //   waited for by asking again, at the takeover and at a press.
 // - s6_v9: presence renews the grant as long as it may and no longer, a press counts it anew, and with a
@@ -39,6 +41,13 @@
 //   every place taken. A frame whose picture was let go is pictured by the next one.
 // - s6_v13: behind a run, beside another window and from another connection nothing is pressed; a gesture
 //   that outlasts the window, past the picture or not supported is refused without an intent.
+// - s6_v14: an emulator that turns after it said its screen is not pressed on by a frame of before. The
+//   press on the turned picture asks it for its screen and nobody whether it is still the same one.
+// - s6_v15: what happens once a press was aimed: its session closes, and it is recorded as not made, the
+//   control stays and the next one is made; the window turns to another picture and keeps none of
+//   before, and the press says that it has none.
+// - s6_v16: on its way to the finger a press meets the phone's link gone for a moment, or the lease asked
+//   for by who comes first: it is not made, and the control is over.
 
 use super::super::gate_513_hot2::{MIB, Volumes, pair};
 use super::super::instance_workers::wait_until;
@@ -58,6 +67,11 @@ const LAG_MS: u64 = 3_000;
 /// The shipped `live_view.control.picture_after_ms`.
 const AFTER_MS: u64 = 400;
 const TAP: Gesture = Gesture::Tap { x: 3, y: 2 };
+/// The device on its side, as its video shows it.
+const TURNED: (u32, u32) = (FRAME.1, FRAME.0);
+
+/// What a press waits in where a test has it wait.
+type Wait = Box<dyn FnOnce() + Send>;
 
 fn hold(duration_ms: u64) -> Gesture {
     Gesture::LongTap {
@@ -288,6 +302,56 @@ impl Video {
             .expect("the device's moment") = Some(Box::new(happens));
     }
 
+    /// A tap on `on` that waits where `stops` puts the wait it is given, until `happens` is over.
+    fn tap_while(
+        &self,
+        control_id: RequestId,
+        on: &LiveFrame,
+        stops: impl FnOnce(Wait),
+        happens: impl FnOnce(),
+    ) -> RuntimeReceipt {
+        let (arrived, got_there) = mpsc::channel();
+        let (release, go_on) = mpsc::channel::<()>();
+        stops(Box::new(move || {
+            arrived.send(()).expect("the press got there");
+            go_on.recv_timeout(GATE_WAIT).expect("the press goes on");
+        }));
+        let (host, ids, console) = (self.host(), &self.managed.ids, self.managed.console);
+        let tap = control(
+            self.window.view_id,
+            Control::Press {
+                control_id,
+                frame_seq: on.frame_seq,
+                geometry_seq: on.geometry_seq,
+                gesture: TAP,
+            },
+        );
+        thread::scope(|scope| {
+            let press = scope.spawn(move || send(host, ids, console, tap));
+            got_there
+                .recv_timeout(GATE_WAIT)
+                .expect("the press gets there");
+            happens();
+            release.send(()).expect("the press waits");
+            press.join().expect("the press is answered")
+        })
+    }
+
+    /// [`Self::tap_while`] of a press that waits once it was aimed.
+    fn tap_once_aimed(
+        &self,
+        control_id: RequestId,
+        on: &LiveFrame,
+        happens: impl FnOnce(),
+    ) -> RuntimeReceipt {
+        let stops = |wait: Wait| {
+            self.host()
+                .run_on_next_aimed_press_for_test(wait)
+                .expect("the next press");
+        };
+        self.tap_while(control_id, on, stops, happens)
+    }
+
     fn lands_on(&self, screen: InputScreenState) {
         *self
             .state()
@@ -366,6 +430,20 @@ fn mapped(host: &RuntimeHost, request: RequestId) -> (PersistedEvent, Value) {
         panic!("one record of what was pressed on: {records:?}");
     };
     one.clone()
+}
+
+/// Whether the intent of the press `request` names a picture.
+fn names_a_picture(host: &RuntimeHost, request: RequestId) -> bool {
+    of_request(host, request)
+        .iter()
+        .find_map(|record| match record.payload() {
+            EventPayload::Input(InputPayload::Intent(intent)) => {
+                let press = intent.provenance().expect("the press");
+                Some(press.before_frame_id.is_some())
+            }
+            _ => None,
+        })
+        .expect("the intent of the press")
 }
 
 #[test]
@@ -625,6 +703,14 @@ fn s6_v2_each_gesture_lands_where_it_was_made_and_is_an_input_with_its_pictures(
     video.managed.displays.stream().publish(PICTURE, 90);
     video.managed.clock.advance(AFTER_MS);
     assert_eq!(video.stored(first.request_id(), 1), [None]);
+    let pictured = of_request(host, first.request_id())
+        .into_iter()
+        .find(|record| record.event_type() == EventType::CaptureRequested)
+        .expect("the picture's first record");
+    assert!(
+        at.sequence() < pictured.sequence(),
+        "the picture was handed over behind the record of what was pressed on"
+    );
     assert_eq!(
         video.stored(third.request_id(), 1),
         [Some(swiped.action)],
@@ -735,8 +821,6 @@ fn s6_v3_a_device_whose_touch_lands_elsewhere_or_says_no_screen_is_not_taken_ove
 
 #[test]
 fn s6_v4_a_screen_that_was_turned_is_not_pressed_on_until_the_next_press() {
-    /// The phone on its side, as its video shows it.
-    const TURNED: (u32, u32) = (FRAME.1, FRAME.0);
     let (geometry, unusable) = (
         "live_view_control_geometry_changed",
         "live_view_control_video_unusable",
@@ -773,14 +857,16 @@ fn s6_v4_a_screen_that_was_turned_is_not_pressed_on_until_the_next_press() {
     let low = Gesture::Tap { x: 2, y: 15 };
     pressed(&video.press(control_id, &turned, low));
 
-    // Back upright, seen in the window before any press met it: which way round only the phone says.
+    // Back upright, seen in the window before any press met it: the phone is asked, says the same, and
+    // the press is made. One on the picture of before is none.
     video.lands_on(screen(FRAME, CaptureRotation::R0));
     let upright = video.shows(FRAME, 31);
     let reads = video.uses()[3];
-    let refused = video.press(control_id, &upright, TAP);
-    video.assert_unsent(control_id, &refused, geometry, &part("rotation"));
-    assert_eq!(video.uses()[3], reads + 1);
+    let refused = video.press(control_id, &turned, low);
+    video.assert_unsent(control_id, &refused, geometry, &part("sequence"));
+    assert_eq!(video.uses()[3], reads);
     pressed(&video.press(control_id, &upright, TAP));
+    assert_eq!(video.uses()[3], reads + 1);
 
     // The phone refuses the finger itself, for a screen that changed after it was read, and does not
     // say to what: it is asked before the next press.
@@ -812,6 +898,8 @@ fn s6_v4_a_screen_that_was_turned_is_not_pressed_on_until_the_next_press() {
 
 #[test]
 fn s6_v5_a_frame_too_old_is_refused_and_one_the_screen_stands_still_on_is_not() {
+    /// The shipped `live_view.display_stream.retry_ms`: how long after a video ended the next is tried.
+    const GONE_MS: u64 = 30_000;
     let code = "live_view_control_video_late";
     let late = |cause: &str, elapsed_ms: u64| {
         json!({
@@ -892,6 +980,8 @@ fn s6_v5_a_frame_too_old_is_refused_and_one_the_screen_stands_still_on_is_not() 
     );
 
     // No video any more: nothing to press on, and nobody takes the phone away for it.
+    stream.late_by(Duration::ZERO);
+    let shown = video.shows(FRAME, 26);
     stream.end();
     let status = || video.managed.status(&video.window);
     wait_until_or(
@@ -910,6 +1000,26 @@ fn s6_v5_a_frame_too_old_is_refused_and_one_the_screen_stands_still_on_is_not() 
         (Some(ClaimKind::ClientLease), vec![])
     );
     assert_eq!(gestures(&video.managed).len(), taps);
+
+    // Half a minute later the window shows another video. The frame the one before left is of the same
+    // size, but what the screen did in between nobody saw: it is as old as it is. The new one is good.
+    video.managed.becomes(DisplayStreamForTest::Failed);
+    video.pass(GONE_MS - 10_000);
+    let there = video.call(Control::Presence { control_id });
+    assert!(
+        matches!(answer(&there), Answer::Present { .. }),
+        "{there:?}"
+    );
+    video.pass(10_000);
+    status();
+    video.managed.live(&video.window);
+    let back = video.frame();
+    assert!(all_of(&back, 20), "the second video's first picture");
+    assert_eq!(back.geometry_seq, shown.geometry_seq);
+    let refused = video.press(control_id, &shown, TAP);
+    video.assert_unsent(control_id, &refused, code, &late("superseded", GONE_MS));
+    pressed(&video.press(control_id, &back, TAP));
+    assert_eq!(gestures(&video.managed).len(), taps + 1);
     video.done();
 }
 
@@ -1057,6 +1167,16 @@ fn s6_v7_once_its_session_is_gone_a_press_asks_for_the_screen_again() {
     });
     pressed(&video.press(control_id, &frame, TAP));
     assert_eq!(gestures(&video.managed).len(), 6);
+
+    // Turned to its side meanwhile, and the window shows it by now: whoever presses saw it.
+    video
+        .host()
+        .close_session_for_test(ALIAS)
+        .expect("the session closes");
+    video.lands_on(screen(TURNED, CaptureRotation::R90));
+    let turned = video.shows(TURNED, 20);
+    pressed(&video.press(control_id, &turned, TAP));
+    assert_eq!(gestures(&video.managed).len(), 7);
     video.done();
 }
 
@@ -1412,18 +1532,7 @@ fn s6_v12_a_press_is_made_without_a_picture_and_says_why() {
         let (_, said) = mapped(host, receipt.request_id());
         assert_eq!(said["live_view_press_picture"], word);
         assert!(said.get("picture_frame_seq").is_none());
-        let records = of_request(host, receipt.request_id());
-        let named = records.iter().find_map(|record| match record.payload() {
-            EventPayload::Input(InputPayload::Intent(intent)) => Some(
-                intent
-                    .provenance()
-                    .expect("the press")
-                    .before_frame_id
-                    .is_some(),
-            ),
-            _ => None,
-        });
-        assert_eq!(named, Some(false), "its intent names no picture");
+        assert!(!names_a_picture(host, receipt.request_id()));
     };
     // The room runs out under the control.
     sample(0);
@@ -1550,5 +1659,160 @@ fn s6_v13_nothing_is_pressed_on_a_device_that_is_not_the_windows() {
     );
     assert_eq!(video.managed.claims(), (None, vec![]));
     assert_eq!(gestures(&video.managed).len(), 1);
+    video.done();
+}
+
+#[test]
+fn s6_v14_a_turned_emulator_is_asked_for_its_screen_alone_and_no_old_frame_is_pressed_on() {
+    let video = Video::emulator(4_756);
+    answers(video.state());
+    let control_id = video.take();
+    let frame = video.frame();
+    let reads = video.uses()[3];
+
+    // It turns while the finger waits. Its touch said its screen before and is not asked again, so the
+    // picture that came is all there is to tell.
+    let stream = video.managed.displays.stream();
+    video.meanwhile(move || stream.shows(TURNED, 20));
+    let refused = video.press(control_id, &frame, TAP);
+    video.assert_held_back(
+        control_id,
+        &refused,
+        "live_view_control_geometry_changed",
+        &json!({"live_view_geometry_part": "size"}),
+    );
+    assert!(gestures(&video.managed).is_empty());
+
+    // The window shows it, and the press on that is made once the touch said the same. Nobody asks
+    // whether it is still this emulator: its Manager has no answer left here, and one that does not
+    // answer gives the device back.
+    video.lands_on(InputScreenState {
+        rotation: None,
+        ..screen(TURNED, CaptureRotation::R0)
+    });
+    let turned = video.shows(TURNED, 21);
+    pressed(&video.press(control_id, &turned, Gesture::Tap { x: 2, y: 15 }));
+    assert_eq!(video.uses()[3], reads + 1);
+    assert_eq!(gestures(&video.managed), [InputAction::Tap { x: 2, y: 15 }]);
+    video.assert_stays(control_id);
+    video.done();
+}
+
+#[test]
+fn s6_v15_what_happens_once_a_press_was_aimed_is_met_before_the_finger() {
+    // Its session closes: no other one is opened for it, and the next press reads the screen again.
+    let video = Video::phone(4_757, json!({}));
+    let control_id = video.take();
+    let frame = video.frame();
+    let [opened, _, _, reads] = video.uses();
+    let refused = video.tap_once_aimed(control_id, &frame, || {
+        video
+            .host()
+            .close_session_for_test(ALIAS)
+            .expect("the session closes");
+    });
+    video.assert_held_back(control_id, &refused, "live_view_control_busy", &json!({}));
+    assert!(gestures(&video.managed).is_empty());
+    assert_eq!(video.uses()[0], opened);
+    pressed(&video.press(control_id, &frame, TAP));
+    let [opened_again, _, _, read_again] = video.uses();
+    assert_eq!((opened_again, read_again), (opened + 1, reads + 1));
+    assert_eq!(gestures(&video.managed), [InputAction::Tap { x: 3, y: 2 }]);
+    video.done();
+
+    // The window goes over to a picture of another size and keeps none of before: there is none of the
+    // frame that was pressed on, which the press says. It is not made, for the same reason.
+    let video = Video::phone(4_758, json!({"picture_keep_ms": 0}));
+    let control_id = video.take();
+    let frame = video.frame();
+    let refused = video.tap_once_aimed(control_id, &frame, || {
+        video.shows(TURNED, 20);
+        // Whoever reads the window's status now comes after all that its last picture changed.
+        video.managed.status(&video.window);
+    });
+    video.assert_held_back(
+        control_id,
+        &refused,
+        "live_view_control_geometry_changed",
+        &json!({"live_view_geometry_part": "size"}),
+    );
+    let (_, said) = mapped(video.host(), refused.request_id());
+    assert_eq!(said["live_view_press_picture"], "not_kept");
+    assert!(said.get("picture_frame_seq").is_none());
+    assert!(!names_a_picture(video.host(), refused.request_id()));
+    assert!(gestures(&video.managed).is_empty());
+    video.done();
+}
+
+#[test]
+fn s6_v16_a_lost_link_and_a_lease_asked_for_meanwhile_hold_a_press_back_and_end_the_control() {
+    let held_back = |video: &Video, control_id: RequestId, refused: &RuntimeReceipt, code: &str| {
+        assert_refused(refused, code);
+        let recorded = failed_press(video.host(), refused, EffectDisposition::NotPerformed);
+        assert_eq!(recorded.code().as_str(), code);
+        assert!(gestures(&video.managed).is_empty());
+        let next = video.press(control_id, &video.frame(), TAP);
+        assert_refused(&next, "live_view_control_invalid");
+    };
+
+    // Its link goes and comes back, which the finger still meets.
+    let video = Video::phone(4_759, json!({}));
+    let control_id = video.take();
+    let refused = video.tap_while(
+        control_id,
+        &video.frame(),
+        |wait| video.meanwhile(wait),
+        || {
+            phone_link(video.host(), DeviceLinkState::Offline);
+            phone_link(video.host(), DeviceLinkState::Device);
+        },
+    );
+    held_back(&video, control_id, &refused, "live_view_control_invalid");
+    assert_eq!(video.managed.claims(), (None, vec![]));
+    video.done();
+
+    // Somebody who comes first asks for the phone, and has it once the press is over.
+    let video = Video::phone(4_760, json!({}));
+    let (host, ids, other) = (video.host(), &video.managed.ids, connection(4_761));
+    let control_id = video.take();
+    let mut asked = None;
+    let refused = video.tap_while(
+        control_id,
+        &video.frame(),
+        |wait| video.meanwhile(wait),
+        || {
+            let first = LeaseQueuePolicy::new(LeasePriority::High, 2_000).expect("queue policy");
+            let holder = ids.mint_holder_id().expect("holder");
+            let queued = send(
+                host,
+                ids,
+                other,
+                RuntimeOperation::queue_lease(ALIAS, holder, first),
+            );
+            assert!(
+                matches!(
+                    queued.result(),
+                    Some(RuntimeResult::LeaseQueued { status }) if status.preempt_requested()
+                ),
+                "{queued:?}"
+            );
+            asked = Some(queued.request_id());
+        },
+    );
+    held_back(&video, control_id, &refused, "live_view_control_lost");
+    let theirs = send(
+        host,
+        ids,
+        other,
+        RuntimeOperation::PollQueuedLease {
+            queued_request_id: asked.expect("the other's request"),
+        },
+    );
+    assert!(
+        matches!(theirs.result(), Some(RuntimeResult::LeaseGranted { .. })),
+        "{theirs:?}"
+    );
+    host.end_connection_for_test(other)
+        .expect("the other leaves");
     video.done();
 }

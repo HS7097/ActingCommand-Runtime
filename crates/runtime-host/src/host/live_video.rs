@@ -8,19 +8,22 @@
 //! one the window was opened on, its touch is opened, no capture, and the touch says what screen its
 //! presses land on. That has to be the main one, the only one the video shows. What was read and the
 //! session that read it stay with the control; once that session is gone, whoever closed it, all of
-//! it is done again before the next press.
+//! it is done again before the next press. While it is there the device is the one that was confirmed,
+//! and a screen that turned is read again through it and nothing else is asked.
 //!
 //! **A press** ([`HostShared::aim_window_press`], [`HostShared::send_window_press`]) is refused for
 //! all that can be known beforehand without an intent and without a picture taken. Its intent names
-//! the picture of the frame, which is handed over once the intent is written, whatever becomes of
-//! the press; behind it comes one record of what was pressed on and where that is on the device. The
+//! the picture of the frame. Behind it comes one record of what was pressed on and where that is on
+//! the device, then the picture is handed over, whatever becomes of the press. The
 //! last look ([`VideoPress::land`]) is the input backend's own, on the device's thread: the lease and
-//! the connection as for every window, then whether the frame is too old by now, and in the backend
-//! the screen once more.
+//! the connection as for every window, then whether the frame is too old or of another geometry by
+//! now, and in the backend the screen once more.
 //!
 //! **A refusal leaves the window the device**, and the next press goes by what this one found: a
 //! screen read anew replaces the known one whole, its size and its rotation, and one that could only
-//! be told to be another is read again.
+//! be told to be another is read again. A press on a frame that shows a screen of another size than the
+//! known one, as the device says it is now, is made: the person saw it turned. Half a turn no frame
+//! shows, so the press that finds it is refused.
 
 use super::live_control::{Control, completed, control_refusal};
 use super::live_input::{LiveBasis, LiveInput, gesture_fits};
@@ -154,6 +157,7 @@ fn too_long(required: Duration, limit: Duration) -> RuntimeHostError {
 fn video_refused(refusal: VideoRefusal) -> RuntimeHostError {
     let late = match refusal {
         VideoRefusal::StreamEnded => return unusable(LiveViewVideoProblem::NotLive),
+        VideoRefusal::GeometryChanged => return geometry_changed(LiveViewGeometryPart::Size),
         VideoRefusal::TooLate(late) => late,
     };
     let cause = match late.cause {
@@ -180,6 +184,10 @@ const fn screen_read(now: InputScreenState) -> InputScreen {
     }
 }
 
+const fn size_of(screen: InputScreen) -> (u32, u32) {
+    (screen.width, screen.height)
+}
+
 /// What a person is told of a screen that is `now` and was another one: that the window shows it by
 /// now, or cannot tell it from the other, so that they can press again at once; or that it will.
 fn changed_part(frames: &PressFrames, now: InputScreen) -> LiveViewGeometryPart {
@@ -187,7 +195,7 @@ fn changed_part(frames: &PressFrames, now: InputScreen) -> LiveViewGeometryPart 
         .newest()
         .and_then(|frame| frame.placed_on())
         .map(|placed| placed.display);
-    if shows == Some((now.width, now.height)) {
+    if shows == Some(size_of(now)) {
         LiveViewGeometryPart::Rotation
     } else {
         LiveViewGeometryPart::Size
@@ -211,29 +219,43 @@ impl VideoPress {
         self.on.touch
     }
 
-    /// The intent is written: its picture is handed over, whatever becomes of the press, and what was
-    /// pressed on is recorded under `links`, the input's own.
+    /// The intent is written: what was pressed on is recorded under `links`, the input's own, and its
+    /// picture is handed over, whatever becomes of that record or of the press. In this order, for the
+    /// thread that stores the picture writes to the ledger at once, and the finger would wait behind it
+    /// for the record.
     pub(super) fn intent_written(
         &self,
         host: &HostShared,
         links: EventLinksDraft,
     ) -> RuntimeHostResult<()> {
-        let bound = lock(&self.bound, CONTROL)?.take();
-        if let Some(bound) = bound {
-            host.store_press_picture(bound, self.links.clone())?;
+        let recorded = host
+            .append_lifecycle_observed(
+                RuntimeLifecyclePhase::DeviceStateObserved {
+                    outcome: self.mapped.clone(),
+                },
+                links,
+            )
+            .map(|_| ());
+        let bound = self
+            .bound
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let handed = bound.map_or(Ok(()), |bound| {
+            host.store_press_picture(bound, self.links.clone())
+        });
+        match (recorded, handed) {
+            (Ok(()), handed) => handed,
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(picture)) => Err(error.with_related_failure("picture", &picture)),
         }
-        host.append_lifecycle_observed(
-            RuntimeLifecyclePhase::DeviceStateObserved {
-                outcome: self.mapped.clone(),
-            },
-            links,
-        )
-        .map(|_| ())
     }
 
     /// The last look before the finger comes down, on the device's thread: whether the frame may
     /// still be pressed on, and whether the command of an emulator, which has `left` of its time,
-    /// lasts for the whole gesture and its lift (`planned`, once its backend has the plan).
+    /// lasts for the whole gesture and its lift (`planned`, once its backend has the plan). An emulator
+    /// says its screen before it waits for its vendor's gate and not again, so a picture of another
+    /// geometry that came meanwhile is all there is to tell that it turned.
     pub(super) fn land(
         &self,
         host: &HostShared,
@@ -374,11 +396,43 @@ impl HostShared {
                 return Err(control_refusal(LiveViewCode::ControlUnavailable));
             }
         }
+        self.ask_window_screen(request, control, token, None)
+    }
+
+    /// Reads the screen of the device anew, which `known` says was another one, and keeps it with the
+    /// control. Nobody is asked whether the device is still the one the window was opened on: that is
+    /// so while the session that read `known` is there, and a Manager that does not answer just then
+    /// would take the device from the window. `None` also when that session closed by now; the caller
+    /// comes back and finds it gone.
+    fn reread_window_screen(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        control: &Control,
+        token: &LeaseToken,
+        known: &WindowScreen,
+    ) -> Result<Option<WindowScreen>, RequestFailure> {
+        self.ask_window_screen(request, control, token, Some(&known.reader))
+    }
+
+    /// The screen the device's touch says its presses land on now, which the control keeps. `through`:
+    /// by this session of it alone, whose device is the confirmed one.
+    fn ask_window_screen(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        control: &Control,
+        token: &LeaseToken,
+        through: Option<&CaptureGeometrySessionRef>,
+    ) -> Result<Option<WindowScreen>, RequestFailure> {
         let instance = token.instance_id();
         let guard = self.instance_guard(instance)?;
         let Some(admission) = self.try_lock_admission(&guard, instance)? else {
             return Ok(None);
         };
+        if let Some(through) = through
+            && !self.window_session_usable(through)?
+        {
+            return Ok(None);
+        }
         self.check_live_control(control, token)?;
         let registered = self.validated_instance(request, token, control.connection_id())?;
         if registered.instance_id() != control.instance_id()
@@ -405,6 +459,10 @@ impl HostShared {
             OriginModule::DeviceProxy,
             true,
         )?;
+        if through.is_some_and(|through| !through.same_session(&reader)) {
+            // Closed since, and this one opened in its place on a device nobody confirmed.
+            return Ok(None);
+        }
         control.confirm_target();
         if !read.screen.main_display {
             return Err(control_refusal(LiveViewCode::ControlOtherDisplay));
@@ -459,9 +517,17 @@ impl HostShared {
         }
     }
 
+    /// Whether the session `reader` names can still be pressed through, read from memory.
+    fn window_session_usable(&self, reader: &CaptureGeometrySessionRef) -> RuntimeHostResult<bool> {
+        self.execution()?
+            .screen_session_usable(reader)
+            .map_err(|error| RuntimeHostError::execution(CONTROL, &error))
+    }
+
     /// The screen the control knows, while the session that read it can still be pressed through;
     /// else the device is confirmed and its screen read again. One that turned in between is not
-    /// pressed on by surprise: this press is refused, the next one goes by it.
+    /// pressed on by surprise: this press is refused, the next one goes by it. But one of another size
+    /// that the window shows by now is no surprise to who sees it.
     fn window_screen(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -471,18 +537,22 @@ impl HostShared {
     ) -> Result<WindowScreen, RequestFailure> {
         let known = control.screen()?;
         if let Some(known) = &known
-            && self
-                .execution()?
-                .screen_session_usable(&known.reader)
-                .map_err(|error| RuntimeHostError::execution(CONTROL, &error))?
+            && self.window_session_usable(&known.reader)?
         {
             return Ok(known.clone());
         }
         let now = self
             .read_window_screen(request, control, token)?
             .ok_or_else(busy)?;
-        if known.is_some_and(|known| known.screen != now.screen) {
-            return Err(denied(geometry_changed(changed_part(frames, now.screen))));
+        if let Some(known) = known
+            && known.screen != now.screen
+        {
+            let part = changed_part(frames, now.screen);
+            let seen = size_of(known.screen) != size_of(now.screen)
+                && part == LiveViewGeometryPart::Rotation;
+            if !seen {
+                return Err(denied(geometry_changed(part)));
+            }
         }
         Ok(now)
     }
@@ -507,7 +577,7 @@ impl HostShared {
         };
         let (connection, view_id, id) = (control.connection_id(), control.view_id(), control.id());
         let frames = self.watch_control_window(connection, view_id, id)?;
-        let on = self.window_screen(request, control, token, &frames)?;
+        let mut on = self.window_screen(request, control, token, &frames)?;
         let live = self.control_window_live(connection, view_id, id)?;
         let Some(newest) = frames.newest().filter(|_| live) else {
             return Err(denied(unusable(LiveViewVideoProblem::NotLive)));
@@ -533,18 +603,20 @@ impl HostShared {
                 })
         })?;
         let placed = fresh.frame.placed_on().ok_or_else(unknown)?;
-        if placed.display != (on.screen.width, on.screen.height) {
+        if placed.display != size_of(on.screen) {
             // The video shows another screen than the one that was read. Which one it is now only
-            // the device says, and a screen that was turned twice looks like this one too.
-            let now = self
-                .read_window_screen(request, control, token)?
-                .ok_or_else(busy)?
-                .screen;
-            return Err(if now == on.screen {
-                unknown()
-            } else {
-                denied(geometry_changed(changed_part(&frames, now)))
-            });
+            // the device says. Where that is the one the person sees, the press is made on it.
+            let before = on.screen;
+            on = self
+                .reread_window_screen(request, control, token, &on)?
+                .ok_or_else(busy)?;
+            if placed.display != size_of(on.screen) {
+                return Err(if on.screen == before {
+                    unknown()
+                } else {
+                    denied(geometry_changed(changed_part(&frames, on.screen)))
+                });
+            }
         }
         if let Some(limit) = self.window_gesture_limit(control, on.touch, gesture)?
             && Duration::from_millis(gesture_ms) >= limit
@@ -610,6 +682,8 @@ impl HostShared {
             points,
             gesture_ms,
         } = aimed;
+        #[cfg(test)]
+        self.run_aimed_press_hook()?;
         // An emulator's tap is as long as its own setting says, and its worker asks about that.
         let contact = match action {
             InputAction::Tap { x, y } if on.touch == TouchBackendName::Acipb => {
@@ -749,6 +823,32 @@ impl HostShared {
             terminal: sent.terminal,
             ..completed(answer)
         })
+    }
+}
+
+/// Tests: what happens once a press was aimed and nothing of it is bound, written or sent yet.
+#[cfg(test)]
+impl HostShared {
+    fn run_aimed_press_hook(&self) -> RuntimeHostResult<()> {
+        // The lock is let go before it runs, for it may last.
+        let hook = lock(&self.aimed_press_hook_for_test, CONTROL)?.take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl RuntimeHost {
+    /// The next press on a window's video runs `hook`, once, when it was aimed.
+    pub(crate) fn run_on_next_aimed_press_for_test(
+        &self,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(CONTROL)?;
+        *lock(&shared.aimed_press_hook_for_test, CONTROL)? = Some(hook);
+        Ok(())
     }
 }
 

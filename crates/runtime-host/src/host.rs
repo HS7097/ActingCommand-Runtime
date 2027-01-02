@@ -2813,6 +2813,8 @@ impl RuntimeHost {
             #[cfg(test)]
             renewal_refusal_for_test: Arc::new(Mutex::new(None)),
             #[cfg(test)]
+            aimed_press_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
             contained_settlement_unrecorded_for_test: config
                 .contained_settlement_unrecorded_for_test,
             #[cfg(test)]
@@ -8958,6 +8960,10 @@ struct HostShared {
     /// scheduler's place.
     #[cfg(test)]
     renewal_refusal_for_test: Arc<Mutex<Option<SchedulerError>>>,
+    /// Since 0.12.206, test only: the hook the next press on a window's live video runs once when it
+    /// was aimed, before anything of it is bound, written or sent (`HostShared::send_window_press`).
+    #[cfg(test)]
+    aimed_press_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// #411 A65 (Codex's counterexample on #420), test only: see
     /// [`RuntimeHostConfig::with_contained_settlement_unrecorded_for_test`].
     #[cfg(test)]

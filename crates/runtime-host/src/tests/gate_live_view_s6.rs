@@ -14,7 +14,8 @@
 //   Android phone do, until the last close, disconnect, expiry or change of binding. On the UI
 //   connection a held phone shows the frame its gestures name and keeps its prior pause. An EOF
 //   during the input open prevents the first press and gives the phone back. A first-start
-//   pause can leave this member or its sibling unprepared; a failed self-check cannot.
+//   pause can leave this member or its sibling unprepared; a failed self-check cannot. Since 0.12.206
+//   a control on the window's video opens the touch of such a phone afresh too.
 // - s6_h3: no stream is opened, and the view shows S2's words, for an application not named, on a
 //   handset, at the level of no frames, fenced, lent, on an emulator that is off, and on one the
 //   Runtime could not read. A window refuses a stale instance id and unsupported targets. A stale
@@ -1750,6 +1751,18 @@ fn s6_h2_the_shipped_defaults_open_no_stream() {
                 "the window's own open: {events:?}"
             );
         }
+        assert!(matches!(
+            answer(&call(Control::Release { control_id })),
+            Answer::Released { .. }
+        ));
+        // A control on the video opens the touch afresh in the same way. The session the one before
+        // left is closed first, where the phone has one application alone and keeps it.
+        let touch = &members[target].1;
+        let used =
+            || [&touch.open_count, &touch.close_count].map(|count| count.load(Ordering::Acquire));
+        let [opens, closes] = used();
+        let control_id = held(&call(Control::TakeOverVideo {}));
+        assert_eq!(used(), [opens + 1, closes + usize::from(!grouped)]);
         assert!(matches!(
             answer(&call(Control::Release { control_id })),
             Answer::Released { .. }

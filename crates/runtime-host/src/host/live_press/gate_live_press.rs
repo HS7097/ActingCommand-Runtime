@@ -11,8 +11,9 @@
 //! - lp_h3: a picture the window never wrote has changed the screen too, from its own arrival; a
 //!   screen that changed during a hold allows it up to the limit and not past it, before the window
 //!   wrote the change and after; the limits are the settings'.
-//! - lp_h4: a frame of a stream that was replaced counts from the new one's first picture, or from its
-//!   own arrival where that is not known any more; a stream that ended with none after it says so; a
+//! - lp_h4: a frame of a stream that was replaced counts from its own arrival, whatever the new one
+//!   brought first: one that stood for long is too old at once, one just come is not; so does one whose
+//!   own stream no longer knows what came next. A stream that ended with none after it says so; a
 //!   frame the window does not know is too old; the same picture written again has changed nothing.
 //! - lp_h5: the pictures kept: one a step, close together in the last moments and further apart before,
 //!   each asked frame answered by the nearest before it, else after it, by its own number; one that
@@ -30,6 +31,8 @@
 //!   such wait, counts as being behind, and past the limit refuses a frame that came in time too.
 //! - lp_h10: frames of two geometries in one step keep a picture each, in the last moments and before;
 //!   a frame whose own geometry has no picture left is not answered by the other's.
+//! - lp_h11: once the stream's newest picture has another size no frame of before it is good, written
+//!   or not, and a frame of its own size is.
 
 use super::*;
 use actingcommand_contract::{CaptureExtent, CaptureFrameCrop};
@@ -53,6 +56,8 @@ struct ScriptState {
     ended: bool,
     /// The window a lag was asked for in last.
     window: Option<Duration>,
+    /// Its pictures are [`SIZE`] on its side.
+    turned: bool,
 }
 
 #[derive(Default)]
@@ -71,9 +76,10 @@ impl LiveStreamSource for Script {
         if state.ended {
             LiveStreamWait::Ended
         } else if newest > after_sequence {
-            let pixels = vec![0; (SIZE.0 * SIZE.1 * 3) as usize];
+            let (width, height) = if state.turned { (SIZE.1, SIZE.0) } else { SIZE };
+            let pixels = vec![0; (width * height * 3) as usize];
             LiveStreamWait::Picture(
-                LiveStreamPicture::from_rgb8(newest, SIZE.0, SIZE.1, pixels, UNIX_EPOCH, None)
+                LiveStreamPicture::from_rgb8(newest, width, height, pixels, UNIX_EPOCH, None)
                     .expect("a picture of its size"),
             )
         } else {
@@ -375,20 +381,41 @@ fn lp_h4_a_frame_of_another_stream_and_one_the_window_does_not_know() {
     window.at(5_600);
     let other = window.writes();
     window.at(6_000);
+    // What the screen did in between nobody saw: the picture these two are of came at 1 000, and the
+    // screen can have changed right after.
     for frame in [first, again] {
-        assert_eq!(window.judge(frame, 0), Ok(Some(1_000)), "frame {frame}");
+        assert_eq!(
+            window.judge(frame, 0),
+            late(LateCause::Superseded, 5_000, 3_000),
+            "frame {frame}"
+        );
     }
     assert_eq!(window.judge(other, 0), Ok(None));
 
-    // A third one, that ran for long before: the frame can have been replaced as it came at most.
+    // One that had just come as its stream was replaced is good for as long as any other.
     window.change_stream();
-    window.comes(100, 0);
     window.comes(6_100, 0);
-    window.script.state().forgotten = 1;
     window.at(6_200);
+    let third = window.writes();
+    window.at(8_500);
+    assert_eq!(window.judge(other, 0), Ok(Some(3_000)), "since 5 500");
+    window.at(8_501);
+    assert_eq!(
+        window.judge(other, 0),
+        late(LateCause::Superseded, 3_001, 3_000)
+    );
+
+    // So does one count whose own stream no longer knows the picture that came next.
+    window.comes(9_000, 0);
+    window.comes(9_100, 0);
+    window.script.state().forgotten = 2;
+    window.at(9_200);
     window.writes();
-    window.at(6_500);
-    assert_eq!(window.judge(other, 0), Ok(Some(1_000)), "since 5 500");
+    assert_eq!(
+        window.judge(third, 0),
+        late(LateCause::Superseded, 3_100, 3_000),
+        "since 6 100"
+    );
 
     // A number is known for as long as the longest gesture on its frame could still be in time.
     window.at(6_200 + 63_000);
@@ -743,4 +770,25 @@ fn lp_h10_frames_of_two_geometries_keep_a_picture_each_and_none_stands_in_for_th
     // The upright one's time is over and the turned one's is not.
     window.shows(93_010);
     assert_eq!(pictured(&window), [None, Some(turned), Some(turned)]);
+}
+
+#[test]
+fn lp_h11_a_frame_of_before_a_turn_is_none_to_press_on_once_the_stream_shows_it() {
+    let mut window = Window::open(PressSettings::default());
+    window.frames.keep();
+    let before = window.shows(1_000);
+    let last = window.shows(1_100);
+    assert_eq!(window.judge(before, 0), Ok(Some(0)));
+    window.script.state().turned = true;
+    window.comes(1_200, 0);
+    let refused = Err(VideoRefusal::GeometryChanged);
+    for frame in [before, last] {
+        assert_eq!(window.judge(frame, 0), refused, "{frame}: not written yet");
+    }
+    window.geometry = 2;
+    let turned = window.writes();
+    for frame in [before, last] {
+        assert_eq!(window.judge(frame, 0), refused, "{frame}: written");
+    }
+    assert_eq!(window.judge(turned, 60_000), Ok(None));
 }

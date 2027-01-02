@@ -933,7 +933,8 @@ impl RuntimeHost {
                 ..input::RuntimeInputContext::default()
             },
         );
-        // What a press was made on is recorded behind its picture, and a reader knows one by it.
+        // A reader knows a press by the record of what it was made on, wherever that lies: here behind
+        // the picture, of a window's press before it.
         let (width, height) = frame.picture.size();
         let fate = match &bound {
             Ok(bound) if bound.shared() => LiveViewPressPictureFate::Shared,

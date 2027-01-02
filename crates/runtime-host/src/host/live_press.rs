@@ -22,6 +22,13 @@
 //!   more frames than its cap lets in. While there is none, what is known is how far behind the video
 //!   is: the frame's own lag. A gesture is played on the device once it is over, so one during which
 //!   the screen changed plays on the changed screen: it may only be short.
+//! - **Another stream.** All this is one stream's word. Where the window follows another one by now,
+//!   the video was gone in between for as long as it took, and nobody saw when the screen changed: a
+//!   frame of before counts from when it came itself, as it does where its own stream no longer knows
+//!   what came next. So one the screen had stood on is too old at once, and one that had only just come
+//!   is good for as long as any other.
+//! - **Another geometry.** A frame is none to press on once the newest picture, written or not, has
+//!   another size or shows another part of the display: the screen was turned since.
 //! - **A queue that is over.** A picture that came late came through a queue, whose next one follows
 //!   at once. The last of it, which the screen stood still on, has no other after it to say that the
 //!   video caught up, and would be too old for as long as the screen stands. So once the stream
@@ -207,8 +214,7 @@ struct Change {
 
 impl Change {
     /// The screen changed from `frame` to `newer`, the first picture past it: not before `frame` was
-    /// on it itself, which is also the longest ago it can have been where the stream no longer knows
-    /// of that picture.
+    /// on it itself, which is also the longest ago it can have been where nothing says when it did.
     fn after(frame: &ShownFrame, newer: Option<Arrival>) -> Self {
         let own = Arrival {
             at_ms: frame.arrived_at_ms,
@@ -227,7 +233,8 @@ impl Change {
 pub(crate) struct Came {
     now_ms: u64,
     own: Arrival,
-    /// The first picture past the frame the window shows; `None` when the stream no longer knows.
+    /// The first picture past the frame the window shows; `None` when the stream no longer knows, or
+    /// is another one than that frame's and never did.
     newer: Option<Arrival>,
 }
 
@@ -258,6 +265,8 @@ pub(crate) struct TooLate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoRefusal {
     TooLate(TooLate),
+    /// The stream's newest picture has another size, or shows another part of the display.
+    GeometryChanged,
     /// The stream of the window's newest frame ended: nothing says whether the screen changed.
     StreamEnded,
 }
@@ -336,7 +345,8 @@ impl PressFrames {
     }
 
     /// How the picture `sequence` of `stream`, just read by a serve that began at `now_ms`, came,
-    /// and how the first one past the window's newest frame did: of another stream, its first.
+    /// and how the first one past the window's newest frame did, which only that frame's own stream
+    /// can tell.
     pub(crate) fn came(&self, stream: &LiveStream, sequence: u64, now_ms: u64) -> Came {
         let shows = {
             let shown = self.shown();
@@ -345,7 +355,7 @@ impl PressFrames {
                 .as_ref()
                 .is_some_and(|last| last.same_stream(stream));
             let newest = shown.frames.back().filter(|_| same);
-            newest.map_or(0, |kept| kept.frame.stream_seq)
+            newest.map(|kept| kept.frame.stream_seq)
         };
         let at = Instant::now();
         let unknown = Arrival {
@@ -357,7 +367,8 @@ impl PressFrames {
             own: self
                 .arrival(stream, sequence, at, now_ms)
                 .unwrap_or(unknown),
-            newer: self.arrival(stream, shows.saturating_add(1), at, now_ms),
+            newer: shows
+                .and_then(|shows| self.arrival(stream, shows.saturating_add(1), at, now_ms)),
         }
     }
 
@@ -502,20 +513,26 @@ impl PressFrames {
         });
         let (frame, change, newest, stream) = {
             let shown = self.shown();
-            let newest = shown.frames.back().ok_or(gone)?.frame.stream_seq;
+            let newest = shown.frames.back().ok_or(gone)?.frame;
             let stream = shown.stream.clone().ok_or(gone)?;
             let kept = shown.known(frame_seq).ok_or(gone)?;
             (kept.frame, kept.change, newest, stream)
         };
-        let (stream_seq, unwritten) = match stream.wait_newer(newest, Duration::ZERO) {
+        let waited = stream.wait_newer(newest.stream_seq, Duration::ZERO);
+        let (stream_seq, shows, unwritten) = match waited {
             LiveStreamWait::Ended => return Err(VideoRefusal::StreamEnded),
-            LiveStreamWait::Unchanged => (newest, None),
+            LiveStreamWait::Unchanged => (newest.stream_seq, (newest.video, newest.placed), None),
             LiveStreamWait::Picture(picture) => {
-                let first = newest.saturating_add(1);
+                let first = newest.stream_seq.saturating_add(1);
                 let newer = self.arrival(&stream, first, Instant::now(), now_ms);
-                (picture.sequence(), Some(Change::after(&frame, newer)))
+                let shows = (picture.size(), picture.geometry());
+                let change = Change::after(&frame, newer);
+                (picture.sequence(), shows, Some(change))
             }
         };
+        if shows != (frame.video, frame.placed) {
+            return Err(VideoRefusal::GeometryChanged);
+        }
         // Asked after it was seen that there is no newer picture: one that comes in between ends the
         // wait this tells of.
         let screen = match change.or(unwritten) {

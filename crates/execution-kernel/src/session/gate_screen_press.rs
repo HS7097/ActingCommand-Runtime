@@ -615,6 +615,55 @@ fn screen_press_k7_whether_the_reader_can_still_be_pressed_through_is_told() {
     assert!(!usable(&next), "the kernel is closed");
 }
 
+/// Closes the instance's session as it is dropped. The kernel drops what its caller holds over the
+/// registration once it found the session a press names, and before it gives that one the press.
+struct ClosesOnceFound<'a>(&'a Bench);
+
+impl Drop for ClosesOnceFound<'_> {
+    fn drop(&mut self) {
+        self.0
+            .kernel
+            .close_instance(self.0.instance, DeviceCloseAuthority::LocalOnly)
+            .expect("the session closes");
+    }
+}
+
+// The session that read the screen is still there as the kernel looks for it and closed as the press
+// comes to it: refused as where it was gone before, in the same code and with the same mark, the window
+// not asked, the step given back, nothing pressed and no other session opened.
+#[test]
+fn screen_press_k9_a_session_that_closes_once_it_was_found_presses_nothing() {
+    let bench = Bench::new();
+    let (_, reader) = bench.read().expect("the screen");
+    let window = Arc::new(Window::default());
+    let step = step_witness(bench.instance);
+    let error = bench
+        .kernel
+        .input_on_screen(
+            &reader,
+            bench.kernel.prepare_input(TAP).expect("the plan"),
+            SCREEN,
+            Arc::clone(&window) as Arc<dyn InputOperationCheck>,
+            Arc::clone(&step),
+            ClosesOnceFound(&bench),
+        )
+        .expect_err("it closed just then");
+    assert_eq!(
+        error.code().as_str(),
+        ExecutionKernelCode::ExecutionSessionClosed.as_str()
+    );
+    assert!(error.input_refused_holding_nothing());
+    assert_eq!(error.failure_context().input_screen_change(), None);
+    assert_eq!(error.instance_id(), Some(bench.instance));
+    assert_eq!(Arc::strong_count(&step), 1, "the step is the caller's");
+    assert!(window.0.lock().expect("plans").is_empty());
+    assert!(bench.script().pressed.is_empty());
+    assert_eq!(bench.script().closed, 1, "by that close alone");
+    assert_eq!(bench.script().opened, [BackendOpenEntry::Input]);
+    assert!(!bench.kernel.has_session(bench.instance).expect("sessions"));
+    bench.kernel.close().expect("the kernel closes");
+}
+
 // A press that meets its session waiting for its owner's close is refused and presses nothing, the
 // window not asked and the step given back before the answer. No backend is closed for it, however
 // often it comes: the owner's close finds the input there and closes it, once.
