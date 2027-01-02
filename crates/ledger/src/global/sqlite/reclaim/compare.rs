@@ -92,6 +92,8 @@ pub enum LedgerReclaimCheck {
     StartReadsPresent,
     /// SQLite finds the whole file sound.
     StructureSound,
+    /// The new file is, byte for byte, the one that passed before. Only where it is compared again.
+    FileSame,
     /// The files of the old database are as they were before the first read.
     SourceUnchanged,
 }
@@ -111,6 +113,7 @@ impl LedgerReclaimCheck {
             Self::LatestPresent => "latest_present",
             Self::StartReadsPresent => "start_reads_present",
             Self::StructureSound => "structure_sound",
+            Self::FileSame => "file_same",
             Self::SourceUnchanged => "source_unchanged",
         }
     }

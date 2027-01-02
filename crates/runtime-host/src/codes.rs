@@ -3345,6 +3345,12 @@ actingcommand_contract::outcome_locations! {
         WaitLabArrival => "wait_lab_arrival",
         WithholdPolicyInstanceAvailability => "withhold_policy_instance_availability",
         WriteCatalogState => "write_catalog_state",
+        /// Workflow #285 R4: writing build.json beside a ledger database written anew, the last thing
+        /// that is written of it, once it passed every check.
+        WriteLedgerReclaimBuild => "write_ledger_reclaim_build",
+        /// Workflow #285 R4: writing which ledger records this Runtime read, for a rehearsal that asks
+        /// for it (`ledger_observer.start_read_log_path`), at the end of the start and of the close.
+        WriteLedgerStartReads => "write_ledger_start_reads",
         WriteOwnerFile => "write_owner_file",
         // Workflow #378 A3: the stages of runtime lifecycle failures (`runtime.failed`), which
         // were the dotted tokens `runtime.lifecycle.*`; since A2-P also the detail's stage.

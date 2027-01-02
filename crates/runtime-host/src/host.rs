@@ -1992,6 +1992,26 @@ impl RuntimeHost {
         )
     }
 
+    /// Offline `actingd ledger-maintenance reclaim-build` (Workflow #285 R4): writes a new database
+    /// beside a stopped root, or a marked copy of one, without the records of an approved plan, and
+    /// compares the two; with the request's `compare` it only compares them again. The root is only
+    /// read, and the new database is put nowhere. `look` is asked while it runs, and stops it with
+    /// `true`; see `contracts/ledger-maintenance.md`, "A database without the reclaimed records".
+    pub fn ledger_reclaim_build(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerReclaimBuildRequest,
+        look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+    ) -> Result<crate::LedgerReclaimBuildReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::reclaim::build::run(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            look,
+        )
+    }
+
     /// Offline `actingd unlock-owner`; see `contracts/actingd-unlock-owner.md`.
     pub fn unlock_owner(
         config: RuntimeHostConfig,

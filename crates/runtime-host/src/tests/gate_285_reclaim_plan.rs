@@ -29,6 +29,10 @@ use crate::{
 use actingcommand_ledger::LEDGER_DUMP_FILE_NAME;
 use actingcommand_runtime_database::{DATABASE_FILE, DatabaseLocation, RuntimeDatabase, digest};
 
+// Workflow #285 R4: `ledger-maintenance reclaim-build`, by the plans of such roots.
+#[path = "gate_285_reclaim_build.rs"]
+mod gate_285_reclaim_build;
+
 const SCHEMA: &str = "actingcommand.ledger-reclaim-plan-request.v1";
 const PLAN_FILES: [&str; 3] = ["plan.bits", "plan.json", "plan.md"];
 /// Both frame folders: no frame was ever captured on most of these roots.
@@ -113,8 +117,9 @@ fn copied(root: &TempDir) -> TempDir {
     copy
 }
 
-/// The mark of the copy at `copy`, which names the files of its database as they are.
-fn mark(copy: &Path) -> serde_json::Value {
+/// The mark of the copy at `copy`, which names the files of its database as they are and `list`, the
+/// list of its frames' files.
+fn mark(copy: &Path, list: &str) -> serde_json::Value {
     let mut files = Vec::new();
     for file in [copy.join(DATABASE_FILE), log(copy)] {
         let byte_count = fs::metadata(&file).map_or(0, |file| file.len());
@@ -132,6 +137,10 @@ fn mark(copy: &Path) -> serde_json::Value {
         "source": "fixture",
         "copied_at_unix_ms": COPIED_AT_MS,
         "files": files,
+        "files_list": {
+            "byte_count": list.len(),
+            "sha256": digest(list.as_bytes()),
+        },
     })
 }
 
@@ -207,8 +216,12 @@ fn started(root: &TempDir, instance: InstanceId) -> RuntimeHost {
 /// its facts into the ledger. A start may still settle what the two before it left and began on, so the
 /// first one's records lie before every place it reads back to.
 fn root_of_five_starts() -> TempDir {
+    root_of_five_starts_with(instance_id())
+}
+
+/// The same, of Runtimes with the instance `instance`.
+fn root_of_five_starts_with(instance: InstanceId) -> TempDir {
     let root = TempDir::new().expect("tempdir");
-    let instance = instance_id();
     let host = started(&root, instance);
     for observation in 1..=3_u64 {
         host.publish_fact(FactRecord {
@@ -329,7 +342,7 @@ fn r1_h2_a_marked_copy_is_planned_without_asking_its_writer() {
             Some(member.to_owned()),
         )
     };
-    let whole = mark(copy.path());
+    let whole = mark(copy.path(), &listed);
     let with = |name: &str, value: serde_json::Value| {
         let mut mark = whole.clone();
         mark[name] = value;
@@ -337,12 +350,13 @@ fn r1_h2_a_marked_copy_is_planned_without_asking_its_writer() {
     };
     let mut of_another_length = whole["files"].clone();
     of_another_length[0]["byte_count"] = 1.into();
-    let list_of = |bytes: &[u8]| {
-        serde_json::json!({
-            "byte_count": bytes.len(),
-            "sha256": digest(bytes),
-        })
-    };
+    let of_another_list = mark(copy.path(), "another list")["files_list"].clone();
+    // Since R4 the mark says which list was made with the copy, or it is no mark.
+    let mut of_no_list = whole.clone();
+    of_no_list
+        .as_object_mut()
+        .expect("the mark's members")
+        .remove("files_list");
     for (wrong, member) in [
         (with("files", of_another_length), "/files"),
         (with("fixture", 1.into()), ""),
@@ -350,14 +364,15 @@ fn r1_h2_a_marked_copy_is_planned_without_asking_its_writer() {
             with("source_head_sequence", 1.into()),
             "/source_head_sequence",
         ),
-        (with("files_list", list_of(b"another list")), "/files_list"),
+        (with("files_list", of_another_list), "/files_list"),
+        (of_no_list, ""),
     ] {
         put(copy.path(), &wrong);
         let refusal = asked(out.path(), Some(&list)).expect_err("the mark is not this copy's");
         assert_eq!(refused(&refusal), invalid(member), "{refusal}");
     }
 
-    put(copy.path(), &with("files_list", list_of(listed.as_bytes())));
+    put(copy.path(), &whole);
     let unlisted = asked(out.path(), None).expect_err("the frames of a copy have to be listed");
     assert_eq!(refused(&unlisted), arguments("/files_list"));
     assert!(empty(out.path()), "no refusal wrote anything");
@@ -530,7 +545,8 @@ fn r1_h6_a_copy_whose_log_was_not_merged_gives_the_plan_of_the_merged_one() {
 
     let desk = TempDir::new().expect("a folder for the list");
     let list = desk.path().join("files.txt");
-    fs::write(&list, listing(root.path())).expect("the list of its files");
+    let listed = listing(root.path());
+    fs::write(&list, &listed).expect("the list of its files");
     let planned = |copy: &TempDir| {
         let out = TempDir::new().expect("an empty folder");
         let mut members = before(out.path(), now);
@@ -538,8 +554,8 @@ fn r1_h6_a_copy_whose_log_was_not_merged_gives_the_plan_of_the_merged_one() {
         plan(copy, members).expect("a marked copy is planned");
         out
     };
-    put(merged.path(), &mark(merged.path()));
-    put(copy.path(), &mark(copy.path()));
+    put(merged.path(), &mark(merged.path(), &listed));
+    put(copy.path(), &mark(copy.path(), &listed));
     let untouched = files(copy.path());
     let untouched_log = fs::read(log(copy.path())).expect("the copy's log");
     // The mark is the same for both: the second plan would be refused if the first had changed a length.
@@ -598,16 +614,22 @@ fn r1_h7_a_plan_given_no_frame_is_refused_unless_the_request_says_there_is_none(
 
     // A copy: its list is empty, names the frames of one folder, and names those of both.
     let copy = copied(&root);
-    put(copy.path(), &mark(copy.path()));
-    fs::write(&list, "\n").expect("an empty list");
+    let lists = |files: &str| {
+        fs::write(&list, files).expect("the list of the copy's files");
+        put(copy.path(), &mark(copy.path(), files));
+    };
+    lists("\n");
     let not_both: [&[&str]; 3] = [&[], &["artifacts"], &["kept"]];
     for said in not_both {
         refuses(&copy, said, Some(&list));
     }
-    fs::write(&list, kept.display().to_string()).expect("a list of kept frames alone");
+    lists(&kept.display().to_string());
     refuses(&copy, &[], Some(&list));
-    let both = format!("{}\n{}\nkept/.moves\n", live.display(), kept.display());
-    fs::write(&list, both).expect("a list of both folders");
+    lists(&format!(
+        "{}\n{}\nkept/.moves\n",
+        live.display(),
+        kept.display()
+    ));
     refuses(&copy, &["kept"], Some(&list));
     asked(&copy, &[], Some(&list)).expect("a copy with frames in both folders");
     assert_eq!(
