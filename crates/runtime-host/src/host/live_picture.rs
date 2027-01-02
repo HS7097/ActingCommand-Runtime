@@ -39,6 +39,8 @@
 //! the ledger's own does, as everywhere.
 
 use super::*;
+#[cfg(test)]
+use crate::codes::LiveViewPressPictureFate;
 use crate::codes::{LiveViewCode, LiveViewPictureAbsence};
 use actingcommand_contract::{ArtifactPinReason, os_error_outcome};
 use actingcommand_device::{
@@ -892,9 +894,21 @@ impl RuntimeHost {
     /// which every tap these tests send wrote its intent, before the input's answer is looked at.
     pub(crate) fn press_on_video_for_test(
         &self,
+        sent_as: (&RuntimeRequest, &LeaseToken, ConnectionId),
+        frame: &PressFrame,
+        settings: PressPictureSettings,
+    ) -> RuntimeHostResult<Result<FrameId, LiveViewPictureAbsence>> {
+        self.press_with_picture_for_test(sent_as, frame, settings, true)
+    }
+
+    /// [`Self::press_on_video_for_test`], and with `on_video` unset an input that is no press on a
+    /// window's video, whose own picture is recorded behind its intent all the same.
+    pub(crate) fn press_with_picture_for_test(
+        &self,
         (request, token, connection): (&RuntimeRequest, &LeaseToken, ConnectionId),
         frame: &PressFrame,
         settings: PressPictureSettings,
+        on_video: bool,
     ) -> RuntimeHostResult<Result<FrameId, LiveViewPictureAbsence>> {
         let shared = self.shared_ref(CONTROL)?;
         let request = request.validate().expect("a valid request");
@@ -919,8 +933,39 @@ impl RuntimeHost {
                 ..input::RuntimeInputContext::default()
             },
         );
+        // What a press was made on is recorded behind its picture, and a reader knows one by it.
+        let (width, height) = frame.picture.size();
+        let fate = match &bound {
+            Ok(bound) if bound.shared() => LiveViewPressPictureFate::Shared,
+            Ok(_) => LiveViewPressPictureFate::Bound,
+            Err(LiveViewPictureAbsence::Capacity) => LiveViewPressPictureFate::Capacity,
+            Err(_) => LiveViewPressPictureFate::Busy,
+        };
+        let mapped = Outcome::new(LiveViewCode::PressMapped)
+            .operation(CONTROL)
+            .frame_seq(frame.frame_seq)
+            .geometry_seq(frame.geometry_seq)
+            .source_seq(frame.picture.sequence())
+            .image_width(width)
+            .image_height(height)
+            .video_width(width)
+            .video_height(height)
+            .screen_width(width)
+            .screen_height(height)
+            .crop_left(0_u32)
+            .crop_top(0_u32)
+            .press_points([live_video::point_record(((1, 1), (1, 1)))])
+            .frame_age_ms(0_u64)
+            .live_view_press_picture(fate);
+        let links = PressLinks::of(&request, device, token, None);
         if let Ok(bound) = bound {
-            shared.store_press_picture(bound, PressLinks::of(&request, device, token, None))?;
+            shared.store_press_picture(bound, links.clone())?;
+        }
+        if on_video {
+            shared.append_lifecycle_observed(
+                RuntimeLifecyclePhase::DeviceStateObserved { outcome: mapped },
+                links.events,
+            )?;
         }
         let (sent, _) = sent.map_err(|failure| *failure.error)?;
         let RuntimeResult::InputCommitted { action_id } = sent.result else {

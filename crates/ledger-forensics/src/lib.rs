@@ -1232,13 +1232,20 @@ fn task_evidence_relation(
     }
 }
 
-/// Since 0.12.206: the requests of the inputs no run sent, over the whole snapshot and not only the
-/// page being judged: a picture of a press can be stored under the request of an earlier press.
+/// Since 0.12.206: the requests of the presses made on a window's live video, over the whole snapshot
+/// and not only the page being judged: a picture of a press can be stored under the request of an
+/// earlier press. Such a press is told by the record of what it was made on, known by the value that
+/// says what became of its picture. An input of any other kind has none: the picture a tool takes of
+/// its own before it presses is no picture of a press, however late it is recorded.
 fn press_requests(events: &[PersistedEvent]) -> BTreeSet<RequestId> {
     events
         .iter()
         .filter(|event| {
-            event.event_type() == EventType::InputIntent && event.links().run_id().is_none()
+            event.links().run_id().is_none()
+                && event
+                    .payload()
+                    .outcome()
+                    .is_some_and(|outcome| outcome.value("live_view_press_picture").is_some())
         })
         .filter_map(|event| event.links().request_id().copied())
         .collect()

@@ -672,13 +672,7 @@ impl HostShared {
             .screen_height(on.screen.height)
             .crop_left(placed.from.0)
             .crop_top(placed.from.1)
-            .press_points(points.into_iter().map(|(image, device)| {
-                Record::new()
-                    .image_x(image.0)
-                    .image_y(image.1)
-                    .device_x(device.0)
-                    .device_y(device.1)
-            }))
+            .press_points(points.into_iter().map(point_record))
             .frame_age_ms(frame_age_ms)
             .live_view_press_picture(fate);
         if let Some(bound) = &bound {
@@ -756,6 +750,15 @@ impl HostShared {
             ..completed(answer)
         })
     }
+}
+
+/// An item of `press_points`.
+pub(super) fn point_record((image, device): PressPoint) -> Record {
+    Record::new()
+        .image_x(image.0)
+        .image_y(image.1)
+        .device_x(device.0)
+        .device_y(device.1)
 }
 
 /// A press without a picture of the frame it was made on, and why.
