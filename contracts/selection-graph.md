@@ -253,8 +253,12 @@ relative to the match's top-left corner:
   ([candidate-projection.md](candidate-projection.md), section Generation). Absent, there is no such
   step, which is not the same as `0`: `0` leaves out every instance that overlaps another one at
   all. An author writes a value above the overlap of two neighbouring objects' instance rectangles
-  (`0` only where they never touch) and below that of one object found twice. It does not stand in
-  for the anchor's threshold: a false match far from every object stays an instance.
+  (`0` only where they never touch) and below that of one object found twice. Too low a value leaves
+  a real object out, which a layout without a scan never fails for: `observe` of a saved frame says
+  how many matches were left out. Of two matches on one object the one of the higher score stays,
+  which need not be the one placed right: the value cannot choose between them, the anchor must score
+  the right place higher. Nor does it stand in for the anchor's threshold: a false match far from
+  every object stays an instance.
 - Workflow #404 FS-2 (since 0.12.43): a feature `{"name", "value": "anchor_milli"}` reads no
   target: it carries the instance's own anchor match score (section Feature values).
 - `readable_band` is an absolute rectangle; absent, it is the whole frame. An instance is
@@ -1783,6 +1787,14 @@ fact_key, reading_problem}`). `fields` is the run's fields report (`fields_v1`) 
 records it, with every field its declaration classifies `personal` redacted (no `raw_text`,
 `normalized_text`, `value`, `detail` or `extraction`; `redacted` true). Each is absent when the
 run took none.
+
+Since 0.12.206, over a layout that declares `instance_suppress_iou_milli`
+([candidate-projection.md](candidate-projection.md), "Generation"), the tools say how many anchor
+matches that left out, `suppressed_instances`, 0 among them: a whole `replay` in each single-frame
+select step, of the frame the step's decision record was decided on; the kernel's `dry_run_select`
+beside its projection; and a scan's replay (`--select`, `--scan`) and dry run in each coverage
+viewport. Over any other layout the answers are as before, byte for byte. A scan that failed gives no
+viewport; `observe` over the saved frame says what was left out of it.
 
 Workflow #406 T4: `package dry-run` and a whole `replay` draw every box point as a run does, from
 the run's seed (`--seed <u64>`, else 0) and the touch keys of the root configuration the Lab

@@ -226,12 +226,21 @@ scene and the admitted pack, nothing else; the layouts it reads are declared as 
    its instance rectangle with that of one already taken, each rectangle placed and scaled as the
    candidate's `rect` below (integer arithmetic; `0` suppresses any overlap, and an overlap of
    exactly the value suppresses nothing). So of two matches on one object the one of the higher
-   score stays, in whatever order they were found. A layout without the member has no such step and projects as
-   before, byte for byte. How many matches the step left out is in no projection, hash or record: a
-   list reading's dry run gives it for each viewport
-   ([resource-readings.md](resource-readings.md), "List readings", "Offline"), and the budget
-   failure below names it, `suppressed_instances`. The anchor rectangles a scan settles by are the
-   same instances, so a match the step leaves out cannot keep a list from standing still.
+   score stays, in whatever order they were found; the step judges the score alone, never which of
+   the two is placed right, and a value below the overlap of two neighbouring objects leaves one of
+   them out with no failure of the projection. A layout without the member has no such step and
+   projects as before, byte for byte. The anchor rectangles a scan settles by are the same
+   instances, so a match the step leaves out cannot keep a list from standing still, nor its next
+   viewport from being placed.
+
+   How many matches the step left out is in no projection, hash or decision record, and a run's
+   evidence does not hold it. The tools give it as `suppressed_instances`, 0 among them, for a
+   layout that declares the member only: `observe`, on a saved frame or a captured one
+   ([contained-page-observation.md](contained-page-observation.md), "How many matches a layout left
+   out"); a whole `replay` and the kernel's dry run of a single-frame select, and, for each viewport,
+   the replay of a select's scan ([selection-graph.md](selection-graph.md), "Offline") and
+   `package list-check` ([resource-readings.md](resource-readings.md), "List readings", "Offline").
+   The detail of the budget failure below names it too.
 
    More matches than `max_instances` after suppression (both, where the layout declares the second)
    fail with `candidate_projection_budget_exceeded`

@@ -3416,6 +3416,20 @@ pub trait ContainedTaskRuntime {
         Ok(())
     }
 
+    /// Since 0.12.206 (`contracts/candidate-projection.md`, "Generation"): how many anchor matches
+    /// the layout's `instance_suppress_iou_milli` left out of the frame the single-frame select
+    /// step `step_index` decided on, 0 among them, right after that decision's record, which has no
+    /// place for it; never for a layout that does not declare the member. Only a replay of saved
+    /// frames keeps it, beside the step's record in its answer; the default keeps nothing, and the
+    /// host's ledger and diagnostics hold no such count.
+    fn record_suppressed_instances(
+        &mut self,
+        _step_index: u32,
+        _suppressed: usize,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
     /// ACT-4 (Workflow #407, register §1.254): one evaluation of a target an operation's
     /// `expect_after` lists, on the frame it judges and with the time it took: the decision frame
     /// of the step's input before any frame after it is taken, or a frame right after its capture.

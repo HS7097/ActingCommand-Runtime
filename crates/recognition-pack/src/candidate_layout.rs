@@ -1048,20 +1048,25 @@ impl SceneEvaluation<'_> {
     /// [`Self::project_candidates`] on this context's scene, and beside the projection what the
     /// OCR read of each actionable instance's identity feature saw ([`CandidateNameRead`]), in the
     /// order the projection reads them. The projection is the same one, byte for byte; the reads
-    /// enter no hash and no record.
+    /// enter no hash and no record. Since 0.12.206 also how many anchor matches the layout's
+    /// `instance_suppress_iou_milli` took out ([`CandidatePoolJudgements::suppressed_instances`]).
     pub fn project_candidates_read(
         &self,
         layout_id: &str,
-    ) -> Result<(CandidateProjection, Vec<CandidateNameRead>), CandidateProjectionFailure> {
+    ) -> Result<
+        (CandidateProjection, Vec<CandidateNameRead>, Option<usize>),
+        CandidateProjectionFailure,
+    > {
         let mut reads = Vec::new();
+        let mut judged = CandidatePoolJudgements::default();
         let (projection, _) = self.project_reading(
             layout_id,
             &[self.scene],
             &mut |_, _, _, _| Ok(()),
             Some(&mut reads),
-            &mut CandidatePoolJudgements::default(),
+            &mut judged,
         )?;
-        Ok((projection, reads))
+        Ok((projection, reads, judged.suppressed_instances()))
     }
 
     /// [`Self::project_candidates_placed_with_samples`], and (Workflow #463 SEL-GRID G2) into
