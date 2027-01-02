@@ -69,10 +69,10 @@
 //!   stored, of all the windows of the Runtime together.
 //! - `control.picture_stop_within_ms` (`0..=`[`MAX_CONTROL_PICTURE_STOP_WITHIN_MS`], default 5000): how
 //!   long the Runtime's stop goes on storing them; what is left then is recorded as not stored.
-//! - `control.press_margin_ms` (`1000..=10000`, default 5000; `actingd-config` 88): how much longer than
-//!   its gesture a press keeps its window's lease at least, for what comes before the finger and for the
-//!   answer, before which nothing on the connection can renew it. The longest lease less this is what a
-//!   gesture has to stay under.
+//! - `control.press_margin_ms` (`3000..=10000`, default 5000; `actingd-config` 88): how much longer than
+//!   its gesture a press keeps its window's lease at least, for what comes before the finger (a phone's
+//!   touch opened again among it) and for the answer, before which nothing on the connection can renew
+//!   it. The longest lease less this is what a gesture has to stay under.
 //!
 //! The list refuses, each `config_value_invalid` naming the key: a value that is no list or an entry
 //! that is no string, `wrong_type`; too many entries or one that is no alias, `out_of_range`; an
@@ -244,9 +244,11 @@ const PICTURE_STOP_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: MAX_CONTROL_PICTURE_STOP_WITHIN_MS as i64,
 };
-/// At its most a gesture may still be twenty seconds long: a view's longest lease is thirty.
+/// At its least it still holds what a phone's touch takes to be opened again on the way, some 1.6
+/// seconds, and the rest beside that. At its most a gesture may still be twenty seconds long: a view's
+/// longest lease is thirty.
 const PRESS_MARGIN_RANGE: KeyRange = KeyRange::Integer {
-    min: 1_000,
+    min: 3_000,
     max: 10_000,
 };
 
@@ -556,7 +558,7 @@ pub struct LiveViewControlSettings {
     pub picture_queue_max: u32,
     /// `picture_stop_within_ms` (`0..=9000`).
     pub picture_stop_within_ms: u64,
-    /// `press_margin_ms` (`1000..=10000`).
+    /// `press_margin_ms` (`3000..=10000`).
     pub press_margin_ms: u64,
 }
 

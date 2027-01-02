@@ -1161,7 +1161,7 @@ outcome_keys! {
     // from opening or its controller's action from being done (`live_view_phone_unready`). ----
     live_view_phone_state: vocab(live_view_phone_state),
     // ---- The pictures of a press on a window's live video (since 0.12.206): why one was not stored
-    // (`live_view_press_after_absent`). ----
+    // (`live_view_after_picture_absent`). ----
     live_view_picture_absence: vocab(live_view_picture_absence),
     // ---- Control on a window's live video (since 0.12.206; contracts/live-view.md, "Control on the
     // live video"): in what the screen was not the one a press was for

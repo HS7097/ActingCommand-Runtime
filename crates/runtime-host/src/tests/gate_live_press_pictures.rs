@@ -315,12 +315,12 @@ fn types(events: &[PersistedEvent]) -> Vec<EventType> {
     events.iter().map(PersistedEvent::event_type).collect()
 }
 
-/// The word of a `live_view_press_after_absent`.
+/// The word of a `live_view_after_picture_absent`.
 fn absence(event: &PersistedEvent) -> Option<&str> {
     event
         .payload()
         .outcome()
-        .filter(|outcome| outcome.is(LiveViewCode::PressAfterAbsent))
+        .filter(|outcome| outcome.is(LiveViewCode::AfterPictureAbsent))
         .and_then(|outcome| outcome.value("live_view_picture_absence"))
         .and_then(serde_json::Value::as_str)
 }

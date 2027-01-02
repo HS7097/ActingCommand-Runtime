@@ -284,9 +284,9 @@ An invalid alias keeps `invalid_instance_alias`. The host distinguishes:
 |---|---|
 | `live_view_control_invalid` | No matching window, connection, binding or control id |
 | `live_view_control_busy` | Conflicting operation or incomplete handoff |
-| `live_view_control_unavailable` | The group is unavailable, or a surface failure ended this window |
+| `live_view_control_unavailable` | The group is unavailable, or a surface failure ended this window. Of an `input` also: its gesture takes as long as the window or the grant has left, or longer, and then the control stays; `poll` tells which |
 | `live_view_control_expired` | Queue or lease deadline passed |
-| `live_view_control_lost` | Grant preempted or revoked |
+| `live_view_control_lost` | Grant preempted or revoked. Of an `input` also: just before the finger no more time was left of the window or the grant than its gesture takes; nothing was pressed, and the Runtime ended the control |
 | `live_view_control_unsupported` | Unproven display pairing or unsupported gesture; on the live video (below), a touch that does not read its screen |
 | `live_view_control_frame_stale` | No fresh, matching, unused capture and geometry |
 | `live_view_control_point_outside` | A point is outside the refreshed image |
@@ -364,8 +364,11 @@ status stays `live` all the time; whether it has the device says `held`, never `
 **These calls can take long.** `take_over_video`, the `poll` that finds the grant and a `press` can take
 tens of seconds when the touch has to be opened ([input-receipt-wait.md](input-receipt-wait.md)), and the
 same connection renews no window meanwhile. With little of the window's lease left, renew first, then
-send. That holds for a `press` too: it keeps the window for its gesture, but only once the touch is
-open.
+send. That holds for a `press` too: it keeps the window for its gesture, but only once the device's
+session is there. A handset's touch that has rested for 9 s is opened again after that, on the way of
+the press ([device-binding.md](device-binding.md), "The ACIPB backends"): that takes some 1.6 s and
+comes out of the margin the window is kept with ("The window lasts for it" and "Too slow on the way",
+below).
 
 **A press.** Take one only while the window's status is `live`: while the video is gone, take none at
 all. As the finger goes down, remember the frame on the surface: `frame_seq`, `geometry_seq`,
@@ -420,7 +423,7 @@ again what was not answered.
   One that an emulator's command turns out too short for only on the way is refused so just before the
   finger, its input recorded as not performed.
   **The window:** a view's longest lease, 30 s, less `live_view.control.press_margin_ms` (5 s by
-  default, 1 to 10). A gesture that is not shorter is `live_view_control_gesture_outlasts_window` before
+  default, 3 to 10). A gesture that is not shorter is `live_view_control_gesture_outlasts_window` before
   anything is written, **and the window still has the device**: shorten the gesture and press again, no
   `poll` is needed.
 - *The window lasts for it.* Since nothing can renew the window before a press is answered, the press
@@ -428,11 +431,16 @@ again what was not answered.
   `press_margin_ms`, whatever `ttl_ms` the window was opened with; a lease that lasts longer already stays
   as it is. So a hold of 8 s in a window of 6 s is made, and its window ends 13 s after it was let
   through unless it is renewed: about 5 s after the answer. The answer does not say so, and a renewal
-  counts from its own time as ever: **renew as soon as a long press is answered.** Where more than the
-  margin goes by before the finger, as with a ledger that is slow to take the intent, the press is
-  refused `live_view_control_gesture_outlasts_window` too, `limit_ms` being what was left, and the window
-  keeps the device; where only the last look at the finger finds it, it is `live_view_control_lost`, and
-  the control is over.
+  counts from its own time as ever: **renew as soon as a long press is answered.**
+- *Too slow on the way.* More than the margin can go by before the finger: another work is taking a
+  picture of the device, which the press waits for, the ledger is slow to take the intent, or a handset's
+  touch has to be opened again. What is left of the window or of the grant is then no longer than the
+  gesture, and the press is refused `live_view_control_time_ran_out`, by the same code before the intent,
+  behind it and just before the finger. **The gesture is not too long, and the window still has the
+  device:** renew the window, for little of it may be left, and let the person make the same press again,
+  which has the whole margin anew. No `poll` is needed. Once the window's lease itself is over, the answer
+  is `live_view_control_invalid`, and the control is over with the window. A tap takes so little time that
+  this is mostly what it meets.
 - *The session.* Another work's failure can close the device's session under a control. The press
   after it confirms the device and opens the touch again by itself, which takes as long as a takeover.
   While the session is there, nobody asks again whether it is the same device. A phone's capture that such
@@ -474,11 +482,11 @@ was made all the same, and nothing has to stop for it.
 | `live_view_press_mapped`, a `runtime.lifecycle_observed` with the input's action | the frame named and the one pictured, its numbers on the surface and in the stream, the sizes of picture, video and screen, where the video begins on the screen, each point on both, how late the frame was, how long the screen had been another one, how long ago the frame came, and what became of its picture |
 | `input.committed` or `input.failed` | the end, which is the receipt's |
 | the first picture: `capture.requested`, `artifact.created`, `artifact.verified`, `artifact.pin_recorded`, `capture.completed` | without an action; once for all presses on a frame, `capture.failed` if it could not be stored |
-| the second one: the same five | with the action; or one `live_view_press_after_absent` that says why there is none, for which `unchanged` is usual |
+| the second one: the same five | with the action; or one `live_view_after_picture_absent` that says why there is none, for which `unchanged` is usual |
 
 - No record of the command is added beside them. A press refused before its intent is one
-  `command.rejected`; one refused just before the finger is an `input.failed` that was not performed, and
-  its first picture is stored all the same.
+  `command.rejected`; one refused behind it, just before the finger at the latest, is an `input.failed`
+  that was not performed, and its first picture is stored all the same.
 - The first picture carries the time of the press, and `frame_age_ms` says how long the frame had been
   there by then. The second carries the time it was taken itself.
 - **An intent that names a picture of which the ledger has neither the records nor a failure means that
@@ -488,12 +496,12 @@ was made all the same, and nothing has to stop for it.
   application is refused or fails within 30 seconds after them. A gesture that takes longer than that
   before it fails leaves its first picture to the day.
 
-**Refusals.** The codes above keep their meaning. New with this kind of control are six, and three of the
-old ones have more to them. After each of these at a press the window still has the device, but for the one
-that says otherwise; a takeover that is refused with one of them was not granted it.
+**Refusals.** The codes above keep their meaning. New with this kind of control are seven, and four of the
+old ones have more to them. After each of these at a press the window still has the device, but for the two
+that say otherwise; a takeover that is refused with one of them was not granted it.
 
-The numbers beside a code (`elapsed_ms`, `limit_ms`, `required_ms`) are in a receipt of full detail alone.
-A request whose source is `ui` gets codes and words by default, without them
+The numbers beside a code (`elapsed_ms`, `limit_ms`, `required_ms`, `remaining_ms`) are in a receipt of
+full detail alone. A request whose source is `ui` gets codes and words by default, without them
 ([runtime-interface.md](runtime-interface.md)): to show them ask with `detail: full`, as
 `RuntimeClientConfig::with_detail` does for a whole session. The three words that say which part
 (`live_view_geometry_part`, `live_view_late_cause`, `live_view_video_problem`) are there either way.
@@ -504,11 +512,13 @@ A request whose source is `ui` gets codes and words by default, without them
 | the same, `rotation` | the screen was turned, and the window shows it as it is or cannot tell | the person can press again at once |
 | `live_view_control_video_late`, `live_view_late_cause` `behind` | the video is behind the device by `elapsed_ms` | says so; the person waits for it |
 | the same, `superseded` | the screen had changed before the press, or the video was gone since the frame came | the person looks and presses again |
-| the same, `gesture` | the screen changed under a gesture of `elapsed_ms`, longer than `limit_ms` | the person holds for less |
+| the same, `gesture` | the screen changed since the frame, and the gesture of `elapsed_ms` is longer than `limit_ms` | the person holds for less |
 | `live_view_control_video_unusable`, `live_view_video_problem` `not_live` or `geometry_unknown` | there is no video now, or none whose place on the screen is known | waits for `live` and a new frame; if none comes, `release` and `take_over`, which needs captures by the same backend as the touch ("Which kind", above) |
 | `live_view_control_gesture_too_long` | the device's touch cannot make it, whatever the screen does; `required_ms` is not below `limit_ms` | says how long it may be |
-| `live_view_control_gesture_outlasts_window` | the window cannot be kept for a gesture of `required_ms`, which is not below `limit_ms`; the device is the window's still | says how long it may be; the person presses again, and no `poll` is needed |
+| `live_view_control_gesture_outlasts_window` | no window can be kept for a gesture of `required_ms`, which is not below `limit_ms`; the device is the window's still | says how long it may be; the person makes a shorter one, and no `poll` is needed |
+| `live_view_control_time_ran_out` | the press took too long on its way: of the window or the grant `remaining_ms` was left, no more than the `required_ms` of the gesture, which is not too long; the device is the window's still | renews the window; the person makes the same press again, and no `poll` is needed. If it comes back, something slows the computer or the device down |
 | `live_view_control_unavailable` at a press | the device was given back, as at a fence, a loan or a host too busy to show video, and the control is over: never anything else in this kind of control | shuts the input; takes over anew once the device can be had |
+| `live_view_control_lost` at a press | somebody who comes first asked for the device while the press was on its way, or the grant ended then, and the control is over: never for want of time in this kind of control | shuts the input; takes over anew |
 | `live_view_control_busy` at a press | another work is at the device, or closed its session just then | the person can press again |
 | `live_view_control_other_display` | the application's touches land on another display | at the takeover, tries `take_over`; at a press, `release` first |
 | `live_view_control_unsupported` at the takeover | no such control of this device: its touch does not read the screen it presses on | of an iPhone, `take_over` instead; of any other, says that it can only be watched: `take_over` refuses it too |

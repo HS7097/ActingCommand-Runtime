@@ -40,7 +40,7 @@ const KEYS: [(&str, i64, i64, i64); 17] = [
     (CONTROL_PICTURE_AFTER_MS, 0, 5_000, 400),
     (CONTROL_PICTURE_QUEUE_MAX, 1, 32, 8),
     (CONTROL_PICTURE_STOP_WITHIN_MS, 0, 9_000, 5_000),
-    (CONTROL_PRESS_MARGIN_MS, 1_000, 10_000, 5_000),
+    (CONTROL_PRESS_MARGIN_MS, 3_000, 10_000, 5_000),
 ];
 const DEVICE: DeviceBounds = DeviceBounds {
     application_stop_ms: 60_000,
@@ -238,7 +238,7 @@ fn lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds() {
         picture_after_ms: 0,
         picture_queue_max: 4,
         picture_stop_within_ms: 0,
-        press_margin_ms: 2_000,
+        press_margin_ms: 4_000,
     };
     let applied = base
         .apply(

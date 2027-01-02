@@ -3360,7 +3360,7 @@
     },
     "live_view_picture_absence": {
       "type": "vocab:live_view_picture_absence",
-      "description": "Why a press on a window's live video has no stored picture of the screen after it, on live_view_press_after_absent (since 0.12.206)."
+      "description": "Why a press on a window's live video has no stored picture of the screen after it, on live_view_after_picture_absent (since 0.12.206)."
     },
     "live_view_geometry_part": {
       "type": "vocab:live_view_geometry_part",
@@ -3458,7 +3458,7 @@
     },
     "superseded_ms": {
       "type": "duration_ms",
-      "description": "For how long the device's screen had been another one than the frame a press named when its gesture began, in milliseconds; absent while the screen had not changed, on live_view_press_mapped (since 0.12.206)."
+      "description": "For how long the device's screen had been another one than the frame a press named when its gesture began, in milliseconds: 0 where it changed only after that; absent while the screen had not changed, on live_view_press_mapped (since 0.12.206)."
     },
     "frame_age_ms": {
       "type": "duration_ms",
@@ -13810,7 +13810,7 @@
       }
     },
     "live_view_picture_absence": {
-      "description": "Why a press on a window's live video has no stored picture: the value live_view_picture_absence of live_view_press_after_absent, about the picture after the press. The picture before a press has busy and capacity in common with it. None of these words says anything against the press: it was made, and its own records tell how it ended.",
+      "description": "Why a press on a window's live video has no stored picture: the value live_view_picture_absence of live_view_after_picture_absent, about the picture after the press. The picture before a press has busy and capacity in common with it. None of these words says anything against the press: it was made, and its own records tell how it ended.",
       "review": "pending",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -13824,7 +13824,7 @@
           "description": "The disk's capacity gate takes no new material, so no file was written. The linked cause is the gate's refusal."
         },
         "unchanged": {
-          "description": "The video showed no picture newer than the one at the press by the time the picture after it was due. The screen did not change, or the video hangs: the two look alike here."
+          "description": "The video showed no picture newer than the one at the press by the time the picture after it was taken: when it was due, or sooner, when the next press, the end of the control or the Runtime's stop came first. The screen had not changed by then, or the video hangs: the two look alike here."
         },
         "stream_ended": {
           "description": "The video ended, or its window did, before the picture after the press was due, so there was nothing left to take it from."
@@ -13849,7 +13849,7 @@
           "description": "The device's screen, or the video's newest picture of it, has another size than the frame pressed on shows. The window will show it with a new geometry, unless the screen turned back at once."
         },
         "rotation": {
-          "description": "The screen was turned, and the window shows it as it is now or cannot tell: half a turn looks the same in the video. The Runtime goes by the new screen from here on, so the same press can be made again at once."
+          "description": "The screen was turned, and the window shows it as it is now or cannot tell: half a turn looks the same in the video, and a phone whose screen changed in the last moment before the finger says only that it did. The Runtime goes by the new screen from here on, so the person can press again at once; the old press is never sent again by itself."
         }
       }
     },
@@ -13868,7 +13868,7 @@
           "description": "The screen had been another one for too long when the gesture began. So it counts from when the frame came where the video was gone since, for nobody saw the screen then. Or the window no longer knows the frame, in which case there is no elapsed_ms."
         },
         "gesture": {
-          "description": "The screen changed while the gesture was made, and the gesture, elapsed_ms long, is longer than may be played on a changed screen."
+          "description": "The screen has changed since the frame pressed on, before the gesture began or while it was made, and the gesture, elapsed_ms long, is longer than limit_ms, the longest that may be played on a changed screen. A picture that moves changes all the time."
         }
       }
     },

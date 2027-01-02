@@ -6,7 +6,7 @@
 //! presses come through here too, resting on the device's screen instead of on a frame.
 
 use super::live_control::{Control, control_refusal};
-use super::live_video::{VideoPress, outlasts_window};
+use super::live_video::{VideoPress, denied, time_ran_out};
 use super::live_view::unix_ms_at;
 use super::*;
 use crate::codes::{CapturePurpose, LiveViewCode};
@@ -573,12 +573,17 @@ impl LiveInput {
         Some(stage)
     }
 
-    /// Whether the gesture, `planned` by its backend where that says so, still fits into the time
-    /// that is left; one whose length nobody knows fits.
-    fn fits(&self, token: &LeaseToken, now: RuntimeClockSample, planned: Option<Duration>) -> bool {
-        self.requested
-            .max(planned)
-            .is_none_or(|length| length < time_left(&self.control, token, now))
+    /// How long the gesture is, `planned` by its backend where that says so, and the time that is
+    /// left for it, where it does not fit into that any more; one whose length nobody knows fits.
+    fn short_of_time(
+        &self,
+        token: &LeaseToken,
+        now: RuntimeClockSample,
+        planned: Option<Duration>,
+    ) -> Option<(Duration, Duration)> {
+        let left = time_left(&self.control, token, now);
+        let length = self.requested.max(planned)?;
+        (length >= left).then_some((length, left))
     }
 
     pub(super) fn validate(
@@ -603,17 +608,15 @@ impl LiveInput {
                 }
             }
         }
-        let left = time_left(&self.control, token, now);
-        match (&self.basis, self.requested) {
-            (_, None) => Ok(()),
-            (_, Some(required)) if required < left => Ok(()),
-            (LiveBasis::Picture(_), Some(_)) => {
-                Err(control_refusal(LiveViewCode::ControlUnavailable))
-            }
+        let Some((required, left)) = self.short_of_time(token, now, None) else {
+            return Ok(());
+        };
+        Err(match &self.basis {
+            LiveBasis::Picture(_) => control_refusal(LiveViewCode::ControlUnavailable),
             // The window was made to last for the press and its margin, and more than the margin went by
-            // on the way, as where the ledger took long. The device is still the window's.
-            (LiveBasis::Screen(_), Some(required)) => Err(outlasts_window(required, left)),
-        }
+            // on the way. The device is still the window's.
+            LiveBasis::Screen(_) => denied(time_ran_out(required, left)),
+        })
     }
 
     pub(super) fn fenced(
@@ -695,7 +698,8 @@ impl InputOperationCheck for PressCheck {
         {
             return Err(stopped(InputCheckStop::Deadline));
         }
-        if !self.live.fits(self.witness.token(), now, planned) {
+        let short = self.live.short_of_time(self.witness.token(), now, planned);
+        if short.is_some() && matches!(self.live.basis, LiveBasis::Picture(_)) {
             control.revoke();
             return Err(stopped(InputCheckStop::Lease));
         }
@@ -719,6 +723,12 @@ impl InputOperationCheck for PressCheck {
         let LiveBasis::Screen(press) = &self.live.basis else {
             return Ok(());
         };
+        // A hold that ended, or that who comes first asks for, was told above. Here the device is the
+        // window's still, and the next press makes the window last anew.
+        if let Some((required, remaining)) = short {
+            press.out_of_time(required, remaining);
+            return Err(stopped(InputCheckStop::Deadline));
+        }
         // Whether the frame is too old comes last: everything above took its time.
         let left = self
             .native

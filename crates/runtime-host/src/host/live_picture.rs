@@ -21,7 +21,7 @@
 //! press's action (but for the pin, which names none), by which a reader knows it from the earlier
 //! one. A picture that was bound and not
 //! stored has a `capture.failed` instead of the last. A later picture there is none of is one
-//! `live_view_press_after_absent`. A Runtime that is killed leaves an intent that names a frame of
+//! `live_view_after_picture_absent`. A Runtime that is killed leaves an intent that names a frame of
 //! which the ledger says nothing more: whether it was stored is then not known.
 //!
 //! A frame is stored once. Every press on it names the same identity; only when storing it failed
@@ -804,7 +804,7 @@ impl HostShared {
         absence: LiveViewPictureAbsence,
         cause: Option<Outcome>,
     ) -> RuntimeHostResult<()> {
-        let outcome = Outcome::new(LiveViewCode::PressAfterAbsent)
+        let outcome = Outcome::new(LiveViewCode::AfterPictureAbsent)
             .operation(CONTROL)
             .live_view_picture_absence(absence);
         let outcome = match cause {
