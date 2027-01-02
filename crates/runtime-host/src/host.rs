@@ -69,18 +69,17 @@ use actingcommand_contract::{
     PolicyExecutionOutcome, PolicyFailureClass, PolicyPayload, PolicyPayloadDraft,
     PolicyPlanningSignalEventData, ProjectDecisionPageRequest, ProjectInterfaceRequest,
     ProjectedArtifactReference, ProjectionPayload, ProposalClass, ProposalPromotion,
-    RUNTIME_FACT_SNAPSHOT_INTERVAL_MS, RUNTIME_INFO_FILE, ReadonlyObservation,
-    RecognitionPayloadDraft, RecognitionVerdict, ReleasePayload, ReleasePayloadDraft,
-    ReleaseTransitionKind, RequestId, ResourceAuthoringEvent, ResourceAuthoringPayloadDraft,
-    ResourceAuthoringPhase, ResourceQuiescence, RetentionClass, RunId, RuntimeCaptureBackend,
-    RuntimeConfigManifest, RuntimeContractError, RuntimeControlPlaneStatus, RuntimeDebugEvent,
-    RuntimeDebugOperation, RuntimeDebugPhase, RuntimeErrorCode, RuntimeErrorProjection,
-    RuntimeEventBatch, RuntimeEventQueryPageRequest, RuntimeEvidenceExportRequest,
-    RuntimeEvidenceExportSummary, RuntimeEvidenceScreenshotCounts, RuntimeFactInvalidation,
-    RuntimeFactInvalidationReason, RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot,
-    RuntimeForwardProjectionRequest, RuntimeInfo, RuntimeInstanceStatus, RuntimeLifecyclePhase,
-    RuntimeMaintenanceQuery, RuntimeMonitorPolicy, RuntimeOperation, RuntimePayload,
-    RuntimePayloadDraft, RuntimePlanningDocument, RuntimePlanningDocumentKind,
+    RUNTIME_INFO_FILE, ReadonlyObservation, RecognitionPayloadDraft, RecognitionVerdict,
+    ReleasePayload, ReleasePayloadDraft, ReleaseTransitionKind, RequestId, ResourceAuthoringEvent,
+    ResourceAuthoringPayloadDraft, ResourceAuthoringPhase, ResourceQuiescence, RetentionClass,
+    RunId, RuntimeCaptureBackend, RuntimeConfigManifest, RuntimeContractError,
+    RuntimeControlPlaneStatus, RuntimeDebugEvent, RuntimeDebugOperation, RuntimeDebugPhase,
+    RuntimeErrorCode, RuntimeErrorProjection, RuntimeEventBatch, RuntimeEventQueryPageRequest,
+    RuntimeEvidenceExportRequest, RuntimeEvidenceExportSummary, RuntimeEvidenceScreenshotCounts,
+    RuntimeFactInvalidation, RuntimeFactInvalidationReason, RuntimeFactRecord, RuntimeFactScope,
+    RuntimeFactSnapshot, RuntimeForwardProjectionRequest, RuntimeInfo, RuntimeInstanceStatus,
+    RuntimeLifecyclePhase, RuntimeMaintenanceQuery, RuntimeMonitorPolicy, RuntimeOperation,
+    RuntimePayload, RuntimePayloadDraft, RuntimePlanningDocument, RuntimePlanningDocumentKind,
     RuntimePolicyInputIdentity, RuntimeReceipt, RuntimeReceiptState, RuntimeReleaseSet,
     RuntimeRequest, RuntimeResult, RuntimeStrategicPlanResult, RuntimeSubscriptionRequest,
     SchedulerPayloadDraft, SchedulingDisposition, SchedulingEffectEvidence,
@@ -174,6 +173,11 @@ mod blackout_silence;
 mod capped_episodes;
 #[cfg(test)]
 pub(crate) use capped_episodes::CAPPED_EPISODES_STORE_REFUSED_FOR_TEST;
+// Workflow #531: what captures measured of their own parts, summed up: one record a run, and at most
+// one a minute for each purpose of the captures of no run.
+mod capture_timing;
+#[cfg(test)]
+pub(crate) use capture_timing::CaptureTimings;
 // Workflow #411 B41: the resting pages and package entries the chain handover reads.
 mod chain_handover;
 pub(crate) use chain_handover::chain_entry_holds_page;
@@ -208,6 +212,8 @@ mod emulator_name;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.
 mod emulator_relief;
+// Since 0.12.205: a status that denies Android for a launch error while the start finished: ADB decides.
+mod emulator_status;
 // emu-watch (Alice's ruling 35): the Runtime polls its emulators and starts a configured one it
 // finds stopped, within a bound.
 mod emulator_watch;
@@ -281,6 +287,9 @@ mod lifecycle;
 mod display_stream;
 #[cfg(test)]
 pub(crate) use display_stream::DisplayStreamForTest;
+// The window of an iPhone, which has no video: what is asked of the phone before it opens and before
+// each action of its controller.
+mod ios_window;
 // A window's control is bound to its own connection and one scheduler claim.
 mod live_control;
 mod live_input;
@@ -414,17 +423,20 @@ mod standard_pack_schedule;
 pub use standard_pack_schedule::{
     ConfiguredStandardPackSchedule, RootGoalTables, RootGoals, RootUnread, StandardPackGoalRoot,
     StandardPackGoalRoots, StandardPackSchedulePreview, compose_configured_standard_packs,
-    preview_standard_pack_schedule,
+    preview_standard_pack_schedule, standard_pack_schedule_in_use,
 };
 #[cfg(test)]
 pub(crate) use standard_pack_schedule::{
-    DECLARATION_METADATA_FAILS_FOR_TEST, REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
+    DECLARATION_METADATA_FAILS_FOR_TEST, DECLARATIONS_READ_FOR_TEST,
+    REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
 };
 // Workflow #526 standby: an idle instance's standby package, judged as it is named and before each
 // run of it.
 mod standby;
 mod startup_package;
 mod state_control;
+// #285 S12: how much the Runtime stores, how long the disk lasts and the two lines it warns at.
+mod storage_watch;
 // Workflow #429 R-6: `StopInstanceRun`, a client's direct run stopped and reset by the Runtime.
 mod stop_instance_run;
 // Workflow #501 S4: the host's half of an external step: its device lent to a runner's program
@@ -437,6 +449,8 @@ pub(crate) mod external_adb;
 // several, and their one entry (no caller in the Runtime yet).
 mod switch;
 pub use switch::ApplicationSwitch;
+#[cfg(test)]
+pub(crate) use switch::OwnFront;
 mod task_diagnostic;
 // A pause lifted by hand (`runtime-client` 36): `LiftTaskPause` records a person's lift of a pair's
 // pause once and lifts it; a start lifts again the pauses it restores whose lift is recorded.
@@ -481,6 +495,9 @@ use lifecycle::{
 };
 use monitor_control::monitor_probe_loop;
 use observation::CompletedReadonlyObservation;
+// Since 0.12.205, tests: what the performance loop hands from tick to tick for the seal of its facts.
+#[cfg(test)]
+pub(crate) use performance::RuntimeFactSealPace;
 use performance::{CapacityUse, performance_monitor_loop, performance_probe_loop};
 use planning::planning_request_failure;
 use policy_dispatch::{SchedulingPauseTable, TrustedPolicyDispatchStore};
@@ -793,6 +810,10 @@ pub struct RuntimeHostConfig {
     /// contract's `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS`.
     #[cfg(test)]
     query_runs_window_rows_for_test: Option<u64>,
+    /// #285 S2, test only: the most `ledger-maintenance verify --full` reads whole, in place of
+    /// `WHOLE_READ_LIMIT_BYTES`.
+    #[cfg(test)]
+    full_verify_limit_bytes_for_test: Option<u64>,
     /// #480 PG-1, test only: how long after its start an instance pause's drain and grace
     /// deadlines both come, in place of the request's drain timeout and the grace after it.
     #[cfg(test)]
@@ -950,6 +971,8 @@ impl RuntimeHostConfig {
             adb_baseline_wait_for_test: None,
             #[cfg(test)]
             query_runs_window_rows_for_test: None,
+            #[cfg(test)]
+            full_verify_limit_bytes_for_test: None,
             #[cfg(test)]
             scheduling_pause_deadlines_for_test: None,
             #[cfg(test)]
@@ -1181,6 +1204,15 @@ impl RuntimeHostConfig {
     #[cfg(test)]
     pub(crate) fn with_query_runs_window_rows_for_test(mut self, rows: u64) -> Self {
         self.query_runs_window_rows_for_test = Some(rows);
+        self
+    }
+
+    /// #285 S2, test only: `ledger-maintenance verify --full` refuses a formal root whose database
+    /// files are longer than `bytes` together instead of `WHOLE_READ_LIMIT_BYTES`, so a test
+    /// reaches the refusal without a file of that size.
+    #[cfg(test)]
+    pub(crate) fn with_full_verify_limit_bytes_for_test(mut self, bytes: u64) -> Self {
+        self.full_verify_limit_bytes_for_test = Some(bytes);
         self
     }
 
@@ -1857,14 +1889,23 @@ impl RuntimeHost {
             }
             _ => None,
         };
+        // #285 S2: a formal root longer than this is refused before `--full` reads it.
+        let full_limit_bytes = actingcommand_runtime_database::WHOLE_READ_LIMIT_BYTES;
+        #[cfg(test)]
+        let full_limit_bytes = config
+            .full_verify_limit_bytes_for_test
+            .unwrap_or(full_limit_bytes);
         crate::ledger_maintenance::run(
             &config.state_root,
             config.installation_root.as_deref(),
             &config.secret_fingerprint_salt,
             config.clock,
             request,
-            frame_query,
-            bounded_tail,
+            crate::ledger_maintenance::VerifyReads {
+                frame_query,
+                bounded_tail,
+                full_limit_bytes,
+            },
         )
     }
 
@@ -1922,6 +1963,8 @@ impl RuntimeHost {
         actor: actingcommand_contract::OwnerUnlockActor,
         confirmed: bool,
     ) -> Result<crate::OwnerUnlockReceipt, crate::OwnerUnlockFailure> {
+        // #285 S2: the record of the unlock is written within the deadline of a start's ledger open.
+        let limits = ledger_observer_section(&config).map(|section| ledger_open_limits(&section));
         crate::owner_unlock::run(
             &config.state_root,
             config.installation_root.as_deref(),
@@ -1929,6 +1972,7 @@ impl RuntimeHost {
             config.clock,
             actor,
             confirmed,
+            limits,
         )
     }
 
@@ -2577,6 +2621,7 @@ impl RuntimeHost {
             governance_write_gate: Mutex::new(()),
             connection_channels: Mutex::new(BTreeMap::new()),
             request_timings: request_timing::RequestTimings::new(),
+            capture_timings: Mutex::new(capture_timing::CaptureTimingWindow::default()),
             fact_write_gate: Mutex::new(()),
             backend_selfcheck_availability_gate: Mutex::new(()),
             signature_write_gate: Mutex::new(()),
@@ -2685,6 +2730,7 @@ impl RuntimeHost {
             emulator_watch_polled: Condvar::new(),
             idle: Mutex::new(crate::idle_action::IdlePlanner::default()),
             agent_wake: agent_wake_shared,
+            storage_watch: storage_watch::StorageWatch::default(),
             #[cfg(test)]
             idle_action_ended: Condvar::new(),
             #[cfg(test)]
@@ -3304,7 +3350,7 @@ impl RuntimeHost {
             stages.end(StartStage::Recovery);
 
             shared.check_install_preparation()?;
-            append_runtime_start_event(
+            let started = append_runtime_start_event(
                 &shared.ledger,
                 &shared.events,
                 &config.state_root,
@@ -3461,6 +3507,9 @@ impl RuntimeHost {
             // `unknown` and is never sent again. A record this build cannot read never stops a
             // start.
             shared.restore_agent_wake()?;
+            // Since 0.12.205: with a rule that names `runtime_started`, this start is a candidate itself
+            // after a crash or with another build; nothing without one.
+            shared.offer_start_wake(&started, takeover, config.runtime_commit.as_deref())?;
             // Workflow #369 E3 (coordinator ruling on #670, safety net): each dispatch the start
             // could not settle is recorded and its instance paused, after the persisted pauses
             // are restored and before any instance is prepared. Incident 12-27: it waives the reply
@@ -3596,8 +3645,12 @@ impl RuntimeHost {
             // Workflow #421 INST-2: the start is ready from here on, for `StartReport`.
             shared.note_start_ready(shared.clock.sample()?.unix_ms)?;
             shared.finish_install_preparation()?;
+            // Workflow #374 (since 0.12.205): the stages so far, for the first client that finds
+            // the Runtime below; the last stage ends with what it finds it by.
+            shared.note_start_stages(stages.times())?;
             publish_runtime_info(&host.info_path, &host.info)?;
             stages.end(StartStage::Publish);
+            shared.note_start_stages(stages.times())?;
             Ok::<_, RuntimeHostError>(())
         })();
         if let Err(mut original) = prepared {
@@ -3631,7 +3684,8 @@ impl RuntimeHost {
     }
 
     /// Workflow #382 H-5 G15 (seam I5): seals the runtime facts into a snapshot set now, as the
-    /// performance loop does once a minute; whether the store had changed.
+    /// performance loop does once per `ledger_observer.fact_snapshot_interval_ms`; whether the store
+    /// had changed.
     #[cfg(test)]
     pub(crate) fn append_runtime_fact_snapshot_for_test(&self) -> RuntimeHostResult<bool> {
         self.shared_ref(
@@ -3901,6 +3955,9 @@ impl RuntimeHost {
         // Workflow #468 S2a (ledger-observer.md §11.9): the run index's background fill and the
         // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
         shared.report_ledger_run_facts();
+        // Workflow #285 M1 (ledger-observer.md §11.10): counts the usage tally could not write or
+        // does not have, a line each; nothing is latched.
+        shared.report_ledger_usage_tally();
         // Since 0.12.193 (ledger-observer.md §15): the whole-file checks that gave their snapshot
         // back and the edges of the write-ahead log's background copy; since 0.12.196 how far the
         // scrub stood at the open, its rounds and a missing one; nothing is latched.
@@ -6444,15 +6501,18 @@ impl RuntimeHost {
             )
         })?;
         let admission = shared
-            .request_host_claim(lease::HostClaim {
-                request: &request,
-                instance_alias,
-                holder_id,
-                connection_id,
-                kind,
-                priority: actingcommand_contract::LeasePriority::Normal,
-                lease_ttl_ms: 60_000,
-            })
+            .request_host_claim(
+                lease::HostClaim {
+                    request: &request,
+                    instance_alias,
+                    holder_id,
+                    connection_id,
+                    kind,
+                    priority: actingcommand_contract::LeasePriority::Normal,
+                    lease_ttl_ms: 60_000,
+                },
+                None,
+            )
             .map_err(|failure| *failure.error)?;
         let (granted, queued, grant) = match admission {
             lease::HostClaimAdmission::Granted(token) => (Some(token), None, None),
@@ -6643,6 +6703,7 @@ impl RuntimeHost {
             request,
             token,
             connection_id,
+            own_front: None,
         };
         Ok(shared
             .run_package_on_key(&pending, &mut key, None)?
@@ -8123,8 +8184,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
-    /// The registration pin shared by windows and requests. A guarded phone replacement
-    /// seals the old pin under queue order before publishing the new registration.
+    /// The registration pin shared by windows and requests. A change that gives the instance
+    /// another registration seals the old pin under queue order before publishing the new one
+    /// (`HostShared::seal_registrations`).
     window_registration: Arc<OnceLock<()>>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,
@@ -8534,6 +8596,9 @@ struct HostShared {
     // What the clients' requests took since the last line of their times, by kind (memory only; its
     // lock is a leaf, taken once a request's handling has let go of every other).
     request_timings: request_timing::RequestTimings,
+    // Workflow #531: what the captures of no run measured of their own parts since the last
+    // summaries of them (memory only; a leaf lock).
+    capture_timings: Mutex<capture_timing::CaptureTimingWindow>,
     // Ledger append and fact projection commit are one ordered Runtime-owned transition.
     // Lock order (Workflow #191 L1): policy_outcome_gate -> policy -> fact_write_gate -> facts.
     fact_write_gate: Mutex<()>,
@@ -8739,6 +8804,9 @@ struct HostShared {
     idle: Mutex<crate::idle_action::IdlePlanner>,
     // Workflow #432 AGT-1b: the bounded queue, the worker's memory and the forwarder.
     agent_wake: agent_wake::AgentWakeShared,
+    // #285 S12: when the storage watch read last and the frame cleaner's last sum (leaf locks); what
+    // it keeps is its runtime fact.
+    storage_watch: storage_watch::StorageWatch,
     // IDLE-1, test only: notified when an idle action's worker ends.
     #[cfg(test)]
     idle_action_ended: Condvar,
@@ -10311,7 +10379,7 @@ pub(crate) fn ledger_open_slow_outcome(
 
 /// P0-LO: the maintenance limits of the start's ledger open, whose deadline is
 /// `ledger_observer.open_timeout_ms` (in whole seconds, rounded up, as the limits count it); the
-/// other limits keep their defaults.
+/// other limits keep their defaults. #285 S2: and of `unlock-owner`'s, which opens as a start does.
 fn ledger_open_limits(
     section: &actingcommand_runtime_config::LedgerObserverConfig,
 ) -> actingcommand_runtime_database::MaintenanceLimits {
@@ -10430,10 +10498,26 @@ fn frame_query_check(
     })
 }
 
+/// Since 0.12.205 (`contracts/ledger-observer.md` §15): what the ledger's background check of a table
+/// may use, from `ledger_observer.scrub_table_check_*` in effect.
+pub(crate) fn table_check_limits(
+    section: &actingcommand_runtime_config::LedgerObserverConfig,
+) -> actingcommand_ledger::LedgerTableCheckLimits {
+    actingcommand_ledger::LedgerTableCheckLimits {
+        bytes_per_second: section.scrub_table_check_bytes_per_second,
+        burst_bytes: section.scrub_table_check_burst_bytes,
+        memory_yield_milli: section.scrub_table_check_memory_yield_milli,
+        memory_yield_min_bytes: section.scrub_table_check_memory_yield_min_bytes,
+        memory_yield_max_bytes: section.scrub_table_check_memory_yield_max_bytes,
+        memory_resume_milli: section.scrub_table_check_memory_resume_milli,
+    }
+}
+
 /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1-§9.3, §15): the writer's failure
 /// plan from the `ledger_observer` section in effect: its write policy, its dump file in the
 /// state root and in `%LOCALAPPDATA%\ActingCommand\ledger-dumps` when the variable is set, and
-/// the sink that stops the Runtime.
+/// the sink that stops the Runtime. Workflow #285: `failure_plan` of `tools/ledger-stress` hands
+/// its writer the same values; change it with this one (its gate `same_plan` compares the two).
 fn ledger_failure_plan(
     config: &RuntimeHostConfig,
     section: &actingcommand_runtime_config::LedgerObserverConfig,
@@ -10525,7 +10609,10 @@ fn ledger_failure_plan(
     )
     // Since 0.12.200: the log's limit while the whole-file check reads a table.
     .and_then(|wal| wal.with_check_limit_bytes(section.scrub_whole_file_check_wal_limit_bytes))
-    .map_err(refused)?;
+    .map_err(refused)?
+    // Since 0.12.205: over how long its growth is measured, for the estimate before each table; 0,
+    // the default, is neither.
+    .with_growth_window_ms(section.scrub_table_check_estimate_window_ms);
     #[cfg(test)]
     let wal = match &config.ledger_wal_clock_for_test {
         Some(clock) => wal.with_clock(Arc::clone(clock)),
@@ -10539,6 +10626,10 @@ fn ledger_failure_plan(
     .and_then(|scrub| {
         scrub.with_whole_file_check_interval_ms(section.scrub_whole_file_check_interval_ms)
     })
+    // Since 0.12.205: what the check of a table may use, and after how many deferrals of one table
+    // in a row that is said.
+    .and_then(|scrub| scrub.with_table_check_limits(table_check_limits(section)))
+    .and_then(|scrub| scrub.with_deferrals_warn(section.scrub_table_check_deferrals_warn))
     .map_err(refused)?
     .with_wal_checkpoint(wal)
     // Since 0.12.196: the scrub goes on over a restart where it stood, and says a round that is

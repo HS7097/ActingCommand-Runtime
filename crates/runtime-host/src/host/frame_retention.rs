@@ -3,7 +3,7 @@
 use crate::codes::HostLocation;
 use actingcommand_artifact_store::{
     ArtifactStore, ArtifactStoreError, ArtifactStoreResult, FrameFileOutcome, KEPT_DIRECTORY,
-    KeptLeafListing, KeptMoves, StoreLocation, list_kept_folders, list_live_objects,
+    KeptLeafListing, KeptMoves, MaterialSize, StoreLocation, list_kept_folders, list_live_objects,
     move_frame_file, remove_diagnostic_file, remove_frame_file, remove_kept_frame_file,
     try_artifact_delete_guard,
 };
@@ -172,8 +172,11 @@ impl super::HostShared {
                 stop,
                 &|| self.retention_gives_way(),
                 &mut |warning| self.record_frame_retention_warning(warning),
-            )?;
-            match ended {
+            );
+            // Since 0.12.205: what the last pass start's walks counted is the storage watch's,
+            // however the round ended.
+            self.storage_watch.note_materials(retention.materials());
+            match ended? {
                 Some(PassEnd::Completed(report)) => {
                     println!("actingd frame_retention pass {report}");
                 }
@@ -376,6 +379,17 @@ pub(super) struct CleanerClock {
 pub(super) struct LiveStore {
     pub(super) frames: BTreeSet<ArtifactId>,
     pub(super) json: BTreeSet<ArtifactId>,
+    /// Since 0.12.205: every file the same walk met, with its size.
+    pub(super) size: MaterialSize,
+}
+
+/// Since 0.12.205 (`contracts/capacity-admission.md`, "How much is stored and how long the disk
+/// lasts"): how large the live store and the kept frames were at a pass start, summed by the walks
+/// the pass makes anyway, and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MaterialsCount {
+    pub(super) size: MaterialSize,
+    pub(super) counted_at_unix_ms: u64,
 }
 
 /// #422 LN-7c Q: where a pass reads its answers (`final-query.md` §1.2): the ledger's frame query
@@ -546,6 +560,8 @@ pub(super) struct FrameRetention {
     /// frames' pass went on, and the round reports it as its error
     /// ([`Self::take_diagnostic_failure`]).
     diagnostic_failure: Option<RuntimeHostError>,
+    /// Since 0.12.205: what the last pass start's walks counted; `None` before the first.
+    materials: Option<MaterialsCount>,
 }
 
 /// The frame cleaner's reclamation of the diagnostic JSON objects of ended runs
@@ -1125,7 +1141,13 @@ impl FrameRetention {
             origin: Instant::now(),
             diagnostics: Diagnostics::default(),
             diagnostic_failure: None,
+            materials: None,
         }
+    }
+
+    /// Since 0.12.205: how large the materials were at the last pass start, and when that was.
+    pub(super) const fn materials(&self) -> Option<MaterialsCount> {
+        self.materials
     }
 
     /// The failure of the diagnostic JSON objects' work that a pass's round held for the round to
@@ -1181,7 +1203,11 @@ impl FrameRetention {
             }
             self.last_pass_start_ms = Some(clock.monotonic_ms);
             self.query = None;
-            let LiveStore { frames: live, json } = self.list_store(root, settings)?;
+            let LiveStore {
+                frames: live,
+                json,
+                size,
+            } = self.list_store(root, settings)?;
             // #422 QR-1: the writer trims its objects to the listing in bounded chunks, so event
             // writes and reads never wait behind the whole trim.
             let live = Arc::new(live);
@@ -1190,6 +1216,10 @@ impl FrameRetention {
             }
             let live = Arc::unwrap_or_clone(live);
             let kept = list_kept_folders(root).map_err(RuntimeHostError::artifact_read)?;
+            self.materials = Some(MaterialsCount {
+                size: size.plus(MaterialSize::of_kept(&kept)),
+                counted_at_unix_ms: clock.unix_ms,
+            });
             let mut query = ledger.frame_query(stop).map_err(ledger_failure)?;
             match self.begin_pass(&mut query, live, kept, clock, settings)? {
                 PassStart::Started => {
@@ -1236,6 +1266,7 @@ impl FrameRetention {
         Ok(LiveStore {
             frames: artifact_ids(listing.frames),
             json: artifact_ids(listing.json),
+            size: listing.size,
         })
     }
 

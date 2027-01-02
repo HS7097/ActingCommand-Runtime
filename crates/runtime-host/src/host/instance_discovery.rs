@@ -10,8 +10,11 @@
 //! terminal) plus one `runtime.failed` whose native detail keeps the provider's device error.
 //!
 //! Workflow #390 九处-1: an answered discovery is also the Runtime's reading of each
-//! discovery-bound instance's emulator, kept in memory for the status (no record).
+//! discovery-bound instance's emulator, kept in memory for the status (no record). Since 0.12.205
+//! a status that contradicts itself is read there as a status read reads it, by ADB's last answer
+//! (`emulator_status.rs`); the answer's own list stays the vendor tool's word.
 
+use super::emulator_status::discovered_running;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::{InstanceDiscoveryFailure, ProviderDiscoveredInstance};
@@ -38,6 +41,16 @@ impl HostShared {
             };
             // Workflow #390 九处-1: when the vendor tool answered.
             let observed_at_unix_ms = self.clock.sample()?.unix_ms;
+            // Since 0.12.205 (`emulator_status.rs`): the emulators the tool denies although their start
+            // finished, and the instances whose ADB answered when such a status was last settled. This
+            // asks ADB nothing itself: it holds no instance's admission.
+            let denied = discovery
+                .instances
+                .iter()
+                .filter(|instance| instance.denied_although_started)
+                .map(|instance| instance.instance_index)
+                .collect::<BTreeSet<_>>();
+            let answered = self.contradicted_instances_running()?;
             // The registry lock is taken only after the vendor tool has answered.
             let registry = lock(
                 &self.registered_instances,
@@ -102,7 +115,13 @@ impl HostShared {
                 }
                 record.emulator_state =
                     reported.map_or(EmulatorRunningState::Unknown, |instance| {
-                        EmulatorRunningState::observed(instance.running, observed_at_unix_ms)
+                        let running = discovered_running(
+                            record,
+                            instance,
+                            denied.contains(&index),
+                            &answered,
+                        );
+                        EmulatorRunningState::observed(running, observed_at_unix_ms)
                     });
             }
             drop(registry);

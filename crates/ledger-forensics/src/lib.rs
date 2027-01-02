@@ -37,6 +37,7 @@ mod runtime_facts;
 mod signatures;
 mod task_records;
 mod views;
+mod whole_read;
 pub use bindings::{InstanceBinding, InstanceBindings, instance_bindings};
 pub use codes::{ForensicsCode, ForensicsLocation};
 pub use frames::{
@@ -60,6 +61,7 @@ pub use signatures::{
 };
 pub use task_records::{TaskDiagnosticGap, TaskDiagnosticPage, TaskRecordsRequest};
 pub use views::{ForensicViewOptions, ForensicViewRequest, run_views};
+pub use whole_read::WholeLedgerRead;
 
 pub const MAX_FORENSIC_EVENTS: usize = 1_024;
 pub const MAX_FORENSIC_REPAIRS: usize = 1_024;
@@ -212,6 +214,9 @@ pub struct ForensicRequest {
     pub command: ForensicCommand,
     events: ForensicEventsRequest,
     task_records: TaskRecordsRequest,
+    /// #285 S2: what a command that reads the whole ledger may read; `events` and `export
+    /// --performance` read only their range and do not ask.
+    whole_ledger: WholeLedgerRead,
 }
 
 impl ForensicRequest {
@@ -221,43 +226,42 @@ impl ForensicRequest {
             command,
             events: ForensicEventsRequest::default(),
             task_records: TaskRecordsRequest::default(),
+            whole_ledger: WholeLedgerRead::default(),
         }
     }
 
     pub fn events(state_root: impl AsRef<Path>, events: ForensicEventsRequest) -> Self {
         Self {
-            state_root: state_root.as_ref().to_path_buf(),
-            command: ForensicCommand::Events,
             events,
-            task_records: TaskRecordsRequest::default(),
+            ..Self::new(state_root, ForensicCommand::Events)
         }
     }
 
     pub fn performance(state_root: impl AsRef<Path>, events: ForensicEventsRequest) -> Self {
         Self {
-            state_root: state_root.as_ref().to_path_buf(),
-            command: ForensicCommand::Performance,
             events,
-            task_records: TaskRecordsRequest::default(),
+            ..Self::new(state_root, ForensicCommand::Performance)
         }
     }
 
     pub fn stability(state_root: impl AsRef<Path>, events: ForensicEventsRequest) -> Self {
         Self {
-            state_root: state_root.as_ref().to_path_buf(),
-            command: ForensicCommand::Stability,
             events,
-            task_records: TaskRecordsRequest::default(),
+            ..Self::new(state_root, ForensicCommand::Stability)
         }
     }
 
     pub fn task_evidence(state_root: impl AsRef<Path>, events: ForensicEventsRequest) -> Self {
         Self {
-            state_root: state_root.as_ref().to_path_buf(),
-            command: ForensicCommand::TaskEvidence,
             events,
-            task_records: TaskRecordsRequest::default(),
+            ..Self::new(state_root, ForensicCommand::TaskEvidence)
         }
+    }
+
+    /// #285 S2: this request with `whole_ledger` in place of the default limit.
+    pub fn with_whole_ledger_read(mut self, whole_ledger: WholeLedgerRead) -> Self {
+        self.whole_ledger = whole_ledger;
+        self
     }
 
     pub fn with_task_records(mut self, records: TaskRecordsRequest) -> ForensicResult<Self> {
@@ -762,7 +766,8 @@ pub fn run(request: ForensicRequest) -> ForensicResult<ForensicOutput> {
                 )));
             }
         }
-        _ => {}
+        // #285 S2: every other command reads the whole ledger, a large one only when asked to.
+        _ => request.whole_ledger.admit(&request.state_root)?,
     }
 
     let artifact_root = request.state_root.clone();

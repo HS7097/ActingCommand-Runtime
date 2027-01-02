@@ -20,7 +20,8 @@
 //!   Adding the first discovery binding or removing the last changes the subsystems (`subsystems_changed`).
 //! - **The phone it leaves** (`HostShared::phone_free_to_leave`): a sample or a link action in flight
 //!   refuses the swap. Checked again after the close, with the exit from both machines in the same
-//!   critical section. A late refusal can leave the idle session closed but keeps both memberships.
+//!   critical section, as the registration before is sealed (`HostShared::seal_registrations`, since
+//!   0.12.205, both ways). A late refusal can leave the idle session closed but keeps both memberships.
 //! - **The facts of the device before** (`HostShared::invalidate_facts_of_device_before`), before the
 //!   configuration facts: every fact that says what the device was like, `device.system` and
 //!   `device.bound` among them, by which the Lab shows an instance as a phone's. A start does the same of
@@ -182,17 +183,16 @@ impl HostShared {
         })
     }
 
-    /// Under admission, take the link and sample locks in this order for the two checks and
-    /// (only on the last check) the exit. Never wait for work, close a session or join a reader
-    /// under these locks. An iOS phone belongs to neither machine.
-    pub(super) fn phone_free_to_leave(
-        &self,
-        instance_id: InstanceId,
-        leave: bool,
-    ) -> RuntimeHostResult<bool> {
-        self.phone_members_free_to_leave(&[instance_id], leave)
+    /// The check before the close, under admission: nobody works on the phone. The last check
+    /// (`HostShared::seal_registrations`) asks it again and makes the exit. An iOS phone belongs
+    /// to neither machine.
+    pub(super) fn phone_free_to_leave(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        self.phone_members_free_to_leave(&[instance_id], false)
     }
 
+    /// Under admission, take the link and sample locks in this order for the two checks and
+    /// (only on the last check) the exit. Never wait for work, close a session or join a reader
+    /// under these locks.
     /// One sample can cover several applications. Check every ticket before removing even
     /// one member, and keep both locks from the first check through the last removal.
     pub(super) fn phone_members_free_to_leave(

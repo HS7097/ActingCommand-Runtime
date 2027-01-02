@@ -230,7 +230,7 @@ impl HostShared {
             || self.instance_lent(id)?
             || self.resource_fenced(id)?
             || self.resume_reconnect_deferred(id)?
-            || !self.phone_free_to_leave(id, false)?
+            || !self.phone_free_to_leave(id)?
             || kernel.display_stream_left(alias) != 0
             || kernel
                 .unconfirmed_instance_close_error(id)
@@ -276,61 +276,6 @@ impl HostShared {
         {
             return Ok(busy());
         }
-        self.seal_phone_bindings(id, &plan.alias, &[id], dry_run)
-    }
-
-    /// All the applications share this one queue. Leave both machines and seal the old pins
-    /// together only after every refusal, never while waiting for a close.
-    pub(super) fn seal_phone_bindings(
-        &self,
-        device: InstanceId,
-        alias: &str,
-        members: &[InstanceId],
-        dry_run: bool,
-    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
-        let at = HostLocation::ApplyInstanceChange;
-        let pins = {
-            let registered = lock(&self.registered_instances, at)?;
-            members
-                .iter()
-                .map(|id| {
-                    registered
-                        .get(id)
-                        .map(|entry| Arc::clone(&entry.window_registration))
-                })
-                .collect::<Option<Vec<_>>>()
-        };
-        let Some(pins) = pins else {
-            return Ok(Some(changed()));
-        };
-        let order_lock = self.queue_order_lock(device)?;
-        let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
-        {
-            let scheduler = lock(&self.scheduler, at)?;
-            if scheduler.active_lease(device).is_some() || scheduler.queued_count(device) != 0 {
-                return Ok(Some(not_quiet(alias)));
-            }
-        }
-        if pins.iter().any(|pin| pin.get().is_some())
-            || self.pending_phone_control(device)?
-            || !self.phone_members_free_to_leave(members, !dry_run)?
-        {
-            return Ok(Some(not_quiet(alias)));
-        }
-        if !dry_run {
-            // Window checks take the registry lock; requests take admission or queue order.
-            // Membership cannot change while this request holds the instance change gate.
-            let _registered = lock(&self.registered_instances, at)?;
-            for pin in pins {
-                pin.set(()).map_err(|_| {
-                    RuntimeHostError::fatal(
-                        HostCode::RuntimeInstanceIdentityMismatch,
-                        at,
-                        RuntimeErrorCode::RuntimeHalted,
-                    )
-                })?;
-            }
-        }
-        Ok(None)
+        self.seal_registrations(id, &plan.alias, &[id], LastLook::Confirmed, dry_run)
     }
 }

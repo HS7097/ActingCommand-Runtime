@@ -551,12 +551,13 @@ pub(crate) fn evaluate(
                 .started_epoch
                 .is_none_or(|epoch| epoch == seen.owner_epoch) =>
         {
-            check(
-                "ready",
-                true,
-                CheckResult::Pass,
-                json!({"ready_ms": ready_ms, "owner_epoch": seen.owner_epoch}),
-            )
+            let mut values = json!({"ready_ms": ready_ms, "owner_epoch": seen.owner_epoch});
+            // Since 0.12.205: how long each stage and each instance's self-check took, where the
+            // Runtime says it (`runtime-client` 55). Shown, never judged.
+            if let Some(timings) = report.as_ref().and_then(|report| report.get("timings")) {
+                values["timings"] = timings.clone();
+            }
+            check("ready", true, CheckResult::Pass, values)
         }
         (Some(ready_ms), Ok(Some(seen))) => check(
             "ready",

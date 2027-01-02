@@ -127,6 +127,36 @@ pub(super) struct HostKey {
     pub(super) request: RuntimeRequest,
     pub(super) token: LeaseToken,
     pub(super) connection_id: ConnectionId,
+    /// Workflow #437 LADDER-FRONT (`contracts/device-group.md`, "Where the switch runs"): the lease
+    /// of this hold under which a ladder knows its member's own application to be in front of the
+    /// device ([`Self::own_front_known`]); `None` until it does, once it read another there, and for
+    /// every other holder.
+    pub(super) own_front: Option<LeaseId>,
+}
+
+impl HostKey {
+    /// Whether the member's own application is known to be in front under the lease the key holds
+    /// now: nobody else has held the device since, so nothing of the Runtime's put another
+    /// application there. A person may have, so it stands only where the device does not say what is
+    /// in front (`return_home_kept_back`, `host/recovery_ladder.rs`).
+    pub(super) fn own_front_known(&self) -> bool {
+        self.own_front == Some(self.token.lease_id())
+    }
+
+    /// The member's own application is in front (`known`), or not known to be any more.
+    pub(super) fn set_own_front(&mut self, known: bool) {
+        self.own_front = known.then(|| self.token.lease_id());
+    }
+
+    /// The hold goes on under `token`, the grant of the holder's own continuation: a run on the key
+    /// ended the lease before it, and the continuation waits ahead of every other claim on the
+    /// device and behind no gate, so nobody held the device between the two and what is known to be
+    /// in front stays known. Any other way the key comes by another lease, it is not.
+    pub(super) fn continue_under(&mut self, token: LeaseToken) {
+        let known = self.own_front_known();
+        self.token = token;
+        self.set_own_front(known);
+    }
 }
 
 // The channel moves each job once, by value; boxing the host claim's payload as well gains
@@ -870,10 +900,23 @@ impl HostShared {
 
     /// Registers `work` before its claim can be granted (Q-6), then requests the claim: a
     /// claim granted at once goes straight to the worker; a queued one goes there from the
-    /// pump or the transfer that grants it.
+    /// pump or the transfer that grants it. The claim is the Runtime's own and names no
+    /// registration.
     pub(super) fn request_host_claim_work(
         &self,
         claim: super::lease::HostClaim<'_>,
+        work: HostClaimWork,
+    ) -> Result<(), RequestFailure> {
+        self.request_named_host_claim_work(claim, None, work)
+    }
+
+    /// [`Self::request_host_claim_work`] of a claim a person's request is behind: `named` is the
+    /// registration the request named its instance by as it began (since 0.12.205;
+    /// `HostShared::request_host_claim`).
+    pub(super) fn request_named_host_claim_work(
+        &self,
+        claim: super::lease::HostClaim<'_>,
+        named: Option<&RegisteredInstance>,
         work: HostClaimWork,
     ) -> Result<(), RequestFailure> {
         let request = claim.request.clone();
@@ -881,7 +924,7 @@ impl HostShared {
         let connection_id = claim.connection_id;
         let instance_id = self.resolve_instance(claim.instance_alias)?.instance_id();
         lock(&self.host_claim_work, HostLocation::RegisterHostClaimWork)?.insert(request_id, work);
-        match self.request_host_claim(claim) {
+        match self.request_host_claim(claim, named) {
             Ok(super::lease::HostClaimAdmission::Granted(token)) => {
                 let work = lock(&self.host_claim_work, HostLocation::TakeHostClaimWork)?
                     .remove(&request_id);
@@ -893,6 +936,7 @@ impl HostShared {
                             request,
                             token,
                             connection_id,
+                            own_front: None,
                         },
                     )
                     .map_err(RequestFailure::poison_without_terminal)?;

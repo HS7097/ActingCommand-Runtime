@@ -125,8 +125,16 @@ pub use state_root_installation::{
     StateRootInstallation, check_state_root_installation, installation_root_at,
     installation_root_of_config,
 };
+// Workflow #285 (since 0.12.205): what a retention profile would mean for what is stored, pure.
+#[allow(
+    dead_code,
+    reason = "the read face that answers it is a later slice; until then its tests are its callers"
+)]
+mod storage_preview;
 mod strategy;
 mod suspension_lift;
+// Since 0.12.205 judged against the generation the Runtime uses
+// (`host::standard_pack_schedule_in_use`) and read within its deadline (`suspension_report::reads`).
 mod suspension_report;
 // Workflow #422 LN-4: whether a start loads the tagged state or seeds it once.
 mod tagged_state;

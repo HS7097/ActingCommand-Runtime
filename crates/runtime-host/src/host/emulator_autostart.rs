@@ -1661,7 +1661,15 @@ impl HostShared {
                 &pending.instance_alias,
                 &mut state,
             )? {
-                EmulatorNameVerdict::Its => return Ok(ClaimedRead::Its(state)),
+                // Since 0.12.205 (`emulator_status.rs`): its own, and then whether it is on.
+                EmulatorNameVerdict::Its => {
+                    self.settle_emulator_status(
+                        pending.instance_id,
+                        &pending.instance_alias,
+                        &mut state,
+                    )?;
+                    return Ok(ClaimedRead::Its(state));
+                }
                 EmulatorNameVerdict::Other(_) => return Ok(ClaimedRead::Other),
                 EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
                     detail

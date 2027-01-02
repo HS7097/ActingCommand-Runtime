@@ -26,6 +26,9 @@
 //! (`actingd start_stages`), on a scripted clock: every member named, the members adding up to
 //! `total_ms` exactly (test 4); and a host's start that reached readiness ended every stage but the
 //! daemon's, which a host started without the process's instant does not measure.
+//!
+//! Workflow #374 (since 0.12.205): the start report says those stages and how long each instance's
+//! self-check took to a request that asks (test 5).
 
 use super::*;
 use crate::codes::HostCode;
@@ -526,5 +529,83 @@ fn start1_a_start_that_reached_readiness_ended_every_stage_after_the_daemons() {
         })
         .sum::<u64>();
     assert_eq!(times.total_ms(), Some(sum));
+    host.close().expect("close the host");
+}
+
+/// Test 5 (Workflow #374, since 0.12.205): to a request that asks, the start report says every
+/// stage the log line printed, under the line's own names, their sum, and one row for the instance
+/// whose device the start checked, none for the one whose emulator its discovery did not find. To
+/// a request that does not ask it is the same report without that member, and nothing else differs.
+#[test]
+fn start1_the_start_report_says_the_stages_and_the_self_checks_only_to_who_asks() {
+    const CHECKED: &str = "neutral.checked";
+    const UNRESOLVED: &str = "neutral.unresolved";
+    let root = TempDir::new().expect("tempdir");
+    let (checked, unresolved) = (instance_id(), instance_id());
+    let device = Arc::new(FakeState::default());
+    device.observed_open.store(true, Ordering::Release);
+    let refusal = actingcommand_contract::outcome::Outcome::relayed("instance_discovery_no_match")
+        .alias(UNRESOLVED)
+        .instance_index(7_u16);
+    let provider = FakeProvider::from_entries([
+        (CHECKED.to_owned(), checked, device),
+        (
+            UNRESOLVED.to_owned(),
+            unresolved,
+            Arc::new(FakeState::default()),
+        ),
+    ])
+    .with_device_endpoints()
+    .with_resolved_for(
+        UNRESOLVED,
+        ResolvedExecutionInstance::new(unresolved, "127.0.0.1:0").with_unresolved_endpoint(refusal),
+    );
+    let host = RuntimeHost::start(config(&root), Arc::new(provider)).expect("runtime host");
+    let mut client = TestClient::connect(&host);
+    let mut report = |operation: RuntimeOperation| {
+        let request = client.request(operation);
+        let receipt = client.send(&request);
+        let Some(RuntimeResult::StartReport { report }) = receipt.result() else {
+            panic!("the start report: {receipt:?}");
+        };
+        report.validate().expect("the report holds together");
+        serde_json::to_value(report).expect("the report's JSON")
+    };
+    let plain = report(RuntimeOperation::start_report());
+    let mut asked = report(RuntimeOperation::start_report_with_timings());
+    drop(client);
+
+    assert_eq!(plain.get("timings"), None, "{plain}");
+    let timings = asked
+        .as_object_mut()
+        .expect("a report")
+        .remove("timings")
+        .expect("the timings asked for");
+    assert_eq!(asked, plain, "nothing else differs");
+
+    let times = host.start_stages_for_test();
+    let stages = timings["stages"].as_object().expect("the stages");
+    assert_eq!(
+        stages.keys().map(String::as_str).collect::<Vec<_>>(),
+        StartStage::ALL
+            .into_iter()
+            .skip(1)
+            .map(StartStage::member)
+            .collect::<Vec<_>>(),
+        "every stage but the daemon's, which this host does not measure"
+    );
+    for stage in StartStage::ALL.into_iter().skip(1) {
+        assert_eq!(
+            stages[stage.member()].as_u64(),
+            times.member_ms(stage),
+            "{}",
+            stage.member()
+        );
+    }
+    assert_eq!(timings["total_ms"].as_u64(), times.total_ms());
+    let selfchecks = timings["selfchecks"].as_array().expect("the self-checks");
+    assert_eq!(selfchecks.len(), 1, "{timings}");
+    assert_eq!(selfchecks[0]["instance_alias"], CHECKED);
+    assert!(selfchecks[0]["elapsed_ms"].is_u64(), "{timings}");
     host.close().expect("close the host");
 }

@@ -1076,7 +1076,10 @@ const MINUTE_MS: u64 = 60_000;
 
 // The bench's configuration with the instance's books read by an evaluation, and no configured amount
 // of its pool, which is read from its key.
-fn read_by_an_evaluation(config: RuntimeHostConfig, instance: InstanceId) -> RuntimeHostConfig {
+pub(super) fn read_by_an_evaluation(
+    config: RuntimeHostConfig,
+    instance: InstanceId,
+) -> RuntimeHostConfig {
     let mut resources = policy_resources();
     resources.pools.clear();
     let mut parameters = vec![ConfigParameter {

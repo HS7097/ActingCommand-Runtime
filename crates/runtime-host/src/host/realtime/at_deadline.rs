@@ -181,6 +181,7 @@ impl HostShared {
             RealtimeRequest {
                 original: &key.request,
                 request: &request,
+                named: None,
                 holder_id: key.token.holder_id(),
                 connection_id: key.connection_id,
             },

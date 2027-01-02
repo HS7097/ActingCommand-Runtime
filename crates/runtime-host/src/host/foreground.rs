@@ -54,7 +54,8 @@ impl HostShared {
     /// beside it); a handset whose earlier gesture's press is not known to have ended is
     /// `input_ios_press_unsettled`, nothing asked. Each refusal comes before the input's intent
     /// (`command.rejected`, denied, nothing sent). A child whose end cannot be confirmed fences the
-    /// instance, and the input fails with the fence.
+    /// instance, and the input fails with the fence. An input of a person's window (`window`, since
+    /// 0.12.205) asks only a phone listed over USB.
     pub(super) fn require_ios_orientation(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -62,7 +63,7 @@ impl HostShared {
         resolved: &RegisteredInstance,
         action: &InputAction,
         run_links: Option<RuntimeRunLinks>,
-        frame: actingcommand_contract::InputFrameReference,
+        (frame, window): (actingcommand_contract::InputFrameReference, bool),
     ) -> Result<(), RequestFailure> {
         use actingcommand_device::{IosFrameOrientation, IosFrontMismatch, StreamCaptureCode};
         let instance_id = resolved.instance_id();
@@ -75,6 +76,7 @@ impl HostShared {
             &resolved.instance_alias,
             frame.width,
             frame.height,
+            window,
         );
         let refusal = match observed {
             Ok(IosFrameOrientation::Fits(_)) => return Ok(()),

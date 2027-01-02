@@ -91,7 +91,7 @@ whole replacement (creating the file when it is missing), or disables the task f
 While the lock is held the launcher runs nothing and a tick answers
 `watchdog_installer_busy` (row 7a). While `install\current.json` names an unfinished
 installer update or rollback (or its undo), a tick that would consider a start answers
-`watchdog_installer_unfinished` (row 7a″). The manual start (`start::start`), which the Lab's
+`watchdog_installer_unfinished` (row 7a″; the kinds and the one exception: "Observation", U). The manual start (`start::start`), which the Lab's
 `restart` runs, takes the root's configuration and refuses a root of the A/B layout as above.
 
 ## Observation
@@ -163,6 +163,15 @@ installer update or rollback (or its undo), a tick that would consider a start a
      (`install\operations\<id>.json`) says it placed and checked every item and owes only the
      release of its hold is no U either; a journal that cannot be read or is of any other shape
      keeps it a U ([install-cli.md](install-cli.md), "A placement's release owed").
+     **One U is started beside** (since 0.12.205): a conditional handset binding, of one instance or
+     of a group, or an addition or removal with `--hot-only`, whose journal says that its swap is
+     `done` and its apply `started`, with no answer, or a success, received or found and no return,
+     hand-back or undo begun. Its files are all in place, and the Runtime it asked is gone. The tick
+     names it ("Exit codes", `unsettled_operation`): `op resume` settles it
+     ([install-cli.md](install-cli.md), "Settling a change whose Runtime is gone"). Without an answer
+     it stays a U for the Lab's `restart`, which would stop a Runtime that may still be answering;
+     with a success `restart` goes on beside it too. It stays a U for every other reader, and every
+     other state of these operations, a recorded refusal among them, stands aside.
    - **P**, processes named `actingcommand-actingd.exe` whose executable path is under
      `<root>\` (case-insensitive), or whose path cannot be read, through a CIM query
      in a hidden Windows PowerShell. The same query reads the last boot time
@@ -195,7 +204,7 @@ Each decision is one registered code; its category sets the exit (Workflow #378 
 | 6 | J inactive otherwise | `watchdog_formal_close` | 0 | INFO, once per epoch |
 | 7a | W held | `watchdog_installer_busy` | 0 | INFO |
 | 7a′ | selection changed | `watchdog_selection_changed` | 0 | INFO |
-| 7a″ | U present: an unfinished installer update or rollback (Workflow #421 INST-1), or any unfinished kind off the pass list (U above) | `watchdog_installer_unfinished` (warning; `install_operation_id` when U names one) | 0 | WARN |
+| 7a″ | U present: an unfinished installer update or rollback (Workflow #421 INST-1), or any unfinished kind off the pass list, but one that owes only its answer or its end (U above) | `watchdog_installer_unfinished` (warning; `install_operation_id` when U names one) | 0 | WARN |
 | 7b | P present, under 10 minutes: a process that may be this root's daemon, seen by either way of P | `watchdog_runtime_process_present` | 0 | INFO |
 | 7b′ | P present for 10 minutes or more | `watchdog_runtime_process_without_owner` | 1 | ERROR |
 | 7c | exhaustion recorded | `watchdog_budget_exhausted` or `panic_unrecovered` (see "Budget") | 1 or 2 | ERROR |
@@ -407,6 +416,10 @@ leaves no record). The line on success:
 
 `WARN watchdog_started_runtime method=<breakaway|wmi> owner_epoch=<e> pid=<actingd pid> log=<path> previous_epoch=<J epoch> previous_pid=<J pid> ready_ms=<n>`
 
+Since 0.12.205 the line a tick writes of its own start beside an installer's operation that owes only
+its answer or its end (U), started, failed or still going on, has `unsettled_operation=<operation id>` after
+`previous_pid`.
+
 A single-location root has no generation: its lines and its start records carry no
 `generation`. A start record an A/B installation's watchdog left in `state.json` still reads, and the
 line that settles it names its `generation`.
@@ -452,7 +465,10 @@ of the port that lasts until the Runtime is restarted.
 task's job as it does the Runtime ("Start") and, since 0.12.200, through WMI too where that job denies the
 breakaway (os error 5): until then the gate could not be started from such a task at all, which was said as
 `start_refused` with `os_error` 5 at every tick. WMI has thirty seconds to answer and creates the gate
-itself, without a `cmd` between, so `pid` of `adb_gate_started` is the gate's by either way. The tick waits
+itself, without a `cmd` between, so `pid` of `adb_gate_started` is the gate's by either way; since 0.12.205
+a gate that comes later than forty seconds after WMI was asked for it, those thirty and the ten it is
+waited for after them, ends at once and touches nothing. Where WMI had answered, the tick says `silent` of
+such a gate, or `not_replaced` while an earlier one stands, and `adb-gate.log` has the reason. The tick waits
 ten seconds for the gate and asks once more at their end, so all of it takes about fourteen seconds at the
 worst, and about forty-five where WMI is asked: while WMI as a whole does not answer each tick turns to the
 Runtime half a minute later. That counts within the time a tick waits for a start, which begins with the
@@ -566,7 +582,11 @@ times retain their wall time and offset in round-trip format; an absent time or 
 zero OLE date is null. A missing task is the attention outcome `watchdog_task_missing`,
 one that is disabled or differs `watchdog_task_mismatch` (with the `names` of what
 differs); a query that failed is `watchdog_misconfigured` in `attention`, and the
-section carries it as `error`.
+section carries it as `error`. Since 0.12.205 the section also says how long the query took,
+`query_ms`, whichever way it ended (the overview's `watchdog` block repeats it as
+`task_query_ms`): a slow PowerShell or scheduler shows there and nowhere else in the report.
+The checks of a deployment that the Runtime is alive do not ask about the task at all: the
+report they read has no `task` and none of its attention outcomes.
 
 `uninstall` ends a tick in flight (`schtasks /End`; a start it already issued keeps
 running), deletes the task (`schtasks /Delete /F`), then waits up to the start window plus
@@ -609,6 +629,9 @@ terminal outcome a decision read). A tick's report names the installation: `root
 `layout` and `config` (the plain path of the config the fixed
 entry gets; both Workflow #390 WD-1), `generation`, `slot`
 and `state_root`; since 0.12.200 `layout` (`single`), `generation` and `slot` (null) are fixed.
+Since 0.12.205 a tick, and `status`, that considered a start beside an installer's operation that owes
+only its answer or its end (U) names it: `unsettled_operation {operation_id, next}`, `next.resume` the Lab's
+`op resume` that settles it; absent otherwise.
 A warning, error or fatal top also prints the developer line
 `<LEVEL> actingctl: <code> …` on stderr; a task tick, whose stderr is `watchdog.log`, prints it only for a misconfiguration it could not write there.
 

@@ -95,7 +95,7 @@ fn instruct(host: &RuntimeHost, values: &[(&str, Value)]) {
 /// The Runtime's report of its own start.
 fn start_report(host: &RuntimeHost) -> RuntimeStartReport {
     let mut client = TestClient::connect(host);
-    let request = client.request(RuntimeOperation::StartReport);
+    let request = client.request(RuntimeOperation::start_report());
     let receipt = client.send(&request);
     let Some(RuntimeResult::StartReport { report }) = receipt.result() else {
         panic!("expected the start report: {receipt:?}");

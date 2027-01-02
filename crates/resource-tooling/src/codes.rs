@@ -809,6 +809,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// `warnings`; a pack no composed rule runs), so no row of the report can be the pack's.
         /// A pack's own word, never the root's.
         NoTaskBound => "no_task_bound",
+        /// Since 0.12.205: the report and the composed bindings were read, but the report's
+        /// `suspended` or `break_ins` was not read whole (`null`, or named in its `unread`), so a
+        /// pair that is suspended may be missing from it: no pack is answered as having none. The
+        /// report does not say why, so no outcome is beside the word.
+        SuspendedPairsNotRead => "suspended_pairs_not_read",
     }
 }
 // ---- Workflow #463 S3-15a: end ----

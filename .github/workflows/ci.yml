@@ -340,7 +340,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     env:
-      CI_PACKAGES: -p actingcommand-ledger -p actingcommand-runtime-state -p actingcommand-runtime-database -p actingcommand-artifact-store -p actingcommand-ledger-forensics -p actingledger
+      CI_PACKAGES: -p actingcommand-ledger -p actingcommand-runtime-state -p actingcommand-runtime-database -p actingcommand-artifact-store -p actingcommand-ledger-forensics -p actingledger -p actingcommand-ledger-stress
       CI_SKIP: global::tests::gate_ln7c_q::ln7c_q_teq_the_query_decides_the_live_frames_of_a_production_shaped_history_as_the_full_view
     steps:
       - uses: actions/checkout@v4

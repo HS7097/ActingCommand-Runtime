@@ -281,8 +281,10 @@ const BACKENDS_NOTE: &str = "the new backends are opened for the first time when
                              sets others";
 /// Hot slice 4 fix round 1 (the coordinator's ruling): the member of a refused change's answer that
 /// holds the way out when the instance is fenced for a cause other backends do not remedy: the
-/// commands (`steps`) in their order, which no form of `next` has, and what it says of itself.
-const WAY_OUT: &str = "way_out";
+/// commands (`steps`) in their order, which no form of `next` has, and what it says of itself. Since
+/// 0.12.205 also of an `op resume` that only a restart lets go on
+/// ([`super::instance_binding::SettledBy::restart_first`]).
+pub(crate) const WAY_OUT: &str = "way_out";
 const WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that passes ends that while \
                             the Runtime runs; when the backends in use cannot pass one, or the \
                             emulator in use is gone, a restart ends it: run these in order, the file \
@@ -575,6 +577,20 @@ fn refused_keys(outcome: &Outcome) -> Option<&Value> {
 /// ([`RESTART_KEYS`]); nothing when the refusal names none.
 pub(crate) fn restart_result(refused: &Outcome) -> Value {
     refused_keys(refused).map_or(Value::Null, |keys| json!({ RESTART_KEYS: keys }))
+}
+
+/// Workflow #453 P3 fix round 1: the subsystem a Runtime's manifest has only once its configuration names
+/// a recognition package, on once it can use one; its refusal of a change names it in `keys`.
+const RECOGNITION_PACKAGES: &str = "recognition_packages";
+
+/// Workflow #453 P3 fix round 1 (`contracts/install-cli.md`, "The packages its server declares"): whether
+/// `refused`, the Runtime's refusal of an instance added, says that the instance brings the first
+/// recognition package the Runtime would use: the subsystem [`RECOGNITION_PACKAGES`] is not there, or off,
+/// until then, and a change that turns a subsystem on takes a restart.
+pub(crate) fn brings_first_recognition_package(refused: &Outcome) -> bool {
+    refused_keys(refused)
+        .and_then(Value::as_array)
+        .is_some_and(|keys| keys.iter().any(|key| key == RECOGNITION_PACKAGES))
 }
 
 /// Workflow #513 B1-4: the dry run of `candidate`, staged as `part` beside the configuration file, for

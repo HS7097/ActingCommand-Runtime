@@ -24,7 +24,14 @@
 // - p6: seconds, a rate and an edge out of their ranges, an edge of another word, a number that is
 //   no whole number and a missing instance are refused before the Runtime is reached (no
 //   connection made); the row is a debugging row of entry lab whose tool is `ac_live_view_probe`.
-// - p7: the probe's code names no file, no image encoding and no pixel of a frame.
+// - p7: the probe's code, and that of the probe of a window's control, names no file, no image
+//   encoding and no pixel of a frame.
+// - p8 (since 0.12.205): a device window: the open carries the id the status read gave, the answer says
+//   `window`, and the view is read, renewed and closed as any.
+// The probe of a window's control (`live-view control`) has its tests in `control`, on the same Runtime.
+
+/// The probe of a device window's control.
+mod control;
 
 use crate::cli_line;
 use crate::core_ops::{self, Caller, Place};
@@ -35,7 +42,7 @@ use crate::live_view_probe::{self, Asked, Failure, ProbeClock, RENEW_EVERY_MS, R
 use crate::table::{Entry, OperationModule, operation_table};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    CaptureExtent, IdentifierIssuer, LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewClosed,
+    CaptureExtent, IdentifierIssuer, InstanceId, LIVE_VIEW_LAYOUT, LIVE_VIEW_SLOTS, LiveViewClosed,
     LiveViewEdge, LiveViewFpsCapReason, LiveViewOpened, LiveViewPause, LiveViewRenewed,
     LiveViewSource, LiveViewState, LiveViewStatusEntry, LiveViewStatusRead, LiveViewSurface,
     OwnerEpoch, PerformanceControlLevel, RuntimeControlPlaneStatus, RuntimeErrorCode,
@@ -211,15 +218,27 @@ fn state_root() -> TempDir {
     TempDir::new().expect("tempdir")
 }
 
+/// An id of an application.
+fn instance_id() -> InstanceId {
+    *IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_instance_id()
+        .expect("instance id")
+        .transport()
+}
+
 /// The answer to the probe's `Status`: the application [`A`] in `epoch`.
 fn status_of(epoch: OwnerEpoch) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    status_with(epoch, instance_id())
+}
+
+/// The answer to the probe's `Status`: the application [`A`], its id `id`, in `epoch`.
+fn status_with(
+    epoch: OwnerEpoch,
+    id: InstanceId,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         assert_eq!(request.operation().kind(), Kind::Status);
-        let id = *IdentifierIssuer::new()
-            .expect("identifier issuer")
-            .mint_instance_id()
-            .expect("instance id")
-            .transport();
         let instance = RuntimeInstanceStatus::new(A, id, false, 0, false, false, false)
             .expect("instance status");
         let status = RuntimeControlPlaneStatus::new(epoch, vec![instance]).expect("the status");
@@ -234,6 +253,32 @@ fn opened(
     bytes: u64,
     slot_bytes: u64,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    opened_from(
+        (name, bytes, slot_bytes),
+        LiveViewSource::Work,
+        "adb_screencap",
+    )
+}
+
+/// The answer to the open of a device window: the surface `writer` holds, its frames a stream's.
+fn window_of(
+    writer: &SurfaceWriter,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    let surface = (
+        writer.name().as_str().to_owned(),
+        writer.size().total_bytes(),
+        writer.size().slot_bytes(),
+    );
+    opened_from(surface, LiveViewSource::Stream, "scrcpy")
+}
+
+/// The answer to the open: the view [`VIEW`] of a surface (its name, its bytes and a slot's), its
+/// frames from `source` by the backend named `backend`, at the cap.
+fn opened_from(
+    (name, bytes, slot_bytes): (String, u64, u64),
+    source: LiveViewSource,
+    backend: &'static str,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         assert_eq!(request.operation().kind(), Kind::OpenLiveView);
         let opened = LiveViewOpened {
@@ -246,14 +291,15 @@ fn opened(
                 header_bytes: 4_096,
                 layout: LIVE_VIEW_LAYOUT.to_owned(),
             },
-            source: LiveViewSource::Work,
+            source,
             // The backend's word, decoded by the contract's own type: this crate names no
             // backend type (the workspace guard on client device authority).
-            capture_backend: serde_json::from_value(json!("adb_screencap"))
+            capture_backend: serde_json::from_value(json!(backend))
                 .expect("a capture backend word"),
             fps_cap: CAP,
             fps_cap_reason: LiveViewFpsCapReason::Requested,
             expires_at_unix_ms: 7_000,
+            phone_unchecked: false,
         };
         ScriptedAnswer::completed(
             request,
@@ -462,6 +508,7 @@ fn probe_p1_a_live_view_answers_its_frames_and_renews_reads_and_closes_it() {
         seconds: 5,
         max_fps: Some(CAP),
         edge: Some(LiveViewEdge::Scaled { max_edge: 640 }),
+        window: false,
     };
     let answer = probed(temp.path(), &script, asked).expect("the probe's answer");
     let record = runtime.finish();
@@ -558,6 +605,7 @@ fn probe_p2_a_paused_view_answers_its_pause_word_and_no_frame_and_is_no_failure(
         seconds: 1,
         max_fps: None,
         edge: None,
+        window: false,
     };
     let answer = probed(temp.path(), &script, asked).expect("a paused view is no failure");
     let record = runtime.finish();
@@ -612,6 +660,7 @@ fn probe_p3_an_open_the_runtime_refuses_fails_with_its_code_and_nothing_is_close
         seconds: 5,
         max_fps: None,
         edge: None,
+        window: false,
     };
     let failure = probed(temp.path(), &script, asked).expect_err("the open is refused");
     let record = runtime.finish();
@@ -645,6 +694,7 @@ fn probe_p4_a_surface_that_cannot_be_opened_names_its_step_and_code_and_the_view
         seconds: 5,
         max_fps: None,
         edge: None,
+        window: false,
     };
     let failure = probed(temp.path(), &script, asked).expect_err("no section of that name");
     let record = runtime.finish();
@@ -717,6 +767,7 @@ fn probe_p5_a_view_that_ends_during_the_read_is_answered_with_its_end_and_not_cl
         seconds: 5,
         max_fps: None,
         edge: None,
+        window: false,
     };
     let answer = probed(temp.path(), &script, asked).expect("an ended view is answered");
     let record = runtime.finish();
@@ -872,6 +923,7 @@ fn probe_p6_parameters_out_of_range_are_refused_before_the_runtime_and_the_tool_
 #[test]
 fn probe_p7_the_probes_code_names_no_file_no_image_and_no_pixel() {
     let source = include_str!("live_view_probe.rs");
+    let control = include_str!("live_view_probe/control.rs");
     for forbidden in [
         "std::fs",
         "fs::",
@@ -889,12 +941,69 @@ fn probe_p7_the_probes_code_names_no_file_no_image_and_no_pixel() {
         "tracing::",
     ] {
         assert!(
-            !source.contains(forbidden),
+            !source.contains(forbidden) && !control.contains(forbidden),
             "the probe's code names {forbidden}"
         );
     }
     assert!(
         source.contains("read_latest_meta()"),
         "the probe reads the latest frame's members only"
+    );
+}
+
+#[test]
+fn probe_p8_a_window_asks_for_the_application_by_its_id_and_the_answer_says_so() {
+    let temp = state_root();
+    let id = instance_id();
+    let surface = writer(ViewState::Live);
+    let answer_open = window_of(&surface);
+    let frame = Step::Frame {
+        width: 32,
+        height: 18,
+        alias: A,
+    };
+    let script = Script::new(Some(surface), vec![(100, frame)]);
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_with(epoch, id))
+                .request(answer_open)
+                .request(view_read(view_of(LiveViewState::Live, None, 1)))
+                .request(closed(1, 0)),
+        ]
+    });
+
+    let asked = Asked {
+        seconds: 1,
+        max_fps: None,
+        edge: None,
+        window: true,
+    };
+    let answer = probed(temp.path(), &script, asked).expect("the window's answer");
+    let record = runtime.finish();
+
+    let connection = one(&record);
+    assert_eq!(
+        kinds(connection),
+        wire(&[
+            Kind::Status,
+            Kind::OpenLiveView,
+            Kind::LiveViewStatus,
+            Kind::CloseLiveView,
+        ])
+    );
+    let RuntimeOperation::OpenLiveView { request, .. } = connection.requests[3].operation() else {
+        panic!("the open: {:?}", connection.requests[3].operation());
+    };
+    assert_eq!(request.window_for, Some(id));
+    assert_eq!(request.edge, LiveViewEdge::Scaled { max_edge: 1_280 });
+    assert_eq!(answer["window"], true);
+    assert_eq!(
+        (&answer["source"], &answer["capture_backend"]),
+        (&json!("stream"), &json!("scrcpy"))
+    );
+    assert_eq!(
+        (&answer["frames_seen"], &answer["frames_delivered"]),
+        (&json!(1), &json!(1))
     );
 }

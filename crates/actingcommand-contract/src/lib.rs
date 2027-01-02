@@ -66,6 +66,9 @@ pub mod resource_declaration;
 // crate's compiler and a version 2 `pack-catalog.json` share; not re-exported at the root.
 pub mod resource_effect;
 pub mod resource_targets;
+// Workflow #285 (since 0.12.205): what each event type's records are to the ledger's retention
+// profiles; not re-exported at the root.
+pub mod retention_class;
 // #422 P32 B-1 (since 0.12.27): a contained run's status folded by one commutative accumulator.
 pub mod run_summary;
 pub mod runtime;

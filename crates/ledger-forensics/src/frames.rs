@@ -2,10 +2,11 @@
 
 //! Workflow #375 R5e: `actingledger frames`, the read-only frame listing (model-375 §2.8).
 //!
-//! It opens the ledger as `events` does, reading no material, takes the two dedup switches of
-//! the frame retention from the latest `config.parameters.top_level` runtime fact (which actingd
-//! writes at each start), and evaluates the frame retention view at the tool's clock, so it
-//! classes frames as the running actingd does. Then it stats the frames it prints, and only after that walks
+//! It reads the whole ledger, a large one only when asked to (#285 S2, [`WholeLedgerRead`]), and no
+//! material, takes the two dedup switches of the frame retention from the latest
+//! `config.parameters.top_level` runtime fact (which actingd writes at each start), and evaluates
+//! the frame retention view at the tool's clock, so it classes frames as the running actingd
+//! does. Then it stats the frames it prints, and only after that walks
 //! `kept\` for the folder sizes: a frame moved between the two is found by the walk, and a
 //! frame found in both places counts `in_folder`. It writes nothing and reads no file contents.
 //!
@@ -17,7 +18,10 @@
 //! evidence frame (`confirmed_by`). A frame index that does not cover the ledger fails the listing
 //! (`ledger_index_mismatch`): the cleaner would decide nothing either.
 
-use super::{ForensicError, ForensicOutput, ForensicReport, ForensicResult, map_ledger_error};
+use super::{
+    ForensicError, ForensicOutput, ForensicReport, ForensicResult, WholeLedgerRead,
+    map_ledger_error,
+};
 use crate::codes::{ForensicsCode, ForensicsLocation};
 use actingcommand_artifact_store::{KEPT_DIRECTORY, KeptLeafListing, list_kept_folders};
 use actingcommand_contract::codes::SharedCode;
@@ -167,6 +171,8 @@ pub struct ForensicFramesRequest {
     pub error_sequence: Option<u64>,
     /// Print every selected settled frame's path with its class.
     pub paths: bool,
+    /// #285 S2: how much of the ledger the listing may read; it reads it whole.
+    pub whole_ledger: WholeLedgerRead,
 }
 
 /// A number of frames and their bytes.
@@ -444,6 +450,7 @@ pub fn list_frames(request: ForensicFramesRequest) -> ForensicResult<ForensicOut
             "state root is empty",
         ));
     }
+    request.whole_ledger.admit(&request.state_root)?;
     // Read-only and without material: no artifact is opened or verified, so the listing
     // holds no recovery authority.
     let config = GlobalLedgerEvidenceConfig::new(&request.state_root);

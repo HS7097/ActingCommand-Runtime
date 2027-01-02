@@ -601,6 +601,126 @@ fn apply(
     )
 }
 
+/// A client that wants to tap on `alias` (`id`) once: it asks the instance's lease, waits for its turn in
+/// the device's queue, and with the lease it taps and lets it go.
+struct Tapper<'a> {
+    host: &'a RuntimeHost,
+    alias: &'a str,
+    id: InstanceId,
+    connection: u64,
+}
+
+impl Tapper<'_> {
+    /// The lease asked for: granted, waiting in the queue or refused.
+    fn asks(&self) -> RuntimeReceipt {
+        let holder = IdentifierIssuer::new()
+            .expect("identifier issuer")
+            .mint_holder_id()
+            .expect("holder");
+        let policy = LeaseQueuePolicy::new(LeasePriority::Normal, 30_000).expect("queue policy");
+        super::gate_369_s6c::send(
+            self.host,
+            RuntimeOperation::queue_lease(self.alias, holder, policy),
+            self.connection,
+        )
+    }
+
+    /// The lease asked for while `change` is made: its sessions are closed, and it did not look at the
+    /// device's queue again yet. The client's answer and the change's.
+    fn asks_during_the_close<T: Send>(
+        &self,
+        change: impl FnOnce() -> T + Send,
+    ) -> (RuntimeReceipt, T) {
+        let (closed, go_on) = handset::members::stop_at(self.host, MembershipPoint::SessionClosed);
+        thread::scope(|scope| {
+            let changing = scope.spawn(change);
+            closed
+                .recv_timeout(GATE_WAIT)
+                .expect("the sessions are closed");
+            let asked = self.asks();
+            go_on.send(()).expect("let the change go on");
+            (asked, changing.join().expect("the change's thread"))
+        })
+    }
+
+    /// The lease asked for before `change` is made and met by the device's queue after it: the request
+    /// named its instance as it was registered before. The client's answer and the change's.
+    fn asks_before<T>(&self, change: impl FnOnce() -> T) -> (RuntimeReceipt, T) {
+        let (named, go_on) = handset::members::stop_at(self.host, MembershipPoint::LeaseAsked);
+        thread::scope(|scope| {
+            let asking = scope.spawn(|| self.asks());
+            named
+                .recv_timeout(GATE_WAIT)
+                .expect("the request named its instance");
+            let changed = change();
+            go_on.send(()).expect("let the request go on");
+            (asking.join().expect("the client's thread"), changed)
+        })
+    }
+
+    /// Whether the client whose request was answered `asked` tapped: at once with the lease granted, at its
+    /// turn when it waits, never when it was refused.
+    fn taps_in_turn(&self, asked: &RuntimeReceipt) -> bool {
+        let send = |operation| super::gate_369_s6c::send(self.host, operation, self.connection);
+        let granted = |receipt: &RuntimeReceipt| match receipt.result() {
+            Some(RuntimeResult::LeaseGranted { token }) => Some(token.clone()),
+            _ => None,
+        };
+        let mut held = granted(asked);
+        if asked.state() == RuntimeReceiptState::Queued {
+            // The host's own sweep may be at the queue as this pump is, which then grants nothing.
+            wait_until(GATE_WAIT, || {
+                self.host
+                    .pump_for_test(self.id)
+                    .expect("a pump of the queue");
+                held = granted(&send(RuntimeOperation::PollQueuedLease {
+                    queued_request_id: asked.request_id(),
+                }));
+                held.is_some()
+            });
+        }
+        let Some(token) = held else {
+            return false;
+        };
+        let tapped = send(RuntimeOperation::Input {
+            token: token.clone(),
+            action: InputAction::Tap { x: 10, y: 20 },
+            frame: None,
+        });
+        assert_eq!(tapped.state(), RuntimeReceiptState::Completed, "{tapped:?}");
+        let released = send(RuntimeOperation::ReleaseLease { token });
+        assert_eq!(
+            released.state(),
+            RuntimeReceiptState::Completed,
+            "{released:?}"
+        );
+        true
+    }
+}
+
+/// The client whose lease request was answered `asked` was told that its instance changed meanwhile.
+#[track_caller]
+fn assert_asked_too_late(host: &RuntimeHost, asked: &RuntimeReceipt, label: &str) {
+    assert_eq!(
+        asked.state(),
+        RuntimeReceiptState::Denied,
+        "{label}: {asked:?}"
+    );
+    assert_eq!(
+        asked.error_projection().map(|error| error.code),
+        Some(RuntimeErrorCode::RuntimeBusy),
+        "{label}: {asked:?}"
+    );
+    let refused = host
+        .failure_outcome_for_test(asked.request_id())
+        .expect("the refusals")
+        .expect("the refusal's outcome");
+    assert!(
+        refused.is(HostCode::RuntimeInstanceIdentityMismatch),
+        "{label}: {refused:?}"
+    );
+}
+
 /// The records of the runtime fact `key` in the root's ledger.
 fn fact_records(host: &RuntimeHost, key: &str) -> usize {
     host.query_persisted_events_for_test(EventQuery {

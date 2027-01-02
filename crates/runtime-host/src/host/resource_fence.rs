@@ -15,7 +15,9 @@
 //! person. A fence that manual work met (a direct task run, a client lease, an application or
 //! input command, a Lab operation: the instance's key held by a person's claim) starts no ladder
 //! and waits for a person at once (M387 B1, Alice 10-10: the ladder exists for the routine),
-//! unless `recovery_ladder.rules.direct_runs` is `trigger` (Workflow #387 D1c).
+//! unless `recovery_ladder.rules.direct_runs` is `trigger` (Workflow #387 D1c). Since 0.12.205 a
+//! fence that met a look at an iPhone for its window waits for a person at once too, whoever holds
+//! the key and under either rule (`settle_unconfirmed_look`).
 //! Only a preparation of the instance whose self-check passes proves the close and lifts the
 //! fence (`instance_resources_fence_lifted`): the ladder's re-preparation after an
 //! application or emulator restart, or a person's resume, emulator start or restart, or
@@ -221,6 +223,19 @@ pub(super) enum UnconfirmedResources {
     Retained,
 }
 
+/// The failure the work of a check that ended with `error` fails with, once `error` was settled:
+/// the fence's, or `error` itself; the error is a failure that retained the whole Runtime.
+fn settled(
+    resources: UnconfirmedResources,
+    error: RuntimeHostError,
+) -> RuntimeHostResult<RuntimeHostError> {
+    match resources {
+        UnconfirmedResources::Confirmed => Ok(error),
+        UnconfirmedResources::Fenced(fence) => Ok(fence),
+        UnconfirmedResources::Retained => Err(error.into_fatal()),
+    }
+}
+
 /// The non-fatal failure of work that met `instance_id`'s fence: `instance_resources_fenced` with
 /// the instance, projected on a receipt as `runtime_code`. A policy dispatch the fence holds is
 /// `dispatch_resource_fenced` instead (Workflow #429 R-7a2, R-7a §2.6 O-1).
@@ -311,7 +326,7 @@ impl HostShared {
         instance_id: Option<InstanceId>,
         links: EventLinksDraft,
     ) -> RuntimeHostResult<UnconfirmedResources> {
-        self.settle_unconfirmed(error, instance_id, links, true)
+        self.settle_unconfirmed(error, instance_id, links, true, false)
     }
 
     /// Workflows #456, #458, #461, #475 and #411 A64: [`Self::settle_unconfirmed_resources`] of a
@@ -325,17 +340,19 @@ impl HostShared {
         instance_id: Option<InstanceId>,
         links: EventLinksDraft,
     ) -> RuntimeHostResult<UnconfirmedResources> {
-        self.settle_unconfirmed(error, instance_id, links, false)
+        self.settle_unconfirmed(error, instance_id, links, false, false)
     }
 
     /// [`Self::settle_unconfirmed_resources`]; `close_unconfirmed`: the fence holds the device of a
-    /// device group of several for the instance (Workflow #437 G1).
+    /// device group of several for the instance (Workflow #437 G1); `for_person`: it starts no
+    /// ladder and waits for a person at once ([`Self::settle_unconfirmed_look`]).
     fn settle_unconfirmed(
         &self,
         error: &RuntimeHostError,
         instance_id: Option<InstanceId>,
         links: EventLinksDraft,
         close_unconfirmed: bool,
+        for_person: bool,
     ) -> RuntimeHostResult<UnconfirmedResources> {
         if error.lifecycle.resource_quiescence != Some(ResourceQuiescence::Unconfirmed) {
             return Ok(UnconfirmedResources::Confirmed);
@@ -348,7 +365,7 @@ impl HostShared {
         let Some(instance_id) = self.fence_owner(error, instance_id)? else {
             return self.retain_unconfirmed_owner(error, links);
         };
-        self.fence_instance(instance_id, error, links, close_unconfirmed)
+        self.fence_instance(instance_id, error, links, close_unconfirmed, for_person)
             .map(UnconfirmedResources::Fenced)
     }
 
@@ -385,7 +402,7 @@ impl HostShared {
         let Some(instance_id) = self.fence_owner(error, Some(instance_id))? else {
             return Ok(None);
         };
-        self.fence_instance(instance_id, error, links, false)
+        self.fence_instance(instance_id, error, links, false, false)
             .map(Some)
     }
 
@@ -415,7 +432,7 @@ impl HostShared {
         // device of a device group of several for the instance, as an unconfirmed close does.
         let close_unconfirmed =
             error.lifecycle.resource_quiescence == Some(ResourceQuiescence::Unconfirmed);
-        self.fence_instance(instance_id, error, links, close_unconfirmed)
+        self.fence_instance(instance_id, error, links, close_unconfirmed, false)
             .map(Some)
     }
 
@@ -503,12 +520,14 @@ impl HostShared {
     /// instance's policy availability withheld. Returns the fence's non-fatal failure. Workflow
     /// #437 G1: `close_unconfirmed`, a close of the instance's own resources ended unconfirmed;
     /// the fence then holds the device of a device group of several for it until it is lifted.
+    /// Since 0.12.205 `for_person`: a new fence waits for a person at once, whoever holds the key.
     fn fence_instance(
         &self,
         instance_id: InstanceId,
         error: &RuntimeHostError,
         links: EventLinksDraft,
         close_unconfirmed: bool,
+        for_person: bool,
     ) -> RuntimeHostResult<RuntimeHostError> {
         let now = self.runtime_clock_sample()?;
         let since_unix_ms = now.unix_ms;
@@ -518,9 +537,10 @@ impl HostShared {
         let manual = lock(&self.scheduler, HostLocation::FenceInstanceResources)?
             .active_lease(instance_id)
             .is_some_and(|lease| manual_claim(lease.kind()));
-        let manual = manual
-            && self.ladder_config()?.rules.direct_runs
-                == actingcommand_runtime_config::DirectRuns::Exempt;
+        let manual = for_person
+            || (manual
+                && self.ladder_config()?.rules.direct_runs
+                    == actingcommand_runtime_config::DirectRuns::Exempt);
         let newly = match lock(&self.resource_fences, HostLocation::FenceInstanceResources)?
             .entry(instance_id)
         {
@@ -590,11 +610,27 @@ impl HostShared {
         instance_id: InstanceId,
         links: EventLinksDraft,
     ) -> RuntimeHostResult<RuntimeHostError> {
-        match self.settle_unconfirmed_resources(&error, Some(instance_id), links)? {
-            UnconfirmedResources::Confirmed => Ok(error),
-            UnconfirmedResources::Fenced(fence) => Ok(fence),
-            UnconfirmedResources::Retained => Err(error.into_fatal()),
-        }
+        settled(
+            self.settle_unconfirmed_resources(&error, Some(instance_id), links)?,
+            error,
+        )
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): [`Self::settle_unconfirmed_adb`]
+    /// of `error`, a look at a phone for its window whose child may still run. The look touched
+    /// nothing and no work asked for it, so no ladder, which stops and launches the application, is
+    /// started for it, whatever `rules.direct_runs` says: the instance waits for a person, with the
+    /// record and the rechecks of every such wait.
+    pub(super) fn settle_unconfirmed_look(
+        &self,
+        error: RuntimeHostError,
+        instance_id: InstanceId,
+        links: EventLinksDraft,
+    ) -> RuntimeHostResult<RuntimeHostError> {
+        settled(
+            self.settle_unconfirmed(&error, Some(instance_id), links, true, true)?,
+            error,
+        )
     }
 
     /// The whole-Runtime retention of unconfirmed resources that no single instance owns: the

@@ -2828,6 +2828,100 @@
       "common_causes": "Space was freed on the volume, a volume that had not answered can be read again, or capacity_thresholds.hard_bytes was lowered or cleared.",
       "handling": "Nothing has to be done for the tasks. A request that was refused while the gate was closed has to be sent again. When the gate closes and opens again and again, the free space stands at the hard line: free more."
     },
+    "capacity_free_low": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "free_bytes": "required",
+        "limit_bytes": "required",
+        "elapsed_ms": "required",
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The volume the state root lies on has less free space than the warning line. Nothing is refused, stopped or deleted for it: new work is refused only below the hard line (capacity_gate_closed). free_bytes is the free space, limit_bytes the line (storage.free_warn_bytes) and elapsed_ms how long it has been low, 0 the first time. It is said once as it begins, again each storage.warn_repeat_ms while it lasts, and a restart does not say it sooner. Each is one runtime.lifecycle_observed record of severity warning and one WARN line of the daemon's log; an agent_wake rule of the kind storage_low sends it to a channel.",
+      "common_causes": "The ledger's database and the materials grew, its write-ahead log grew during a check of a large table, or other programs filled the volume. storage.free_warn_bytes may have been raised.",
+      "handling": "Read the block storage of the Lab's status: how large the database, its log and the materials are and how fast they grow. Free space on the volume, or plan a larger one, before it falls to capacity_thresholds.hard_bytes. Do not delete files of the state root by hand. Lower storage.free_warn_bytes, or set it to 0 for no warning, when the line does not fit the disk."
+    },
+    "capacity_free_recovered": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "limit_bytes": "required",
+        "elapsed_ms": "required",
+        "free_bytes": "optional",
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The volume the state root lies on had at least a tenth more free space than the warning line in three readings in a row, or the line was set to 0 (limit_bytes), which ends capacity_free_low. Readings before a stop of the Runtime of more than an hour or so are not in a row with those after it. elapsed_ms is how long capacity_free_low held; free_bytes is absent when the free space is not known. It is one runtime.lifecycle_observed record of severity info and one INFO line of the daemon's log.",
+      "common_causes": "Space was freed on the volume, the write-ahead log was removed by a clean stop, or storage.free_warn_bytes was lowered or set to 0.",
+      "handling": "Nothing has to be done. When it comes and goes, the free space stands near the line: free more, or set another line."
+    },
+    "capacity_days_low": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "days_left": "required",
+        "days_left_limit": "required",
+        "free_bytes": "required",
+        "growth_bytes_per_day": "required",
+        "elapsed_ms": "required",
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "At the growth of the last day, the free space of the volume the state root lies on lasts for fewer days than the line. Nothing is refused, stopped or deleted for it. days_left is free_bytes divided by growth_bytes_per_day, an estimate that other programs on the volume and a busier day shorten; days_left_limit is the line (storage.days_left_warn) and elapsed_ms how long it has been so, 0 the first time. It is said as capacity_free_low is: once as it begins and again each storage.warn_repeat_ms while it lasts.",
+      "common_causes": "The ledger's database and the materials grow faster than the disk was planned for, or the free space became small. A single busy day gives a short estimate that the next days lengthen.",
+      "handling": "Read the block storage of the Lab's status for what grows. Plan space before the days are used up: free some, move other data off the volume, or a larger disk. Set storage.days_left_warn to another number, or to 0 for no warning, when the line does not fit."
+    },
+    "capacity_days_recovered": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "days_left_limit": "required",
+        "elapsed_ms": "required",
+        "days_left": "optional",
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "In three readings in a row the free space of the volume the state root lies on lasted for at least half more days than the line, or the ledger's database and the materials no longer grew (days_left is absent then); or the line was set to 0 (days_left_limit). That ends capacity_days_low. Time in which the Runtime stood still is in no growth, so a stop does not bring it about. elapsed_ms is how long capacity_days_low held.",
+      "common_causes": "Space was freed, less was recorded than on the days before, or storage.days_left_warn was lowered or set to 0.",
+      "handling": "Nothing has to be done."
+    },
+    "capacity_usage_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Runtime could not read how large the ledger's database is. The block storage of the Lab's status then leaves the database's numbers and the growth out, and the days the disk lasts are not judged; the free space still is. The linked cause is the database's failure. It is said once until a reading goes through. The ledger itself is not touched by it.",
+      "common_causes": "A read-only connection to the database could not be opened or answered in time, or the length of the database file or of its write-ahead log could not be read.",
+      "handling": "Read the linked cause. The next reading tries again by itself. If it stays, check the access to the state root and the volume."
+    },
     "capacity_projection_poisoned": {
       "category": "error",
       "ladder_class": "none",
@@ -3087,6 +3181,26 @@
       "description": "Task settlement found duplicate capture summaries or a summary with the wrong payload. The host halts before accepting a new terminal. The only current writer adds no second summary, and the ledger's read check refuses a payload of another type first, so this is not normally emitted.",
       "common_causes": "The run history would have to contain duplicate summary events, or a summary record with another payload that passed the ledger's read check.",
       "handling": "Preserve the stored chain and payloads and report the broken invariant. If host_halted is true, verify the original terminal after restart; do not recreate evidence by replaying the task."
+    },
+    "capture_timing_summarized": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "instance_id": "required",
+        "capture_purpose": "required",
+        "capture_measures": "required",
+        "elapsed_ms": "optional",
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "What captures of one application measured of their own parts, summed up. capture_measures has one record for each measure at least one frame gave: how many frames gave it, and its least, median, 95th percentile and greatest value. A run has one, at its end and under its links, whether it succeeded or not, unless it ended with a severe failure: one that stops the Runtime, or a fault of its device or backend that fences its instance. Captures outside a run are summed by what they were taken for (capture_purpose), at most one record a minute for each, and elapsed_ms is the time it covers. Nothing is recorded where no frame measured anything, as through any other backend than acipb and acib_screen_capture. The record is an observation: no score, limit or decision reads it.",
+      "common_causes": "The application's frames came through the backend acipb or acib_screen_capture, which measure parts of each acquisition while they take it.",
+      "handling": "Nothing has to be done. Compare the numbers of runs on the same device and backend with each other, not with a fixed limit: what each measure counts and leaves out is in contracts/performance-timing-signals.md, \"The parts of an acquisition\"."
     },
     "catalog_activation_not_newer": {
       "category": "error",
@@ -6793,6 +6907,8 @@
       "layer": "host",
       "uncertain": true,
       "values": {
+        "launch_error_code": "optional",
+        "elapsed_ms": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -6802,7 +6918,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An emulator start reached the running state and its reported ADB port was bound, but adbd on that port did not answer within the ADB wait, or a shutdown request ended the wait. The launch was made and the emulator most likely runs; whether the instance becomes usable is not confirmed. No connection preparation, device.connected fact or startup package follows, and the binding keeps the reported port. A restart whose Stop was confirmed fails with this code as it stands.",
+      "description": "An emulator start reached the running state and its reported ADB port was bound, but adbd on that port did not answer within the ADB wait, or a shutdown request ended the wait. The launch was made and the emulator most likely runs; whether the instance becomes usable is not confirmed. No connection preparation, device.connected fact or startup package follows, and the binding keeps the reported port. A restart whose Stop was confirmed fails with this code as it stands. launch_error_code is there when MuMuManager still carried a launch error for the instance although it said that the start finished; elapsed_ms is then the whole time the start was waited for.",
       "common_causes": "adbd inside the emulator came up slowly after MuMuManager reported the instance running, or the host's adb could not connect to the reported port.",
       "handling": "Do not send another start or restart blindly: the emulator was already launched. Read the raw_text of the foreign_other_error link for the port, the time waited, whether a shutdown ended the wait and the last ADB error. Then run a self-check (actinglab emu selfcheck): it reads the emulator's status and, once ADB answers, prepares the instance without another start. The emulator watch does the same by itself while emulator_control.watch_enabled is true and no pause holds the instance. Start or restart only when that check finds the emulator stopped or ADB still silent."
     },
@@ -6861,6 +6977,7 @@
         "process_started": "optional",
         "stage": "optional",
         "device_category": "optional",
+        "launch_error_code": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -6870,8 +6987,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A MuMuManager start or stop of an emulator instance failed for a reason other than an expired readiness wait. Unless MuMuManager could not be run at all, the command was sent and whether it still took effect is not confirmed. On the receipt, stage names the step that failed and device_category its kind; the ledger's runtime.failed record carries device_category but keeps its lifecycle stage in stage, and names the step in its diagnostic detail. As a caused_by link it is no failure of its own: under emulator_control_timeout_settled the step counted as done, and under emulator_restart_stop_failed or emulator_restart_start_failed it names the failed phase and carries neither value.",
-      "common_causes": "MuMuManager could not be run, did not answer within its time bound, exited with an error (exit_code) or answered an error envelope; the instance reported a launch error; or a status read during a stop was refused.",
+      "description": "A MuMuManager start or stop of an emulator instance failed for a reason other than an expired readiness wait. One such reason is still reported only when that wait has expired: MuMuManager's own launch time-out (launch_error_code) does not end a start's wait, since the emulator may come up after it, and fails the start at the end of the wait, elapsed_ms being the whole time. Unless MuMuManager could not be run at all, the command was sent and whether it still took effect is not confirmed. On the receipt, stage names the step that failed and device_category its kind; the ledger's runtime.failed record carries device_category but keeps its lifecycle stage in stage, and names the step in its diagnostic detail. As a caused_by link it is no failure of its own: under emulator_control_timeout_settled the step counted as done, and under emulator_restart_stop_failed or emulator_restart_start_failed it names the failed phase and carries neither value.",
+      "common_causes": "MuMuManager could not be run, did not answer within its time bound, exited with an error (exit_code) or answered an error envelope; a started instance reported a launch error (launch_error_code, MuMuManager's own), which for MuMuManager's own launch time-out fails the start only when the instance had not come up by the end of its readiness wait; or a status read during a stop was refused.",
       "handling": "Do not send the start or stop again blindly. Read stage, exit_code and the raw_text of the foreign_mumu_manager_error or foreign_other_error link: with an exit_code, or with the stage mumu_manager_timeout, the command was sent and may have worked. Then read the instance's present state (actinglab emu selfcheck reads the emulator's status). If the wanted state holds, send nothing more; otherwise correct what the link names and send the control once. Under emulator_control_timeout_settled there is nothing to do."
     },
     "emulator_control_instance_unconfirmed": {
@@ -20495,11 +20612,12 @@
         "request_id": "optional"
       },
       "review": "settled",
-      "status": "active",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The read-only suspension report (actingd suspended) could not read the state root's ledger to its end and gave no report. This does not say whether any task is suspended, nor that the ledger is damaged.",
-      "common_causes": "The state root still has its ledger in the old segment format. The report does not check stored material there, so its read stops at the first record that refers to a stored file, such as a frame, for which the ledger records no deletion, even when the ledger and the files are sound. A record of an event schema this build does not read, a damaged record or tail and a segment read short give the same code. A ledger in the SQLite database never gives it. A second check, for a run whose rows were not read, is an internal guard: the report leaves the fields of such a run empty before it could fail.",
-      "handling": "Do not conclude from this code that the ledger is damaged; a complete copy of the state root or a longer deadline gives the same answer. Check first that the configuration given to the report names the intended state root. If it does, the report cannot be given while that ledger is in segment format, and this build does not start on it either: import the ledger into SQLite with actingd ledger-maintenance (backup first, then import with that backup), then run the report again. If you suspect damage, run actingd ledger-maintenance verify, which reads the segments without the material: migration_source_incomplete means they are not whole. Each ledger-maintenance run writes its own owner records to the state root. Do not edit or remove the segment files."
+      "retired_in": "0.12.205",
+      "description": "Retired in 0.12.205. The read-only suspension report (actingd suspended) could not read the state root's ledger to its end and gave no report. This does not say whether any task is suspended, nor that the ledger is damaged.",
+      "common_causes": "The state root still had its ledger in the old segment format. The report no longer reads that format: such a root answers suspended_ledger_unavailable. A ledger in the SQLite database never gave this code.",
+      "handling": "None in 0.12.205 and later: the code is no longer emitted. For an older outcome do not conclude that the ledger is damaged: check that the configuration named the intended state root, and import a ledger in segment format into SQLite with actingd ledger-maintenance (backup first, then import with that backup)."
     },
     "suspended_ledger_unavailable": {
       "category": "error",
@@ -20519,7 +20637,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The suspension reporter could not access the state directory or read the ledger evidence it needed.",
-      "common_causes": "The state root is not a directory, or a ledger selection, query or range read returned an error.",
+      "common_causes": "The state root is not a directory, its database does not open, its ledger is still in the old segment format, or a read of its ledger or State rows returned an error.",
       "handling": "Verify state_root and inspect any linked ledger failure. Restore readable evidence before interpreting missing suspension records."
     },
     "synthetic_request_invalid": {
@@ -24224,6 +24342,26 @@
       "common_causes": "A placement, memory or ordering constraint blocked the pre-stop check.",
       "handling": "Review the linked gate reason and remaining ladder results. Resolve the constraint before relying on another restart."
     },
+    "recovery_rung_skipped_not_in_front": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "Recovery skipped the return-home rung on a device that several applications share, because the device did not report the instance's own application in front. The return-home package was not run and nothing was pressed. With application_foreground_unknown as its cause the device did not say what was in front; without a cause it said that another application or the home screen was. The recovery looks before every run of the package, one after a wait too.",
+      "common_causes": "Without a cause: another application of the device took its turn before the recovery got the device, a person opened one while the recovery waited, or the instance's own had closed. With application_foreground_unknown: an iOS handset was not reached, gave no usable answer, turned its screen during the read or may still hold an earlier press, or an Android device reported no application in front. That skips the rung only until the recovery has seen the application in front, or has restarted it, while it holds the device.",
+      "handling": "None for the skip itself: the climb goes on to its next rung. With application_foreground_unknown as its cause first check that the device is connected and answers; on an iOS handset read ios_front_problem and acib_problem of that cause when present. An application restart after this one stops the other applications and starts the instance's own; read its result. A climb with no such rung left ends exhausted with this code as its cause."
+    },
     "recovery_emulator_start_hand_off_refused": {
       "category": "warning",
       "ladder_class": "none",
@@ -24633,6 +24771,38 @@
       "common_causes": "Preparing a wake brought the applicable daily row count to the configured cap.",
       "handling": "Use config_key, limit_count and any label to identify the exhausted budget. Check delivery separately and wait for renewed allowance before expecting more automatic wakes."
     },
+    "runtime_started_after_crash": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. A Runtime that met a fatal error of its own and then closed is none of these: the start after it does not have this code. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.takeover. No record of the ledger has it as its outcome.",
+      "common_causes": "A process ended by hand or by the watchdog's restart, a power loss, a restart of the machine that did not wait for the Runtime to close, a ledger write given up, which ends the process at once, or a close that could not confirm that its resources were released.",
+      "handling": "The Runtime runs: read its status first. Then read the ledger's records just before the trigger and the daemon's log of the run before it for what ended it. Nothing has to be started again; work that was under way is settled by the start."
+    },
+    "runtime_started_after_update": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Runtime is up with another build than the last start that looked, after one that had closed. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.started. The build a start compares with is the runtime fact host.agent_wake_build, which only a start with such a rule writes. No record of the ledger has this code as its outcome.",
+      "common_causes": "A release was installed, or the one before it was put back.",
+      "handling": "Nothing has to be done. Read the status to see that the Runtime works as expected with the new build."
+    },
     "recovery_ladder_drill_already_running": {
       "category": "error",
       "ladder_class": "none",
@@ -24918,6 +25088,30 @@
       "description": "An emulator status or name read failed or was inconclusive. At check_emulator_name the host could not confirm the name and keeps its previous conclusion. A failed read alone establishes neither that the emulator stopped nor that its identity changed.",
       "common_causes": "The provider failed to answer during a check, watch or control operation, a reply lacked a name, or the follow-up read could neither confirm a different name nor establish the expected one.",
       "handling": "Check the enclosing operation and obtain a fresh process and endpoint reading. Do not start another emulator because a read failed."
+    },
+    "emulator_status_contradictory": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "launch_error_code": "required",
+        "adb_port": "required",
+        "running": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The emulator's vendor tool says that the Android of the instance's emulator has not started and still carries the launch error launch_error_code, while its own state says that the start finished and it gives adb_port. The Runtime asked ADB at that port. running true: ADB answered, and the emulator is taken as running and used as any other. running false: ADB did not answer, and the emulator is taken as not running, as the tool says; the caused_by link is ADB's failure. Recorded once for as long as the tool goes on so and ADB's answer stays the same.",
+      "common_causes": "The launch took longer than the vendor tool's own bound, so the tool noted a launch time-out, but the emulator came up afterwards. The tool keeps that error until the emulator is next shut down.",
+      "handling": "With running true there is nothing to do: work goes on, and a normal stop and start at a quiet moment clears the tool's error. With running false, look at the emulator: its start may still be going on or it may hang; the watch asks ADB again at every poll and uses the emulator once it answers, and it starts no second one. Restart the emulator only when it stays so."
     },
     "emulator_name_mismatch": {
       "category": "error",
@@ -25518,6 +25712,26 @@
       "description": "A fresh resource reading fell outside the range expected from the active book. The host flagged the previous estimate as unreliable.",
       "common_causes": "The observed value exceeded the upper bound or fell below the lower bound after accounting for expected changes.",
       "handling": "Compare the reading and declaration for fact_key. Use drift_by and any run bounds in the detailed event to reconcile changes before relying on a new estimate."
+    },
+    "resource_book_matched": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "fact_key": "required",
+        "match_exact": "required",
+        "first_run_id": "optional",
+        "operation": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected (match_exact true), or only lay within the range it expected of a key that regenerates (match_exact false), which does not say that the booked amount is right. It is recorded whether scheduling.resource_book.enabled is on or off, once for each such key of the run, as one runtime.lifecycle_observed record of the phase device_state_observed under the run's links. It names no amount.",
+      "common_causes": "With match_exact true, the bookings on the row add up to what the key's runs changed since the reading the row rests on. With match_exact false, they may be wrong by as much as the range is wide and the reading still match; and of a key that was full when it was read, by as much as it may have regenerated since the reading the row rests on, so after long enough by any amount.",
+      "handling": "Nothing needs to be done. A match with match_exact false does not by itself show that the bookings are right: contracts/resource-readings.md, Reconciliation, Proved, says when it does. first_run_id is the first run that booked on the row; without it no run had booked on the row before the one that read, so the match tests that run's own bookings at most. A reading of a booked key with neither this record nor resource_book_drift was not compared: the same section says when."
     },
     "contained_task_application_update_required": {
       "category": "warning",
@@ -27533,6 +27747,30 @@
       "common_causes": "The point includes a window border, padding or a scaling offset, or one endpoint of a swipe lies beyond the picture.",
       "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height; do not clamp them to the edge."
     },
+    "live_view_phone_unready": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "live_view_phone_state": "required",
+        "ios_front_problem": "optional",
+        "acib_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The iPhone of alias was looked at and is not as its window needs it; live_view_phone_state says what of it. At live_view_open no window opened. At live_view_control the controller's refresh or gesture was not carried out and the control was given back, except for unread: a look without an answer leaves the control where it is. Nothing was sent to the phone's screen. A pause or a run of the application is not touched.",
+      "common_causes": "The cable is out or was out meanwhile, or the phone is reached over the network alone. For screen_streamed: another program on this or another computer streams the phone's screen, or a Runtime that was killed in the middle of a gesture left its stream on the phone.",
+      "handling": "Read live_view_phone_state. For not_on_usb and plugged_again plug the phone in, unlock it and take control again. For screen_streamed end the program that streams the screen; if there is none, the next gesture of a run of this application, or a safe reset of it, stops every stream of the phone. For stream_unknown and unread see ios_front_problem and acib_problem where present, check that the phone is unlocked and trusted, then try again; under control after unread, refresh. A look that could not be ended fences the instance instead (instance_resources_fenced, caused by this code) and waits for a person: run its self-check."
+    },
     "live_view_surface_mapped": {
       "category": "info",
       "ladder_class": "none",
@@ -27720,7 +27958,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.196",
-      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed. Since 0.12.197 also of a takeover that its deadline handed over: there is no request then, so it is the cause of the application's realtime_hand_over_at_deadline and one line in the daemon's log.",
+      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed. Since 0.12.205 it is also one runtime.lifecycle_observed record of severity warning under the instance and that request, unless the takeover's deadline replaced the holds first. Since 0.12.197 also of a takeover that its deadline handed over: there is no request then, so it is the cause of the application's realtime_hand_over_at_deadline and one line in the daemon's log.",
       "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed). At a deadline also a failure before anything was seen: no frame could be captured, or the package did not load.",
       "handling": "Do not hand the takeover over again: it is over. The Runtime looks at the game every scheduling.realtime.look_interval_ms and presses the resume of a paused battle again while rounds of scheduling.realtime.resume_rounds are left. To end it sooner, bring the game out of the battle by hand or resume the application's scheduling. If the linked cause repeats, correct the package's pages or the game's realtime.json."
     },

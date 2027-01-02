@@ -77,12 +77,33 @@
 //! `config.parameters.instance.<instance id>` since Workflow #515 INSTANCE-FACTS), where its
 //! configuration sets one; a row without it is an instance without one.
 //!
+//! Since 0.12.205: the row of an Android handset carries `device`, `{kind: "handset", system:
+//! "android", bound}`, as an iOS handset's does since Workflow #479 F-2: `bound` is whether a phone is
+//! bound to it. It is read by a second Status that asks the bindings (`runtime-client` 50), only of a
+//! Runtime whose manifest declares that revision or later, and not for what a process the console
+//! started prints.
+//!
 //! Since 0.12.197: the block `adb_gate` is how the adb gate stands that the Runtime keeps, from the
 //! program fact `provider.adb_gate`: the fact's first row as the Runtime recorded it
 //! (`contracts/runtime-fact-store.md`), with the rows behind it, who was refused last, as `refused` and
 //! the time it was recorded (`observed_at_unix_ms`). Absent where the Runtime keeps no gate, which is
 //! while the adb server is on adb's own port. MCP cuts `refused` before anything else and never the
 //! rest. The gate's own answer, asked now, is the `watchdog` block's `adb_gate`.
+//!
+//! Since 0.12.205 (#285 S12): the block `storage` is how much the Runtime stores and how long the disk
+//! lasts, from the program fact `host.storage`: the fact's first row as the Runtime recorded it
+//! (`contracts/runtime-fact-store.md`) with the time of that reading (`observed_at_unix_ms`). Nothing is
+//! measured for an answer, however much there is. `archive_bytes` and `migration_peak_bytes` are `null`:
+//! the two numbers a later release fills. Absent until the Runtime made its first reading, and MCP never
+//! cuts it.
+//!
+//! Workflow #526 standby read (since 0.12.205; `runtime-client` 53; `contracts/runtime-config.md`,
+//! "Reading the standby state"): each instance row carries `standby`, whether the idle instance rests
+//! and on what, a standby package set aside, the next work and the member its device is told to rest
+//! on: the member of the block's one Status read, which asks it (`Status.with_standby`) only of a
+//! Runtime whose manifest in the program root declares `runtime-client` 53 or later. MCP cuts it
+//! first of the row blocks. A status that could not read them in time says why in place of every row's
+//! member: the answer's `standby_unread`, the status member verbatim, with `incomplete`.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -96,13 +117,14 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     ADB_GATE_FACT_KEY, APPLICATION_FOREGROUND_FACT_KEY, CONFIG_CATALOG_FACT_KEY,
-    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, FactScalar, FactValue, InstanceId,
+    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, DeviceSystem, FactScalar, FactValue, InstanceId,
     RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRefreshStatus, RuntimeFactScope,
     RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeMonitorInstanceStatus,
-    RuntimePerformanceStatus, RuntimeScheduleExplanation,
+    RuntimePerformanceStatus, RuntimeScheduleExplanation, STORAGE_FACT_KEY,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::convert::identity;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -111,7 +133,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host, adb_gate (default all); daemon and incomplete are always answered";
+const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host, adb_gate, storage (default all); daemon and incomplete are always answered";
 /// The run window: the last 24 h.
 const RUN_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// `<root>\runtime\BUILD-MANIFEST.json` is read whole up to this size.
@@ -125,6 +147,12 @@ const READ_RESERVE: Duration = Duration::from_secs(1);
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 /// An instance row's not-running row (Workflow #386 SR-6b, MCP-19b).
 const NOT_RUNNING: &str = "not_running";
+/// A handset's row: that it is one, its device system and whether a phone is bound to it.
+const HANDSET_DEVICE: &str = "device";
+/// An instance row's standby (Workflow #526 standby read).
+const STANDBY: &str = "standby";
+/// Why no instance row has one though the status asked for it.
+const STANDBY_UNREAD: &str = "standby_unread";
 
 /// The blocks `--sections` / `sections` names (command table §4.9). `daemon` and `incomplete`
 /// are always answered and are not among them; a slice that adds a block adds its name here and
@@ -152,10 +180,12 @@ pub enum Section {
     EmulatorHost,
     /// Since 0.12.197: how the adb gate the Runtime keeps stands.
     AdbGate,
+    /// Since 0.12.205 (#285 S12): how much the Runtime stores and how long the disk lasts.
+    Storage,
 }
 
 impl Section {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::GlobalPause,
         Self::Instances,
         Self::RunWindow,
@@ -169,6 +199,7 @@ impl Section {
         Self::AgentWake,
         Self::EmulatorHost,
         Self::AdbGate,
+        Self::Storage,
     ];
 
     /// The block's member name in the answer.
@@ -187,6 +218,7 @@ impl Section {
             Self::AgentWake => "agent_wake",
             Self::EmulatorHost => "emulator_host",
             Self::AdbGate => "adb_gate",
+            Self::Storage => "storage",
         }
     }
 
@@ -205,21 +237,22 @@ impl Section {
             Self::AgentWake => 10,
             Self::EmulatorHost => 11,
             Self::AdbGate => 12,
+            Self::Storage => 13,
         }
     }
 }
 
 /// The blocks one overview answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections([bool; 13]);
+pub struct Sections([bool; 14]);
 
 impl Sections {
     /// Every block: `--sections` / `sections` omitted.
-    pub const ALL: Self = Self([true; 13]);
+    pub const ALL: Self = Self([true; 14]);
 
     /// The blocks `names` names, each once or more; `None` when one of them names no block.
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut sections = [false; 13];
+        let mut sections = [false; 14];
         for name in names {
             let section = Section::ALL
                 .into_iter()
@@ -313,12 +346,29 @@ impl Failure {
 /// then `daemon` is `{online: false, error}` and there is no `instances` member at all, since no
 /// answer is not an empty system (nor a `catalog`; `config_generation` is then empty). `envelope`
 /// writes an outcome inside a block (the watchdog's) as the side writes one.
+///
+/// Since 0.12.205 the watchdog's block is read after every read of the Runtime: it asks Task
+/// Scheduler through a PowerShell, which may take tens of seconds, and none of them is `deadline`'s,
+/// which bounds the reads of the Runtime.
 pub fn read(
     client: Result<&RuntimeClient, Value>,
     request: &OverviewRequest,
     place: &Place<'_>,
     deadline: Instant,
     envelope: &dyn Fn(&Outcome) -> Value,
+) -> Result<Overview, Failure> {
+    read_with(client, request, place, deadline, &|| {
+        watchdog_block(place, envelope)
+    })
+}
+
+/// [`read`], its watchdog block read by `watchdog`.
+fn read_with(
+    client: Result<&RuntimeClient, Value>,
+    request: &OverviewRequest,
+    place: &Place<'_>,
+    deadline: Instant,
+    watchdog: &dyn Fn() -> Value,
 ) -> Result<Overview, Failure> {
     let sections = request.sections;
     let mut warnings = Vec::new();
@@ -331,9 +381,6 @@ pub fn read(
         .contains(Section::ConfigGeneration)
         .then(|| selected_config(place, &mut warnings))
         .flatten();
-    let watchdog = sections
-        .contains(Section::Watchdog)
-        .then(|| watchdog_block(place, envelope));
     let lab_tool = sections.contains(Section::LabTool).then(|| {
         let present = place
             .install_root
@@ -357,14 +404,23 @@ pub fn read(
                     .contains(Section::ConfigGeneration)
                     .then(|| config_generation_block(None, selected.as_ref(), &mut warnings)),
             );
-            insert(&mut result, Section::Watchdog, watchdog);
+            insert(
+                &mut result,
+                Section::Watchdog,
+                sections.contains(Section::Watchdog).then(watchdog),
+            );
             return Ok(Overview { result, warnings });
         }
     };
-    // FGBG-1: `emulator_host.pending_move` is asked only of a Runtime whose manifest declares it.
-    let status = if sections.contains(Section::EmulatorHost)
-        && asks_pending_move(place, sections.contains(Section::Install), &mut warnings)
-    {
+    let asked = status_asks(
+        sections,
+        FOR_THE_CONSOLE.get().is_some(),
+        place,
+        &mut warnings,
+    );
+    let status = if asked.standby {
+        client.status_with_standby(asked.pending_move, false)
+    } else if asked.pending_move {
         client.status_with_pending_move()
     } else {
         client.status()
@@ -398,6 +454,7 @@ pub fn read(
         Section::Catalog,
         Section::ConfigGeneration,
         Section::AdbGate,
+        Section::Storage,
     ]
     .into_iter()
     .any(|section| sections.contains(section))
@@ -476,6 +533,7 @@ pub fn read(
         );
     }
     insert(&mut result, Section::Instances, instances);
+    incomplete |= standby_unread(&status, &mut result);
     insert(
         &mut result,
         Section::RunWindow,
@@ -526,7 +584,12 @@ pub fn read(
             .contains(Section::ConfigGeneration)
             .then(|| config_generation_block(facts.as_ref(), selected.as_ref(), &mut warnings)),
     );
-    insert(&mut result, Section::Watchdog, watchdog);
+    // Its place among the blocks; it is read below, once the Runtime is asked nothing more.
+    insert(
+        &mut result,
+        Section::Watchdog,
+        sections.contains(Section::Watchdog).then_some(Value::Null),
+    );
     insert(
         &mut result,
         Section::AdbGate,
@@ -534,6 +597,14 @@ pub fn read(
             .as_ref()
             .filter(|_| sections.contains(Section::AdbGate))
             .and_then(adb_gate_block),
+    );
+    insert(
+        &mut result,
+        Section::Storage,
+        facts
+            .as_ref()
+            .filter(|_| sections.contains(Section::Storage))
+            .and_then(storage_block),
     );
     // Workflow #384 D2-S5 (D2 model §6 S5): what the fact refresh waits for; a read that fails
     // leaves a warning and no block, never an empty one. #422 OV-24K: a read the call budget
@@ -554,6 +625,37 @@ pub fn read(
             }
         }
     }
+    // Since 0.12.205: whether an Android handset has a phone, which the Runtime records as no fact and
+    // answers a second Status that asks it, from `runtime-client` 50 on. The last read, so that a Runtime
+    // that refuses it costs no other block; not asked for what a process the console started prints.
+    // Here the status's own asks read the manifest already wherever the rows or the emulator host were
+    // asked for (`status_asks`), and said so if it could not be read.
+    let said = sections.contains(Section::Install)
+        || sections.contains(Section::EmulatorHost)
+        || sections.contains(Section::Instances);
+    if let Some(rows) = result.get_mut(Section::Instances.name())
+        && FOR_THE_CONSOLE.get().is_none()
+        && runtime_declares(place, HANDSET_BINDINGS_REVISION, said, &mut warnings)
+    {
+        if budget_spent(deadline) {
+            warnings.push(Warning::Outcome(
+                Outcome::new(ActingctlCode::CallBudgetExhausted).member(HANDSET_DEVICE),
+            ));
+            incomplete = true;
+        } else {
+            android_handset_rows(
+                rows,
+                client.status_with_handset_bindings(),
+                &mut warnings,
+                &mut incomplete,
+            );
+        }
+    }
+    insert(
+        &mut result,
+        Section::Watchdog,
+        sections.contains(Section::Watchdog).then(watchdog),
+    );
     if incomplete {
         result.insert("incomplete".to_owned(), json!(true));
     }
@@ -840,23 +942,52 @@ fn adb_gate_block(facts: &RuntimeFactSnapshot) -> Option<Value> {
     let FactValue::RecordList(rows) = &record.value else {
         return None;
     };
-    let plain = |value: &FactScalar| match value {
-        FactScalar::Boolean(value) => json!(value),
-        FactScalar::Integer(value) => json!(value),
-        FactScalar::String(value) => json!(value),
-        FactScalar::TimestampMs(value) | FactScalar::DurationMs(value) => json!(value),
-    };
-    let mut rows = rows.iter().map(|row| {
-        row.iter()
-            .map(|(member, value)| (member.clone(), plain(value)))
-            .collect::<Map<_, _>>()
-    });
+    let mut rows = rows.iter().map(plain_row);
     let mut block = rows.next()?;
     if block.get("answers") == Some(&json!(true)) {
         block.insert(
             ADB_GATE_REFUSED.to_owned(),
             Value::Array(rows.map(Value::Object).collect()),
         );
+    }
+    block.insert(
+        "observed_at_unix_ms".to_owned(),
+        json!(record.observed_at_unix_ms),
+    );
+    Some(Value::Object(block))
+}
+
+/// One row of a record list as an object, each value in its plain form.
+fn plain_row(row: &BTreeMap<String, FactScalar>) -> Map<String, Value> {
+    let plain = |value: &FactScalar| match value {
+        FactScalar::Boolean(value) => json!(value),
+        FactScalar::Integer(value) => json!(value),
+        FactScalar::String(value) => json!(value),
+        FactScalar::TimestampMs(value) | FactScalar::DurationMs(value) => json!(value),
+    };
+    row.iter()
+        .map(|(member, value)| (member.clone(), plain(value)))
+        .collect()
+}
+
+/// The numbers of the block `storage` that no build records yet, answered as `null`: how large what was
+/// taken out of the database is, and how much room taking it out needs at most.
+const STORAGE_LATER: [&str; 2] = ["archive_bytes", "migration_peak_bytes"];
+
+/// Since 0.12.205 (#285 S12): how much the Runtime stores and how long the disk lasts, the first row of
+/// `host.storage` with the time of that reading; the earlier readings behind it are for the Runtime's
+/// own use. `None` without the fact: a Runtime that made no reading yet, or one before it had the
+/// watch.
+fn storage_block(facts: &RuntimeFactSnapshot) -> Option<Value> {
+    let record = facts.records.iter().find(|record| {
+        record.scope == RuntimeFactScope::Runtime && record.key == STORAGE_FACT_KEY
+    })?;
+    let FactValue::RecordList(rows) = &record.value else {
+        return None;
+    };
+    let mut block = plain_row(rows.first()?);
+    for member in STORAGE_LATER {
+        block.entry(member).or_insert(Value::Null);
     }
     block.insert(
         "observed_at_unix_ms".to_owned(),
@@ -1070,10 +1201,11 @@ fn instance_rows(
             row["backend_selfcheck"] = backend_selfcheck(facts, instance.instance_id());
         }
         // Workflow #479 F-2: an iOS handset's row says it is a handset, its device system and
-        // whether a phone is bound to it; every other row is as before.
+        // whether a phone is bound to it. Since 0.12.205 an Android handset's says the same, from
+        // another read (`android_handset_rows`); every other row is as before.
         if let Some(device) = facts.and_then(|facts| handset_device(facts, instance.instance_id()))
         {
-            row["device"] = device;
+            row[HANDSET_DEVICE] = device;
         }
         // #479 TPL-ALLOW: the instance's template allowance in effect, where its configuration
         // sets one; every other row is as before (no allowance).
@@ -1234,6 +1366,11 @@ pub(crate) fn instance_row(
     if let Some(activity) = instance.activity() {
         row.insert("activity".to_owned(), json!(activity));
     }
+    // Workflow #526 standby read: how the instance's standby stands, the status member as the
+    // Runtime answers it; absent where the status did not ask it.
+    if let Some(standby) = instance.standby() {
+        row.insert(STANDBY.to_owned(), json!(standby));
+    }
     // Workflow #390 九处-1 (board #390 comment 6095942731, item 1; corrected ruling 4): whether the
     // instance's emulator runs, as the Runtime last read it, with the time of that reading;
     // `{state: unknown}` without one. Always answered and never cut.
@@ -1313,7 +1450,7 @@ const DEVICE_BOUND_FACT_KEY: &str = "device.bound";
 /// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): `{kind: "handset", system,
 /// bound}` of an instance whose program facts hold its device system (an iOS handset: the Runtime
 /// records it for no other instance), `bound` whether the private binding file binds a phone to
-/// it; `None` for every other instance, whose row stays as it was.
+/// it; `None` for every other instance, an Android handset among them ([`android_handset_rows`]).
 pub(crate) fn handset_device(
     facts: &RuntimeFactSnapshot,
     instance_id: InstanceId,
@@ -1337,6 +1474,45 @@ pub(crate) fn handset_device(
         device.insert("bound".to_owned(), json!(bound));
     }
     Some(Value::Object(device))
+}
+
+/// Since 0.12.205 (`contracts/device-binding.md`, "Unbound handset"): each row of `rows` whose instance
+/// `read` names as an Android handset gains what an iOS handset's row has ([`handset_device`]): `{kind:
+/// "handset", system: "android", bound}`, `bound` whether a phone is bound to it in the registration the
+/// Runtime runs with. Nothing of the phone is said, its key neither. Every other row stays as it was. A
+/// read that failed is one warning (the client's failure) and marks the overview incomplete, and no row
+/// gains the member.
+fn android_handset_rows(
+    rows: &mut Value,
+    read: Result<RuntimeControlPlaneStatus, RuntimeClientError>,
+    warnings: &mut Vec<Warning>,
+    incomplete: &mut bool,
+) {
+    let status = match read {
+        Ok(status) => status,
+        Err(error) => {
+            warnings.push(Warning::Runtime(error));
+            *incomplete = true;
+            return;
+        }
+    };
+    for handset in status.handset_bindings().unwrap_or_default() {
+        if handset.system != DeviceSystem::Android {
+            continue;
+        }
+        let row = rows
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|row| row["alias"] == handset.instance_alias);
+        if let Some(row) = row {
+            row[HANDSET_DEVICE] = json!({
+                "kind": "handset",
+                "system": handset.system.as_str(),
+                "bound": handset.device_key.is_some(),
+            });
+        }
+    }
 }
 
 /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template allowance in
@@ -1387,10 +1563,11 @@ const BACKEND_SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
 /// provenance, the instances' parameters (Workflow #515 INSTANCE-FACTS: every instance's own
 /// `config.parameters.instance.<instance id>`, the template allowance), and each instance's
 /// foreground package, device system, binding and backend self-checks; since 0.12.197 also how the adb
-/// gate stands.
-fn overview_fact_prefixes() -> [String; 10] {
+/// gate stands, and since 0.12.205 how much is stored.
+fn overview_fact_prefixes() -> [String; 11] {
     [
         ADB_GATE_FACT_KEY.to_owned(),
+        STORAGE_FACT_KEY.to_owned(),
         CONFIG_SELECTION_FACT_KEY.to_owned(),
         CONFIG_CATALOG_FACT_KEY.to_owned(),
         actingcommand_contract::CONFIG_CATALOG_WARNINGS_FACT_KEY.to_owned(),
@@ -1499,24 +1676,85 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
 /// FGBG-1: the `runtime-client` revision from which a Runtime answers `emulator_host.pending_move`
 /// to a `Status` that asks it (`with_pending_move`).
 const PENDING_MOVE_REVISION: u64 = 25;
+/// Since 0.12.205: the `runtime-client` revision from which a Runtime answers the phones its handsets
+/// are bound to, to a `Status` that asks them (`with_handset_bindings`).
+const HANDSET_BINDINGS_REVISION: u64 = 50;
+/// Workflow #526 standby read: the `runtime-client` revision from which a Runtime answers the
+/// instances' `standby` to a `Status` that asks it (`with_standby`).
+const STANDBY_REVISION: u64 = 53;
 /// The schema of a component interface declaration (`contracts/component-interfaces.md`).
 const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
 
-/// FGBG-1, as Workflow #392 reads a Runtime's revisions before it asks `DisplayRuleView` (the
-/// Runtime itself carries no revision a client could read): whether the Runtime of `place`
-/// answers `pending_move`, its program root's `runtime\BUILD-MANIFEST.json` declaring
-/// `runtime-client` [`PENDING_MOVE_REVISION`] or later under `interfaces`. Without a program root
-/// or that manifest, no: the status is read as before. A manifest that cannot be read is taken as
-/// one that declares less, and is said (`install_build_manifest_unreadable`) unless the install
-/// block of the same overview says it already (`said`).
-fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> bool {
-    let Some(manifest) = place
-        .root
-        .map(|root| root.join("runtime").join("BUILD-MANIFEST.json"))
-        .filter(|manifest| manifest.is_file())
-    else {
+/// What an overview's one Status read asks beside what every status answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StatusAsks {
+    /// FGBG-1: `emulator_host.pending_move`.
+    pending_move: bool,
+    /// Workflow #526 standby read: the rows' `standby`.
+    standby: bool,
+}
+
+/// FGBG-1: `emulator_host.pending_move` is asked only for its block and only of a Runtime whose
+/// manifest declares it. Workflow #526 standby read: so is the rows' `standby`, and by no process that
+/// prints for the console (`for_the_console`), whose reader may refuse a member it does not know. The
+/// manifest is read only where one of them may be asked ([`client_revision`]).
+fn status_asks(
+    sections: Sections,
+    for_the_console: bool,
+    place: &Place<'_>,
+    warnings: &mut Vec<Warning>,
+) -> StatusAsks {
+    let may_ask = StatusAsks {
+        pending_move: sections.contains(Section::EmulatorHost),
+        standby: sections.contains(Section::Instances) && !for_the_console,
+    };
+    if may_ask == StatusAsks::default() {
+        return may_ask;
+    }
+    let revision = client_revision(place, sections.contains(Section::Install), warnings);
+    let declares = |since: u64| revision.is_some_and(|max| max >= since);
+    StatusAsks {
+        pending_move: may_ask.pending_move && declares(PENDING_MOVE_REVISION),
+        standby: may_ask.standby && declares(STANDBY_REVISION),
+    }
+}
+
+/// Since 0.12.205: whether the Runtime of `place` answers what `revision` added to a `Status` that is
+/// read apart from the overview's one ([`HANDSET_BINDINGS_REVISION`]): its manifest declares
+/// `runtime-client` `revision` or later ([`client_revision`], whose `said` this is).
+fn runtime_declares(
+    place: &Place<'_>,
+    revision: u64,
+    said: bool,
+    warnings: &mut Vec<Warning>,
+) -> bool {
+    client_revision(place, said, warnings).is_some_and(|max| max >= revision)
+}
+
+/// Workflow #526 standby read: why no row has its `standby` though `status` was asked for them, said
+/// once beside the rows as the Runtime answers it; whether it was, which leaves the overview
+/// incomplete.
+fn standby_unread(status: &RuntimeControlPlaneStatus, result: &mut Map<String, Value>) -> bool {
+    let Some(unread) = status.standby_unread() else {
         return false;
     };
+    result.insert(STANDBY_UNREAD.to_owned(), json!(unread));
+    true
+}
+
+/// FGBG-1, as Workflow #392 reads a Runtime's revisions before it asks `DisplayRuleView` (the
+/// Runtime itself carries no revision a client could read): the last `runtime-client` revision the
+/// Runtime of `place` answers, as its program root's `runtime\BUILD-MANIFEST.json` declares it
+/// under `interfaces`, which says whether `pending_move` ([`PENDING_MOVE_REVISION`]) and the rows'
+/// `standby` ([`STANDBY_REVISION`]) may be asked. Without a program root or that manifest, none:
+/// the status is read as before. A manifest that cannot be read is taken as one that declares
+/// none, and is said (`install_build_manifest_unreadable`) unless the install block of the same
+/// overview says it already (`said`).
+fn client_revision(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> Option<u64> {
+    let manifest = place
+        .root
+        .map(|root| root.join("runtime").join("BUILD-MANIFEST.json"))
+        .filter(|manifest| manifest.is_file())?;
     let document = read_bounded(&manifest, MAX_MANIFEST_BYTES).and_then(|bytes| {
         serde_json::from_slice::<Value>(&bytes).map_err(|error| {
             Outcome::new(ContractCode::ForeignDataError)
@@ -1527,15 +1765,12 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
     });
     match document {
         Ok(document) => {
-            let interfaces = document.get("interfaces");
+            let interfaces = document.get("interfaces").filter(|interfaces| {
+                interfaces.get("schema_version").and_then(Value::as_str) == Some(INTERFACES_SCHEMA)
+            })?;
             interfaces
-                .and_then(|interfaces| interfaces.get("schema_version"))
-                .and_then(Value::as_str)
-                == Some(INTERFACES_SCHEMA)
-                && interfaces
-                    .and_then(|interfaces| interfaces.pointer("/speaks/runtime-client/1"))
-                    .and_then(Value::as_u64)
-                    .is_some_and(|max| max >= PENDING_MOVE_REVISION)
+                .pointer("/speaks/runtime-client/1")
+                .and_then(Value::as_u64)
         }
         Err(cause) => {
             if !said {
@@ -1545,7 +1780,7 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
                         .caused_by(cause),
                 ));
             }
-            false
+            None
         }
     }
 }
@@ -1557,7 +1792,8 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
 /// answer does not fit its caller's budget. A slice that adds an overview block registers its
 /// place here in the same PR; a block the answer does not hold is passed over. Workflow #432
 /// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut, nor
-/// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read. #428
+/// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read, nor since 0.12.205
+/// `storage`, a few numbers. #428
 /// CW-1: `catalog.compile_warnings.items` is cut just before `catalog`; #428 SCHED-C1b:
 /// `catalog.benefit_provenance.items` just before that. Since 0.12.197: `adb_gate.refused` goes before
 /// all of them, a list `facts` gives whole, and the rest of `adb_gate`, a few members, is never cut.
@@ -1571,10 +1807,11 @@ const CUT_BLOCKS: [&str; 8] = [
     "catalog",
     "config_generation",
 ];
-/// Then each instance row's `run`, from the last row back, then each row's `monitor`, the same
-/// way, then each row's `foreground` (Workflow #389 MCP-5b registers it last of the row blocks: it
-/// is the smallest); then `install.build`.
-const CUT_ROW_BLOCKS: [&str; 3] = ["run", "monitor", "foreground"];
+/// Then each instance row's `standby` (Workflow #526 standby read: a status asked again gives it),
+/// from the last row back, then each row's `run`, the same way, then each row's `monitor`, then each
+/// row's `foreground` (Workflow #389 MCP-5b registers it last of the row blocks: it is the
+/// smallest); then `install.build`.
+const CUT_ROW_BLOCKS: [&str; 4] = [STANDBY, "run", "monitor", "foreground"];
 /// #422 OV-24K: last of all, what the fact refresh waits for: its rows are the warnings an
 /// operator needs (`fact_refresh_unbound`, …), so it outlasts every less urgent block.
 const CUT_LAST: &str = "fact_refresh";
@@ -1594,13 +1831,15 @@ pub fn within_budget(mut result: Value, budget: Option<&Budget<'_>>) -> Value {
 
 /// Cuts `result`, an overview answer, one block at a time in the order of the MCP-0 command table
 /// §4.9 until `fits` takes it: `adb_gate.refused` (since 0.12.197), then the top-level blocks of
-/// [`CUT_BLOCKS`], then each instance row's `run` from the last row back, then each row's `monitor` the same way, then each row's
+/// [`CUT_BLOCKS`], then each instance row's `standby` (Workflow #526 standby read) from the last row
+/// back, then each row's `run` the same way, then each row's `monitor`, then each row's
 /// `foreground` (MCP-5b), then `install.build`, then `fact_refresh` (#422 OV-24K: its warnings
 /// outlast every less urgent block). Each cut block leaves `<block>_truncated: true` where it was,
 /// and `truncated` lists the JSON pointer of every cut block in the order it was cut (#422
 /// OV-24K). The daemon, the global pause, each row's identity, `emulator_state` (Workflow #390
 /// 九处-1), `backend_selfcheck` (#411 A7), `not_running` (Workflow #386 SR-6b, MCP-19b),
-/// `activity` (Workflow #429 R-0b2), `pause`, `lease_active` and `queued`, `incomplete` and each
+/// `activity` (Workflow #429 R-0b2), `pause`, `lease_active` and `queued`, `standby_unread`,
+/// `incomplete` and each
 /// `<block>_incomplete` are never cut: an answer that still does not fit when nothing is left to
 /// cut is returned as it is, for the caller to refuse (MCP sends it with as many warnings in the
 /// summary text as fit, or answers `output_budget_exceeded`).
@@ -1869,6 +2108,10 @@ pub(crate) fn parse_refusal(arguments: &[OsString]) -> Option<Outcome> {
 #[cfg(test)]
 mod gate_515_instance_facts;
 
+// Since 0.12.205: the watchdog's block is read after every read of the Runtime.
+#[cfg(test)]
+mod watchdog_last_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1901,6 +2144,103 @@ mod tests {
                 Warning::Runtime(error) => panic!("a Runtime warning: {}", error.outcome()),
             })
             .collect()
+    }
+
+    // Since 0.12.205: the row of an Android handset says whether a phone is bound to it, as an iOS
+    // handset's row does, and nothing of the phone; every other row is as it was; a read that failed is a
+    // warning. Only a Runtime whose manifest declares `runtime-client` 50 is asked.
+    #[test]
+    fn s2_an_android_handsets_row_says_whether_a_phone_is_bound_to_it() {
+        use actingcommand_contract::{ExecutionBackendProvenance, RuntimeHandsetBinding};
+
+        const UNBOUND: &str = "neutral.unbound";
+        const BOUND: &str = "neutral.bound";
+        const TABLET: &str = "neutral.tablet";
+        const EMULATOR: &str = "neutral.emulator";
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let key = |digit: &str| format!("sha256:{}", digit.repeat(64));
+        let mut instances = Vec::new();
+        let mut bindings = Vec::new();
+        for (alias, handset) in [
+            (BOUND, Some((DeviceSystem::Android, Some(key("a"))))),
+            (EMULATOR, None),
+            (TABLET, Some((DeviceSystem::Ios, Some(key("b"))))),
+            (UNBOUND, Some((DeviceSystem::Android, None))),
+        ] {
+            let instance_id = *ids.mint_instance_id().expect("instance id").transport();
+            instances.push(
+                RuntimeInstanceStatus::new(alias, instance_id, false, 0, false, false, false)
+                    .expect("instance status")
+                    .with_backend_metadata(ExecutionBackendProvenance::PhysicalDevice, None),
+            );
+            if let Some((system, device_key)) = handset {
+                bindings.push(RuntimeHandsetBinding {
+                    instance_id,
+                    instance_alias: alias.to_owned(),
+                    system,
+                    device_group: None,
+                    device_key,
+                });
+            }
+        }
+        let epoch = *ids.mint_owner_epoch().expect("owner epoch").transport();
+        let status = RuntimeControlPlaneStatus::new(epoch, instances)
+            .expect("status")
+            .with_handset_bindings(bindings)
+            .expect("the registered handsets");
+        let before = json!([
+            {"alias": BOUND},
+            {"alias": EMULATOR},
+            // As the facts have said it since Workflow #479 F-2.
+            {"alias": TABLET, "device": {"kind": "handset", "system": "ios", "bound": true}},
+            {"alias": UNBOUND},
+        ]);
+
+        let mut rows = before.clone();
+        let (mut warnings, mut incomplete) = (Vec::new(), false);
+        android_handset_rows(&mut rows, Ok(status), &mut warnings, &mut incomplete);
+        let mut expected = before.clone();
+        expected[0]["device"] = json!({"kind": "handset", "system": "android", "bound": true});
+        expected[3]["device"] = json!({"kind": "handset", "system": "android", "bound": false});
+        assert_eq!(rows, expected);
+        assert!(warnings.is_empty() && !incomplete);
+
+        let Err(failed) = RuntimeClient::connect(crate::front::client_config("")) else {
+            panic!("a client without a state root is refused before any I/O");
+        };
+        let mut rows = before.clone();
+        android_handset_rows(&mut rows, Err(failed), &mut warnings, &mut incomplete);
+        assert_eq!(rows, before);
+        assert!(incomplete);
+        assert!(matches!(warnings.as_slice(), [Warning::Runtime(_)]));
+
+        let temp = TempDir::new().expect("tempdir");
+        let asked = |max: Option<u64>| {
+            let root = temp.path().join(format!("root-{max:?}"));
+            fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
+            if let Some(max) = max {
+                fs::write(
+                    root.join("runtime").join("BUILD-MANIFEST.json"),
+                    json!({"interfaces": {
+                        "schema_version": INTERFACES_SCHEMA,
+                        "speaks": {"runtime-client": [18, max]},
+                    }})
+                    .to_string(),
+                )
+                .expect("a manifest");
+            }
+            let place = Place {
+                root: Some(&root),
+                install_root: None,
+                state_root: None,
+            };
+            let mut warnings = Vec::new();
+            let asked = runtime_declares(&place, HANDSET_BINDINGS_REVISION, false, &mut warnings);
+            assert!(warnings.is_empty(), "{max:?}");
+            asked
+        };
+        assert!(!asked(None) && !asked(Some(49)));
+        assert!(asked(Some(50)) && asked(Some(51)));
     }
 
     // Register A5: the catalog block is the active generation as `config.catalog` names it, its
@@ -2540,6 +2880,151 @@ mod tests {
         assert_eq!(instance_row(&instance(), None).get("activity"), None);
     }
 
+    // Workflow #526 standby read: a row shows how its instance's standby stands, as the status that asked
+    // answers it, and has no member where the status did not ask. The manifest of the program root says
+    // whether it may be asked: the last `runtime-client` revision it declares, none without one, without
+    // a program root or with a declaration of another schema, and none with the one warning for a manifest
+    // that does not read. Asked it is from 53 on, with the rows alone, and by no process that prints for the
+    // console. An answer that is too long loses it before every other block of its row. A status that was
+    // asked and has none says why in the answer's `standby_unread`, which leaves the answer incomplete.
+    #[test]
+    fn standby_read_an_overview_row_shows_the_standby_the_status_answered_and_asks_by_the_manifest()
+    {
+        use actingcommand_contract::{
+            InstanceStandby, StandbyPackageSetAside, StandbyPlace, StandbyPlan, StandbyRest,
+            StandbyUnread,
+        };
+        let issuer = IdentifierIssuer::new().expect("identifier issuer");
+        let plain = RuntimeInstanceStatus::new(
+            "neutral.instance",
+            mint_instance(&issuer),
+            false,
+            0,
+            false,
+            false,
+            false,
+        )
+        .expect("instance status");
+        assert_eq!(instance_row(&plain, None).get("standby"), None);
+        let asked = plain.with_standby(Some(InstanceStandby {
+            rest: StandbyRest::Rested {
+                place: StandbyPlace::ReturnHome,
+            },
+            set_aside: Some(StandbyPackageSetAside {
+                package_id: "neutral.standby".to_owned(),
+                failures: 1,
+                until_unix_ms: 5_000,
+            }),
+            plan: Some(StandbyPlan {
+                evaluated_at_unix_ms: 1_000,
+                next_work_unix_ms: Some(9_000),
+            }),
+            device: None,
+        }));
+        let row = instance_row(&asked, None);
+        assert_eq!(
+            row["standby"],
+            json!({
+                "rest": {"state": "rested", "place": {"kind": "return_home"}},
+                "set_aside": {"package_id": "neutral.standby", "failures": 1, "until_unix_ms": 5_000},
+                "plan": {"evaluated_at_unix_ms": 1_000, "next_work_unix_ms": 9_000},
+            })
+        );
+        let mut answer = json!({"instances": [row]});
+        answer["instances"][0]["run"] = json!({"task_id": "neutral.task"});
+        answer["instances"][0]["foreground"] = json!({"package": "neutral.application"});
+        cut_to_fit(&mut answer, |cut| cut["instances"][0].get("run").is_none());
+        assert_eq!(
+            answer["truncated"],
+            json!(["/instances/0/standby", "/instances/0/run"])
+        );
+        assert_eq!(answer["instances"][0]["standby_truncated"], json!(true));
+
+        let owner_epoch = *issuer.mint_owner_epoch().expect("owner epoch").transport();
+        let status = RuntimeControlPlaneStatus::new(owner_epoch, vec![asked]).expect("a status");
+        let mut result = Map::new();
+        assert!(!standby_unread(&status, &mut result));
+        assert!(result.is_empty(), "the rows have them");
+        let status = status.with_standby_unread(StandbyUnread::IdleCheckBusy);
+        assert!(
+            standby_unread(&status, &mut result),
+            "the answer is incomplete"
+        );
+        assert_eq!(
+            Value::Object(result),
+            json!({"standby_unread": "idle_check_busy"})
+        );
+        assert_eq!(
+            instance_row(&status.instances()[0], None).get("standby"),
+            None
+        );
+
+        let base = TempDir::new().expect("tempdir");
+        let root = Some(base.path());
+        let place = |root| Place {
+            root,
+            install_root: None,
+            state_root: None,
+        };
+        let mut warnings = Vec::new();
+        assert_eq!(client_revision(&place(None), false, &mut warnings), None);
+        assert_eq!(client_revision(&place(root), false, &mut warnings), None);
+        let manifest = base.path().join("runtime").join("BUILD-MANIFEST.json");
+        fs::create_dir_all(manifest.parent().expect("its folder")).expect("make the folder");
+        let declares = |schema: &str, max: u64| {
+            json!({"interfaces": {"schema_version": schema, "speaks": {"runtime-client": [18, max]}}})
+                .to_string()
+        };
+        for (text, revision) in [
+            (declares(INTERFACES_SCHEMA, 52), Some(52)),
+            (
+                declares(INTERFACES_SCHEMA, STANDBY_REVISION),
+                Some(STANDBY_REVISION),
+            ),
+            (declares("another.schema", STANDBY_REVISION), None),
+            ("{}".to_owned(), None),
+        ] {
+            fs::write(&manifest, &text).expect("the build manifest");
+            assert_eq!(
+                client_revision(&place(root), false, &mut warnings),
+                revision,
+                "{text}"
+            );
+            // The rows' standby is asked from 53 on, for the rows alone, and by no process that prints
+            // for the console; the pending move, declared since 25, is asked as before.
+            let declared = revision.is_some();
+            let standby = revision.is_some_and(|last| last >= 53);
+            for (names, for_the_console, expected) in [
+                (["instances", "emulator_host"], false, (declared, standby)),
+                (["instances", "instances"], false, (false, standby)),
+                (["emulator_host", "global_pause"], false, (declared, false)),
+                (["instances", "emulator_host"], true, (declared, false)),
+                (["global_pause", "run_window"], false, (false, false)),
+            ] {
+                let sections = Sections::parse(names).expect("blocks by name");
+                let asks = status_asks(sections, for_the_console, &place(root), &mut warnings);
+                assert_eq!(
+                    (asks.pending_move, asks.standby),
+                    expected,
+                    "{names:?}, for the console: {for_the_console}: {text}"
+                );
+            }
+        }
+        assert!(outcomes(&warnings).is_empty());
+        fs::write(&manifest, b"not JSON").expect("the build manifest");
+        assert_eq!(client_revision(&place(root), true, &mut warnings), None);
+        assert!(outcomes(&warnings).is_empty(), "the install block says it");
+        assert_eq!(client_revision(&place(root), false, &mut warnings), None);
+        let said = outcomes(&warnings);
+        assert!(
+            matches!(
+                said.as_slice(),
+                [warning] if warning.is(ActingctlCode::InstallBuildManifestUnreadable)
+            ),
+            "{said:?}"
+        );
+    }
+
     // Since 0.12.197: `status` shows how the adb gate stands as the Runtime recorded it, each member in
     // its own word, with when that was, and who was refused last as a list, empty where nobody was; a gate
     // that does not answer is shown as that, without a list. An answer that is too long loses the list
@@ -2622,6 +3107,65 @@ mod tests {
             Sections::parse(["adb_gate"]).is_some_and(|named| named.contains(Section::AdbGate))
         );
         assert!(overview_fact_prefixes().contains(&"provider.adb_gate".to_owned()));
+    }
+
+    // #285 S12 (contracts/runtime-fact-store.md, `host.storage`): `status` shows the last reading of how
+    // much is stored as the Runtime recorded it, with the time it was made, never the earlier readings
+    // behind it; the two numbers no build records yet are `null`. It is a few numbers that no budget
+    // cuts. A Runtime that made no reading, or that is older than the watch, has no fact and so no
+    // block, and every other block is as before.
+    #[test]
+    fn s12_l1_the_status_shows_the_last_reading_of_what_is_stored() {
+        let recorded = |value| {
+            facts(vec![RuntimeFactRecord {
+                scope: RuntimeFactScope::Runtime,
+                key: "host.storage".to_owned(),
+                value,
+                observed_at_unix_ms: 9_000,
+                source: OriginModule::Runtime,
+                ttl_ms: None,
+            }])
+        };
+        let reading = BTreeMap::from([
+            ("free_bytes".to_owned(), FactScalar::Integer(4_096)),
+            ("database_bytes".to_owned(), FactScalar::Integer(1_024)),
+            ("growth_bytes_per_day".to_owned(), FactScalar::Integer(-512)),
+            (
+                "free_low_since_unix_ms".to_owned(),
+                FactScalar::TimestampMs(8_000),
+            ),
+        ]);
+        let earlier = BTreeMap::from([
+            ("at_unix_ms".to_owned(), FactScalar::TimestampMs(1_000)),
+            ("database_bytes".to_owned(), FactScalar::Integer(1_536)),
+        ]);
+        let block = json!({
+            "free_bytes": 4_096,
+            "database_bytes": 1_024,
+            "growth_bytes_per_day": -512,
+            "free_low_since_unix_ms": 8_000,
+            "archive_bytes": null,
+            "migration_peak_bytes": null,
+            "observed_at_unix_ms": 9_000,
+        });
+        assert_eq!(
+            storage_block(&recorded(FactValue::RecordList(vec![reading, earlier]))),
+            Some(block.clone())
+        );
+        for (case, unreadable) in [
+            ("no fact", facts(Vec::new())),
+            ("an empty list", recorded(FactValue::RecordList(Vec::new()))),
+            ("another shape", recorded(FactValue::Integer(1))),
+        ] {
+            assert_eq!(storage_block(&unreadable), None, "{case}");
+        }
+
+        let mut answer = json!({"storage": block, "host": {"one": 1}});
+        cut_to_fit(&mut answer, |_| false);
+        assert_eq!(answer["truncated"], json!(["/host"]));
+        assert_eq!(answer["storage"]["free_bytes"], json!(4_096));
+        assert!(Sections::parse(["storage"]).is_some_and(|named| named.contains(Section::Storage)));
+        assert!(overview_fact_prefixes().contains(&"host.storage".to_owned()));
     }
 
     /// The four self-check facts one recorded open of `entry` leaves for its instance, as the

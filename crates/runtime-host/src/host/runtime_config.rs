@@ -724,13 +724,15 @@ impl HostShared {
             ConfigHostLocation::ConfigureSettings,
         )?
         .values()
-        .map(|registered| (registered.instance_id, registered.instance_alias.clone()))
+        .cloned()
         .collect::<Vec<_>>();
-        for (instance_id, instance_alias) in registered {
-            if identity_text(&instance_id, ConfigHostLocation::ConfigureSettings)? == instance {
+        for named in registered {
+            if identity_text(&named.instance_id, ConfigHostLocation::ConfigureSettings)? == instance
+            {
                 return Ok(Some(super::backend_switch::BackendSwitchPlan {
-                    instance_id,
-                    instance_alias,
+                    instance_id: named.instance_id,
+                    instance_alias: named.instance_alias.clone(),
+                    named,
                     from,
                     to,
                 }));
@@ -1060,6 +1062,22 @@ impl HostShared {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
             .performance_sample_interval_ms()
             .map(|interval| interval.map(Duration::from_millis))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
+    /// Since 0.12.205: `ledger_observer.fact_snapshot_interval_ms` in effect (settable; the defaults
+    /// file's value for a host started without actingd's manifest), read at each performance tick.
+    pub(super) fn fact_snapshot_interval(&self) -> RuntimeHostResult<Duration> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .ledger_observer()
+            .map(|section| Duration::from_millis(section.fact_snapshot_interval_ms))
             .map_err(|failure| {
                 RuntimeHostError::fatal(
                     failure.failure_code(),

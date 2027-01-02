@@ -107,7 +107,7 @@ use actingcommand_contract::{
     RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRecord, RuntimeFactScope,
     RuntimeHandsetBinding, SecretField, SecretFingerprinter, device_bindings_path,
     device_bindings_schema, device_key_valid, handset_registry_sha256, parse_device_bindings,
-    read_device_bindings,
+    read_device_bindings, read_device_bindings_file,
 };
 use actingcommand_host_metrics::{
     LoopbackListener, ProcessImage, loopback_listener, process_image,
@@ -276,10 +276,10 @@ pub enum AdbRun {
 /// (`adb_gate.server_port`), started as every adb child is
 /// (`actingcommand_contract::adb_child`).
 pub fn run_adb(adb: &Path, server_port: u16) -> AdbRun {
-    match adb_command(adb, server_port)
-        .args(["devices", "-l"])
-        .output()
-    {
+    let mut command = adb_command(adb, server_port);
+    command.args(["devices", "-l"]);
+    crate::child::hide_window(&mut command);
+    match command.output() {
         Err(error) => AdbRun::NotStarted(error),
         Ok(output) if output.status.success() => {
             AdbRun::Printed(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -441,6 +441,7 @@ pub fn run_acib(acib: &Path, call: &AcibCall) -> AcibRun {
     for (name, value) in &call.environment {
         command.env(name, value);
     }
+    crate::child::hide_window(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return AcibRun::NotStarted(error),
@@ -3591,6 +3592,38 @@ pub fn rows_left_beside(config: &Path) -> Result<Vec<String>, Outcome> {
         .filter(|row| !has_handset(&candidate.instances, &row.alias))
         .filter(|row| shares_device(&bindings, row))
         .map(|row| row.alias.clone())
+        .collect())
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "A handset"): the handsets of the candidate `config`
+/// without a row in the private binding file it goes in with, in the configuration's order: `part`,
+/// the file a command staged for it, else the private file of the state root it names (not there, it
+/// binds nothing). check-config notes each and refuses nothing for one, and a start schedules nothing
+/// on it; so a command that adds a handset asks here whether its own is bound. Read only, and no
+/// binding file is read for a configuration without a handset.
+pub fn unbound_handsets(config: &Path, part: Option<&Path>) -> Result<Vec<String>, Outcome> {
+    let candidate = read_candidate(config)?;
+    let handsets = candidate
+        .instances
+        .iter()
+        .map(|instance| instance.alias.as_str())
+        .filter(|alias| has_handset(&candidate.instances, alias))
+        .collect::<Vec<_>>();
+    if handsets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bindings = match part {
+        None => bindings(&candidate.state_root)?,
+        Some(part) => read_device_bindings_file(part).map_err(|problem| {
+            Outcome::new(ActingctlCode::DeviceBindingsInvalid)
+                .path(part)
+                .device_binding_problem(problem)
+        })?,
+    };
+    Ok(handsets
+        .into_iter()
+        .filter(|alias| bindings.get(alias).is_none())
+        .map(str::to_owned)
         .collect())
 }
 

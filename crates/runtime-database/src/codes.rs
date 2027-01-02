@@ -50,6 +50,9 @@ actingcommand_contract::outcome_codes! {
         StateDatabaseSyncConfigFailed => "state_database_sync_config_failed": error / none,
         StateDatabaseSyncRelaxed => "state_database_sync_relaxed": error / none,
         StateDatabaseUnsafe => "state_database_unsafe": error / none,
+        // #285 S2 (since 0.12.205): a read of the whole file refused before it began, for the
+        // files are longer than the limit of such a read.
+        StateDatabaseWholeReadTooLarge => "state_database_whole_read_too_large": error / none,
         StateIntegrityCheckFailed => "state_integrity_check_failed": error / none,
         StateIntegrityKeyClockFailed => "state_integrity_key_clock_failed": error / none,
         StateIntegrityKeyCreateFailed => "state_integrity_key_create_failed": error / none,

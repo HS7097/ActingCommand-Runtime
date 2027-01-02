@@ -91,6 +91,7 @@ tests = [
     "actingcommand-scheduler::lib::tests::claim_queue_orders_the_continuation_first_then_priority_then_arrival",
     "actingcommand-scheduler::lib::tests::expiry_cancellation_and_disconnect_are_visible_and_connection_bound",
     "actingcommand-scheduler::lib::tests::queue_timeout_and_request_identity_mismatches_fail_loudly",
+    "actingcommand-scheduler::lib::tests::an_extended_wait_only_grows_keeps_its_place_and_stays_over_once_it_is",
     "actingcommand-scheduler::lib::tests::an_expired_head_is_skipped_and_the_next_eligible_entry_is_granted",
     "actingcommand-scheduler::lib::tests::gate_p1::gate_p1_r3_two_queued_requests_on_one_free_instance_grant_one_and_queue_one_in_either_order",
 ]

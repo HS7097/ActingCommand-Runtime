@@ -177,7 +177,8 @@ pub mod live_view_probe;
 // Workflow #526 standby (since 0.12.193): `standby`, `standby set` and `standby clear`, the package
 // an idle application rests by, which `core_ops` serves; the packages it may name are listed by the
 // program's package reader. Since 0.12.200 `standby packages`: those of one game root, without a
-// Runtime.
+// Runtime. Since 0.12.205 `standby here set` and `standby here clear`: the application a device that
+// several share rests on.
 pub mod standby;
 
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
@@ -272,6 +273,11 @@ mod gate_pool_view;
 // sends (the pause's bounds and empty instance, run start's deadline and recovery package).
 #[cfg(test)]
 mod gate_434_lab7;
+// Test-only: Workflow #526 rest here (0.12.205), the application a shared device rests on named,
+// moved and cleared by the core rows over real settings behind a scripted Runtime, and a move that
+// fails on its way.
+#[cfg(test)]
+mod gate_526_standby_here;
 // Test-only: Workflow #501 L-1 (ledger revision 14), the tags of a run's external steps in the
 // answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
 #[cfg(test)]
@@ -280,6 +286,11 @@ mod gate_501_l1;
 // refused as the installer refuses it, never read as a single-location root or as no root.
 #[cfg(test)]
 mod gate_retire_ab_slots;
+// Test-only: since 0.12.205, who is paused in a diagnosis is the running Runtime's answer and the
+// `actingd suspended` child its detail: a late child, one in time, a Runtime that refuses or does
+// not know the request, and a diagnosis that fails.
+#[cfg(test)]
+mod gate_diagnose_core;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

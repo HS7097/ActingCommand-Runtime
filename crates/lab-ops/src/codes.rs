@@ -310,6 +310,9 @@ actingcommand_contract::outcome_codes! {
         // map or read the surface of the view the Runtime opened (`live_view_probe_step` the step,
         // `os_error` the system's code where a call refused); the view was closed.
         LabLiveViewSurfaceUnreadable => "lab_live_view_surface_unreadable": error / none,
+        // Since 0.12.205 (`crate::live_view_probe::control`): `live-view control` sent the Runtime no
+        // tap (`live_view_tap_stop` why); the Runtime refused nothing.
+        LabLiveViewTapNotSent => "lab_live_view_tap_not_sent": error / none,
         // ---- end of the probe
     }
 }
@@ -743,6 +746,11 @@ actingcommand_contract::outcome_vocabulary! {
         // from the live build's `actingd claim-state-root`: it did not run, printed none, or was
         // left running at its deadline.
         StateRootClaimUnanswered => "state_root_claim_unanswered",
+        // #285 S2 (since 0.12.205): the rescue module's `unlock` got no report from the live
+        // build's `actingd unlock-owner`: it did not run, printed none, or was left running at its
+        // deadline (`pid`, `config_key`), when it may hold the owner lock with the release already
+        // recorded; the answer's `released` and `owner_lock` say what could be read of it.
+        UnlockUnanswered => "unlock_unanswered",
         // Workflow #463 S3-2 (since 0.12.64): the rescue module's `place` of a plan that changes
         // something names no authorization (`--authorization` absent or blank); its `--enables`
         // is not the plan's `enters` (the answer's `expected` and `given`); the plan answers no
@@ -978,6 +986,22 @@ actingcommand_contract::outcome_vocabulary! {
         // the discovery having refused their entries alone (`count`, `names` their aliases). A note
         // of the operation's outcome, whether it is done or refused.
         EmulatorsUnresolved => "emulators_unresolved",
+        // Since 0.12.205 (contracts/install-cli.md, "A handset without a phone"): the configuration an
+        // operation started, updated under or put in place has handsets the private binding file binds
+        // no device to (`count`, `names` their aliases), on which the Runtime schedules nothing. A note
+        // of the operation's outcome.
+        HandsetsUnbound => "handsets_unbound",
+        // Workflow #453 P3 (since 0.12.205; contracts/install-cli.md, "The packages its server
+        // declares"): `instance add` without `--like` took no startup package, no recognition
+        // package, or neither, because the game's bundle declares none for the server (`game`,
+        // `path` its `bundle.json`, `names` the entry's members left unwritten). A note of every
+        // answer that names the instance as added.
+        DefaultPackagesUndeclared => "default_packages_undeclared",
+        // Since 0.12.205 (contracts/install-cli.md, "Settling a change whose Runtime is gone"): a
+        // hot-only removal never sent, or refused, went back to the file from before after a start on
+        // the file without the application (`names` its alias) took the state root and was not ready.
+        // That start may have dropped the application's pause. A note of the operation's outcome.
+        PauseMayBeDropped => "pause_may_be_dropped",
     }
 }
 
@@ -1195,6 +1219,23 @@ actingcommand_contract::outcome_vocabulary! {
         WriterError => "writer_error",
         /// The platform has no surface (it exists on Windows only).
         Platform => "platform",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Why `live-view control` sent the Runtime no tap although the Runtime refused nothing
+    /// (vocabulary `live_view_tap_stop`, the value of `lab_live_view_tap_not_sent`, since 0.12.205).
+    /// The row then hands the window back, as after every other end.
+    pub enum LiveViewTapStop: "live_view_tap_stop" {
+        /// The window ended, or its surface showed no live video in the time the row waits for it: the
+        /// device was not asked for.
+        WindowNotLive => "window_not_live",
+        /// The takeover still waited for the device when the row's own wait ended.
+        ControlWaiting => "control_waiting",
+        /// The device is held, and the Runtime offers no tap on it.
+        TapNotOffered => "tap_not_offered",
+        /// The view's surface did not show the frame the Runtime's refresh answered.
+        FrameNotShown => "frame_not_shown",
     }
 }
 

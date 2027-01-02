@@ -90,6 +90,15 @@ vision_manifest_reported, report}`, `report` `{provider, files, models}`:
 `serialization_failed` with the reason as its `foreign_data_error` link, a
 defect of the build.
 
+Since 0.12.205 `--adapters` after `--provider directml` adds `adapters` to the
+report: every DXGI adapter of this machine as check-config lists it
+([actingd-check-config.md](actingd-check-config.md), "DirectML"), each with
+`usable`, whether a `directml` section that names its `identity` runs on it, by
+the rule of "Adapter identity and selection" below. A listing that fails is an
+empty `adapters` with the failure as `adapters_failure`. Only this option reads
+anything of the machine. It is for whoever writes that section into a
+configuration that has none; beside `cpu` it is `invalid_arguments`.
+
 **What `check` compares.** `actingd vision check --config <file>
 [--install-root <root>] [--model <model_ref>]...` resolves the configured vision
 root as a start does ("Vision root" above: the configured or default root,
@@ -178,7 +187,8 @@ reads "check failed" as "the Runtime would not start":
 
 **What it never does.** It writes nothing (not the vision root, not a state
 root, not a journal), takes no owner lock, opens no ledger, binds no socket,
-starts no program, loads no model and no library, and fetches nothing; it
+starts no program, loads no model and no library (but the system's own two that
+list adapters, with `--adapters`), and fetches nothing; it
 neither places nor removes a file. The Lab's rescue rows `vision manifest` and
 `vision check` run these subcommands with the installed build ([install-cli.md](install-cli.md),
 "The Lab's rescue module"); `vision check` there also asks the Tools'
@@ -216,6 +226,11 @@ address.
   and `undo` reverses.
 - **After.** The same `actingd vision check` again: every manifest file `ok` and every manifest
   model's identity matching, else the command reports that check failed and names its `undo`.
+- **A configuration without a `vision` section** (since 0.12.205), as a fresh root's: with
+  `--provider cpu|directml` the row places that provider's files into the default vision root,
+  `<root>\vision`, and writes the section in the same operation, after them and once check-config
+  passes the configuration with it; what fails takes all of it back. For `directml` the section
+  names the one adapter it can on this machine, or the one `--directml-device` gives.
 
 ## Folder layouts
 

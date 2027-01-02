@@ -728,14 +728,31 @@ a proof are Unrecorded. A query with a view is refused
 (`ledger_selection_query_unsupported`). `None` means the root holds no SQLite
 ledger: a segment root is read whole by `open_evidence`, as before. `open`,
 `chain` and `export` keep the full verification; `chain` is the full check.
-`GlobalLedger::open_range_within(root, request, deadline)` (RL-1c follow-up, #411 L1; since
-0.12.25) is `open_range` whose read is checked against `deadline` row by row, its extent check
-and head row included, as `open_selected_within` checks its own; a read the deadline passes in
-is the request error `ledger_read_budget_exceeded` and keeps nothing (`actingd suspended` reads
-each run it shows so). `open_selected_within`'s `newest` walks (RL-1c fix 2) are read after
-every other row of the selection, and `newest_max_rows` bounds the rows each walk reads (since
-0.12.25): a walk that reads them without a match, or that the deadline stops, answers no row,
-`newest_complete()` is false, and the selection keeps every other row it read.
+Since 0.12.205 (#285 S2) they, `tail`, `repairs`, `frames` and `signatures` refuse a
+database whose files are longer than 4 GiB together before they open it
+(`state_database_whole_read_too_large`, "A read of the whole file" in
+[runtime-database.md](runtime-database.md)); `--whole-ledger`, a flag without a
+value, reads it all the same, taking the memory and the disk from a Runtime
+running on the same machine. `events`, `views`, `facts` and `export --performance`
+read a bounded part, know no such limit and refuse the flag.
+
+**A report's reads** (since 0.12.205; `LedgerReportReader`, `actingd suspended`; they replace
+`open_selected_within` and `open_range_within`). For a report that runs beside the Runtime and must
+answer by its deadline with what it read. The opening pins one head in one read transaction: the
+keyed meta row, the stored rows ending at its head, the head row against the meta head hash, the row
+of the latest time, and the `ledger_index` rows the report names, each joined with its record's hash.
+It does not count the rows (`COUNT`, `MIN`, `MAX`), so it does not establish
+sequence contiguity, which a walk of the whole table costs; the background re-check and
+`ledger-maintenance verify --full` do. A root without the derived views is refused
+(`ledger_schema_incomplete`), and a segment root with it. Each further read is a short read
+transaction at that head: pages of one type, newest or oldest first; records at given sequences; the
+records a run or a frame links; the newest record of a type a run links; a task's dispatches below a
+sequence by the run index, whose extent is read with them: an index that ends before that sequence
+answers none of them (it lags the ledger, and one it lacks would be the newest), and one that does not
+start at the first record says that an earlier one may be missing. Each record is authenticated on its
+own, as `open_selected` authenticates its rows, and each statement is driven by an index with a key or
+a sequence bound. The deadline is looked at between rows and, every `check_vm_steps` SQLite steps,
+inside a statement; a read it stops keeps the pages read before it and says so, and is no error.
 
 Only the Ledger can construct its private `LedgerEventMetadata`. It retains the
 typed envelope/payload and structurally valid `ProjectedArtifactReference` values
@@ -1269,6 +1286,10 @@ writer keeps no frame facts and answers no frame view.
   `kept_unknown`. A kept frame's removal takes its use lock try-only, opens the file for
   deletion only, removes it and its lock, then removes its leaf and its date folder when
   they are empty, never recursively: a folder that is not empty, or is held, stays.
+- **How large the store is** (#285 S12, since 0.12.205). The pass start's walk of the live store and its
+  listing of `kept\` carry each file's size with its name, so the pass sums them as it goes and hands the
+  sum with its time to the Runtime's storage reading ([capacity-admission.md](capacity-admission.md), "How
+  much is stored and how long the disk lasts"). Nobody else walks the store for it.
 - **Diagnostic JSON objects of ended runs** (`actingd-config` revision 50). The top-level key
   `frame_retention_diagnostic_max_age_days` (`1..=3650`, settable) has **no default
   anywhere**: while neither the configuration file names it nor an instruction sets it, the
@@ -1469,12 +1490,12 @@ resolves alike.
 ### Frame listing (Workflow #375 R5e)
 
 `actingledger --state-root <root> frames [--class lab|error|resource|duplicate|default|due|running|all]
-[--before <YYYY-MM-DD>] [--instance <id>] [--run <id>] [--error-sequence <n>] [--paths]`
-lists the frames read-only. It opens the ledger as `events` does (no material read), takes
-the switches from the latest `config.parameters.top_level` runtime fact, which actingd
-writes at each start, and evaluates the frame classes above at the tool's clock, so it
-classes as the running actingd does. It stats only the frames it prints, then walks
-`kept\` for the folder sizes by the walk's rules above (`.moves` skipped); a frame moved
+[--before <YYYY-MM-DD>] [--instance <id>] [--run <id>] [--error-sequence <n>] [--paths]
+[--whole-ledger]` lists the frames read-only. It reads the whole ledger, one over 4 GiB only with
+`--whole-ledger` (#285 S2), and no material, takes the switches from the latest
+`config.parameters.top_level` runtime fact, which actingd writes at each start, and evaluates the
+frame classes above at the tool's clock, so it classes as the running actingd does. It stats only
+the frames it prints, then walks `kept\` for the folder sizes by the walk's rules above (`.moves` skipped); a frame moved
 between the two is found by the walk, and a frame found in both places counts
 `in_folder`. It writes nothing and reads no file contents.
 

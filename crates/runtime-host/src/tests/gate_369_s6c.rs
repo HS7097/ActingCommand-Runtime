@@ -64,6 +64,17 @@ pub(super) fn autostart_host(
     read: NetworkConnectivityForTest,
     configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> RuntimeHost {
+    autostart_host_with(root, instances, read, configure, |provider| provider)
+}
+
+// The same with `provided` adding to the provider, as an on-demand discovery's answer.
+pub(super) fn autostart_host_with(
+    root: &TempDir,
+    instances: &[(&str, InstanceId, &Arc<FakeState>)],
+    read: NetworkConnectivityForTest,
+    configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+    provided: impl FnOnce(FakeProvider) -> FakeProvider,
+) -> RuntimeHost {
     let mut entries = Vec::new();
     for (alias, instance, state) in instances {
         state.physical_task_geometry.store(true, Ordering::Release);
@@ -83,7 +94,7 @@ pub(super) fn autostart_host(
                 .with_emulator_autostart(configured)
                 .with_network_connectivity_for_test(read),
         ),
-        Arc::new(FakeProvider::from_entries(entries)),
+        Arc::new(provided(FakeProvider::from_entries(entries))),
     )
     .expect("runtime host with configured emulator starts");
     for (alias, instance, state) in instances {

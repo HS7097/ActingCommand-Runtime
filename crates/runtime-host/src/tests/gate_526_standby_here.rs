@@ -54,7 +54,10 @@ use crate::idle_action::{
     MOVES_FAILED_PER_STRETCH, MemberRest, RestHere,
 };
 use crate::policy_host::DeviceGroupHold;
-use actingcommand_contract::{InstanceStuckRecovery, RuntimeConfigManifest};
+use actingcommand_contract::{
+    InstanceStuckRecovery, RuntimeConfigManifest, StandbyDevice, StandbyMoveSetAside, StandbyPlan,
+    StandbyRest,
+};
 use actingcommand_device::codes::DeviceStateCode;
 use actingcommand_device::{DeviceStateAction, DeviceStateRead};
 use actingcommand_policy::{
@@ -482,6 +485,75 @@ fn here_p4_the_third_failed_move_gives_the_stretch_up_until_work() {
     assert_eq!(names(&mut planner, HereFront::Other, at), None);
     at += HOME_MS;
     assert_eq!(names(&mut planner, HereFront::Down, at), Some(None));
+}
+
+// r1 (Workflow #526 standby read): a status of any member names the member the device is told to rest
+// on. The move is said of that member while it runs; one that failed is said held back up to and with the
+// end of its hold, and the third of a stretch with no time, days later still, until the device's next
+// work. A device told nothing says nothing.
+#[test]
+fn here_r1_a_status_is_told_a_move_and_how_long_it_is_held_back() {
+    let other = told_here(HereFront::Other, 0);
+    let mut planner = IdlePlanner::default();
+    let device = |set_aside: Option<StandbyMoveSetAside>| {
+        Some(StandbyDevice {
+            rests_on: B.to_owned(),
+            set_aside,
+        })
+    };
+    let rest = |planner: &IdlePlanner, at: u64| planner.standby_shown(B, Some(B), at).rest;
+    let told = |planner: &IdlePlanner, at: u64| {
+        let of_b = planner.standby_shown(B, Some(B), at).device;
+        assert_eq!(
+            planner.standby_shown(A, Some(B), at).device,
+            of_b,
+            "A's row says the same"
+        );
+        of_b
+    };
+    let mut at = T0;
+    assert!(!moves(&mut planner, other, free(), DAY_MS, at));
+    assert_eq!(rest(&planner, at), StandbyRest::NotResting);
+    assert_eq!(told(&planner, at), device(None));
+    assert_eq!(planner.standby_shown(B, None, at).device, None);
+    at += HOME_MS;
+    for (failures, hold_minutes) in [(1_u32, 10_u64), (2, 20)] {
+        assert!(moves(&mut planner, other, free(), DAY_MS, at));
+        assert_eq!(rest(&planner, at), StandbyRest::Moving);
+        assert_eq!(told(&planner, at), device(None), "not held back");
+        assert!(planner.here_failed(B, at, None).is_some());
+        assert_eq!(rest(&planner, at), StandbyRest::NotResting);
+        let until = at + hold_minutes * MINUTE_MS;
+        for held in [at, until] {
+            assert_eq!(
+                told(&planner, held),
+                device(Some(StandbyMoveSetAside {
+                    failures,
+                    until_unix_ms: Some(until),
+                }))
+            );
+        }
+        assert_eq!(told(&planner, until + 1), device(None));
+        assert!(!moves(&mut planner, other, free(), DAY_MS, at));
+        at = until + 1;
+    }
+    assert!(moves(&mut planner, other, free(), DAY_MS, at));
+    assert!(planner.here_failed(B, at, None).is_some());
+    let given_up = device(Some(StandbyMoveSetAside {
+        failures: 3,
+        until_unix_ms: None,
+    }));
+    for days in [0, 3] {
+        assert_eq!(
+            told(&planner, at + days * DAY_MS),
+            given_up,
+            "day {days}: until work"
+        );
+    }
+    at += 3 * DAY_MS;
+    let used = told_here(HereFront::Other, 1);
+    assert!(!moves(&mut planner, used, free(), DAY_MS, at));
+    assert_eq!(told(&planner, at), device(None), "work on the device");
 }
 
 // ---- The host.
@@ -2470,6 +2542,83 @@ fn here_i1_an_ios_handset_is_moved_only_from_a_member_that_answers_in_front() {
         }
         bench.close();
     }
+}
+
+// r2 (Workflow #526 standby read), through the host: every member's row of a status names B, the member
+// the device is told to rest on, and the earliest next work of the three by the plans the check read.
+// While the device is moved to B its row says so; B not started, every row says the move held back until
+// the time its record names, and not after it. On a device told nothing no row names a member.
+#[test]
+fn here_r2_a_status_names_the_member_a_device_rests_on_and_its_move_held_back() {
+    let bench = Bench::start(&Setup::default());
+    screens(bench.state(B), vec![NO_PAGE]);
+    let gaps = [DAY_MS, 3 * CLOSE_MS, 2 * CLOSE_MS];
+    let device = |set_aside: Option<StandbyMoveSetAside>| {
+        Some(StandbyDevice {
+            rests_on: B.to_owned(),
+            set_aside,
+        })
+    };
+    let all_say = |told: &Option<StandbyDevice>| {
+        let rows = standby::standby_read(&bench.host);
+        assert_eq!(rows.len(), MEMBERS.len());
+        for (alias, row) in &rows {
+            assert_eq!(&row.device, told, "{alias}");
+        }
+        rows
+    };
+    let before = head(&bench.host);
+    bench.check(T0, gaps);
+    for (alias, row) in all_say(&device(None)) {
+        assert_eq!(row.rest, StandbyRest::NotResting, "{alias}");
+        assert_eq!(
+            row.plan,
+            Some(StandbyPlan {
+                evaluated_at_unix_ms: T0,
+                next_work_unix_ms: Some(T0 + 2 * CLOSE_MS),
+            }),
+            "{alias}: C's work is the device's next"
+        );
+    }
+
+    let (on_key, reached) = mpsc::channel();
+    let (read, go_on) = mpsc::channel::<()>();
+    bench
+        .host
+        .run_on_idle_rest_key_for_test(Box::new(move || {
+            on_key.send(()).expect("the test waits for the move");
+            go_on.recv_timeout(GATE_WAIT).expect("the status was read");
+        }))
+        .expect("the hook on the move's key");
+    bench.check(T0 + HOME_MS, gaps);
+    reached.recv_timeout(GATE_WAIT).expect("the move's key");
+    let rows = all_say(&device(None));
+    assert_eq!(rows[B].rest, StandbyRest::Moving);
+    for alias in [A, C] {
+        assert_eq!(rows[alias].rest, StandbyRest::NotResting, "{alias}");
+    }
+    read.send(()).expect("the move waits for the test");
+    bench.await_end(2);
+    let until = bench.set_aside_once(before);
+    let rows = all_say(&device(Some(StandbyMoveSetAside {
+        failures: 1,
+        until_unix_ms: Some(until),
+    })));
+    assert_eq!(rows[B].rest, StandbyRest::NotResting);
+    bench.clock.set_unix_ms(until + 1);
+    all_say(&device(None));
+    bench.close();
+
+    let bench = Bench::start(&Setup {
+        here: false,
+        ..Setup::default()
+    });
+    bench.check(T0, gaps);
+    for (alias, row) in standby::standby_read(&bench.host) {
+        assert_eq!(row.device, None, "{alias}");
+        assert!(row.plan.is_some(), "{alias}");
+    }
+    bench.close();
 }
 
 // n1: without the key A rests once where it is and nothing else happens however long the device is

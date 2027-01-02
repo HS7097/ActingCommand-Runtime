@@ -425,7 +425,7 @@ fn assert_released(signal: &Signal, decision_id: &str, values: &Value, at: u64) 
 // How this start of the host restored the decision memory, as its start report says.
 fn tagged_start(host: &RuntimeHost) -> Option<StartReportTaggedState> {
     let mut client = TestClient::connect(host);
-    let request = client.request(RuntimeOperation::StartReport);
+    let request = client.request(RuntimeOperation::start_report());
     let receipt = client.send(&request);
     let Some(RuntimeResult::StartReport { report }) = receipt.result() else {
         panic!("expected the start report: {receipt:?}");

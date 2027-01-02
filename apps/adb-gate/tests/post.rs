@@ -8,8 +8,9 @@
 //! making; whose is ended on another port, of the programs below the test's folder alone; what the gate
 //! has to say of all that until it is recorded; what the control channel answers, the end of the gate by
 //! it among that; that a program in the very job the Runtime starts an external step in reaches the
-//! device it is lent alone; and that whoever keeps a gate can start it from a job no process may leave
-//! (`GateStart::start`, which asks the machine's own WMI then). The ports are free ones of the machine, never adb's own, and every gate looks
+//! device it is lent alone; that whoever keeps a gate can start it from a job no process may leave
+//! (`GateStart::start`, which asks the machine's own WMI then); and that a gate which comes past the moment
+//! it was given touches nothing. The ports are free ones of the machine, never adb's own, and every gate looks
 //! for other programs' servers below the folder of its test alone (`support/mod.rs`). No adb runs, and no
 //! device and no adb server is reached.
 
@@ -18,12 +19,11 @@
 mod support;
 
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, DeviceOwnership,
-    DeviceQueries, InstalledGate, KeptGate, LOG_FILE, Line, Loan, Mode, News, Place,
-    ProtectedServer, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, AskedDevice, Counts,
+    DeviceOwnership, DeviceQueries, InstalledGate, KeptGate, LOG_FILE, Line, Loan, Mode, News,
+    Place, ProtectedServer, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_child::ADB_GATE_FILE;
-use actingcommand_contract::adb_request::device_token;
 use actingcommand_device::{
     NamedProcessTree, ProcessTreeEnd, ProcessTreeRequest, ProcessTreeStdio, run_process_tree,
 };
@@ -33,7 +33,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use support::{ADBS_OWN_PORT, gate_command, gate_program};
 use tempfile::TempDir;
 
@@ -917,7 +917,8 @@ impl Drop for LeftToItself {
 // system refuses what is to leave with its 5, and WMI starts the gate. Either way the process the start
 // names is the gate, which has its rules and every path whole, spaces in them too, takes on the real server,
 // and writes the same lines to the installation's log; and it stands on once the whole job it was started
-// from has been ended.
+// from has been ended. Only the one WMI starts is given a moment past which it does not stand (since
+// 0.12.205), and it stands, since it comes before that.
 #[test]
 fn a_gate_is_started_from_a_job_nobody_may_leave_and_outlives_it() {
     let bench = Bench::new();
@@ -964,6 +965,10 @@ fn a_gate_is_started_from_a_job_nobody_may_leave_and_outlives_it() {
         let process_id = *process_id;
         assert_eq!(stands.process_id, process_id, "{job}");
         assert_eq!(stands.stand, Place::Held { process_id }, "{job}");
+        let words = actingcommand_host_metrics::process_command_line(process_id)
+            .expect("the gate's command line");
+        let told_a_moment = words.contains("--not-after");
+        assert_eq!(told_a_moment, job == "kept", "{job}: {words}");
         let process_id = server.id();
         assert_eq!(stands.server, Place::Held { process_id }, "{job}");
         let rules = Rules {
@@ -1012,6 +1017,73 @@ fn a_gate_that_is_given_a_log_says_there_why_it_does_not_stand() {
     let said = fs::read_to_string(&log).expect("the log");
     let expected = "from before\nactingcommand-adb-gate: --look-below is given twice (at ";
     assert!(said.starts_with(expected), "{said}");
+}
+
+// Since 0.12.205: a gate that comes past the moment it was given says so in its log, one line, and ends as
+// one that failed, with nothing touched: another adb's server stands on its port as before, and no server
+// was started. One that comes before its moment stands as ever and ends that server. A later build that
+// comes too late then leaves that gate its place, and the connection of a client that holds on to it.
+#[test]
+fn a_gate_that_comes_too_late_says_so_and_touches_nothing() {
+    const HOUR: Duration = Duration::from_secs(3600);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("now");
+    let [before, after] = [now - HOUR, now + HOUR].map(|moment| moment.as_millis().to_string());
+
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let (port, behind) = (free_port(), (adb.as_path(), free_port()));
+    let log = bench.folder.path().join("the log.txt");
+    let comes_too_late = |program: &Path, lines: usize| {
+        let to_the_log = log.to_str().expect("its path");
+        let more = ["--log", to_the_log, "--not-after", &before];
+        let mut gate = Gate::start(&bench, program, port, behind, &more);
+        assert_eq!(gate.process.ended().code(), Some(1), "{}", gate.said());
+        let said = fs::read_to_string(&log).expect("the log");
+        let line = format!(
+            "actingcommand-adb-gate: comes too late and does not stand: it was to by {before} ms (at "
+        );
+        let its_lines = said.lines().filter(|said| said.starts_with(&line)).count();
+        assert_eq!((its_lines, said.lines().count()), (lines, lines), "{said}");
+    };
+
+    let mut beside = bench.server(&bench.other_adb("other"), port);
+    comes_too_late(gate_program(), 1);
+    assert!(beside.runs());
+    assert!(channel(port).is_none());
+    assert_eq!(bench.starts(), Vec::<String>::new());
+
+    let more = [
+        "--not-after",
+        &after,
+        "--check-device-registration",
+        "false",
+    ];
+    let mut in_time = Gate::start(&bench, gate_program(), port, behind, &more);
+    in_time.once_it_stands();
+    beside.ended();
+    let held = held_connection(port);
+    comes_too_late(&later_gate(&bench), 2);
+    assert!(in_time.process.runs(), "{}", in_time.said());
+    assert_eq!(ask(&held, "exec:made-up", || {}), b"OKAY");
+}
+
+// A moment that is no count of milliseconds is refused, and the gate with it: it is none that stands
+// without a moment.
+#[test]
+fn a_gate_that_is_given_no_real_moment_does_not_stand() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let port = free_port();
+    for moment in ["soon", "-1", "1.5"] {
+        let more = ["--not-after", moment];
+        let behind = (adb.as_path(), free_port());
+        let mut gate = Gate::start(&bench, gate_program(), port, behind, &more);
+        assert_eq!(gate.process.ended().code(), Some(2), "{}", gate.said());
+        let why = "--not-after has a value it cannot have (at ";
+        assert!(gate.said().contains(why), "{moment}: {}", gate.said());
+        assert!(channel(port).is_none());
+    }
+    assert_eq!(bench.starts(), Vec::<String>::new());
 }
 
 /// The device an external step lends here, and the other one the fake server lists.
@@ -1260,7 +1332,7 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     let query = |devices: &mut dyn DeviceQueries, device: &str| {
         assert_eq!(
             devices.next(soon()).expect("the gate asks"),
-            Some(device_token(device).expect("a device"))
+            Some(AskedDevice::named(device).expect("a device"))
         );
     };
     let mut checked = |stream: &TcpStream, request: &str, device: &str, ownership| {
@@ -1406,14 +1478,41 @@ fn the_mode_is_set_and_the_counts_are_read_over_the_channel() {
     };
     assert_eq!(refusals(AdbGateRefusal::RegistryUnavailable), 2);
     assert_eq!(refusals(AdbGateRefusal::TargetUnknown), 3);
+    // Each question says too whether its target may be a port of this machine, and which port it is.
     let mut devices = gate.device_queries().expect("the new line");
-    let allowed = ask(&connect(port), &other, || {
-        query(&mut *devices, OTHER);
-        devices
-            .answer(DeviceOwnership::Unmanaged)
-            .expect("the gate hears");
+    let port_of = |device: &str| AskedDevice::named(device).expect("a device").same_port;
+    for (device, local_port, same_port) in [
+        (OTHER, true, port_of(OTHER)),
+        ("workstation:16416", true, port_of(OTHER)),
+        ("SERIAL01", false, None),
+    ] {
+        let asked = AskedDevice::named(device).expect("a device");
+        assert_eq!(
+            (asked.local_port, asked.same_port),
+            (local_port, same_port),
+            "{device}"
+        );
+        let choice = format!("host:transport:{device}");
+        let allowed = ask(&connect(port), &choice, || {
+            query(&mut *devices, device);
+            devices
+                .answer(DeviceOwnership::Unmanaged)
+                .expect("the gate hears");
+        });
+        assert_eq!(allowed, b"OKAY", "{device}");
+    }
+    // A host's name alone is its device to adb, at whatever port the server has it: the gate asks the
+    // server for that one's whole name, and the Runtime about it as well.
+    let refused = ask(&connect(port), "host:transport:workstation", || {
+        for (device, ownership) in [
+            ("workstation", DeviceOwnership::Unmanaged),
+            ("workstation:16384", DeviceOwnership::Unknown),
+        ] {
+            query(&mut *devices, device);
+            devices.answer(ownership).expect("the gate hears");
+        }
     });
-    assert_eq!(allowed, b"OKAY");
+    assert!(refused.starts_with(b"FAIL"));
 
     line.say(&"no ask").expect("the gate takes it");
     let answered = line.line(Some(soon())).expect("an answer").expect("a line");

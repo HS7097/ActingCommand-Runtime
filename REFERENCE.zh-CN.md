@@ -27,7 +27,7 @@ ActingCommand Runtime 是一个常驻的 Rust 运行时，用于在安卓模拟�
 | `actingcommand-runtime-<sha>.zip` | `distribution-v1` | `actingcommand-actingd.exe`、`actingctl.exe`、`actingd.config.example.json`、`actingd.config.first.json`（v0.12.60 起：首份配置的模板，Lab 的 `new` 填写它）、`actingd.defaults.json`（程序内嵌的默认值；配置里只写要改的键）、`INSTALL.md`、`RELEASE-NOTES.md` |
 | `actingcommand-tools-<sha>.zip` | `platform-tools-v3` | `actinglab.exe`、Lab 的 MCP 服务 `actinglab-mcp.exe`、两代 MCP 入口 `actingcommand-mcp-entry.exe` 与 `actingcommand-mcp-entry-g2.exe`、`actingledger.exe`、`actingcommand-vision-provider-check.exe`、看门狗 `actingwatch.exe`（v0.12.47 起自己跑看门狗的 tick），以及 `platform-tools/` 下 Google 官方 Android platform-tools 37.0.1（`adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`NOTICE.txt`、`source.properties`） |
 
-视觉模型与 ONNX Runtime 从不随发布：OCR/NN 引擎链接进 `actingcommand-actingd.exe`，模型从 `<vision root>\models\<model_ref>\` 读取；没有模型时，需要 OCR 的识别目标会明确失败。`actingcommand-actingd.exe` 还带着官方 scrcpy server 5.0.1 与 OpenH264，供真机截图后端使用；它们的许可声明在 RELEASE-NOTES.md 里。
+视觉模型与 ONNX Runtime 从不随发布：OCR/NN 引擎链接进 `actingcommand-actingd.exe`，模型从 `<vision root>\models\<model_ref>\` 读取；没有模型时，需要 OCR 的识别目标会明确失败。`actingcommand-actingd.exe` 还带着官方 scrcpy server 5.0.1 与 OpenH264，供真机截图后端使用。v0.12.205 起两个 zip 各带 `LICENSE` 和自己的一份 `THIRD-PARTY-NOTICES.txt`：逐个程序列出其中的第三方部分，附许可全文；Rust 标准库自带的包只指明那一版 Rust 自己的清单。
 
 v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 9]、`runtime-client` [12, 14]、`package` [3, 25]、`runtime-outcomes` [1, 1]。
 
@@ -116,7 +116,7 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 
 **InstanceFactStore** 是由账本重建的事实投影，对 runtime-host 私有，启动时重放账本事件恢复，之后从 last_sequence+1 增量同步；它还能按精确账本位置重放历史，位置为 0 或超出最新序列号会被拒绝。
 
-**离线读取**由 `actingledger` 提供，它只开只读证据快照，从不写入。子命令为：`open`、`events`、`chain --req <request-id>`、`tail`、`repairs`、`export`（可加 `--performance` / `--stability` / `--task-evidence`）、`views`（账本终态视图的一页，与运行时提供的页相同）、`material --request <json>`（一件已提交工件的一段已校验字节）、`signatures`、`frames`（已存截图的只读列表）、`facts --at <sequence>`（按账本位置重放程序事实库）、`replay`、`codes`（本构建内嵌码目录里的结果码）。除裸 `export` 输出人类可读的多行文本报告外，其余报告都是单行 JSON；证据存在缺口时先打印报告再以 `signature_replay_incomplete`、`stability_export_incomplete`、`task_evidence_export_incomplete`、`ledger_view_source_incomplete` 非零退出；`facts` 不可用时以 `runtime_facts_not_available` 或失败码非零退出。
+**离线读取**由 `actingledger` 提供，它只开只读证据快照，从不写入。子命令为：`open`、`events`、`chain --req <request-id>`、`tail`、`repairs`、`export`（可加 `--performance` / `--stability` / `--task-evidence`）、`views`（账本终态视图的一页，与运行时提供的页相同）、`material --request <json>`（一件已提交工件的一段已校验字节）、`signatures`、`frames`（已存截图的只读列表）、`facts --at <sequence>`（按账本位置重放程序事实库）、`replay`、`codes`（本构建内嵌码目录里的结果码）。除裸 `export` 输出人类可读的多行文本报告外，其余报告都是单行 JSON；证据存在缺口时先打印报告再以 `signature_replay_incomplete`、`stability_export_incomplete`、`task_evidence_export_incomplete`、`ledger_view_source_incomplete` 非零退出；`facts` 不可用时以 `runtime_facts_not_available` 或失败码非零退出。v0.12.205 起，把整个账本读进内存的 `open`、`chain`、`tail`、`repairs`、`frames`、`signatures` 和不带 `--performance` 的 `export`，遇到数据库文件合计超过 4 GiB 的账本先拒绝（`state_database_whole_read_too_large`），写明 `--whole-ledger` 才照读；`events`、`views`、`facts` 和 `export --performance` 只读有限的一段。
 
 **结果码。** 已登记的结果码放在 `contracts/outcome-codes/` 下的分片里，每个所属包或程序一片（共 31 片，从 `contract`、`ledger`、`runtime-host` 到 `actingctl`、`actingd`、`actinglab`、`actingledger`），共用的键与词表在 `catalog.json`；构建时把它们合并成码目录并嵌入程序（`outcome-guard merge` 输出的是同一份内容；合并后的文件不提交进仓库）。回执、账本记录、Lab 的程序、`actingd`、看门狗与 MCP 工具错误都以 outcome 的形式携带这些码；Lab 的 `codes`（MCP `ac_codes`）与 `actingledger codes` 可以查码。每个版本都带一份快照 `contracts/outcome-codes/released/<版本>.json`（v0.12.10：3,766 个码，其中 172 个已定稿；1,647 个位置），缺了快照的发布构建会停下。守卫仍豁免 Lab 的 `apps/actinglab` 与 `crates/lab`。
 
@@ -187,11 +187,12 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 | --- | --- | --- | --- |
 | providers/ppocr-onnx-json | actingcommand-ppocr-onnx-json-provider | rlib | 由 actingd 链接的进程内 ONNX Runtime 视觉引擎：PP-OCR（`ppocr-ctc`）与 ONNX 分类（`onnx-classify`）模型，首次使用时从模型文件夹加载；不打包模型与运行时 DLL |
 
-### tools（2）
+### tools（3）
 
 | 路径 | 包 | 产物 | 职责 |
 | --- | --- | --- | --- |
 | tools/actinglab-architecture | actingcommand-actinglab-architecture | lib | 从源码推导的架构守卫；仅限开发，不链接进运行时二进制 |
+| tools/ledger-stress | actingcommand-ledger-stress | lib + bin `ledger-stress` | 在一份做了标记的隔离状态根副本上，一边让账本的后台检查照常跑，一边按固定速率写入合成记录，每秒记一行内存、读写、日志长度和延迟；别的目录一律拒绝；仅限开发，不进发布也不进安装 |
 | tools/outcome-guard | actingcommand-outcome-guard | lib + bin `outcome-guard` | `outcome-guard merge` 输出 `contracts/outcome-codes/` 下结果码分片合并后的码表（构建时嵌入的就是同一份内容，不提交进仓库）；`outcome-guard release` 是发版闸门 G10；仅限开发 |
 
 ## 设备与识别

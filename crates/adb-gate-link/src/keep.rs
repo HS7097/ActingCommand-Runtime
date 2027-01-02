@@ -33,8 +33,9 @@ use std::time::{Duration, Instant};
 
 /// How long a gate that stands has to answer; one that does not counts as none.
 const ANSWER: Duration = Duration::from_secs(2);
-/// How long a gate that was started has to answer in its place, an earlier one's leaving included.
-const START: Duration = Duration::from_secs(10);
+/// How long a gate that was started has to answer in its place, an earlier one's leaving included. One that
+/// WMI was asked for is told when that is over at the latest (`wmi`).
+pub(crate) const START: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(100);
 
 /// What keeping asks of the machine; the program's is [`InstalledGates`] and a test passes its own.

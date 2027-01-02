@@ -47,6 +47,7 @@ impl Git {
         for variable in REDIRECTING_VARIABLES {
             command.env_remove(variable);
         }
+        actingcommand_lab_ops::child::hide_window(&mut command);
         command
     }
 

@@ -2,10 +2,12 @@
 
 //! File helpers of `actingctl install` (Workflow #421 INST-1): whole-file reads, SHA-256, the atomic
 //! write (`.part`, flush, rename), directory listings, and the relative paths a manifest and a
-//! journal name with `/`. Nothing here deletes anything.
+//! journal name with `/`. Nothing here deletes anything. Every rename of the installer's goes through
+//! this file (since 0.12.205), where the gates of a stop in the middle count them.
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
+use actingcommand_host_metrics::file_access;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -107,16 +109,38 @@ pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(
 
 /// Writes `bytes` to `path` atomically: `<path>.part`, flushed to disk, renamed over `path`.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
-    let part = with_suffix(path, ".part");
+    write_through(&with_suffix(path, ".part"), path, bytes)
+}
+
+/// Since 0.12.205: writes `bytes` to `path`, the kept copy of a file that stays in its place or a swap's
+/// part made again as its file is put back, as [`write_atomic`] does, but through `<path>.copy`: a stop
+/// may leave that file beside the programs, where the next plan refuses every `.part` it finds.
+pub(crate) fn write_copy(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
+    write_through(&with_suffix(path, ".copy"), path, bytes)
+}
+
+/// Writes `bytes` to `part`, flushed to disk, and renames it over `path`.
+fn write_through(part: &Path, path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
     {
         let mut file =
-            File::create(&part).map_err(|error| os_failure(&part, &error, IoOp::Create))?;
+            File::create(part).map_err(|error| os_failure(part, &error, IoOp::Create))?;
         file.write_all(bytes)
-            .map_err(|error| os_failure(&part, &error, IoOp::Write))?;
+            .map_err(|error| os_failure(part, &error, IoOp::Write))?;
         file.sync_all()
-            .map_err(|error| os_failure(&part, &error, IoOp::Sync))?;
+            .map_err(|error| os_failure(part, &error, IoOp::Sync))?;
     }
-    fs::rename(&part, path).map_err(|error| os_failure(path, &error, IoOp::Rename))
+    rename_file(part, path).map_err(|error| os_failure(path, &error, IoOp::Rename))
+}
+
+/// The one rename of the installer's files; in test builds a gate stops the process before or after it
+/// ([`stops`]).
+fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    stops::point(from, to);
+    fs::rename(from, to)?;
+    #[cfg(test)]
+    stops::point(from, to);
+    Ok(())
 }
 
 /// Creates `path` and writes `bytes` to it only when it does not exist yet; `Ok(false)` when it
@@ -150,7 +174,7 @@ pub(crate) fn create_dir_all(path: &Path) -> Result<(), Outcome> {
 
 /// Renames `from` to `to`; a failure names `from`.
 pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), Outcome> {
-    fs::rename(from, to).map_err(|error| os_failure(from, &error, IoOp::Rename))
+    rename_file(from, to).map_err(|error| os_failure(from, &error, IoOp::Rename))
 }
 
 /// Copies the file `from` to `to` (its parent created), flushed to disk.
@@ -164,6 +188,22 @@ pub(crate) fn copy_file(from: &Path, to: &Path) -> Result<(), Outcome> {
     target
         .sync_all()
         .map_err(|error| os_failure(to, &error, IoOp::Sync))
+}
+
+/// Since 0.12.205: writes `bytes` to `path`, flushed to disk, with the access the file `like` has from
+/// before the first byte on (`actingcommand_host_metrics::file_access`): a version of a file that holds a
+/// secret, which a new file's access, its folder's, may open to more than that file's own does. What is at
+/// `path` is written over, and a write that stops on the way leaves it short: its caller checks it.
+pub(crate) fn write_like(path: &Path, bytes: &[u8], like: &Path) -> Result<(), Outcome> {
+    let access = File::open(like)
+        .and_then(|like| file_access::access_of(&like))
+        .map_err(|error| os_failure(like, &error, IoOp::Metadata))?;
+    let mut file = file_access::create_with_access(path, &access)
+        .map_err(|error| os_failure(path, &error, IoOp::Create))?;
+    file.write_all(bytes)
+        .map_err(|error| os_failure(path, &error, IoOp::Write))?;
+    file.sync_all()
+        .map_err(|error| os_failure(path, &error, IoOp::Sync))
 }
 
 /// A path under `base` named by a relative path with `/` separators.
@@ -224,6 +264,56 @@ pub(crate) fn plain(path: &Path) -> String {
         None => text
             .strip_prefix(r"\\?\")
             .map_or_else(|| text.clone(), str::to_owned),
+    }
+}
+
+/// Test builds only (since 0.12.205): where this thread dies among the renames of the root's
+/// configuration and of the two build manifests, their parts and their copies. Each such rename is two
+/// points, before it and after it. A stop unwinds the thread with [`Died`](stops::Died), so that
+/// nothing after it runs, no error path either, as when the process ends there.
+#[cfg(test)]
+pub(crate) mod stops {
+    use std::cell::Cell;
+    use std::path::Path;
+
+    thread_local! {
+        static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// What a stop unwinds with.
+    pub(crate) struct Died;
+
+    /// The thread dies at the point `point`, the first being 0.
+    pub(crate) fn at(point: usize) {
+        LEFT.set(Some(point));
+    }
+
+    /// Takes back what [`at`] set; whether its point was never reached.
+    pub(crate) fn clear() -> bool {
+        LEFT.take().is_some()
+    }
+
+    /// One point, when the rename is of a file this counts.
+    pub(crate) fn point(from: &Path, to: &Path) {
+        let counted = [from, to].into_iter().any(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy())
+                .is_some_and(|name| {
+                    name.starts_with("actingd.config.json")
+                        || name.starts_with("BUILD-MANIFEST.json")
+                })
+        });
+        if !counted {
+            return;
+        }
+        match LEFT.get() {
+            None => {}
+            Some(0) => {
+                LEFT.set(None);
+                std::panic::resume_unwind(Box::new(Died));
+            }
+            Some(left) => LEFT.set(Some(left - 1)),
+        }
     }
 }
 

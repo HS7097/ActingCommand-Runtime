@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::codes::{HostCode, HostLocation};
+use crate::codes::{CapturePurpose, HostCode, HostLocation};
 use crate::error::spelled;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_execution_kernel::FrameOwner;
@@ -452,6 +452,11 @@ impl HostShared {
                 AuditInput::new(),
             ),
         )?;
+        self.note_capture_timing(
+            &probe.instance_alias,
+            CapturePurpose::Monitor,
+            frame.capture_timing(),
+        );
         let write_context =
             ArtifactWriteContext::new(issued.artifact_links(), links.clone(), unix_ms_now()?);
         let mut sink = RuntimeArtifactEventSink {

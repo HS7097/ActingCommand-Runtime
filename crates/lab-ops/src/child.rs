@@ -8,7 +8,9 @@
 //! running: the installer's children follow the stall rule (INST-1b-F) and Lab children are not
 //! killed by the model. ROUT-L RL-1c fix 1 (#411 H1): [`run_captured_ending`] ends a child still
 //! running at the deadline (std's `Child::kill`, then reaps it), so `actingd suspended` never
-//! outlives the diagnosis that started it. A Lab call's background job waits for its child
+//! outlives the diagnosis that started it. Since 0.12.205 [`run_captured_until`] ends such a child
+//! earlier when its caller asks ([`EndNow`]): a diagnosis that fails before it reads the report
+//! leaves no child running until the deadline. A Lab call's background job waits for its child
 //! without any deadline; the child ends by its own time limits. Only children left behind when
 //! this server itself is killed would need a Job Object (a new dependency) to end.
 
@@ -16,6 +18,8 @@ use actingcommand_contract::outcome::{IoOp, Outcome};
 use std::fmt;
 use std::io::{self, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -39,8 +43,23 @@ pub enum ChildFailure {
     /// (Workflow #421 INST-1b-F: the installer reports the child it left running).
     StillRunning { pid: u32 },
     /// RL-1c fix 1 (#411 H1): the child was still running at the deadline and was ended there
-    /// ([`run_captured_ending`]).
+    /// ([`run_captured_ending`]), or when its caller asked, before it ([`run_captured_until`]).
     Ended,
+}
+
+/// Since 0.12.205: asks the wait of [`run_captured_until`], on another thread, to end its child
+/// now. Clones share the one request.
+#[derive(Debug, Clone, Default)]
+pub struct EndNow(Arc<AtomicBool>);
+
+impl EndNow {
+    pub fn ask(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn asked(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 impl ChildFailure {
@@ -92,7 +111,17 @@ pub fn run_captured(command: Command, deadline: Instant) -> Result<Captured, Chi
 /// RL-1c fix 1 (#411 H1): runs `command` until `deadline`; a child still running then is ended
 /// there and reaped ([`ChildFailure::Ended`]).
 pub fn run_captured_ending(command: Command, deadline: Instant) -> Result<Captured, ChildFailure> {
-    run(command, Some(deadline), AtDeadline::End)
+    run_captured_until(command, deadline, &EndNow::default())
+}
+
+/// Since 0.12.205: [`run_captured_ending`], whose child is ended and reaped the same way once
+/// `end_now` is asked, at the wait's next look.
+pub fn run_captured_until(
+    command: Command,
+    deadline: Instant,
+    end_now: &EndNow,
+) -> Result<Captured, ChildFailure> {
+    run(command, Some(deadline), AtDeadline::End(end_now))
 }
 
 /// Waits for the child however long it runs (a Lab call's background job).
@@ -103,7 +132,7 @@ pub fn run_to_end(command: Command) -> Result<Captured, ChildFailure> {
 fn run(
     mut command: Command,
     deadline: Option<Instant>,
-    at_deadline: AtDeadline,
+    at_deadline: AtDeadline<'_>,
 ) -> Result<Captured, ChildFailure> {
     command
         .stdin(Stdio::null())
@@ -122,12 +151,12 @@ fn run(
 }
 
 /// What a wait does with a child still running at its deadline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AtDeadline {
+#[derive(Debug, Clone, Copy)]
+enum AtDeadline<'a> {
     /// It keeps running.
     Leave,
-    /// It is ended and reaped.
-    End,
+    /// It is ended and reaped; earlier once this is asked.
+    End(&'a EndNow),
 }
 
 /// The child operations a wait uses (a fake child in tests).
@@ -179,7 +208,7 @@ impl WaitClock for SystemClock {
 fn wait<W: Waited, C: WaitClock>(
     child: &mut W,
     deadline: Option<C::Time>,
-    at_deadline: AtDeadline,
+    at_deadline: AtDeadline<'_>,
     clock: &C,
 ) -> Result<W::Status, ChildFailure> {
     let Some(deadline) = deadline else {
@@ -189,9 +218,10 @@ fn wait<W: Waited, C: WaitClock>(
         if let Some(status) = child.try_wait().map_err(ChildFailure::Io)? {
             return Ok(status);
         }
-        if clock.now() >= deadline {
+        let asked = matches!(at_deadline, AtDeadline::End(end_now) if end_now.asked());
+        if asked || clock.now() >= deadline {
             let pid = child.id();
-            if at_deadline == AtDeadline::Leave {
+            if matches!(at_deadline, AtDeadline::Leave) {
                 return Err(ChildFailure::StillRunning { pid });
             }
             if let Err(error) = child.kill() {
@@ -226,14 +256,92 @@ fn collect(reader: JoinHandle<io::Result<Vec<u8>>>) -> Result<Vec<u8>, ChildFail
         .map_err(ChildFailure::Io)
 }
 
+/// Starts `command` with no console window of its own. Pipes for its output do not do that: a parent
+/// without a console still gets one for the child. Since 0.12.205 every start of the Lab's that does
+/// not go through this module asks for it too.
 #[cfg(windows)]
-fn hide_window(command: &mut Command) {
+pub fn hide_window(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
+/// Outside Windows a child has no window to hide.
 #[cfg(not(windows))]
-fn hide_window(_command: &mut Command) {}
+pub fn hide_window(_command: &mut Command) {}
+
+/// Test builds: a child that never ends on its own, for a gate of this crate that needs one still
+/// running and starts no process.
+#[cfg(test)]
+pub(crate) mod never_ending {
+    use super::*;
+
+    /// What was done to the child; clones share it.
+    #[derive(Debug, Clone, Default)]
+    pub(crate) struct Fate {
+        ended: Arc<AtomicBool>,
+        reaped: Arc<AtomicBool>,
+    }
+
+    impl Fate {
+        /// Whether the child was ended, then reaped.
+        pub(crate) fn ended_and_reaped(&self) -> bool {
+            self.ended.load(Ordering::Acquire) && self.reaped.load(Ordering::Acquire)
+        }
+    }
+
+    struct NeverEnding(Fate);
+
+    impl Waited for NeverEnding {
+        type Status = ExitStatus;
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn kill(&mut self) -> io::Result<()> {
+            self.0.ended.store(true, Ordering::Release);
+            Ok(())
+        }
+        fn wait(&mut self) -> io::Result<ExitStatus> {
+            assert!(
+                self.0.ended.load(Ordering::Acquire),
+                "the wait reaps only a child it ended"
+            );
+            self.0.reaped.store(true, Ordering::Release);
+            Ok(ExitStatus::default())
+        }
+        fn id(&self) -> u32 {
+            4242
+        }
+    }
+
+    /// A clock that stands still one tick before the deadline; a pause lets the other threads run.
+    struct StandsStill;
+
+    impl WaitClock for StandsStill {
+        type Time = u64;
+        fn now(&self) -> u64 {
+            0
+        }
+        fn pause(&self, _duration: Duration) {
+            thread::yield_now();
+        }
+    }
+
+    /// Waits for such a child as [`run_captured_until`] waits for its own, the deadline never
+    /// reached: only `end_now` ends the wait.
+    pub(crate) fn wait_for_one(fate: &Fate, end_now: &EndNow) -> Result<Captured, ChildFailure> {
+        let status = wait(
+            &mut NeverEnding(fate.clone()),
+            Some(1),
+            AtDeadline::End(end_now),
+            &StandsStill,
+        )?;
+        Ok(Captured {
+            status,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -296,7 +404,13 @@ mod tests {
         let deadline_ms = 24_000;
         let clock = FakeClock::default();
         let mut child = NeverEnds::default();
-        let answer = wait(&mut child, Some(deadline_ms), AtDeadline::End, &clock);
+        let end_now = EndNow::default();
+        let answer = wait(
+            &mut child,
+            Some(deadline_ms),
+            AtDeadline::End(&end_now),
+            &clock,
+        );
         assert!(
             matches!(answer, Err(ChildFailure::Ended)),
             "the call answers that its child was ended"

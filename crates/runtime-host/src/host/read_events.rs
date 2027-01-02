@@ -73,6 +73,15 @@ impl HostShared {
         }
     }
 
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): what the ledger's writer said about
+    /// its usage tally, in order, each a line of its own (`actingd ledger
+    /// usage_tally=failed|uncounted …`). No record was held up by it and nothing is latched.
+    pub(super) fn report_ledger_usage_tally(&self) {
+        for line in self.ledger.take_usage_tally_lines() {
+            println!("actingd ledger {}", line.line());
+        }
+    }
+
     /// Since 0.12.193 (`contracts/ledger-observer.md` §15): what the ledger's storage threads said,
     /// in order, each to the daemon's log: a whole-file check that gave its read snapshot back
     /// (`ledger_whole_file_check_stopped`), and the edges of a write-ahead log that is not copied
@@ -528,21 +537,38 @@ impl HostShared {
 
     /// The `Status` answer of a request that came on `channel`. Workflow #511 HOSTDESK-1: after
     /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]); FGBG-1:
-    /// with `pending_move` when the request asked it (`with_pending_move`).
+    /// with `pending_move` when the request asked it (`with_pending_move`). Workflow #526 standby
+    /// read: with the instances' `standby` when it asked that (`with_standby`), read inside the same
+    /// sampling ([`Self::standby_statuses`]), or, when an idle check kept them longer than a status
+    /// waits, with why in their place (`standby_unread`) and everything else as it is; a request that
+    /// does not ask takes none of its locks.
     pub(super) fn control_plane_status(
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
         with_pending_move: bool,
         with_pause_expiry: bool,
         with_handset_bindings: bool,
+        with_standby: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         // Older consoles refuse the deadline. Only this Status can opt in; other connections
         // (including the Lab's via the UI) already receive it under revision 28.
         let show_expiry = with_pause_expiry || !bound_to_console(channel.as_ref());
         let (state, source) = self.observe_runtime_state(|| {
-            Ok(actingcommand_contract::RuntimeObservedState::ControlPlane {
-                status: self.control_plane_status_projection(show_expiry, with_handset_bindings)?,
-            })
+            let status =
+                self.control_plane_status_projection(show_expiry, with_handset_bindings)?;
+            let status = if with_standby {
+                let standbys = self
+                    .standby_statuses(status.instances())
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                match standbys {
+                    Some(standbys) => status.with_standby(standbys),
+                    None => status
+                        .with_standby_unread(actingcommand_contract::StandbyUnread::IdleCheckBusy),
+                }
+            } else {
+                status
+            };
+            Ok(actingcommand_contract::RuntimeObservedState::ControlPlane { status })
         })?;
         let actingcommand_contract::RuntimeObservedState::ControlPlane { status } = state else {
             return Err(RequestFailure::poison_without_terminal(ledger_error(

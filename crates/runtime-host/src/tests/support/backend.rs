@@ -146,6 +146,9 @@ pub(super) struct FakeState {
     fail_emulator_start: AtomicBool,
     emulator_actions: std::sync::Mutex<Vec<actingcommand_contract::EmulatorInstanceAction>>,
     emulator: emulator_controller::FakeEmulatorController,
+    // Since 0.12.205: the next read of the scripted emulator's state (taken once) sends on the
+    // first, then waits for the second, as the vendor's tool takes its time.
+    state_read_hold: std::sync::Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     // #503 EMU-UNSTOP: the process table the provider's read and end of the instance's processes
     // go through (`FakeInstanceProcesses`); without it the provider has no processes to read, as
     // a provider without emulators.
@@ -172,6 +175,9 @@ pub(super) struct FakeState {
     // Workflow #515 S2d: the opens the next capture's frame carries (taken once), as those of a
     // stream its backend started again inside that capture.
     opened_in_capture: std::sync::Mutex<Vec<actingcommand_device::BackendOpenObservation>>,
+    // Workflow #531: what the next captures say they measured of their own parts, one each; a
+    // capture past them says nothing.
+    capture_timings: std::sync::Mutex<VecDeque<actingcommand_device::CaptureTiming>>,
     // ISO-2 (#419): the next capture panics inside the instance's session thread, as a backend
     // that panics on a dead emulator does (taken once).
     panic_capture_once: AtomicBool,
@@ -846,6 +852,15 @@ impl CaptureBackend for FakeCapture {
                 .lock()
                 .expect("opens in a capture"),
         );
+        let timing = self
+            .state
+            .capture_timings
+            .lock()
+            .expect("capture timings")
+            .pop_front();
+        if let Some(timing) = timing {
+            frame.set_capture_timing(timing);
+        }
         if self.state.stream_capture.load(Ordering::Acquire) {
             frame.stream = Some(actingcommand_device::FrameStreamStamp {
                 sequence: self.state.capture_count.load(Ordering::Acquire) as u64,
@@ -2427,6 +2442,7 @@ impl ExecutionBackendProvider for FakeProvider {
         instance_alias: &str,
         _width: u32,
         _height: u32,
+        _usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         let scripted = self.entries.get(instance_alias).and_then(|entry| {
             entry
@@ -2455,6 +2471,26 @@ impl ExecutionBackendProvider for FakeProvider {
             .get(instance_alias)
             .and_then(|entry| *entry.state.ios_front.lock().expect("fake iOS front"));
         scripted.ok_or_else(|| DeviceError::transient("the fake provider reaches no iOS handset"))
+    }
+
+    // Workflow #437 LADDER-FRONT: the foreground query's answer, counted and failed as it is, as an
+    // iOS handset gives it: its own application in front; another one scripted there, its own
+    // suspended; none, no answer.
+    fn observe_ios_application_front(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        use actingcommand_device::{
+            IosFront, IosFrontMismatch, IosFrontProblem, IosFrontUnknown, IosOrientation,
+        };
+        let observed = self.observe_foreground_application(instance_alias)?;
+        Ok(if observed.assigned_in_front() {
+            IosFront::InFront(IosOrientation::LandscapeRight)
+        } else if observed.foreground.is_some() {
+            IosFront::NotInFront(IosFrontMismatch::IosSuspended)
+        } else {
+            IosFront::Unknown(IosFrontUnknown::of(IosFrontProblem::IosStateUnheard))
+        })
     }
 
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
@@ -2629,28 +2665,60 @@ impl ExecutionBackendProvider for FakeProvider {
                         actingcommand_execution_kernel::ExecutionKernelLocation::EmulatorControlSupport.location(),
                     )
             })
-            .and_then(|entry| entry.state.emulator.read_state());
+            .and_then(|entry| {
+                let hold = entry
+                    .state
+                    .state_read_hold
+                    .lock()
+                    .expect("fake state read hold")
+                    .take();
+                if let Some((entered, release)) = hold {
+                    entered.send(()).expect("the test listens for the held read");
+                    release.recv().expect("the test releases the held read");
+                }
+                entry.state.emulator.read_state()
+            });
         self.count_state_read(false);
         read
     }
 
     /// Since 0.12.200: the name the test scripted under the instance's number; for a fake the
-    /// controller does not place, the name its registration's binding has.
-    fn read_instance_name(&self, instance_alias: &str) -> DeviceResult<Option<String>> {
+    /// controller does not place, the name its registration's binding has. Since 0.12.205 in a whole
+    /// answer, a stopped emulator's unless the test scripted another.
+    fn read_instance_identity(&self, instance_alias: &str) -> DeviceResult<crate::InstanceState> {
         let Some(entry) = self.entries.get(instance_alias) else {
             return Err(DeviceError::fatal("fake instance is not registered"));
         };
         if entry.state.emulator_control.load(Ordering::Acquire) {
-            return entry.state.emulator.read_name();
+            return entry.state.emulator.read_identity();
         }
-        Ok(self
+        let instance_name = self
             .resolve_registered(instance_alias)
             .and_then(|resolved| {
                 resolved
                     .adb_endpoint()?
                     .discovered_binding()
                     .map(|binding| binding.instance_name().to_owned())
-            }))
+            });
+        Ok(crate::InstanceState {
+            instance_name,
+            ..emulator_controller::stopped_state()
+        })
+    }
+
+    /// Since 0.12.205: adbd answers at the port a status reports as it answers the baseline's probe,
+    /// bound or not; the port is noted.
+    fn probe_reported_adb_until(
+        &self,
+        instance_alias: &str,
+        adb_port: u16,
+        _deadline: std::time::Instant,
+        _stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        if let Some(entry) = self.entries.get(instance_alias) {
+            entry.state.emulator.note_reported_probe(adb_port);
+        }
+        self.probe_adb_baseline(instance_alias)
     }
 
     /// Workflow #383 AO-4q: the scripted discovery answer, else the typed refusal of a provider

@@ -234,6 +234,10 @@ outcome_keys! {
     first_run_id: id,
     last_run_id: id,
     drift_by: integer,
+    // Workflow #515 (since 0.12.205): whether only one reading would have matched a resource book's
+    // row, and the real reading was that one (`resource_book_matched`); false of one that lay within a
+    // range, whatever it read.
+    match_exact: boolean,
     // Workflow #522 BOOK-B6: what a package's booking of one run and a rule's effect on the same
     // pool each declare that one run changes; constants of a standard pack, never an account's.
     booked_amount: integer,
@@ -455,6 +459,8 @@ outcome_keys! {
     android_started: boolean,
     adb_port_present: boolean,
     device_process_present: vocab(device_process_presence),
+    // Since 0.12.205: the launch error the vendor's tool carries for an instance, by its own code.
+    launch_error_code: integer,
     // #411 A50: why a capture backend's open failed, when the backend can tell.
     capture_open_cause: vocab(capture_open_cause),
     // EMU-BIND (0.12.28): what the emulator watch asked of an instance's emulator, a restart of a
@@ -1151,11 +1157,17 @@ outcome_keys! {
     // the views (`live_view_surface_mapped`, `live_view_surface_released`, daemon lines only). ----
     live_view_surface_step: vocab(live_view_surface_step),
     mapped_bytes: integer,
+    // ---- An iPhone's window (since 0.12.205; contracts/live-view.md): what of the phone kept it
+    // from opening or its controller's action from being done (`live_view_phone_unready`). ----
+    live_view_phone_state: vocab(live_view_phone_state),
     // ---- The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of
     // 12-20 on the probe, item 12; contracts/lab-two-entries.md §9.3): the step at which the
     // probe could not map or read the surface of the view it opened
     // (`lab_live_view_surface_unreadable`). ----
     live_view_probe_step: vocab(live_view_probe_step),
+    // ---- The Lab's probe of a device window's control (since 0.12.205; contracts/lab-two-entries.md
+    // §9.3): why its one tap was not sent (`lab_live_view_tap_not_sent`). ----
+    live_view_tap_stop: vocab(live_view_tap_stop),
     // ---- Realtime S3 (contracts/runtime-interface.md, `RealtimeControl`): a realtime judgement
     // that pressed nothing for want of safe evidence or pressed without seeing its page in time
     // (`realtime_not_pressed`, `realtime_unconfirmed`): the click it was about, what the screen
@@ -1216,6 +1228,15 @@ outcome_keys! {
     overdue_said_unix_ms: unix_ms,
     interrupted_at_unix_ms: unix_ms,
     interrupted_by: vocab(ledger_check_interruption),
+    // Since 0.12.205: how often in a row each table of `check_tables_left` was put off, and how often
+    // for its estimate since it was last begun; the table a record is about; what its check is
+    // expected to read and how long; and how fast the write-ahead log grows.
+    check_deferrals: list(integer),
+    check_not_begun: list(integer),
+    check_table: name,
+    check_read_bytes: integer,
+    check_read_ms: duration_ms,
+    wal_bytes_per_second: integer,
     // ---- Since 0.12.198 (contracts/capacity-admission.md, "While the gate is closed"): what the
     // volume that closed the disk capacity gate is used for, beside its `free_bytes` and the line
     // `limit_bytes` (`capacity_gate_closed`). ----
@@ -1224,4 +1245,23 @@ outcome_keys! {
     // root"): what is wrong with the attachment a host is placed from, beside `install_refusal`
     // `runner_host_attachment_invalid` (`install_command_refused`). ----
     runner_host_problem: vocab(runner_host_problem),
+    // ---- #285 S12 (since 0.12.205; contracts/capacity-admission.md, "How much is stored and how long
+    // the disk lasts"): the days the free space of the state root's volume lasts at the growth of the
+    // last day, beside `free_bytes` and that growth, and the line they are judged by
+    // (`capacity_days_low`, `capacity_days_recovered`). ----
+    days_left: integer,
+    days_left_limit: integer,
+    growth_bytes_per_day: integer,
+    // ---- Workflow #531 (since 0.12.205; contracts/performance-timing-signals.md, "The parts of an
+    // acquisition"): what captures measured of their own parts, summed up
+    // (`capture_timing_summarized`): what the captures were taken for, and for each measure how many
+    // frames gave it and its least, its median, its 95th percentile and its greatest value, in the
+    // unit the measure's word ends in. ----
+    capture_purpose: vocab(capture_purpose),
+    capture_measure: vocab(capture_measure),
+    measure_min: integer,
+    measure_median: integer,
+    measure_p95: integer,
+    measure_max: integer,
+    capture_measures: records(capture_measure, count, measure_min, measure_median, measure_p95, measure_max),
 }

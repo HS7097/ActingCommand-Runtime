@@ -132,7 +132,8 @@ read and reported only: nothing is refused by them. Workflow #390 DISC-1's rows:
 `startup_discovery` section below (default `file`, not settable, read once at assembly).
 Workflow #406 T12's rows: the `touch` section below (default `file`, settable). PERF-B1's rows:
 the `execution` section below (default `file`, settable). Workflow #407 PF-1's row: the
-`artifact_store` section below (default `file`, settable; since 0.12.37). Workflow #392 DA-4b-D's rows: the
+`artifact_store` section below (default `file`, settable; since 0.12.37). #285 S12's rows: the
+`storage` section below (default `file`, settable; since 0.12.205). Workflow #392 DA-4b-D's rows: the
 `display_safe_area` section below (default `file`, settable) and the per-instance
 `display_safe_area.model` (string, default `section:display_safe_area.model`, settable). RB-2's
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
@@ -1030,6 +1031,15 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
 | `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
 | `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (0.12.200) | integer `16777216..=68719476736` (bytes), not below `wal_limit_bytes` | `17179869184` | no |
+| `ledger_observer.fact_snapshot_interval_ms` (0.12.205) | milliseconds `60000..=3600000` | `600000` | yes |
+| `ledger_observer.scrub_table_check_bytes_per_second` (0.12.205) | integer `1048576..=1073741824` (bytes) | `33554432` | no |
+| `ledger_observer.scrub_table_check_burst_bytes` (0.12.205) | integer `65536..=268435456` (bytes) | `4194304` | no |
+| `ledger_observer.scrub_table_check_memory_yield_milli` (0.12.205) | integer `10..=500` (thousandths of the physical memory) | `125` | no |
+| `ledger_observer.scrub_table_check_memory_yield_min_bytes` (0.12.205) | integer `67108864..=68719476736` (bytes) | `536870912` | no |
+| `ledger_observer.scrub_table_check_memory_yield_max_bytes` (0.12.205) | integer `67108864..=68719476736` (bytes), not below the one before | `8589934592` | no |
+| `ledger_observer.scrub_table_check_memory_resume_milli` (0.12.205) | integer `1000..=2000` (thousandths of the yield line) | `1250` | no |
+| `ledger_observer.scrub_table_check_estimate_window_ms` (0.12.205) | milliseconds `0` (no estimate) or `60000..=86400000` | `0` | no |
+| `ledger_observer.scrub_table_check_deferrals_warn` (0.12.205) | integer `2..=100` | `3` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1048,7 +1058,8 @@ without spaces or control characters; `read_budget_ms` lies below the writer's r
 P0-LO (Runtime v0.12.11, `actingd-config` revision 10): `open_timeout_ms` is the deadline of the
 start's ledger open (it was a fixed 120 s): the host's own open takes it as its maintenance
 deadline, in whole seconds rounded up, and so does the frame retention recovery right after the
-open; the offline `ledger-maintenance` and `unlock-owner` keep their own 120 s. Since 0.12.193
+open; the offline `ledger-maintenance` keeps its own 120 s, and `unlock-owner`, which opens the
+ledger as a start does, takes this key's default since 0.12.205 whatever the file sets. Since 0.12.193
 one read of the open is not held to it: the read of every owner record, made only when the open
 cannot bound its owner read, has no fixed limit, ends with the history and says how far it is in
 the daemon's log ([ledger-store.md](ledger-store.md), "Open, ownership and append durability");
@@ -1146,6 +1157,42 @@ log ends that table's read, which is tried again at the end of the next pass; an
 `ledger_wal_over_limit` is judged by this limit. The disk needs that much room beside the database. It
 is read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`), and so is one below `wal_limit_bytes` in effect (`section_check`).
+
+0.12.205 (#285 S1, `actingd-config` revision 80;
+[runtime-fact-store.md](runtime-fact-store.md), "Periodic snapshot"):
+`fact_snapshot_interval_ms` is the least time between two writes of the Runtime's whole fact store
+into the ledger, made only while the store changes; until then it was 60 000 ms and no key. Each
+change of a fact is a record of its own the moment it is made, whatever the interval, and a start
+rebuilds the store from the last whole one and the changes after it. So a longer interval writes
+less and, when the process crashed, leaves the next start more changes to read, never fewer facts.
+A power loss can take the newest observations whatever the interval, and in one case more of them
+with a longer one (the same section says which). The first write of each start does not wait for the
+interval: it is due a minute after the start, and a write the ledger's writer did not answer in time
+is tried again a minute later; neither minute is a key. It is settable: the host reads the
+value in effect at every performance tick and measures it from the last time one ended. A value
+outside its range is `config_value_invalid` (`out_of_range`).
+
+0.12.205 (`actingd-config` revision 81;
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)): what the scrub's
+check of one table of the file may use. The first six were fixed until then, at their defaults.
+`scrub_table_check_bytes_per_second` is how much it reads a second, by its estimate, and
+`scrub_table_check_burst_bytes` how much at once before it waits. It gives way when the machine's
+available memory is at or below `scrub_table_check_memory_yield_milli` thousandths of the physical
+memory, kept between `scrub_table_check_memory_yield_min_bytes` and
+`scrub_table_check_memory_yield_max_bytes`, and begins again once available memory has reached
+`scrub_table_check_memory_resume_milli` thousandths of that line.
+`scrub_table_check_estimate_window_ms` turns the estimate on: before each table the scrub works out
+how long its check would take and what the write-ahead log, growing as it did over that time, would
+become; a table whose check the log would not outlast within `scrub_whole_file_check_wal_limit_bytes`
+is not begun. An hour (`3600000`) suits a large database: about as long as its largest table takes, so
+that neither a lull nor a burst stands for what is usual. `0`, the default, measures and estimates
+nothing. `scrub_table_check_deferrals_warn` is after how many deferrals of the same table in a row, for
+whatever cause, the warning `ledger_check_table_deferred` is written, and then after each as many more;
+and a table that was not begun for its estimate that many times in a row is begun the next time all the
+same, within the log's limit as ever.
+All are read when the ledger opens (not settable); a value outside its range is
+`config_value_invalid` (`out_of_range`), and so are a greatest yield line below the least and a window
+between 0 and a minute (`section_check`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each
@@ -1662,7 +1709,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 | `install.hold_after_start` | boolean | `true` | a composite update ends held (INST-2) |
 | `install.hot.idle_wait_ms` | milliseconds `0..=3600000` | `600000` | hot placement's idle wait (INST-4) |
 | `install.rollback.open_margin_ms` | milliseconds `0..=600000` | `20000` | the rollback gate's open-time part |
-| `install.guard.min_available_memory_mb` | integer `0..=1048576` | `10000` | guard `memory` (INST-2) |
+| `install.guard.min_available_memory_mb` | integer `0..=1048576` | `2000` (`10000` until 0.12.204) | guard `memory` (INST-2) |
 | `install.guard.before_next_start_ms` | milliseconds `0..=86400000` | `900000` | guard `schedule_near`, informational: what is due within it is listed, never refused (INST-2; Alice's decision 75 of 10-27) |
 | `install.guard.blocked_windows` | list | `[]` | **retired in revision 18** (since v0.12.19, Alice's decision 75 of 10-27): accepted when it is a list, no effect; every installer command notes it (below) |
 | `install.guard.adb_timeout_ms` | milliseconds `1000..=60000` | `15000` | guard `adb` (INST-2) |
@@ -1677,7 +1724,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 | `install.start.sample_interval_ms` | milliseconds `1000..=600000` | `30000` | how often the installer's start journals a progress sample: the start log's size, the starting Runtime's reads (INST-2, revision 18, since v0.12.19) |
 | `install.start.stall_after_ms` | milliseconds `60000..=3600000` | `720000` | the stall rule's detection: a start log that did not grow for this long is the caveat `start_stalled`; nothing is killed (INST-2, revision 18, since v0.12.19) |
 | `install.start.stall_read_bytes` | integer `0..=1099511627776` | `53687091200` | the stall rule's detection: a starting Runtime that read more than this before it was ready is the caveat `start_stalled`; nothing is killed (INST-2, revision 18, since v0.12.19) |
-| `install.start.memory_wait_ms` | milliseconds `0..=3600000` | `120000` | how long a start attempt waits for guard `memory` to pass (the pages of a Runtime that just stopped are released over time) before it refuses (INST-2 fix round 1, revision 18, since v0.12.19) |
+| `install.start.memory_wait_ms` | milliseconds `0..=3600000` | `30000` (`120000` until 0.12.204) | how long a start attempt waits for guard `memory` to pass (the pages of a Runtime that just stopped are released over time) before it refuses (INST-2 fix round 1, revision 18, since v0.12.19) |
 | `install.stop.busy_wait_ms` | milliseconds `0..=3600000` | `300000` | how long the hold waits for an instance's queued requests to clear when the Runtime refuses its pause, before it pauses it again once (a run in flight is left to the pause's own drain) (INST-2 fix round 1, revision 18, since v0.12.19); it never makes the pause step outlast `install.stop.drain_timeout_ms`: the wait is cut at the end of the step's drain, and the pause sent again asks only for what is left of it (HOLD-WAIT fix round 1) |
 
 A child still running at its `install.child.*` deadline is left running, never killed (the
@@ -2550,7 +2597,60 @@ startup package run; then the member rests by its own `idle.action`. Somebody wh
 itself without a pause is not seen, and the application is stopped under them: pause it, or take it
 over, first. The conditions, what is never touched and what a failure does are
 [device-group.md](device-group.md)'s, "The member the device rests on". Clear the key before going
-back to a Runtime before 0.12.193.
+back to a Runtime before 0.12.193. The Lab's `standby` shows the member named, and its `standby here
+set` and `standby here clear` (since 0.12.205) name one, in one such request, and clear it
+([lab-two-entries.md](lab-two-entries.md) section 9.3, "The standby package").
+
+### Reading the standby state
+
+Workflow #526 standby read, since 0.12.205 (`runtime-client` revision 53). A `Status` with
+`with_standby: true` answers `standby` on every instance, on any channel, or on none: an idle check
+holds what it is read from while it writes its records, and a status waits for that half a second at
+most. It is then answered as ever, without the member on any instance and with
+`standby_unread: "idle_check_busy"` beside `instances`. That says nothing of the instances: keep what
+was shown and ask again. Send `with_standby` only to a Runtime whose manifest includes 53; without it
+the request and the answer are those of before, byte for byte.
+
+| Member | Value | Absent |
+|---|---|---|
+| `rest` | `{state, place?}`, whether the instance rests now (below) | never |
+| `set_aside` | `{package_id, failures, until_unix_ms}`: the standby package the instance names is set aside after `failures` rests on it in a row did not complete; up to that time its rests go home | while none is set aside |
+| `plan` | `{evaluated_at_unix_ms, next_work_unix_ms?}`: the scheduler's plan as the latest idle check read it, and when the next work is due, a task or a fact reading. Of a device of several, the earliest over the instance and every other member a rest reads (not one that is paused, nor one nothing can be dispatched on). Work due already gives `evaluated_at_unix_ms`; `next_work_unix_ms` is absent while none with a time is planned | before the first evaluation the idle check read, and for an instance it has not looked at since the start |
+| `device` | `{rests_on, set_aside?}`: the alias of the member the device is told to rest on, the same on every member's row; `set_aside` `{failures, until_unix_ms?}` while the move to it is held back after `failures` moves in a row failed or met a dark or locked screen, without the time once it is given up until the device's next work | for a device told nothing, and for an instance alone on its device |
+
+`rest.state` is one of:
+
+- `not_resting`: in use, or free and not rested yet, or rested at home and its device acted on since, or
+  its `idle.action` closed the application or stopped the emulator.
+- `moving`: the device is being moved to this member, the one it is told to rest on. It rests next.
+- `resting`: a rest is under way, its package waiting for the device or running; `place` says on what.
+- `rested`: the rest's package ran to its end and left the instance on `place`, and its device was not
+  acted on since ("The standby package", "Not again", says what an act is: a press through the Runtime, a
+  takeover and its end among them).
+- `missed`: the one rest of this idle stretch is spent and did not get there: its package did not run to
+  its end, the return-home package ended on a page it marks `busy` (an activity still in progress), none
+  was declared, or the handset could not rest. None is tried before the next work, with one exception:
+  an instance that names a standby package rests on it again once it is no longer set aside, in the same
+  stretch, unless its handset could not rest.
+
+`place` is `{"kind": "return_home"}`, the game's home, or `{"kind": "standby", "package_id": …}`, the
+standby package's last screen: the words `idle_action` has for them in the records.
+
+It is what the Runtime holds in memory as of its latest idle check, and nothing is read from the device for
+it: `rested` says where the Runtime left the instance. The check comes about once a second, later while
+the scheduler is busy evaluating, since it does not wait for it. It does not see a person's own touches
+on the device, nor an emulator that stopped since. A start knows of no rest. The Lab's `status` (and
+`ac_status`) shows the member on each instance row, and `standby_unread` with `incomplete` when it has
+none to show.
+
+Read it beside the rest of the row: do not show `rested` while the instance shows an `activity` or a
+`pause`, while all scheduling is paused, or while its `emulator_state` is `off`. `plan` can mislead in
+three ways:
+
+- Work that is due but held back by a pause gives `evaluated_at_unix_ms`, as work about to run does.
+- Under `idle.action` `none`, `next_work_unix_ms` may be only a pool's next step, with no work due then.
+- An instance the check stopped looking at keeps what it showed last; `evaluated_at_unix_ms` then stands
+  still.
 
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 
@@ -2598,6 +2698,27 @@ production run spent 95% of its diagnostic writing on a decision per write
 - `actingd-config` revision 24 ([component-interfaces.md](component-interfaces.md)) adds the section;
   a file that does not name it keeps its revision. The row is reported in
   `config.parameters.artifact_store`, and the key is `hidden` in the console's tiers.
+
+## The `storage` section (#285 S12)
+
+Since 0.12.205: how often the Runtime reads how much it stores and how long the disk lasts, and the two
+lines under which it warns ([capacity-admission.md](capacity-admission.md), "How much is stored and how
+long the disk lasts"). The lines only warn; what refuses new work is `capacity_thresholds`.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `storage.sample_interval_ms` | milliseconds `60000..=86400000`, how far apart two readings are; each records one fact | `1800000` | yes |
+| `storage.free_warn_bytes` | integer `0..=1125899906842624`, the free space of the state root's volume below which the Runtime warns; 0 is off | `34359738368` (32 GiB) | yes |
+| `storage.days_left_warn` | integer `0..=3650`, the days that space lasts at the last day's growth below which the Runtime warns; 0 is off | `30` | yes |
+| `storage.warn_repeat_ms` | milliseconds `3600000..=2592000000`, how long a warning that still holds goes unsaid | `86400000` | yes |
+
+- **When it takes effect.** The host reads the section on its performance loop and judges each reading by
+  the values in effect then, so a changed line speaks at the next reading.
+- **Refusal.** A value of another type is `config_value_invalid` (`wrong_type`), one outside its range
+  `out_of_range`, each naming the key, at start, in `check-config` and in `ConfigureSettings`.
+- `actingd-config` revision 82 ([component-interfaces.md](component-interfaces.md)) adds the section; a
+  file that does not name it keeps its revision. The rows are reported in `config.parameters.storage`, and
+  the keys are `hidden` in the console's tiers.
 
 ## The `host` section (RB-2)
 
@@ -2727,11 +2848,17 @@ which an adb prints and ends at.
   lets no process leave it, as the task scheduler's does for a tick on some machines, the system refuses
   such a start (its error 5), and whoever starts the gate, the tick or the Runtime, has WMI start it
   instead (`Win32_Process.Create`, since 0.12.200), as the watchdog does with the Runtime; the gate is told
-  its log then (`--log`), which is the same one. Never is it started inside the job: it would end with that,
+  its log then (`--log`), which is the same one, and since 0.12.205 the moment forty seconds after it was
+  asked for, WMI's thirty to answer and the ten the gate is waited for after that (`--not-after`, in
+  milliseconds of the Unix time): one that comes past it says so in the
+  log and ends, with nothing on 5037 touched. Without that option, as where a person starts it, a gate
+  stands whenever it comes. Never is it started inside the job: it would end with that,
   and the adb server it started too, and every device's connection with them. A gate that
   cannot be had stops nothing: `adb_gate_not_standing` says why, `adb_gate_trouble` in one word:
   `start_refused` is the first way, for another reason than the job, `wmi_start_refused` (`return_value`)
-  and `wmi_unanswered` (`timeout_ms`, or the cause) the second, `log_refused` a log that cannot be opened.
+  and `wmi_unanswered` (`timeout_ms`, or the cause) the second, `log_refused` a log that cannot be opened,
+  `silent` a gate that does not answer, such as one WMI did start and that came past its moment:
+  `adb-gate.log` says so then.
 - **Whose rules it judges by.** The gate starts with `mode`, `allow` and `check_device_registration`
   from the configuration file. After startup the Runtime sends the effective rules, including
   overrides, on the next watch tick after `config set` or `config clear` (a quarter of a second)
@@ -2823,10 +2950,13 @@ which an adb prints and ends at.
   gate stands, sets its rules, reads what was judged and what is to be recorded, says what of that is,
   says what an external step lends for as long as it holds the line (since 0.12.198), hands the port over
   and tells the gate to leave (`crates/adb-gate-link`). Since 0.12.203 the Runtime opens a separate
-  connection to its own installation's gate on that same pipe. After `serve_devices` /
-  `serving_devices` the gate asks about one target at a time, by SHA-256 of its normalised name;
-  the Runtime answers `managed`, `unmanaged` or `unknown`. This exchange carries no device name,
-  address or list. Neither the digest nor the target goes in the gate's records. The Runtime
+  connection to its own installation's gate on that same pipe. After `serve_asked_devices`
+  (`serve_devices` before 0.12.205) / `serving_devices` the gate asks about one target at a time, by
+  SHA-256 of its normalised name and, since 0.12.205, whether it may be a port of this machine and
+  the SHA-256 of `127.0.0.1` with its port where it names one;
+  the Runtime answers `managed`, `unmanaged` or `unknown`, the last also when its registered set stays
+  taken for some tens of milliseconds. This exchange carries no device name,
+  address or list. Neither a digest nor the target goes in the gate's records. The Runtime
   reconnects after a gate restart or a broken exchange; answers are never reused. An older gate's
   missing switch reads as `true` for handover, but only the handshake establishes support.
 - **Telling it to leave.** `tools\actingcommand-adb-gate.exe --leave 5037` ends the gate that stands,
@@ -2843,10 +2973,13 @@ which an adb prints and ends at.
     wait for the watchdog's next tick, until `actingwatch status` shows `stand` and `server` of
     `adb_gate.status` as `held`; `up`. `adb_gate_started` in the watchdog's log is the gate's start, by
     either way; where `adb_gate_not_standing` comes instead, its word says what to do, and nothing was
-    touched on 5037 while no gate was started. After `wmi_unanswered` a gate may still come late, and
-    it has no `adb_gate_started` line: `stand` and `server` of `actingwatch status` say whether one
-    stands, and before the port is set back wait until WMI answers again, run `--leave 5037` once more
-    and see who listens on 5037 after the change. A `config replace` while the Runtime runs
+    touched on 5037 while no gate was started. After `wmi_unanswered` or `silent` a gate may stand all the
+    same, and it has no `adb_gate_started` line: `stand` and `server` of `actingwatch status` say whether
+    one does. Since 0.12.205 one that comes later than forty seconds after it was asked for does not stand,
+    but each tick asks anew while the port is in the file. So before the port is set back run
+    `--leave 5037` once more, and see who listens on 5037 at least a minute after the change. Where a gate
+    does, run `--leave 5037` again and end the process it names, once its file is seen to be the
+    installation's `tools\platform-tools\adb.exe`. A `config replace` while the Runtime runs
     comes to the same, except that the Runtime's first adb command may start the new server a moment
     before the gate ends the old one.
   - *From such a port to another one, or back to 5037*: `watchdog uninstall`; `down`; `--leave 5037`; end
@@ -2896,6 +3029,17 @@ which an adb prints and ends at.
   denote one local endpoint. The Runtime reads its live bindings without
   contacting a device. A change to the list or a binding applies to subsequent requests on the same
   connection. It does not interrupt a service already handed to the device.
+  Since 0.12.205 an emulator the Runtime cannot place now (its entry unresolved, another emulator under
+  its number, its state unknown, or on without a port) leaves ownership unsettled only for a target
+  that may be a port of this machine, and a phone on USB is judged as usual. Only a plain serial counts
+  as no such port: every address does, also one elsewhere, and so do `emulator-<n>` and a name with
+  a dot, as adb gives a device it found on the network.
+  Since 0.12.205 a target with the port of a managed device and another host is unsettled too, whatever
+  that host: its name may lead to the same machine, this one among them, and nothing here resolves it.
+  One with a port no managed device has is unmanaged. adb takes a host's name without a port for its
+  device of that host, so for a name without one the gate also looks at the real server's list and asks
+  about each device there of that host; where the list does not come the request is refused
+  (`target_unknown`).
 - **Modes.** With `check_device_registration` on, an unlisted client reaches an unmanaged device.
   For a managed device, `enforce` refuses it (`not_listed`); `observe` lets it through and counts
   what would have been refused. If the Runtime cannot settle ownership, is absent or does not answer
@@ -2913,8 +3057,9 @@ which an adb prints and ends at.
   that is new to a full table is ended as well and counted as lost.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
   device without an adb server, a server another adb starts on a third port until the next look finds it,
-  one the protected adb is told to start there, which it only tells, one of an adb under another name, and
-  a program that ends processes. It is no sandbox.
+  one the protected adb is told to start there, which it only tells, one of an adb under another name,
+  a managed phone under the name or address it has on the network, where its debugging over Wi-Fi is on
+  (only its serial on USB is registered), and a program that ends processes. It is no sandbox.
 
 ### What the Runtime records of the gate
 
@@ -2954,7 +3099,10 @@ Runtime's:
   refused.**
 - `adb_gate_registry_unavailable` (warning, since 0.12.203) is recorded separately, at the first
   failure to open or keep the registration channel, once until reconnection. It names the trouble
-  and, where available, the system error. The gate itself may still be listening.
+  and, where available, the system error. The gate itself may still be listening. Right after an update
+  `silent` may mean that the gate and the Runtime are of different versions, which do not understand each
+  other on this channel: until the Runtime's own gate has taken the earlier one's place, every unlisted
+  program is refused each device (`registry_unavailable`).
 
 The run records `adb_gate_step_untold` (warning) under its own links. Since 0.12.203
 `job_unnamed` means the Runtime could not obtain a job visible across sessions: the program is
@@ -3044,7 +3192,9 @@ and `config_value_invalid` with the same key and problem through an instruction.
 reported in `config.parameters.agent_wake`, and the keys are `hidden` in the console's tiers.
 `actingd-config` revision 25 (Workflow #432 AGT-2b, 0.12.38) adds a rule's `on.at_minute_of_day` and
 `on.utc_offset_minutes`, the time of a `daily_summary` rule, inside the list `agent_wake.rules`; no
-key is added.
+key is added. Revision 82 (#285 S12, 0.12.205) adds the word `storage_low` to a rule's `on.kinds`; no
+key is added. Revision 83 (since 0.12.205) adds nine words of a rule's `on.kinds` there, the kinds of
+what went wrong; no key and no default is added.
 - The Runtime compares package ids for equality only; no store is named in code, defaults or
   tests. The operator adds the official store's package id once Alice confirmed it (question 95).
 

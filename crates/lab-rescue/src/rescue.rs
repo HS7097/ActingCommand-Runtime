@@ -898,12 +898,13 @@ struct Alive {
 }
 
 /// The watchdog's `status` of the root, read again every 500 ms until it decides
-/// `watchdog_alive` or `wait_ms` has passed (once without a wait).
-fn read_alive(context: &Context<'_>, wait_ms: Option<u64>) -> Alive {
+/// `watchdog_alive` or `wait_ms` has passed (once without a wait). Since 0.12.205 `asked` says
+/// whether each read asks about the scheduled task too (`Asked::Status`) or not (`Asked::Alive`).
+fn read_alive(context: &Context<'_>, asked: crate::watchdog::Asked, wait_ms: Option<u64>) -> Alive {
     let host = context.host;
     let since = host.now_unix_ms();
     loop {
-        let answered = host.watchdog(crate::watchdog::Asked::Status, &context.location.root);
+        let answered = host.watchdog(asked, &context.location.root);
         let alive = answered.outcome.is(ActingctlCode::WatchdogAlive);
         let waited = host.now_unix_ms().saturating_sub(since);
         if alive || wait_ms.is_none_or(|wait| waited >= wait) {
@@ -938,7 +939,7 @@ fn alive(context: &Context<'_>, params: Params<'_>) -> Exit {
         }
         None => None,
     };
-    let read = read_alive(context, wait_ms);
+    let read = read_alive(context, crate::watchdog::Asked::Status, wait_ms);
     if wait_ms.is_some() && !read.alive {
         let refusal = install::refusal(InstallLocation::Alive, InstallRefusal::RuntimeNotRunning)
             .path(&context.location.root)
@@ -1233,7 +1234,13 @@ fn alive_and_release(
     noted: Map<String, Value>,
     mut steps: Vec<Value>,
 ) -> Result<Vec<Value>, Exit> {
-    let read = read_alive(context, Some(loaded.settings.start_ready_timeout_ms));
+    // Since 0.12.205: whether the Runtime is alive, and nothing of the scheduled task, whose query
+    // may take longer than the start itself.
+    let read = read_alive(
+        context,
+        crate::watchdog::Asked::Alive,
+        Some(loaded.settings.start_ready_timeout_ms),
+    );
     steps.push(step(
         "alive",
         &read.outcome,
@@ -1278,14 +1285,15 @@ fn alive_and_release(
 /// `deploy` or `rollback` says at its top beside its steps, whichever way it ends once its checks
 /// ran: the takeovers' holds that ended before their deadline while it ran, as the checks after its
 /// start in `applied` name them (`takeovers_gone_early`); nothing when they name none. Since 0.12.200:
-/// and the instances that start left without an emulator ([`left_unresolved`]).
+/// and the instances that start left without an emulator, since 0.12.205 the handsets without a phone
+/// too ([`left_without_device`]).
 fn gone_early(applied: &Answer) -> Map<String, Value> {
     let gone = applied
         .members
         .get("post_check")
         .map(postcheck::takeovers_gone_early)
         .unwrap_or_default();
-    let mut noted = left_unresolved(applied);
+    let mut noted = left_without_device(applied);
     if !gone.is_empty() {
         noted.insert(
             postcheck::TAKEOVERS_GONE_EARLY.to_owned(),
@@ -1298,13 +1306,12 @@ fn gone_early(applied: &Answer) -> Map<String, Value> {
 /// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"): what
 /// the answer of a composite says at its top beside its steps of the instances the start of its
 /// operation `applied` left without an emulator: their aliases, as the operation's own answer names
-/// them (`emulators_unresolved`); nothing when it names none.
-fn left_unresolved(applied: &Answer) -> Map<String, Value> {
-    applied
-        .members
-        .get(postcheck::EMULATORS_UNRESOLVED)
-        .map(|aliases| (postcheck::EMULATORS_UNRESOLVED.to_owned(), aliases.clone()))
+/// them (`emulators_unresolved`); nothing when it names none. Since 0.12.205 ("A handset without a
+/// phone" there) of the handsets no device is bound to alike (`unbound_handsets`).
+fn left_without_device(applied: &Answer) -> Map<String, Value> {
+    [postcheck::EMULATORS_UNRESOLVED, deploy::UNBOUND_HANDSETS]
         .into_iter()
+        .filter_map(|member| Some((member.to_owned(), applied.members.get(member)?.clone())))
         .collect()
 }
 
@@ -1538,6 +1545,7 @@ fn applied_composite(
         .install_operation_id(operation_id)
         .installation_changed(true)
         .link(CauseRelation::Related, applied.outcome);
+    let done = noting_unbound(done, operation, &noted);
     let mut members = noted;
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     composite_exit(context, steps, done, members)
@@ -1697,6 +1705,13 @@ struct Adding {
     registered: bool,
     binding: Option<BindingChange>,
     moved: Option<Moved>,
+    /// Workflow #453 P3: what the answers that carry `record` note beside their outcome
+    /// (`instance_add::Added::notes`); none for `instance device`.
+    notes: Vec<Outcome>,
+    /// Workflow #453 P3 fix round 1: the packages the command took by itself, of which the answer speaks
+    /// when one of them is why the Runtime restarts or the candidate is refused
+    /// (`instance_add::DEFAULT_PACKAGE`); none with `--like` and for `instance device`.
+    default_packages: Option<instance_add::DefaultPackages>,
 }
 
 /// Since 0.12.201: what an `instance device` has beyond the [`Adding`] of its restart path: the record its
@@ -1749,6 +1764,8 @@ impl Adding {
             registered: false,
             binding,
             moved: None,
+            notes: added.notes(),
+            default_packages: added.default_packages.clone(),
         }
     }
 
@@ -1782,6 +1799,8 @@ impl Adding {
                 kept: (!changed.screen_kept.is_empty())
                     .then(|| instance_device::kept_answer(&json!(changed.screen_kept))),
             }),
+            notes: Vec::new(),
+            default_packages: None,
         }
     }
 
@@ -1978,16 +1997,40 @@ fn commit(
         .adding
         .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
     let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
-    let candidate = config_swap::candidate(
+    let part = bindings.as_ref().map(|swap| swap.part.as_path());
+    let judged = config_swap::candidate(
         context.host,
         paths,
         loaded,
         command,
         commit.file,
         commit.sha,
-        bindings.as_ref().map(|swap| swap.part.as_path()),
-    )?;
+        part,
+    );
+    let candidate = match judged {
+        Ok(candidate) => candidate,
+        // Workflow #453 P3 fix round 1: refused for the recognition package the command took by itself,
+        // the answer says that nobody named it and what to do.
+        Err(refusal) => {
+            let said = commit.adding.and_then(|adding| {
+                let packages = adding.default_packages.as_ref()?;
+                packages.refused_by_check(&adding.alias, &refusal)
+            });
+            let Some(said) = said else {
+                return Err(refusal);
+            };
+            let mut members = Map::new();
+            members.insert(instance_add::DEFAULT_PACKAGE.to_owned(), said);
+            return Ok(composite_exit(context, Vec::new(), refusal, members));
+        }
+    };
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
+    // Since 0.12.205: check-config passes a file with a handset bound to nothing and notes it; the
+    // step says so. As above, a file this cannot read has none: check-config has just read both.
+    let unbound = devices::unbound_handsets(commit.file, part).unwrap_or_default();
+    if !unbound.is_empty() {
+        checked[deploy::UNBOUND_HANDSETS] = json!(unbound);
+    }
     if let Some(swap) = &bindings {
         checked["device_bindings"] = json!(files::plain(&swap.part));
     }
@@ -2003,10 +2046,22 @@ fn commit(
     if let Some(fixed) = &fixed {
         config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
     }
+    // Since 0.12.205 (`contracts/install-cli.md`, "A handset"): check-config no longer refuses the
+    // handset this command adds or makes when nothing binds it, so the command does.
+    if let Some(adding) = commit.adding
+        && matches!(adding.binding, Some(BindingChange::Bind(_)))
+    {
+        instance_add::require_binding(command, &adding.alias, commit.file, part)?;
+    }
     if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);
         let mut members = Map::new();
         members.insert("unchanged".to_owned(), Value::Bool(true));
+        // Since 0.12.205: no operation says it here, and the file the caller gave whole still has them.
+        if commit.adding.is_none() && !unbound.is_empty() {
+            members.insert(deploy::UNBOUND_HANDSETS.to_owned(), json!(unbound));
+        }
+        let done = noting_unbound(done, command, &members);
         return Ok(composite_exit(context, steps, done, members));
     }
     // Workflow #513 B1-2 (rulings 27 and 28): a candidate composed for a Runtime that applies an
@@ -2039,8 +2094,16 @@ fn commit(
                 }
             }
             instance_change::DryRun::Restart(refused) => {
-                let keys = instance_change::restart_result(&refused);
-                steps.push(step("dry_run", &refused, keys));
+                let mut result = instance_change::restart_result(&refused);
+                // Workflow #453 P3 fix round 1: the restart is for the recognition package the command
+                // took by itself, the first this Runtime would use: said beside the keys.
+                let packages = adding.default_packages.as_ref();
+                if let Some(said) =
+                    packages.and_then(|packages| packages.first_in_use(&refused, false))
+                {
+                    result[instance_add::DEFAULT_PACKAGE] = said;
+                }
+                steps.push(step("dry_run", &refused, result));
             }
         }
     }
@@ -2360,12 +2423,13 @@ fn commit(
             swapped
                 .members
                 .insert(adding.member.to_owned(), adding.record.clone());
+            swapped.outcome = plan::with_notes(swapped.outcome, &adding.notes);
         }
         return Ok(stopped(context, steps, swapped));
     }
     steps.push(answer_step(context, "swap", &swapped));
     // Since 0.12.200: said at the top in every end from here on; the end above has it already.
-    let noted = left_unresolved(&swapped);
+    let noted = left_without_device(&swapped);
     // Workflow #453 S3: with no Runtime, no step `pause_added`: the next start holds the instance.
     if let Some(adding) = commit.adding.filter(|_| live) {
         let paused = pause_own(context, loaded, adding, held_by);
@@ -2385,6 +2449,7 @@ fn commit(
                 add_next(&mut members, adding.pause_step(), pause_form(adding));
             }
             members.insert(adding.member.to_owned(), adding.record.clone());
+            let refusal = plan::with_notes(refusal, &adding.notes);
             return Ok(composite_exit(context, steps, refusal, members));
         }
     }
@@ -2401,6 +2466,10 @@ fn commit(
         done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
+    let mut done = noting_unbound(done, command, &noted);
+    if let Some(adding) = commit.adding {
+        done = plan::with_notes(done, &adding.notes);
+    }
     let mut members = noted;
     members.insert(
         "backup".to_owned(),
@@ -2547,6 +2616,7 @@ fn hot(
         .alias(adding.alias.clone())
         .game(adding.game.clone())
         .link(CauseRelation::Related, applied.outcome.clone());
+    let done = plan::with_notes(done, &adding.notes);
     let mut members = Map::new();
     members.insert(
         "backup".to_owned(),
@@ -3261,23 +3331,48 @@ fn hot_change(
     members.insert("runtime_running".to_owned(), Value::Bool(true));
     members.insert("changed".to_owned(), record);
     // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened. Since
-    // 0.12.200: `device`, the emulator a changed entry was on and the one it is on now.
+    // 0.12.200: `device`, the emulator a changed entry was on and the one it is on now. Since 0.12.205:
+    // the handsets of the file without a phone.
     for member in [
         "hold",
         "next",
         instance_change::BACKENDS,
         instance_change::DEVICE,
+        deploy::UNBOUND_HANDSETS,
     ] {
         if let Some(value) = applied.members.get(member) {
             members.insert(member.to_owned(), value.clone());
         }
     }
+    let done = noting_unbound(done, command, &members);
     Ok(Some(composite_exit(
         context,
         std::mem::take(steps),
         done,
         members,
     )))
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "A handset without a phone"): the outcome `done` of the
+/// composite `command` with the caveat `handsets_unbound` on itself, not only on the operation's outcome
+/// linked below it, for the handsets `members` name ([`deploy::UNBOUND_HANDSETS`]); `done` as it is when
+/// they name none, as in the answer of a command that changes a single instance.
+fn noting_unbound(
+    done: Outcome,
+    command: InstallLocation,
+    members: &Map<String, Value>,
+) -> Outcome {
+    let aliases = members
+        .get(deploy::UNBOUND_HANDSETS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|alias| alias.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    if aliases.is_empty() {
+        return done;
+    }
+    plan::with_notes(done, &[deploy::unbound_caveat(command, &aliases)])
 }
 
 /// Since 0.12.201 (Workflow #513; the coordinator's rulings of 12-28; `contracts/install-cli.md`, "Between
@@ -4309,12 +4404,53 @@ fn configuration(
     Ok((value, settings))
 }
 
+/// #285 S2: what an `unlock` that did not end done leaves, as members of its answer. `owner_lock` is
+/// the owner lock as it is now (`locked`, `unlocked` or `missing`; `null` when the journal could not
+/// be read, with that failure as `owner_journal_unread`). `released` is whether the owner journal
+/// holds the release: `true` when actingd reported that this unlock wrote it (`appended`), else what
+/// the journal's last record says. That an unlock wrote nothing is never `false` by itself: one before
+/// it, left running at its deadline, may have released the owner already (this one is then refused as
+/// not required, or for the lock that one still holds). Nobody can read the journal while the lock is
+/// held: `null` then, for the release is written first and the command goes on holding the lock.
+fn owner_after_unlock(members: &mut Map<String, Value>, state_root: &Path, appended: bool) {
+    use crate::watchdog::decide::{Journal, OwnerLock};
+    const CONFIRMED_CLOSED: &str = "confirmed_closed";
+    let (lock, recorded, unread) = match crate::watchdog::observe::owner_journal(state_root) {
+        Ok((OwnerLock::Missing, _)) => (Some(OwnerLock::Missing), Some(false), None),
+        Ok((lock, Journal::Record { record, .. })) => (
+            Some(lock),
+            Some(record.resource_disposition.as_deref() == Some(CONFIRMED_CLOSED)),
+            None,
+        ),
+        Ok((lock, Journal::Absent)) => (Some(lock), None, None),
+        Ok((lock, Journal::Unrecognised { failure })) => (Some(lock), None, Some(failure)),
+        Err(failure) => (None, None, Some(failure)),
+    };
+    let released = if appended { Some(true) } else { recorded };
+    members.insert("released".to_owned(), json!(released));
+    members.insert("owner_lock".to_owned(), json!(lock.map(OwnerLock::as_str)));
+    if let Some(failure) = unread {
+        members.insert(
+            "owner_journal_unread".to_owned(),
+            cli_line::warning(&failure),
+        );
+    }
+}
+
 /// `unlock`: actingd's `unlock-owner` for the root's state root, run from the live build, with
 /// the initiator as `--actor` (§5: the caller passes no confirmation; since Workflow #434 LAB-7
 /// actingd's `unlock-owner` takes none either, running it is the confirmation). actingd's report
-/// is the answer.
+/// is the answer. #285 S2: an unlock that is not done also says whether the owner was released all
+/// the same and whether its lock is still held ([`owner_after_unlock`]): actingd records the release
+/// before it writes the ledger, so an unlock can fail or outlast this command's wait with the release
+/// standing. No report from actingd is `install_command_refused` with `install_refusal`
+/// `unlock_unanswered` and the state root as `path`: the child's failure its cause, or, for a child
+/// still running at `install.child.check_config_timeout_ms`, which is left running, its `pid` and
+/// that key.
 fn unlock(context: &Context<'_>) -> Exit {
     const UNLOCK: InstallLocation = InstallLocation::Unlock;
+    let state_root = &context.location.state_root;
+    let unanswered = || install::refusal(UNLOCK, InstallRefusal::UnlockUnanswered).path(state_root);
     let run = || -> Result<Exit, Outcome> {
         let (_, settings) = configuration(context, UNLOCK)?;
         let program = context
@@ -4334,14 +4470,25 @@ fn unlock(context: &Context<'_>) -> Exit {
                 context.initiator.as_str(),
             ],
             Deadline::check_config(&settings),
-        )
-        // actingd's command did not answer: the owner lock is as it was.
-        .map_err(|failure| {
-            failure.onto(
-                install::refusal(UNLOCK, InstallRefusal::OwnerLockHeld)
-                    .path(&context.location.state_root),
-            )
-        })?;
+        );
+        let members_of = |report: Value| {
+            let mut members = Map::new();
+            members.insert("report".to_owned(), report);
+            members.insert(
+                "actor".to_owned(),
+                Value::String(context.initiator.as_str().to_owned()),
+            );
+            members
+        };
+        let ran = match ran {
+            Ok(ran) => ran,
+            Err(failure) => {
+                let mut members = members_of(Value::Null);
+                owner_after_unlock(&mut members, state_root, false);
+                let refused = failure.onto(unanswered());
+                return Ok(cli_line::receipt(members, &refused, true));
+            }
+        };
         let report = serde_json::from_slice::<Value>(files::without_bom(&ran.stdout)).ok();
         let reported = report
             .as_ref()
@@ -4349,12 +4496,10 @@ fn unlock(context: &Context<'_>) -> Exit {
                 serde_json::from_value::<OutcomeEnvelope>(report["outcome"].clone()).ok()
             })
             .map(OutcomeEnvelope::into_outcome);
-        let mut members = Map::new();
-        members.insert("report".to_owned(), report.unwrap_or(Value::Null));
-        members.insert(
-            "actor".to_owned(),
-            Value::String(context.initiator.as_str().to_owned()),
-        );
+        let appended = report
+            .as_ref()
+            .is_some_and(|report| report["journal_appended"] == true);
+        let mut members = members_of(report.unwrap_or(Value::Null));
         Ok(match (ran.exit_code, reported) {
             (Some(0), Some(reported)) => cli_line::success(
                 members,
@@ -4362,8 +4507,15 @@ fn unlock(context: &Context<'_>) -> Exit {
                     .installation_changed(true)
                     .link(CauseRelation::Related, reported),
             ),
-            (_, Some(reported)) => cli_line::receipt(members, &reported, true),
-            (_, None) => cli_line::receipt(members, &programs::exited(&ran), true),
+            (_, Some(reported)) => {
+                owner_after_unlock(&mut members, state_root, appended);
+                cli_line::receipt(members, &reported, true)
+            }
+            (_, None) => {
+                owner_after_unlock(&mut members, state_root, appended);
+                let refused = unanswered().joined(CauseRelation::CausedBy, programs::exited(&ran));
+                cli_line::receipt(members, &refused, true)
+            }
         })
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
@@ -5180,8 +5332,9 @@ pub(crate) fn agent_words(
 }
 
 /// The rescue module's answer of a row actinglab's parser gave, located from this process: the
-/// root of the running program ([`actingcommand_lab_ops::locate::locate`]). Since 0.12.200 a program
-/// of an A/B installation is refused before any row, `new` too (`locate::refuse_ab_process`).
+/// root of the running program ([`actingcommand_lab_ops::locate::locate`]; since 0.12.205 three rows
+/// go on where that finds none, `install::recover::location`). Since 0.12.200 a program of an A/B
+/// installation is refused before any row, `new` too (`locate::refuse_ab_process`).
 pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator) -> Answered {
     if let Err(refused) = locate::refuse_ab_process(InstallLocation::Status) {
         return Answered::Line(cli_line::failure(&refused, None));
@@ -5206,7 +5359,12 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
             return answered;
         }
     }
-    match actingcommand_lab_ops::locate::locate() {
+    // Since 0.12.205: `undo`, `op resume` and `op status` also find the root of an operation that stopped
+    // while the configuration or the manifest was away (`install::recover`).
+    let host = SystemHost::of(Some(initiator));
+    match locate::this_program()
+        .and_then(|program| install::recover::location(&host, name, &program))
+    {
         Ok(location) => answer(name, params, &location, initiator),
         Err(outcome) => Answered::Line(cli_line::failure(&outcome, None)),
     }

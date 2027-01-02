@@ -4,7 +4,7 @@
 //! gate goes by, how it stands, what it did and refused, and (since 0.12.198) which device each external
 //! step that runs lends its program. Starting one is `keep`'s.
 
-use crate::words::{Answer, Ask, DeviceOwnership, Loan, Trouble};
+use crate::words::{Answer, Ask, AskedDevice, DeviceOwnership, Loan, Trouble};
 use std::time::Instant;
 
 /// The gate of the Runtime's own installation; the program's is `InstalledGate` and a test passes its
@@ -22,8 +22,8 @@ pub trait KeptGate: Send + Sync {
 
 /// The Runtime's end of the device line. An error ends it; a new gate requires a new line too.
 pub trait DeviceQueries: Send {
-    /// The next target's digest, or none if the line was idle until `until`.
-    fn next(&mut self, until: Instant) -> Result<Option<[u8; 32]>, Trouble>;
+    /// The next target, or none if the line was idle until `until`.
+    fn next(&mut self, until: Instant) -> Result<Option<AskedDevice>, Trouble>;
     /// Answers just the question `next` gave, without echoing its target.
     fn answer(&mut self, ownership: DeviceOwnership) -> Result<(), Trouble>;
 }

@@ -225,7 +225,8 @@ naming this file.
     you to do next: `composition_at_start`, or `composition_at_start_once_bound` when the
     configuration binds no instance to the game); `ac_undo` and `ac_op_resume`
     their `reverses` (`ac_undo` with `plan`) and their `schedule_changes`, where the answer
-    carries them; `ac_op_status` its `unfinished`, `last_operations` and, with `op`, `journal`;
+    carries them; `ac_op_status` its `unfinished`, `stopped_at`, `next`, `last_operations` and,
+    with `op`, `journal`;
     every other rescue tool, `ac_deploy` with `plan` among them, its outcome alone (with `plan`:
     `plan_id`, `commit_sha`). A part is kept whole while the header still fits; else
     `schedule_changes` without its rows `packages`, which `packages_total` counts, its four lists
@@ -445,6 +446,20 @@ naming this file.
   press failed at the device; the lease, the takeover or a capture was lost before the pause could be
   judged; or the Runtime gave no answer. `realtime.judgement` is then that one's, `realtime_outcome`
   its outcome where it fell short too.
+- `ac_diagnose` answers who is paused from the running Runtime (since 0.12.205): `suspended`, a row
+  for each pause. A local report adds its detail (why each pause still stands, and the lists `packs`,
+  `remedies`, `reruns`, `lift`, `repeating`, `report_warnings`, `clock_slots` and `held`); when it did
+  not come in time, `suspended_detail_incomplete` is `true` and `suspended_detail_missing` names the
+  lists it left out.
+  - A list named there was not read: its `[]` does not say that there is none. Look there before you
+    read `packs`, `remedies`, `reruns`, `held` or any other of them as empty.
+  - While `lift` is named there, a task listed in `suspended` may already be let go: its package was
+    changed since, and the Runtime, which measures no package, lists it until it next succeeds or
+    fails. Do not lift or report a task for that row alone: ask again until the report came, or look
+    whether the task has run since.
+  - `incomplete` is about the Runtime's own answers, never about those lists: absent, the Runtime
+    answered everything it was asked, and a list may still be unread. `suspended_incomplete` says that
+    who is paused is not all known.
 - `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
   holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
   `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
@@ -463,6 +478,21 @@ naming this file.
   `ac_standby_packages` (`root` required, a game root; 0.12.200) lists what a game root registers, by
   server and with no Runtime: per server the members `ac_standby` with `all` gives an application;
   `not_judged` names the two things only the Runtime tells.
+- Which application a shared device rests on (Workflow #526 rest here, 0.12.205). Where several
+  applications share one device, `ac_standby` shows `device_rests_on`: the alias of the one the device
+  is told to rest on, or null, and then it rests on the one in front. The member is absent for an
+  application alone on its device.
+  - `ac_standby_here_set` (`instance`) names that application, in place of the one named before: one
+    change takes the name from the old one and gives it to the new one, or nothing changes at all.
+    `changes` says which application lost it and which has it (`instance_alias`, `from`, `to`). If the
+    call fails, or its answer never comes, read `ac_standby`: it shows the old one or the new one.
+  - `ac_standby_here_clear` (`instance`, any application of the device) names none again.
+  - Nobody is named by default, and neither call changes another setting. Once the device has been idle
+    long enough, the Runtime stops the application in front and starts the named one, which then rests
+    by its own `idle_action`; with `rests` false it is only put in front. A person who plays on the
+    device by hand is not seen: pause the application, or take it over, first.
+  - Refused: an application alone on its device (`actingctl_usage_invalid`, nothing sent), and a name
+    while `device_state.in_use_gate` is `true` (`config_value_invalid`, nothing changed).
 
 ### 6.2 A live view probe: numbers, never an image (the console's live view)
 
@@ -480,6 +510,25 @@ naming this file.
   map, most often because it runs in another logon session than the Runtime, is
   `lab_live_view_surface_unreadable` with `live_view_probe_step` and `os_error`; the view is closed
   then, as after every failure once it was opened.
+- `window` true (since 0.12.205) opens a device window instead, as a console opens one apart: it asks
+  the device for a video stream, so give `seconds` 10 or more; `states` shows `paused` until the
+  first picture came.
+- `ac_live_view_control` (since 0.12.205) does once what a person does in such a window: it takes
+  control of the device, refreshes the picture, taps the one point you give (`x` and `y`, the
+  device's pixels, as `ac_frame` shows them) and hands the device back. **It presses the device**:
+  look first, and give a point where a tap does nothing. The tap comes some seconds after the call,
+  once the device's video has started (20 at most, else `lab_live_view_tap_not_sent`), and lands on
+  whatever application is in front then, whether or not it is the one you name. It never takes the
+  device from work that has it: by default it does not wait, and fails with nothing tapped.
+  `wait_seconds` (0 to 60, default 0) has it wait, and **then it taps the screen that work left,
+  which you have not seen**: give it only where the point is safe on that screen too.
+- A released pause without a deadline and the global pause do not stop `ac_live_view_control`, as they
+  do not stop `ac_tap`; a pause with a deadline does, `ac_takeover`'s among them. Cancelling the call
+  does not stop it either: the tap is still sent, and `ac_events` shows it.
+- Read `taps_sent`, `press.state` and `handed_back` of its answer. `press.state` `failed` and
+  `unknown` both mean that the tap may have been pressed. Whenever `taps_sent` is 1 and `press.state`
+  is not `denied`, whatever the call's own outcome, never call again before you have read its records
+  (`ac_events` with `request` the `press.request_id`): a second call is a second tap.
 
 ## 7 What is listed and what is refused
 
@@ -1154,8 +1203,9 @@ naming this file.
   `not_recorded` with `no_journal_names_it` or `journals_unreadable`; each pack answers `pairs`
   (each task and instance the installation's one `actingd suspended` names: its `suspended`
   `pause_cause` and its `break_in` row, as the report names it), or in their place the word
-  `suspension_report_not_read` or `bindings_not_read`, or (fix round 1) for a pack no composed task
-  runs `no_task_bound`; the root answers `installation` (`operations_read`, `operations_unread`,
+  `suspension_report_not_read`, `bindings_not_read` or (since 0.12.205) `suspended_pairs_not_read`
+  (the report did not read every suspended pair, which is not that none is), or (fix round 1) for a
+  pack no composed task runs `no_task_bound`; the root answers `installation` (`operations_read`, `operations_unread`,
   `suspension_report_read`, `report_warnings`, the report's `ledger_read_incomplete` passed on, and
   the word's outcome, in the detail `ACTINGCOMMAND_DETAIL` sets) and, in `warnings`, outcomes
   only: the composition's warnings that concern the game. The child is started before the
@@ -1367,7 +1417,12 @@ naming this file.
   (`unfinished`, its `operation_id` among its members) while the detached run works, and the last
   operations (`last_operations`, each with its `operation_id`, `kind` and result) once it ended;
   with `op` set to an operation id it answers that operation's `journal`. Read it before you call
-  either tool again: a call made while an operation is unfinished is refused.
+  either tool again: a call made while an operation is unfinished is refused. Of an unfinished
+  operation it also says where it stands (`stopped_at`, its `step` the one it stands at, `running`
+  true while a command still works on it, false when none does, null with a `note` when that
+  cannot be told) and, only while `running` is false, what goes on from there (`next`: `op resume`,
+  `undo`, each only where it does): an operation that stopped never goes on by itself. Without a
+  `next`, run neither before you know that the command has ended.
 - **Who started it.** The detached run records `Lab-MCP` in its journal, as the rescue rows the
   server serves in its own process do: its start sets the initiator's variable and, beside it, a
   marker only that start sets, without which a Lab process refuses `Lab-MCP`

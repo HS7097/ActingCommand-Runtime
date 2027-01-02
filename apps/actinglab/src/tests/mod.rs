@@ -597,6 +597,10 @@ mod gate_unknown_screen_s4;
 // `color probe`: its command line refused by its argument, its frames and colors repeated.
 #[path = "gate_color_probe.rs"]
 mod gate_color_probe;
+// #285 S2: `recognition-regression` and `resource restore`, which read a ledger whole, refuse a large
+// one before they open it.
+#[path = "gate_285_s2.rs"]
+mod gate_285_s2;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

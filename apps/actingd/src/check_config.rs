@@ -16,7 +16,8 @@ use actingcommand_runtime_host::{
     inspect_standard_packs, preview_policy_catalog_transition, preview_standard_pack_schedule,
 };
 use actingcommand_vision_ffi::{
-    GpuFallback, GpuUnavailableReason, InvalidModelFolder, OnnxExecutionProvider, VisionListingCode,
+    DxgiAdapter, GpuFallback, GpuUnavailableReason, InvalidModelFolder, OnnxExecutionProvider,
+    VisionListingCode,
 };
 use config::InstanceBindingKey;
 use serde::Serialize;
@@ -50,9 +51,10 @@ const DEVICE_PATH_NAMES: [&str; 5] = [
 ///
 /// Workflow #378 A6a (model section 7.4): a configuration that passes is `check_config_passed`
 /// with the report (`report`); what the check noted (each ignored environment override, an
-/// unresolved MuMu installation, an unused device binding, a broken standard-pack root, a
-/// missing fact reader) is a `note` link of it. A refused one is the refusal's code with the
-/// `stage` that refused it and the values that name what was refused.
+/// unresolved MuMu installation, since 0.12.205 a handset without a binding, an unused device
+/// binding, a broken standard-pack root, a missing fact reader) is a `note` link of it. A refused
+/// one is the refusal's code with the `stage` that refused it and the values that name what was
+/// refused.
 pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, ActingdError> {
     // Workflow #421 INST-1: `--config` and the optional `--install-root`, each once. Workflow #479
     // INST-H: and the optional `--device-bindings <file>`, once; fix round 1: and the optional
@@ -160,16 +162,6 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             ActingdLocation::ConfigAssemble,
         ));
     }
-    // Workflow #398 RD-1b (model-398 v1.1 §3.6): a handset the private binding file binds
-    // no device to is refused here; a start registers it unavailable and goes on.
-    if let Some(alias) = unbound_handsets.into_iter().next() {
-        let refused = config::DeviceRefusal::Missing(alias);
-        return Err(staged(
-            ActingdError::refused(refused.code(), refused.outcome())
-                .with_detail(refused.to_string()),
-            ActingdLocation::ConfigAssemble,
-        ));
-    }
     // Workflow #337: the install root's adb, checked exactly as at startup.
     let adb_default = config::ac_adb::require(&adb_requirement).map_err(|refused| {
         staged(
@@ -270,6 +262,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         config_selection,
         adb_default,
         vision,
+        unbound_handsets,
         unused_device_bindings,
         acib_missing,
         emulator_autostart,
@@ -772,6 +765,9 @@ struct CheckedAssembly {
     adb_default: Option<config::ac_adb::AdbDefault>,
     /// Workflow #360: the listed vision root; `None` when `vision` is absent.
     vision: Option<serde_json::Value>,
+    /// Since 0.12.205: the handsets the private binding file binds no device to, in configuration
+    /// order.
+    unbound_handsets: Vec<String>,
     /// Workflow #398 RD-1b: the aliases the private binding file binds that no handset instance
     /// has, in file order.
     unused_device_bindings: Vec<String>,
@@ -897,9 +893,10 @@ struct DirectmlReport {
     nn_execution_provider: Token<OnnxExecutionProvider>,
 }
 
-/// One DXGI adapter as the listing observed it.
+/// One DXGI adapter as the listing observed it. Since 0.12.205 `vision manifest --adapters` lists
+/// the adapters so too.
 #[derive(Serialize)]
-struct DirectmlAdapterReport {
+pub(super) struct DirectmlAdapterReport {
     dxgi_index: u32,
     identity: String,
     /// Valid until the next boot; an observation, never compared.
@@ -910,6 +907,21 @@ struct DirectmlAdapterReport {
     paravirtualized: bool,
     /// `bus:device.function`, `null` when the kernel did not give it.
     pci_address: Option<String>,
+}
+
+impl DirectmlAdapterReport {
+    pub(super) fn of(adapter: &DxgiAdapter) -> Self {
+        Self {
+            dxgi_index: adapter.dxgi_index,
+            identity: adapter.identity(),
+            luid: adapter.luid.to_string(),
+            physical: adapter.physical(),
+            software: adapter.software(),
+            indirect_display: adapter.indirect_display(),
+            paravirtualized: adapter.paravirtualized(),
+            pci_address: adapter.pci_address().map(|address| address.to_string()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -937,16 +949,7 @@ fn directml_report(
             .resolution
             .adapters
             .iter()
-            .map(|adapter| DirectmlAdapterReport {
-                dxgi_index: adapter.dxgi_index,
-                identity: adapter.identity(),
-                luid: adapter.luid.to_string(),
-                physical: adapter.physical(),
-                software: adapter.software(),
-                indirect_display: adapter.indirect_display(),
-                paravirtualized: adapter.paravirtualized(),
-                pci_address: adapter.pci_address().map(|address| address.to_string()),
-            })
+            .map(DirectmlAdapterReport::of)
             .collect(),
         resolved: finding
             .resolution
@@ -1108,6 +1111,16 @@ fn summarize(
         not_checked.push(MUMU_DISCOVERY_NOT_CHECKED);
         notes.push(unresolved);
     }
+    // Since 0.12.205 (`contracts/device-binding.md`, "The private binding file"; before, the first
+    // one refused the whole configuration): each handset the private binding file binds no device
+    // to. A start registers it unbound, schedules nothing on it and runs every other instance, so
+    // one phone's binding stops neither a start nor an update.
+    notes.extend(
+        checked
+            .unbound_handsets
+            .iter()
+            .map(|alias| Outcome::new(ActingdCode::DeviceBindingMissing).alias(alias)),
+    );
     // Workflow #398 RD-1b: each alias the private binding file binds that no handset has.
     notes.extend(
         checked

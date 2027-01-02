@@ -359,6 +359,13 @@ pub(super) struct ActingdConfigFile {
     // a file that does not name it keeps its revision.
     #[serde(default)]
     artifact_store: Option<actingcommand_runtime_config::artifact_store::ArtifactStoreFile>,
+    /// #285 S12: how often the Runtime reads how much it stores, and the two lines it warns at
+    /// (`storage.*`), each member optional; the defaults file holds every default.
+    // Interface anchor `actingd-config` revision 82 (contracts/component-interfaces.md): a Runtime
+    // before it refuses a file that names the section, because the file denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default)]
+    storage: Option<Box<actingcommand_runtime_config::StorageFile>>,
     /// IDLE-1 (Alice's ruling 41): what the Runtime does with an instance that has no task soon
     /// (`idle.*`), each member optional; the defaults file holds every default.
     // Interface anchor `actingd-config` revision 12 (contracts/component-interfaces.md): a Runtime
@@ -1325,7 +1332,8 @@ pub(super) struct RuntimeAssembly {
     /// `ac_adb::require` before any side effect. Internal; never a configuration field.
     pub(super) adb_requirement: ac_adb::AdbRequirement,
     /// Workflow #398 RD-1b: the handset instances the private binding file binds no device to,
-    /// in configuration order: registered unbound at a start, refused by `check-config`.
+    /// in configuration order: registered unbound at a start, noted by `check-config` (since
+    /// 0.12.205; refused before).
     pub(super) unbound_handsets: Vec<String>,
     /// Workflow #398 RD-1b: the aliases the private binding file binds that no handset instance
     /// of the configuration has, in file order (`check-config` notes).
@@ -2303,6 +2311,8 @@ impl ActingdConfigFile {
             "execution": serde_json::to_value(&self.execution)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "artifact_store": serde_json::to_value(&self.artifact_store)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "storage": serde_json::to_value(&self.storage)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "idle": serde_json::to_value(&self.idle)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,

@@ -51,7 +51,26 @@ ledger's keyed meta row, the end of its rows, its newest records and its indexes
 each authenticated ([ledger-store.md](ledger-store.md#open-ownership-and-append-durability));
 `ledger-maintenance verify --full` and the background re-check (LN-9) keep the whole-file
 check. A fresh root's construction below still runs it, over the database it has
-just created.
+just created. `actingd unlock-owner` opens through it too since 0.12.205 (#285 S2), for the one record
+it writes ([actingd-unlock-owner.md](actingd-unlock-owner.md)).
+
+**A read of the whole file** (#285 S2, since 0.12.205). `RuntimeDatabase::admit_whole_read(root,
+limit_bytes)` adds the lengths of the main file and its write-ahead log, opens neither, and refuses
+files longer than the limit with `state_database_whole_read_too_large` (`actual_bytes`,
+`limit_bytes`); files as long as the limit pass. A command that has the whole file checked, or keeps
+every record in memory, asks it first, for no deadline stops that check:
+
+- `ledger-maintenance verify --full` and `--frame-query` of a formal root: 4 GiB, and then no read but
+  the keyed meta row that says the root is a formal one
+  ([ledger-maintenance.md](ledger-maintenance.md));
+- `actingledger`'s `open`, `chain`, `tail`, `repairs`, `frames`, `signatures` (each of its two roots)
+  and `export` without `--performance`: 4 GiB, unless `--whole-ledger` is given
+  ([ledger-store.md](ledger-store.md));
+- the Lab's `recognition-regression` and `resource restore`, whose state root is the one a Runtime
+  recorded on: 4 GiB, with no switch around it ([recognition-regression.md](recognition-regression.md),
+  [resource-restore.md](resource-restore.md));
+- a signature match of the running Runtime: 512 MiB of its input root
+  ([diagnostic-signatures.md](diagnostic-signatures.md)).
 
 **One table at a time** (since 0.12.200; until then #422 LN-9's `RuntimeDatabase::quick_check`, one
 `PRAGMA quick_check(1)` over the whole file). `RuntimeDatabase::tables(connection, operation)` names
@@ -70,11 +89,30 @@ schema, so there the check covers the tables' and indexes' structure, `NOT NULL`
 types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-maintenance verify
 --full` uses, is such a connection too.
 
+Since 0.12.205 `RuntimeDatabase::table_check_bytes(connection, operation)` gives about how many bytes
+that check reads of each table, by name, without reading the tables: of each tree of the file it reads
+the way down to the first leaf (a few pages, through SQLite's `dbstat`) and scales what all of them
+come to to the pages the file has in use. A table with a damaged page on that way is left out; a
+statement that fails is `database_maintenance_sql_failed`. `RuntimeDatabase::wal_generation(operation)`
+reads the first salt in the header of the log's file, another number each time the log has started
+again from its beginning; `None` while there is no header. The Ledger's background scrub and its copy
+of the log use both, only when told to estimate ([ledger-observer.md](ledger-observer.md) §15).
+
 `RuntimeDatabase::check_structure(look)` (since 0.12.195) is `ledger-maintenance verify
 --structure`: `PRAGMA quick_check(100)` on the owner's own connection, without a time limit. It asks
 `look` before it begins and every thousand steps, stops at the first `true`, and answers sound,
 damaged (SQLite's texts, a tree's table or index named, and whether the check ran to its end) or
 stopped ([ledger-maintenance.md](ledger-maintenance.md), "The structure of the whole file").
+
+**How large the file is** (since 0.12.205). `RuntimeDatabase::file_usage(operation)` is how large the
+database is while the Runtime runs: the lengths of its file and of its write-ahead log's, as the file system
+answers them, and its page size, pages and free pages, which SQLite keeps in the database's first page. It
+opens a read-only connection of its own (`read_snapshot_connection`) for one short read transaction, so it
+waits for no commit and none waits for it, and it reads that page and the schema's alone: as many for a file
+of a hundred gigabytes as for an empty one. A length that cannot be read is `state_database_inspect_failed`,
+a failed statement `database_maintenance_sql_failed`, both of the caller's operation. The Runtime reads it
+for what its `status` shows ([capacity-admission.md](capacity-admission.md), "How much is stored and how
+long the disk lasts"); `ledger-maintenance usage` measures a stopped root by `open_existing_for_usage`.
 
 State database construction preserves this order:
 

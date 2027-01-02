@@ -64,6 +64,7 @@ impl HostShared {
                     instance_id: resolved.instance_id(),
                     provenance: resolved.provenance(),
                 },
+                &resolved,
                 input,
                 operation_id,
                 *seed,
@@ -166,6 +167,7 @@ impl HostShared {
                 request,
                 request_id: original.request_id(),
                 instance_alias,
+                named: Some(&resolved),
                 holder_id,
                 connection_id,
                 run_links,
@@ -671,7 +673,8 @@ impl HostShared {
     ///    operation (`PreparedContainedTask::declared_operation`); a refusal is a Denied receipt
     ///    with no record. The page observation that projects the last frame is admitted too.
     /// 2. **Lease.** It lasts the package's task timeout and the longest input (the run's bound,
-    ///    design §2.4), plus the heartbeat reserve, as a run's lease.
+    ///    design §2.4), plus the heartbeat reserve, as a run's lease. Since 0.12.205 it is asked by
+    ///    the registration the request named its instance by (`named`), not by one it got since.
     /// 3. **Run.** `run_declared_operation` over [`LabOperationRuntime`]; attempt 1's effect
     ///    intent persists and verifies the prepared record before its input.
     /// 4. **After projection.** Once the operation completed, its last frame is projected, after
@@ -681,6 +684,7 @@ impl HostShared {
     fn run_lab_declared_operation(
         &self,
         context: LabOperationContext<'_>,
+        named: &RegisteredInstance,
         input: &ContainedLabOperationRequest,
         operation_id: &str,
         seed: Option<u64>,
@@ -806,6 +810,7 @@ impl HostShared {
                 request,
                 request_id: original.request_id(),
                 instance_alias,
+                named: Some(named),
                 holder_id,
                 connection_id,
                 run_links,

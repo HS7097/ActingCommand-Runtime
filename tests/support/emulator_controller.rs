@@ -42,6 +42,11 @@ pub enum ScriptedControl {
     },
     /// A confirmed Start, running on `adb_port` (`None`: running without a reported port).
     Running { adb_port: Option<u16> },
+    /// Since 0.12.205: a Start that came up on `adb_port` after the vendor's tool had given its launch
+    /// up with `launch_err_code`, which the tool still carries. Its answer names the emulator a
+    /// discovery binds the instance to (`placed`) unless the test scripted another name for it
+    /// (`script_ready_name`) or none (`script_ready_unnamed`).
+    RunningLate { adb_port: u16, launch_err_code: i64 },
     /// A failure at the device stage `stage`, with the vendor exit code (`None`: the vendor
     /// command did not run), the last observation and a Stop's process check.
     Failed {
@@ -71,7 +76,12 @@ struct Script {
     names: VecDeque<ScriptedName>,
     name: Option<ScriptedName>,
     name_reads: usize,
-    ready_name: Option<&'static str>,
+    /// Since 0.12.205: whole answers of the next reads made for the name, before `names`.
+    identities: VecDeque<InstanceState>,
+    /// Since 0.12.205: the ports ADB was asked at for a status that contradicts itself.
+    reported_probes: Vec<u16>,
+    /// What the next successful Start's answer names, when the test scripted it.
+    ready_name: Option<ScriptedName>,
     stop: VecDeque<ScriptedControl>,
     start: VecDeque<ScriptedControl>,
     restart: VecDeque<ScriptedControl>,
@@ -121,6 +131,21 @@ pub fn running_state(adb_port: u16) -> InstanceState {
     }
 }
 
+/// Since 0.12.205: the code the vendor's tool notes when a launch passes its own bound, and keeps.
+pub const TOOL_LAUNCH_TIMEOUT: i64 = -30105;
+
+/// Since 0.12.205: an instance that came up after the tool had given its launch up, as `info` reports it
+/// until it is next shut down: up on `adb_port` by the tool's own state, its Android denied.
+pub fn denied_state(adb_port: u16) -> InstanceState {
+    InstanceState {
+        android_started: false,
+        player_state: Some("start_finished".to_owned()),
+        launch_err_code: TOOL_LAUNCH_TIMEOUT,
+        launch_err_msg: "scripted launch time-out".to_owned(),
+        ..running_state(adb_port)
+    }
+}
+
 /// The device stage's error category, as the device crate types it (typed stages, never
 /// spellings).
 fn stage_category(stage: Location) -> DeviceErrorCategory {
@@ -160,6 +185,8 @@ impl FakeEmulatorController {
                 names: VecDeque::new(),
                 name: None,
                 name_reads: 0,
+                identities: VecDeque::new(),
+                reported_probes: Vec::new(),
                 ready_name: None,
                 stop: VecDeque::new(),
                 start: VecDeque::new(),
@@ -221,7 +248,51 @@ impl FakeEmulatorController {
     /// The name the next successful Start reports at readiness, independently of the
     /// pre-command and confirmation reads.
     pub fn script_ready_name(&self, name: &'static str) {
-        self.lock().ready_name = Some(name);
+        self.lock().ready_name = Some(ScriptedName::Named(name));
+    }
+
+    /// Since 0.12.205: the next successful Start's answer names no emulator at readiness.
+    pub fn script_ready_unnamed(&self) {
+        self.lock().ready_name = Some(ScriptedName::Unnamed);
+    }
+
+    /// The name a successful Start reports at readiness: the scripted one, taken once, or
+    /// `otherwise`.
+    fn ready_name(&self, otherwise: Option<&'static str>) -> Option<String> {
+        let name = match self.lock().ready_name.take() {
+            Some(ScriptedName::Named(name)) => Some(name),
+            Some(ScriptedName::Unnamed | ScriptedName::Silent) => None,
+            None => otherwise,
+        };
+        name.map(str::to_owned)
+    }
+
+    /// Since 0.12.205: the next read made for the name answers this whole state.
+    pub fn script_identity(&self, state: InstanceState) {
+        self.lock().identities.push_back(state);
+    }
+
+    /// Since 0.12.205: one read made for the name under the instance's number, whole: a scripted
+    /// answer (`script_identity`), or a stopped emulator of the name [`Self::read_name`] gives.
+    pub fn read_identity(&self) -> DeviceResult<InstanceState> {
+        let scripted = self.lock().identities.pop_front();
+        if let Some(state) = scripted {
+            self.lock().name_reads += 1;
+            return Ok(state);
+        }
+        self.read_name().map(|instance_name| InstanceState {
+            instance_name,
+            ..stopped_state()
+        })
+    }
+
+    /// Since 0.12.205: ADB was asked at `adb_port` for a status that contradicts itself.
+    pub fn note_reported_probe(&self, adb_port: u16) {
+        self.lock().reported_probes.push(adb_port);
+    }
+
+    pub fn reported_probes(&self) -> Vec<u16> {
+        self.lock().reported_probes.clone()
     }
 
     /// Since 0.12.200: one read of the name under the instance's number.
@@ -309,6 +380,7 @@ impl FakeEmulatorController {
                 process_started: false,
                 running: false,
                 adb_port: None,
+                launch_err_code: 0,
                 player_state: None,
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: Some(device_process_present),
@@ -321,10 +393,27 @@ impl FakeEmulatorController {
                 process_started: true,
                 running: true,
                 adb_port,
+                launch_err_code: 0,
                 player_state: None,
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: None,
-                instance_name: self.lock().ready_name.take().map(str::to_owned),
+                instance_name: self.ready_name(None),
+            }),
+            ScriptedControl::RunningLate {
+                adb_port,
+                launch_err_code,
+            } => Ok(EmulatorControlOutcome {
+                exit_code: Some(0),
+                output_summary: "scripted emulator control".to_owned(),
+                instance_index,
+                process_started: true,
+                running: true,
+                adb_port: Some(adb_port),
+                launch_err_code,
+                player_state: Some("start_finished".to_owned()),
+                elapsed_ms: SCRIPTED_CONFIRMED_MS,
+                device_process_present: None,
+                instance_name: self.ready_name(Some(self.placed().1)),
             }),
             ScriptedControl::Failed {
                 stage,

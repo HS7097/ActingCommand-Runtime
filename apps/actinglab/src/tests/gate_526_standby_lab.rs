@@ -18,7 +18,8 @@
 // - l3: `standby clear` sends the package's key alone, without a value; a package the configuration
 //   file names is in effect again, and the answer says so.
 // - l4, the command line's half: each row's words are read into the parameters its table row declares,
-//   and its tool has the row's name.
+//   and its tool has the row's name; since 0.12.205 those of `standby here set` and `standby here
+//   clear` too, whose behaviour is lab-ops's gate (`gate_526_standby_here`).
 // - l6 (since 0.12.200): `standby packages` lists the same game root as l1 lists it for an application
 //   bound to it, each package that may not be one with its word, with no Runtime, no install root and
 //   no state root asked for, and names what it does not judge; a root that registers none answers
@@ -638,7 +639,7 @@ fn sb_l4_the_command_line_reads_the_parameters_the_table_declares() {
             .collect::<Vec<_>>();
         words::parse(table, &line)
     };
-    let rows: [(&str, &str, &[&str], Value); 4] = [
+    let rows: [(&str, &str, &[&str], Value); 6] = [
         (
             "standby",
             "ac_standby",
@@ -663,6 +664,19 @@ fn sb_l4_the_command_line_reads_the_parameters_the_table_declares() {
             "standby clear",
             "ac_standby_clear",
             &["standby", "clear", A, "--expected-version", "7"],
+            json!({"instance": A, "expected_version": 7}),
+        ),
+        // Since 0.12.205.
+        (
+            "standby here set",
+            "ac_standby_here_set",
+            &["standby", "here", "set", A, "--expected-version", "7"],
+            json!({"instance": A, "expected_version": 7}),
+        ),
+        (
+            "standby here clear",
+            "ac_standby_here_clear",
+            &["standby", "here", "clear", A, "--expected-version", "7"],
             json!({"instance": A, "expected_version": 7}),
         ),
         (

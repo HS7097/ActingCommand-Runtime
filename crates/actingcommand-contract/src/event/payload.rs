@@ -2173,7 +2173,13 @@ pub enum RuntimeLifecyclePhase {
     /// (`contracts/runtime-config.md`, "What the Runtime records of the gate"), with system links.
     /// Since 0.12.198 what became of the factor the places of a display calibration's marks gave
     /// (`display_calibration_refined`, `display_calibration_refinement_refused`, info;
-    /// `contracts/display-adapter.md` section 15), under the links of the run that measured it.
+    /// `contracts/display-adapter.md` section 15), under the links of the run that measured it. Since
+    /// 0.12.205 that a real reading was what the instance's resource book expected
+    /// (`resource_book_matched`, info; `contracts/resource-readings.md`, "Reconciliation"), under the
+    /// links of the run whose reading it was.
+    /// Since 0.12.205 what captures measured of their own parts, summed up
+    /// (`capture_timing_summarized`, info; `contracts/performance-timing-signals.md`, "The parts of
+    /// an acquisition"), under the links of their run, else linked to their instance.
     DeviceStateObserved {
         outcome: Outcome,
     },
@@ -11201,6 +11207,27 @@ impl ApplicationPayloadDraft {
             effect,
             audit,
         )))
+    }
+
+    /// `application.failed` with the failure's `outcome` and where it arose.
+    pub fn failed_with_detail(
+        action: EventAction,
+        diagnostic_code: DiagnosticCode,
+        effect: EffectDisposition,
+        outcome: Outcome,
+        detail: DiagnosticDetailDraft,
+        audit: AuditInput,
+    ) -> Self {
+        Self(ApplicationDraftKind::Failed(
+            DiagnosticOutcomeDraft::new_with_detail(
+                action,
+                diagnostic_code,
+                effect,
+                outcome,
+                detail,
+                audit,
+            ),
+        ))
     }
 }
 

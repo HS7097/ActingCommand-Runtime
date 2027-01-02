@@ -45,6 +45,14 @@ pub const MIN_LIVE_VIEW_TTL_MS: u64 = 2_000;
 pub const MAX_LIVE_VIEW_TTL_MS: u64 = 30_000;
 /// The lease of a request that names none, in milliseconds.
 pub const DEFAULT_LIVE_VIEW_TTL_MS: u64 = 6_000;
+/// `runtime-client` 54: the shortest lease of a request with [`LiveViewRequest::ios_window`], in
+/// milliseconds. A gesture on an iPhone runs as a program of its own that nothing calls back, so it
+/// is sent only while the window's lease covers its latest lift, four seconds and the press itself
+/// after its start; a much shorter lease would leave no time to see a picture and press on it.
+pub const MIN_IOS_WINDOW_TTL_MS: u64 = 20_000;
+/// `runtime-client` 54: the longest the Runtime looks at an iPhone before it answers an open with
+/// [`LiveViewRequest::ios_window`], in milliseconds. A client waits this long plus its IO timeout.
+pub const IOS_WINDOW_OPEN_WAIT_MS: u64 = 12_000;
 
 /// A live view request the contract refuses (`invalid_live_view_request`), and the member it
 /// refuses.
@@ -59,7 +67,8 @@ impl LiveViewRequestInvalid {
     }
 
     /// The member refused, by its name in [`LiveViewRequest`] (`edge.max_edge` for the edge of a
-    /// scaled view, `edge.kind` for a window that asks for an original).
+    /// scaled view, `edge.kind` for a window that asks for an original, `ios_window` for one asked
+    /// without `window_for`).
     pub const fn member(self) -> &'static str {
         self.member
     }
@@ -121,6 +130,12 @@ pub struct LiveViewRequest {
     /// The alias must still name this id. Omit for an ordinary preview, as before revision 47.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_for: Option<InstanceId>,
+    /// `runtime-client` 54, with `window_for` only: the caller can show the window of an iPhone,
+    /// which has no video yet: it waits until it is controlled, and then shows one refreshed
+    /// picture at a time. Without it an iPhone's window stays `live_view_unsupported`. For any other
+    /// device it changes nothing. False is omitted, so every earlier request keeps its bytes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ios_window: bool,
 }
 
 impl Default for LiveViewRequest {
@@ -130,6 +145,7 @@ impl Default for LiveViewRequest {
             max_fps: MAX_LIVE_VIEW_FPS,
             ttl_ms: DEFAULT_LIVE_VIEW_TTL_MS,
             window_for: None,
+            ios_window: false,
         }
     }
 }
@@ -137,8 +153,8 @@ impl Default for LiveViewRequest {
 impl LiveViewRequest {
     /// The request's own bounds: a scaled edge of [`MIN_LIVE_VIEW_MAX_EDGE`] to
     /// [`MAX_LIVE_VIEW_MAX_EDGE`], 1 to [`MAX_LIVE_VIEW_FPS`] frames a second and a lease of
-    /// [`MIN_LIVE_VIEW_TTL_MS`] to [`MAX_LIVE_VIEW_TTL_MS`]; the first member past its bound is
-    /// refused.
+    /// [`MIN_LIVE_VIEW_TTL_MS`] to [`MAX_LIVE_VIEW_TTL_MS`] ([`MIN_IOS_WINDOW_TTL_MS`] at least with
+    /// `ios_window`, which needs `window_for`); the first member past its bound is refused.
     pub fn validate(&self) -> Result<(), LiveViewRequestInvalid> {
         let edge_holds = match self.edge {
             LiveViewEdge::Scaled { max_edge } => {
@@ -155,7 +171,15 @@ impl LiveViewRequest {
         if !(1..=MAX_LIVE_VIEW_FPS).contains(&self.max_fps) {
             return Err(LiveViewRequestInvalid::at("max_fps"));
         }
-        if !(MIN_LIVE_VIEW_TTL_MS..=MAX_LIVE_VIEW_TTL_MS).contains(&self.ttl_ms) {
+        if self.ios_window && self.window_for.is_none() {
+            return Err(LiveViewRequestInvalid::at("ios_window"));
+        }
+        let shortest = if self.ios_window {
+            MIN_IOS_WINDOW_TTL_MS
+        } else {
+            MIN_LIVE_VIEW_TTL_MS
+        };
+        if !(shortest..=MAX_LIVE_VIEW_TTL_MS).contains(&self.ttl_ms) {
             return Err(LiveViewRequestInvalid::at("ttl_ms"));
         }
         Ok(())
@@ -221,7 +245,8 @@ pub enum LiveViewPause {
     DeviceLent,
     /// The instance's session is closed, and nothing opens it for the view.
     SessionClosed,
-    /// A window is waiting for video, or a preview's backend gives no frames between work's.
+    /// A window is waiting for video (an iPhone's, which has none, until it is controlled), or a
+    /// preview's backend gives no frames between work's.
     BackendNotStreaming,
     /// Getting frames for the view failed; `until_unix_ms` is the next try.
     CaptureFailed,
@@ -331,7 +356,8 @@ impl LiveViewSurface {
 
 /// `OpenLiveView`'s answer (`RuntimeResult::LiveViewOpened`): the view's id, its surface, where its
 /// frames come from as it opens, the capture backend, the frame-rate cap with its reason and when
-/// its lease ends unless renewed. A video window answers `stream` and `scrcpy` even while opening.
+/// its lease ends unless renewed. A video window answers `stream` and `scrcpy` even while opening;
+/// an iPhone's, which has no video, `work` and `acib_screen_capture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveViewOpened {
@@ -342,6 +368,11 @@ pub struct LiveViewOpened {
     pub fps_cap: u32,
     pub fps_cap_reason: LiveViewFpsCapReason,
     pub expires_at_unix_ms: u64,
+    /// `runtime-client` 54, an iPhone's window only: the phone was not looked at before this window
+    /// opened, since work held it or it is fenced. Whether it is plugged in and its screen is free
+    /// is first known from the first refresh of a takeover. False is omitted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone_unchecked: bool,
 }
 
 impl LiveViewOpened {
@@ -352,12 +383,23 @@ impl LiveViewOpened {
     }
 
     /// A video window promises a scrcpy stream even before its first picture. An ordinary
-    /// preview may instead follow work or use a different capture backend.
+    /// preview may instead follow work or use a different capture backend. Only a request with
+    /// `ios_window` may be answered a window without video (`runtime-client` 54): an iPhone's, whose
+    /// pictures are the `work` of its controller, `acib`'s own, and only that one may say that the
+    /// phone was not looked at.
     pub fn matches_request(&self, request: &LiveViewRequest) -> bool {
+        let answered = (self.source, self.capture_backend);
+        let ios_window = request.ios_window
+            && answered
+                == (
+                    LiveViewSource::Work,
+                    RuntimeCaptureBackend::AcibScreenCapture,
+                );
         self.is_well_formed()
-            && (request.window_for.is_none()
-                || (self.source == LiveViewSource::Stream
-                    && self.capture_backend == RuntimeCaptureBackend::Scrcpy))
+            && (ios_window
+                || (!self.phone_unchecked
+                    && (request.window_for.is_none()
+                        || answered == (LiveViewSource::Stream, RuntimeCaptureBackend::Scrcpy))))
     }
 }
 

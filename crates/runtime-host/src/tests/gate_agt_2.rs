@@ -32,8 +32,10 @@ use serde_json::{Value, json};
 /// 07:33:20 UTC.
 const NOW: u64 = 1_793_000_000_000;
 const HOUR_MS: u64 = 60 * 60 * 1_000;
-const CHANNEL: &str = "总览";
-const ALIAS: &str = "node.a";
+// The channel, the section, the host and its worker's iteration are also those of the storage watch's
+// wake (`gate_285_s12.rs`).
+pub(super) const CHANNEL: &str = "总览";
+pub(super) const ALIAS: &str = "node.a";
 const RUN_CODE: &str = "capture_backend_operation_failed";
 const BUDGET_CODE: &str = "agent_budget_exhausted";
 const FAILED_CODE: &str = "agent_wake_delivery_failed";
@@ -46,7 +48,7 @@ fn rule(id: &str, kind: &str, codes: &[&str], cooldown_ms: u64, daily_cap: u64) 
 }
 
 // A whole section: no coalescing, no cool-down unless a rule says one, no gap, no quiet.
-fn section(rules: Value) -> Value {
+pub(super) fn section(rules: Value) -> Value {
     json!({
         "enabled": true,
         "summary": {"max_chars": 2048},
@@ -94,7 +96,7 @@ fn delivered() -> ForwardOutcome {
     }
 }
 
-fn delivering(count: usize) -> Arc<FakeForward> {
+pub(super) fn delivering(count: usize) -> Arc<FakeForward> {
     Arc::new(FakeForward::new((0..count).map(|_| delivered())))
 }
 
@@ -102,14 +104,14 @@ fn east_nine() -> i64 {
     i64::try_from(9 * HOUR_MS).expect("an offset")
 }
 
-struct Bed {
+pub(super) struct Bed {
     root: TempDir,
     clock: Arc<ManualRuntimeClock>,
     ids: IdentifierIssuer,
 }
 
 impl Bed {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = TempDir::new().expect("tempdir");
         let folder = root.path().join("agent-forward");
         fs::create_dir_all(&folder).expect("the registry's folder");
@@ -123,7 +125,12 @@ impl Bed {
     }
 
     // A host whose local zone is `offset_ms` east of UTC.
-    fn start(&self, section: Value, forward: Arc<dyn AgentForward>, offset_ms: i64) -> RuntimeHost {
+    pub(super) fn start(
+        &self,
+        section: Value,
+        forward: Arc<dyn AgentForward>,
+        offset_ms: i64,
+    ) -> RuntimeHost {
         let clock: Arc<dyn RuntimeClock> = self.clock.clone();
         let host = RuntimeHost::start(
             config(&self.root)
@@ -171,7 +178,7 @@ impl Bed {
             .expect("the instance")
     }
 
-    fn body(&self, row: &WakeRow) -> Value {
+    pub(super) fn body(&self, row: &WakeRow) -> Value {
         let file = row.body_file.as_deref().expect("the body's name");
         let text =
             fs::read_to_string(self.root.path().join("agent-wakes").join(file)).expect("the body");
@@ -184,11 +191,11 @@ fn append(host: &RuntimeHost, record: WakeRecordForTest) -> PersistedEvent {
         .expect("the record is committed")
 }
 
-fn step(host: &RuntimeHost) {
+pub(super) fn step(host: &RuntimeHost) {
     host.agent_wake_step_for_test().expect("an iteration");
 }
 
-fn rows(host: &RuntimeHost) -> Vec<WakeRow> {
+pub(super) fn rows(host: &RuntimeHost) -> Vec<WakeRow> {
     host.agent_wake_rows_for_test().expect("the rows")
 }
 
@@ -297,9 +304,14 @@ fn each_first_kind_wakes_with_its_code_and_instance() {
         assert_eq!(body["trigger"]["sequence"], json!(committed.sequence()));
         bed.clock.advance(1_000);
     }
-    // A failed run's body starts its reads from the run's handle.
+    // A failed run's body starts its reads from the run's handle, by the tool and the parameter the
+    // Lab serves (`contracts/lab-operations.json`, `run show`).
     let body = bed.body(&rows(&host)[2]);
-    assert_eq!(body["next_reads"][0]["tool"], json!("ac_get_run"));
+    assert_eq!(body["next_reads"][0]["tool"], json!("ac_run_show"));
+    assert_eq!(
+        body["next_reads"][0]["args"],
+        json!({"id": body["trigger"]["request_id"]})
+    );
     assert_eq!(body["next_reads"][1]["tool"], json!("ac_events"));
     assert_eq!(body["next_reads"][1]["args"]["instance"], json!(ALIAS));
 }

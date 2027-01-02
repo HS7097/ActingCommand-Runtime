@@ -467,6 +467,14 @@
     "scrub_pass_interval_ms": 2400000,
     "scrub_whole_file_check_interval_ms": 86400000,
     "scrub_whole_file_check_wal_limit_bytes": 17179869184,
+    "scrub_table_check_bytes_per_second": 33554432,
+    "scrub_table_check_burst_bytes": 4194304,
+    "scrub_table_check_memory_yield_milli": 125,
+    "scrub_table_check_memory_yield_min_bytes": 536870912,
+    "scrub_table_check_memory_yield_max_bytes": 8589934592,
+    "scrub_table_check_memory_resume_milli": 1250,
+    "scrub_table_check_estimate_window_ms": 0,
+    "scrub_table_check_deferrals_warn": 3,
     "wal_checkpoint_interval_ms": 1000,
     "wal_limit_bytes": 1073741824,
     "wal_over_limit_ms": 300000,
@@ -476,6 +484,7 @@
     "history_scan_rows": 65536,
     "frame_query_steps_per_second": 500000,
     "frame_query_chunk_frames": 256,
+    "fact_snapshot_interval_ms": 600000,
     "tag": {
       "workbench_patterns": [
         "task.*.last_duration_ms",
@@ -494,7 +503,8 @@
         "host.capped_episodes",
         "host.state_root_installation",
         "host.start_pause_applied",
-        "host.realtime_holds"
+        "host.realtime_holds",
+        "host.storage"
       ],
       "reobserve_prefixes": [
         "device.",
@@ -643,7 +653,7 @@
       "sample_interval_ms": 30000,
       "stall_after_ms": 720000,
       "stall_read_bytes": 53687091200,
-      "memory_wait_ms": 120000
+      "memory_wait_ms": 30000
     },
     "hold_after_start": true,
     "hot": {
@@ -653,7 +663,7 @@
       "open_margin_ms": 20000
     },
     "guard": {
-      "min_available_memory_mb": 10000,
+      "min_available_memory_mb": 2000,
       "before_next_start_ms": 900000,
       "blocked_windows": [],
       "adb_timeout_ms": 15000
@@ -700,5 +710,11 @@
   },
   "artifact_store": {
     "stream_admit_chunk_bytes": 1048576
+  },
+  "storage": {
+    "sample_interval_ms": 1800000,
+    "free_warn_bytes": 34359738368,
+    "days_left_warn": 30,
+    "warn_repeat_ms": 86400000
   }
 }

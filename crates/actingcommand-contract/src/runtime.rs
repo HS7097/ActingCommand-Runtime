@@ -116,6 +116,10 @@ pub use live_view_control::*;
 // of why and its answer.
 mod task_pause_lift;
 pub use task_pause_lift::*;
+// Workflow #526 standby read (`runtime-client` 53): how an instance's standby stands, the status
+// member `standby`.
+mod standby;
+pub use standby::*;
 
 // Interface anchor `runtime-client` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older peers can no longer use these two.
@@ -279,6 +283,14 @@ pub use task_pause_lift::*;
 // requests and their answers retain their bytes; `min` stays 18, declared [18, 51].
 // Revision 52: only `ApplyInstanceChange.expected_group_binding` selects an entire named
 // group and answers `HandsetGroupBindingApplied`. Earlier requests keep their bytes: [18, 52].
+// Revision 53 (Workflow #526 standby read): only a Status with `with_standby` gets the instances'
+// `standby`, or the status' `standby_unread` in their place (`standby.rs`). Earlier requests and
+// their answers keep their bytes: [18, 53].
+// Revision 54 (53 is another slice's): only an `OpenLiveView` with `request.ios_window` opens the
+// window of an iPhone, answered without video. Earlier requests keep their bytes: [18, 54].
+// Revision 55 (53 and 54 are other slices'): the request member `StartReport.with_timings` and the
+// answer member `timings` (`start_report.rs`), which only a request that asks for the start's
+// timings sends and gets. Earlier requests and their answers keep their bytes: [18, 55].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -1899,6 +1911,11 @@ pub struct RuntimeInstanceStatus {
     /// whose Runtime first answers it raises `runtime-client`'s `min` to 14.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unavailable: Option<InstanceUnavailable>,
+    /// Workflow #526 standby read (`runtime-client` 53): how the instance's standby stands, from
+    /// memory; absent unless the `Status` asked for it, and then there for every instance, or for none
+    /// when `RuntimeControlPlaneStatus::standby_unread` says why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standby: Option<InstanceStandby>,
 }
 
 /// Workflow #403: why and since when an instance is fenced, and whether it waits for a person.
@@ -2050,6 +2067,7 @@ impl RuntimeInstanceStatus {
             player_hold_operation: None,
             control: None,
             unavailable: None,
+            standby: None,
         };
         status.validate()?;
         Ok(status)
@@ -2238,6 +2256,16 @@ impl RuntimeInstanceStatus {
     pub const fn unavailable(&self) -> Option<&InstanceUnavailable> {
         self.unavailable.as_ref()
     }
+
+    /// Workflow #526 standby read: this status with how the instance's standby stands.
+    pub fn with_standby(mut self, standby: Option<InstanceStandby>) -> Self {
+        self.standby = standby;
+        self
+    }
+
+    pub const fn standby(&self) -> Option<&InstanceStandby> {
+        self.standby.as_ref()
+    }
 }
 
 /// One registered handset instance, including an unbound one. The key is the installation's
@@ -2308,6 +2336,10 @@ pub struct RuntimeControlPlaneStatus {
         deserialize_with = "read_handset_bindings"
     )]
     handset_bindings: Option<Box<[RuntimeHandsetBinding]>>,
+    /// Workflow #526 standby read (`runtime-client` 53): why no instance has its `standby` though the
+    /// `Status` asked for it; absent when they have it, and when the `Status` did not ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standby_unread: Option<StandbyUnread>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
     /// member derives `control` again. Not on the wire and not part of equality: a status read
     /// back equals the one written.
@@ -2325,6 +2357,7 @@ impl PartialEq for RuntimeControlPlaneStatus {
             && self.agent_wake == other.agent_wake
             && self.emulator_host == other.emulator_host
             && self.handset_bindings == other.handset_bindings
+            && self.standby_unread == other.standby_unread
     }
 }
 
@@ -2355,6 +2388,7 @@ impl RuntimeControlPlaneStatus {
             agent_wake: None,
             emulator_host: None,
             handset_bindings: None,
+            standby_unread: None,
             control_derived: false,
         };
         status.validate()?;
@@ -2381,6 +2415,32 @@ impl RuntimeControlPlaneStatus {
 
     pub fn emulator_host(&self) -> Option<&EmulatorHostStatus> {
         self.emulator_host.as_deref()
+    }
+
+    /// Workflow #526 standby read (revision 53): this status with the standby of each of its
+    /// instances, by instance id.
+    #[must_use]
+    pub fn with_standby(mut self, mut standbys: BTreeMap<InstanceId, InstanceStandby>) -> Self {
+        for instance in &mut self.instances {
+            instance.standby = standbys.remove(&instance.instance_id);
+        }
+        self.standby_unread = None;
+        self
+    }
+
+    /// Workflow #526 standby read (revision 53): this status with no instance's standby, though it
+    /// was asked for, and why.
+    #[must_use]
+    pub fn with_standby_unread(mut self, unread: StandbyUnread) -> Self {
+        for instance in &mut self.instances {
+            instance.standby = None;
+        }
+        self.standby_unread = Some(unread);
+        self
+    }
+
+    pub const fn standby_unread(&self) -> Option<StandbyUnread> {
+        self.standby_unread
     }
 
     /// The handset subset of this same registry read, ordered by instance alias.
@@ -4563,7 +4623,8 @@ pub enum RuntimeOperation {
     /// `emulator_host.pending_move` too ([`EmulatorHostStatus::pending_move`]), on any channel.
     /// Revision 49: `with_pause_expiry` asks for [`InstancePauseState::expires_at_unix_ms`] on
     /// a console connection. Revision 50: `with_handset_bindings` asks for the effective handset
-    /// bindings. The flags are independent and omitted when false. Send each only to a Runtime
+    /// bindings. Revision 53: `with_standby` asks for [`RuntimeInstanceStatus::standby`] on any
+    /// channel. The flags are independent and omitted when false. Send each only to a Runtime
     /// whose manifest includes its revision.
     Status {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4572,6 +4633,8 @@ pub enum RuntimeOperation {
         with_pause_expiry: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_handset_bindings: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_standby: bool,
     },
     ProjectInterface {
         request: ProjectInterfaceRequest,
@@ -4651,7 +4714,16 @@ pub enum RuntimeOperation {
     /// Reads what the Runtime knows about its own start (Workflow #421 INST-2; #421 deploy
     /// design §4): a general read from memory that reads and records nothing in the ledger. The
     /// answer is `RuntimeResult::StartReport`.
-    StartReport,
+    ///
+    /// Since 0.12.205 (`runtime-client` 55): `with_timings` asks how long each stage of the start
+    /// and each instance's self-check took too ([`StartReportTimings`], the answer's `timings`).
+    /// Absent (false), the request serializes, and is answered, byte for byte as before. A Runtime
+    /// below 55 passes over the member (an internally tagged unit variant) and answers as if it
+    /// were absent, so a client may send it to any Runtime that knows the operation.
+    StartReport {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_timings: bool,
+    },
     ConfigureMonitor {
         instance_alias: String,
         policy: RuntimeMonitorPolicy,
@@ -5253,6 +5325,7 @@ impl RuntimeOperation {
             with_pending_move: false,
             with_pause_expiry: false,
             with_handset_bindings: false,
+            with_standby: false,
         }
     }
 
@@ -5262,6 +5335,7 @@ impl RuntimeOperation {
             with_pending_move: true,
             with_pause_expiry: false,
             with_handset_bindings: false,
+            with_standby: false,
         }
     }
 
@@ -5271,6 +5345,7 @@ impl RuntimeOperation {
             with_pending_move,
             with_pause_expiry: true,
             with_handset_bindings: false,
+            with_standby: false,
         }
     }
 
@@ -5280,6 +5355,18 @@ impl RuntimeOperation {
             with_pending_move: false,
             with_pause_expiry: false,
             with_handset_bindings: true,
+            with_standby: false,
+        }
+    }
+
+    /// Revision 53: ask how each instance's standby stands, in the same read as the pending move
+    /// (25) and the pause deadlines (49) where a client shows those too.
+    pub const fn status_with_standby(with_pending_move: bool, with_pause_expiry: bool) -> Self {
+        Self::Status {
+            with_pending_move,
+            with_pause_expiry,
+            with_handset_bindings: false,
+            with_standby: true,
         }
     }
 
@@ -5297,6 +5384,19 @@ impl RuntimeOperation {
         Self::PerformanceStatus {
             with_ledger_check: true,
         }
+    }
+
+    /// The start report, as every revision sends it (`StartReport` without `with_timings`).
+    pub const fn start_report() -> Self {
+        Self::StartReport {
+            with_timings: false,
+        }
+    }
+
+    /// Since 0.12.205 (`runtime-client` 55): the start report with how long each stage of the start
+    /// and each instance's self-check took.
+    pub const fn start_report_with_timings() -> Self {
+        Self::StartReport { with_timings: true }
     }
 
     /// The whole read of the Runtime's own facts, as every revision sends it
@@ -5377,7 +5477,7 @@ impl RuntimeOperation {
             | Self::RuntimeFactSnapshot { key_prefixes: None }
             | Self::PerformanceStatus { .. }
             | Self::FactRefreshStatus
-            | Self::StartReport
+            | Self::StartReport { .. }
             | Self::DiscoverInstances
             | Self::PollQueuedLease { .. }
             | Self::CancelQueuedLease { .. }
@@ -5902,7 +6002,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::PerformanceStatus { .. } => "RuntimeOperation::PerformanceStatus",
             Self::FactRefreshStatus => "RuntimeOperation::FactRefreshStatus",
             Self::ScheduleExplanation { .. } => "RuntimeOperation::ScheduleExplanation(<redacted>)",
-            Self::StartReport => "RuntimeOperation::StartReport",
+            Self::StartReport { .. } => "RuntimeOperation::StartReport",
             Self::ConfigureMonitor { .. } => "RuntimeOperation::ConfigureMonitor(<redacted>)",
             Self::ClearMonitor { .. } => "RuntimeOperation::ClearMonitor(<redacted>)",
             Self::AcquireLease { .. } => "RuntimeOperation::AcquireLease(<redacted>)",
@@ -8450,6 +8550,11 @@ mod gate_fact_prefix;
 #[cfg(test)]
 mod gate_ledger_check;
 
+// Since 0.12.205: the request member `StartReport.with_timings` and the answer member `timings`
+// (`runtime-client` 55).
+#[cfg(test)]
+mod gate_start_timings;
+
 // Since 0.12.198: the request members `DisplayRuleView.frame_id` and
 // `ScheduleExplanation.with_paused_tasks` and their answers' members (`runtime-client` 45).
 #[cfg(test)]
@@ -8464,6 +8569,12 @@ mod gate_instance_device_46;
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).
 #[cfg(test)]
 mod gate_pause_expiry;
+
+// Workflow #526 standby read: the request member `Status.with_standby` and the status members
+// `RuntimeInstanceStatus.standby` and `RuntimeControlPlaneStatus.standby_unread` (`runtime-client`
+// 53).
+#[cfg(test)]
+mod gate_526_standby_read;
 
 // Workflow #515 FOCUS-READ: the request `ForegroundView`, its answer's shape, and the status read
 // byte for byte as under revision 30 (`runtime-client` 31).

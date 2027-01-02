@@ -8,8 +8,7 @@ mod planning;
 pub use evidence::{
     GlobalLedgerEvidence, GlobalLedgerEvidenceConfig, GlobalLedgerMetadata, GlobalLedgerRangeRead,
     GlobalLedgerRangeRequest, GlobalLedgerReadExtent, GlobalLedgerReadPhases,
-    GlobalLedgerSelection, GlobalLedgerSelectionExtras, LedgerArtifactSelection,
-    ResolvedLedgerArtifact,
+    GlobalLedgerSelection, LedgerArtifactSelection, ResolvedLedgerArtifact,
 };
 pub use planning::{PlanningSignalRecoveryPage, verify_transaction_planning_page};
 mod projection;
@@ -52,6 +51,8 @@ pub use capture::{
 pub use tagged::{LedgerTaggedRecord, LedgerTaggedState};
 // The capture queue's tiers are the shared watermark arithmetic (§7.1).
 pub use actingcommand_artifact_store::WatermarkRatios;
+// #285 S2: the most an offline command reads whole unless its caller asks for more.
+pub use actingcommand_runtime_database::WHOLE_READ_LIMIT_BYTES;
 pub use migration::*;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::after_release_baseline_head_for_test;
@@ -63,14 +64,25 @@ pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 pub use sqlite::scrub::SteppingScrubClock;
 pub use sqlite::scrub::{
     LedgerScrubClock, LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerScrubStop,
+    LedgerTableCheckLimits,
 };
 // The background copy of the write-ahead log, and what the storage threads hand to actingd.
 pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};
+// Since 0.12.205: the reads of a report that answers by its deadline with what it read.
+pub use sqlite::report_read::{
+    DEFAULT_REPORT_CHECK_VM_STEPS, LedgerReportEnd, LedgerReportLink, LedgerReportOrder,
+    LedgerReportReader, LedgerReportRows, LedgerReportWalk, LedgerTaskDispatches,
+};
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
 pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};
 // Workflow #468 S4b: the hold of the run index's fill, for a Runtime host's tests.
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::run_facts::LedgerRunFactsClockGate;
+// Workflow #285 M1: the records and bytes of each event type by segment, and what the writer says
+// about counting them.
+pub use sqlite::usage_tally::{
+    LedgerUsageCount, LedgerUsageSegment, LedgerUsageTally, LedgerUsageTallyLine,
+};
 // #422 LN-7c Q (final-query §1): the frame cleaner's ledger query.
 pub use sqlite::frame_query::{
     DiagnosticAnswer, DiagnosticQueryAction, EvidenceCovers, EvidenceTarget, FrameChanges,
@@ -1060,6 +1072,8 @@ pub struct GlobalLedgerConfig {
     /// Workflow #468 S2a: what the writer's batches and the run index's background fill share; a
     /// writer with a scrub has it, set by the open.
     run_facts: Option<Arc<sqlite::run_facts::RunFactsShared>>,
+    /// Workflow #285 M1: where the writer's usage tally leaves its lines, set anew by the open.
+    usage_tally: Arc<sqlite::usage_tally::UsageTallyLines>,
     /// #422 QR-1: the reader threads of the Runtime writer's pool (a writer with a failure plan
     /// and its database), `1..=8`; 2 unless set.
     reader_threads: usize,
@@ -1125,6 +1139,7 @@ impl GlobalLedgerConfig {
             scrub: None,
             scrub_database: None,
             run_facts: None,
+            usage_tally: Arc::default(),
             reader_threads: reader_pool::DEFAULT_READER_THREADS,
             lab_relations_timeout: None,
         }
@@ -1736,6 +1751,9 @@ pub struct GlobalLedger {
     /// Workflow #468 S2a (`contracts/ledger-observer.md` §11.9): the run index's background fill,
     /// at the scrub's pace; a writer with a scrub has one.
     run_facts: Option<sqlite::run_facts::RunFactsThread>,
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): what the writer said about its
+    /// usage tally and nobody took yet.
+    usage_tally: Arc<sqlite::usage_tally::UsageTallyLines>,
     /// Since 0.12.193 (`contracts/ledger-observer.md` §15): the background copy of the write-ahead
     /// log into the database file, which this writer's commits then do not make; a writer whose
     /// scrub policy names it has one.
@@ -1745,7 +1763,8 @@ pub struct GlobalLedger {
     closing_reports: Vec<LedgerStorageReport>,
     /// #422 LN-7c Q: the database the frame cleaner's queries read on their own connection (a
     /// formal writer's), and how often a query looks at its stop inside a statement
-    /// (`ledger_observer.read_check_vm_steps`).
+    /// (`ledger_observer.read_check_vm_steps`). Since 0.12.205 also the one whose size
+    /// [`Self::database_usage`] reads.
     frame_query_database: Option<Arc<actingcommand_runtime_database::RuntimeDatabase>>,
     read_check_vm_steps: u32,
     /// #422 QR-1: the reader pool that reads the view pages (#422 RA-1: and resolves the
@@ -2598,6 +2617,32 @@ impl GlobalLedger {
             .unwrap_or_default()
     }
 
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): the usage tally from
+    /// `from_segment` on, in one snapshot of the ledger: by segment and event type the records the
+    /// ledger holds and the bytes of their canonical records, and whether each segment is counted
+    /// whole. It reads the tally's two tables on a connection of its own and no record. What the
+    /// writer committed since it last wrote the tables is not in it. Only a formal writer has one;
+    /// any other answers `writer_unavailable`. No failure of it is fatal. Does not enqueue a writer
+    /// command.
+    pub fn usage_tally(&self, from_segment: u64) -> GlobalLedgerResult<LedgerUsageTally> {
+        let database = self.frame_query_database.as_ref().ok_or_else(|| {
+            GlobalLedgerError::request(
+                LedgerCode::WriterUnavailable.code(),
+                LedgerLocation::LedgerUsageTally.location(),
+            )
+        })?;
+        sqlite::usage_tally::read(database, from_segment)
+    }
+
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): what the writer said about its
+    /// usage tally since the previous call, oldest first: the tables took no counts
+    /// (`usage_tally=failed`, once until they take some again), or records are left uncounted
+    /// (`usage_tally=uncounted`). actingd prints each; no batch failed for it and nothing is
+    /// latched. Does not enqueue a writer command.
+    pub fn take_usage_tally_lines(&self) -> Vec<LedgerUsageTallyLine> {
+        self.usage_tally.take()
+    }
+
     /// Since 0.12.196 (`contracts/ledger-observer.md` §15): how far the background scrub is: the end
     /// of its latest round, the pass under way and the latest whole-file check that was cut off.
     /// While the scrub looks for where the one before this open stood, its phase is `searching`.
@@ -2627,6 +2672,25 @@ impl GlobalLedger {
             reports.extend(wal.take_reports());
         }
         reports
+    }
+
+    /// Since 0.12.205 (`contracts/capacity-admission.md`, "How much is stored and how long the disk
+    /// lasts"): how large this writer's database is now, read for `operation` from its first page and
+    /// its files' lengths on a read-only connection of its own
+    /// ([`RuntimeDatabase::file_usage`](actingcommand_runtime_database::RuntimeDatabase::file_usage)):
+    /// no record is read, whatever the history holds. `None` for a writer without a database of its
+    /// own (only a formal one has it). Does not enqueue a writer command.
+    pub fn database_usage(
+        &self,
+        operation: Location,
+    ) -> Option<
+        actingcommand_runtime_database::RuntimeDatabaseResult<
+            actingcommand_runtime_database::DatabaseFileUsage,
+        >,
+    > {
+        self.frame_query_database
+            .as_ref()
+            .map(|database| database.file_usage(operation))
     }
 
     /// #422 LN-7c Q (final-query §1.2): a frame query on its own read-only connection to this
@@ -2837,6 +2901,9 @@ impl GlobalLedger {
             )
         });
         config.run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
+        // Workflow #285 M1: the lines of this writer's usage tally, its open's included.
+        config.usage_tally = Arc::default();
+        let usage_tally = Arc::clone(&config.usage_tally);
         // Since 0.12.193: the write-ahead log's background copy, whose measure of the log the
         // scrub's whole-file check watches.
         let wal = scrub.as_ref().and_then(|(policy, database)| {
@@ -3059,6 +3126,7 @@ impl GlobalLedger {
                     writer_work,
                     scrub,
                     run_facts,
+                    usage_tally,
                     // `open_with_store` hands it over.
                     wal: None,
                     closing_reports: Vec::new(),

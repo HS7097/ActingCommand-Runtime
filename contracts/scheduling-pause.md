@@ -167,12 +167,15 @@ startup package runs nothing there and ends `environment_ready` as before). The 
 package's first run asks at the rung boundary, its rerun after a busy hold at the hold's last
 check right before it, and (since the slice's fix round 1) its rerun from the settle gate right
 before it, after the probe: before that round the settle gate asked before its hold and probe
-only, so a pause recorded while the probe took its frames let the package start. On a member of a
-device group of several the application rung's first check comes (since fix round 1) before the
-switch that stops the member in front, or every other member, ahead of the rung's own stop, so a
-pause recorded at the rung's boundary stops no other member's application. An interruption at the
-new checks ends the rung as an interrupted Stop or Start does: the rung failed with
-`recovery_ladder_interrupted` caused by the interruption (`recovery_admission_denied` for a
+only, so a pause recorded while the probe took its frames let the package start. Where a member of a
+device group of several has what is in front read before that package (Workflow #437 LADDER-FRONT,
+since 0.12.205; [emulator-control.md](emulator-control.md), "Rungs"), the ladder asks again right
+after the read, which may take many seconds, so a pause recorded meanwhile starts nothing either. On
+a member of a device group of several the application rung's first check comes (since fix round 1)
+before the switch that stops the member in front, or every other member, ahead of the rung's own
+stop, so a pause recorded at the rung's boundary stops no other member's application. An
+interruption at the new checks ends the rung as an interrupted Stop or Start does: the rung failed
+with `recovery_ladder_interrupted` caused by the interruption (`recovery_admission_denied` for a
 pause), the ladder `exhausted` at warning at its next holding check, no error point, its one
 release; at the settle gate's rerun it ends the climb as one during the hold does, the
 return-home rung it was about to run recorded failed with it. What a rung that already stopped the
@@ -897,6 +900,7 @@ try:
 | Since 0.12.196 ("A battle that runs out"): the battle a handed-over application was left in is over, and the Runtime lifted the pause it ran out under before its deadline | `realtime_battle_left` (info): `pause_reason` `takeover.running_out`, `due_at_unix_ms` its deadline, `pause_stage` `released` | the claim of its lift, under the persist gate with it; under the instance's own fresh system links |
 | Since 0.12.197 ("A battle that runs out"): a pause kept beside the battle of another application of the device was lifted before its deadline, a person having resumed or paused that application | `realtime_battle_let_go` (info): `pause_reason` `takeover.running_out`, `due_at_unix_ms` its deadline, `pause_stage` `released` | as the row above |
 | Since 0.12.197 ("A takeover's deadline in a battle"): a realtime takeover's hold was replaced at its deadline by the Runtime's own pause, one record for each application it held | `realtime_hand_over_at_deadline` (info): `pause_reason` and `due_at_unix_ms` the hold's; the battle's own also `presses`, how often its resume was pressed, and the warning `realtime_hand_over_unresumed` or `realtime_hand_over_unwatched` as its cause where something fell short | the claim of the hold's lift, under the persist gate with the change; under the pause request's links, else the instance's own under fresh system links |
+| Since 0.12.205 ("A battle that runs out"): a request handed a realtime takeover over and replaced its holds, and the battle was not seen running | `realtime_hand_over_unresumed` (warning): `alias` and `due_at_unix_ms` the new pause's; the shortfall as its cause, and `realtime_hand_over_unwatched` beside it where nothing looks at the battle | the `hand_over` request, after its holds were replaced and before its terminal record; under its own links; none where the takeover's deadline replaced them first, whose own record says it |
 | PAUSE-EXPIRY (since 0.12.169; "Persistence and expiry"): the Runtime lifted a tool's hold at the deadline its request gave it, in any stage (a start that did not restore a persisted hold whose deadline had come included) | `scheduling_pause_expired` (info): `pause_reason` the hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached (`released` at a start; `alias` on the start's line); the cause the hold's request answers when its stages still ran | the lease sweep or its claim, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links; a start after its restore's fact record |
 | PAUSE-EXPIRY (since 0.12.169): a person's pause displaced a tool's hold that had a deadline, or, since 0.12.197, an agent's new takeover the Runtime's own `takeover.running_out` | `scheduling_pause_displaced` (info): `pause_reason` the displaced hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached; the cause the displaced hold's request answers when its stages still ran, and never the displacing request's (fix round 1) | the displacing request, after its rows are recorded, under the persist gate; under the displaced hold's request's links, else the instance's own under fresh system links |
 | a `quiet_or_lift` hold was lifted without its instance having become quiet: its caller's time ended first (its drain past the checkpoint grace with runs still in flight, which since HOLD-WAIT it asked nothing and which go on, `scheduling_pause_drain_incomplete`; its hand-back past the grace, `scheduling_pause_release_busy`, the admission guard still taken by another party included) or, since fix round 1 (the coordinator's ruling: every lift of a hold without quiet is recorded), a queued entry refused its hand-back (`lease_transfer_not_safe`) or the scheduler refused its close lease (another member's entry ahead, the takeover cooldown, a holder: `lease_busy`, `lease_cooldown`) | `scheduling_pause_lifted_not_quiet` (warning): `pause_reason` the hold's reason, `in_the_way` what was in the way (what its last check read, or what is read outside the guard another party holds, which may be empty; for a refusing entry what that check read, `queued_entry` among it; for a refused close lease `close_refused`), that failure as its cause | the request, after the lift |
@@ -1329,6 +1333,11 @@ hold on every application of the device is then replaced by an instance pause of
   gives the battle its pause back in the step that lifts that hold, reason, start and deadline as they
   were, so nothing is dispatched in between. The looks then go on as after a restart: they press
   nothing and count anew.
+- **A person at a device window** (since 0.12.205) controls the device beside this pause, which stays
+  as it is ([live-view.md](live-view.md), "Window control"). The looks and the end at the deadline
+  wait while the window holds the device, as they wait for any holder, and go on after it. The looks
+  then go on as after a restart: they press nothing and count anew, so neither a look from before the
+  window ends the pause nor is a battle the person paused resumed.
 - **The applications beside it.** The pause of an application that only stood beside the battle's ends
   with the battle's own: when the battle is seen over and at the deadline, and since 0.12.197 also when
   a person resumes the battle's application or pauses it (one record `realtime_battle_let_go`). A

@@ -70,7 +70,8 @@ pub use writer_stall::WriterStallGate;
 // #422 LN-WS: the statements of a state root's writer reads, for tests in other crates.
 #[cfg(any(test, feature = "test-hooks"))]
 pub use writer_statements::{
-    LedgerStatementRun, LedgerWriterCommandStatements, WriterStatementRecorder,
+    LedgerStatementRun, LedgerWriterCommandStatements, ThreadStatementRecorder,
+    WriterStatementRecorder,
 };
 
 // P0-LO: the slower writer open of a state root, for tests in other crates.
@@ -81,7 +82,8 @@ pub use open_delay::LedgerOpenDelayGate;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use synthetic::{
     ProcessMemory, SyntheticInstance, SyntheticInversion, SyntheticLedgerReport,
-    SyntheticLedgerSpec, SyntheticMix, process_age_ms, process_memory, write_synthetic_ledger,
+    SyntheticLedgerSpec, SyntheticMix, SyntheticScheduleSpec, process_age_ms, process_memory,
+    write_synthetic_ledger, write_synthetic_schedule,
 };
 
 const ID_SCHEMA_VERSION: &str = "actingcommand.id.v0.1";

@@ -20,6 +20,9 @@
 //!   per rule, instance and code and the day caps, per rule and over all rules, hold the rest:
 //!   counted from the rows by the host's local day, so a restart forgets none. A used-up cap is
 //!   said once a day (`agent_budget_exhausted`).
+//! - **What went wrong** (since 0.12.205, `agent_wake/anomalies.rs`): the tap offers the first record of
+//!   each such matter too, and the start itself; a rule names each kind. What is no instance's gathers
+//!   in a burst of its own.
 //! - **The daily summary** (AGT-2b) is no record's: a `daily_summary` rule's summary of its own
 //!   local day is made once that day's minute has come, the feature is on and nothing quiet covers
 //!   now, unless the rows hold it already or the budget is used up. Its body holds what
@@ -62,12 +65,17 @@ use actingcommand_contract::{
 };
 use actingcommand_runtime_config::agent_wake::{
     BUDGET_DAILY_CAP, KIND_DAILY_SUMMARY, KIND_DELIVERY_TEST, KIND_INSTANCE_FENCED,
-    KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, RULES, WakeInstances, WakeRule, body_folder_text,
+    KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, KIND_STORAGE_LOW, RULES, WakeInstances, WakeRule,
+    body_folder_text,
 };
 use actingcommand_runtime_config::{AgentWakeConfig, EffectiveConfig};
 use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::PoisonError;
+
+// Since 0.12.205: what went wrong and the Runtime's own start, as candidates.
+mod anomalies;
+use anomalies::Stretches;
 
 /// How often the worker looks whether it stops and whether anything waited. Its thread only.
 const WORKER_POLL: Duration = Duration::from_millis(200);
@@ -101,9 +109,11 @@ pub(super) struct TestWake {
 /// A committed record of a first trigger, as the tap took it (Workflow #432 AGT-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TriggerCandidate {
-    /// `ladder_exhausted`, `instance_fenced` or `run_failed`.
+    /// `ladder_exhausted`, `instance_fenced`, `run_failed` or, since 0.12.205, `storage_low` or one of
+    /// what went wrong (`anomalies.rs`).
     kind: &'static str,
-    instance_id: InstanceId,
+    /// `None` for a matter of the Runtime itself, a `storage_low` among them, which is no instance's.
+    instance_id: Option<InstanceId>,
     /// The code a rule matches: a failed run's failure code (a relayed spelling the catalog does
     /// not register is its `raw_code`), else the record's own.
     code: CodeStr,
@@ -169,17 +179,28 @@ struct WakeDraft {
 /// (`instance_resources_fence_awaiting_person`): its own record and the failure of the work that
 /// met it carry `instance_resources_fenced`. A run wakes by its failed terminal; other writers of
 /// `task.failed` write no terminal. A record with no instance link, and a code of a delivery
-/// failure or a used-up budget, is never one.
+/// failure or a used-up budget, is never one; but since 0.12.205 each warning of the storage watch
+/// is (`storage_watch.rs`), which is the machine's and names no instance.
 fn wake_trigger(event: &PersistedEvent) -> Option<TriggerCandidate> {
-    let instance_id = *event.links().instance_id()?;
-    let (kind, outcome, spelling) = match event.payload() {
-        EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) if !value.drill() => {
+    let instance_id = event.links().instance_id().copied();
+    let storage = match event.payload() {
+        EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) => {
+            value.outcome().filter(|outcome| {
+                outcome.is(HostCode::CapacityFreeLow) || outcome.is(HostCode::CapacityDaysLow)
+            })
+        }
+        _ => None,
+    };
+    let (kind, outcome, spelling) = match (storage, event.payload()) {
+        (Some(outcome), _) => (KIND_STORAGE_LOW, outcome, outcome.code().clone()),
+        _ if instance_id.is_none() => return None,
+        (_, EventPayload::Runtime(RuntimePayload::LifecycleObserved(value))) if !value.drill() => {
             let outcome = value
                 .outcome()
                 .filter(|outcome| outcome.is(HostCode::RecoveryLadderExhausted))?;
             (KIND_LADDER_EXHAUSTED, outcome, outcome.code().clone())
         }
-        EventPayload::Runtime(RuntimePayload::Failed(value))
+        (_, EventPayload::Runtime(RuntimePayload::Failed(value)))
             if value
                 .outcome()
                 .is(HostCode::InstanceResourcesFenceAwaitingPerson) =>
@@ -187,7 +208,7 @@ fn wake_trigger(event: &PersistedEvent) -> Option<TriggerCandidate> {
             let outcome = value.outcome();
             (KIND_INSTANCE_FENCED, outcome, outcome.code().clone())
         }
-        EventPayload::Task(TaskPayload::Semantic(value)) => match value.fact() {
+        (_, EventPayload::Task(TaskPayload::Semantic(value))) => match value.fact() {
             TaskSemanticFact::TerminalCommitted {
                 task_result: TaskOutcome::Failure,
                 outcome: Some(outcome),
@@ -231,14 +252,17 @@ fn related_entry(candidate: &TriggerCandidate) -> Value {
     Value::Object(entry)
 }
 
-/// Where a woken session starts reading: a failed run's handle, then the instance's records from
-/// the burst's first one, always with `after_sequence`.
+/// Where a woken session starts reading: a failed run's handle, or what is stored and how long the
+/// disk lasts; then the instance's records from the burst's first one, always with `after_sequence`.
 fn wake_next_reads(trigger: &TriggerCandidate, burst: &Burst) -> Vec<Value> {
     let mut reads = Vec::new();
+    if trigger.kind == KIND_STORAGE_LOW {
+        reads.push(json!({"tool": "ac_status", "args": {"sections": ["storage"]}}));
+    }
     if trigger.kind == KIND_RUN_FAILED
         && let Some(request_id) = &trigger.request_id
     {
-        reads.push(json!({"tool": "ac_get_run", "args": {"handle": request_id}}));
+        reads.push(json!({"tool": "ac_run_show", "args": {"id": request_id}}));
     }
     let first = burst
         .candidates
@@ -266,6 +290,8 @@ pub(super) struct CandidateQueue {
     capacity: usize,
     items: Mutex<VecDeque<WakeCandidate>>,
     dropped: AtomicU64,
+    /// Since 0.12.205: what the tap knows of the matters whose records come more than once.
+    stretches: Mutex<Stretches>,
 }
 
 impl CandidateQueue {
@@ -274,6 +300,7 @@ impl CandidateQueue {
             capacity: usize::try_from(capacity).unwrap_or(usize::MAX),
             items: Mutex::new(VecDeque::new()),
             dropped: AtomicU64::new(0),
+            stretches: Mutex::default(),
         }
     }
 
@@ -318,9 +345,9 @@ struct WakeMemory {
     worker: Option<AgentWakeWorkerState>,
     quiet: Option<AgentWakeQuiet>,
     registry_unreadable: bool,
-    /// Each instance's burst of candidates while its `delivery.coalesce_ms` runs. Memory only: a
-    /// crash loses it, as it loses the queue.
-    pending: BTreeMap<InstanceId, Burst>,
+    /// Each instance's burst of candidates while its `delivery.coalesce_ms` runs, and under `None`
+    /// that of those of no instance. Memory only: a crash loses it, as it loses the queue.
+    pending: BTreeMap<Option<InstanceId>, Burst>,
     /// The host's local day `suppressed_today` counts, and its count.
     suppressed_day: u64,
     suppressed_today: u32,
@@ -564,6 +591,9 @@ impl HostShared {
             return;
         };
         if let Some(candidate) = wake_trigger(event) {
+            queue.offer(WakeCandidate::Trigger(Box::new(candidate)));
+        }
+        if let Some(candidate) = self.anomaly(queue, event) {
             queue.offer(WakeCandidate::Trigger(Box::new(candidate)));
         }
     }
@@ -941,7 +971,10 @@ impl HostShared {
         config: &AgentWakeConfig,
         now_unix_ms: u64,
     ) -> RuntimeHostResult<()> {
-        let alias = self.wake_alias(trigger.instance_id)?;
+        let alias = match trigger.instance_id {
+            Some(instance_id) => self.wake_alias(instance_id)?,
+            None => None,
+        };
         let matched = config.rules.iter().any(|rule| {
             rules::matches(rule, trigger.kind, trigger.code.as_str(), alias.as_deref())
         });
@@ -949,16 +982,14 @@ impl HostShared {
             return Ok(());
         }
         let bound = usize::try_from(config.delivery.queue_capacity).unwrap_or(usize::MAX);
+        let joined = self.burst_joined_by(&trigger, alias.as_deref(), &config.rules);
         let left_out = {
             let mut memory = self.agent_wake.memory();
-            let burst = memory
-                .pending
-                .entry(trigger.instance_id)
-                .or_insert_with(|| Burst {
-                    opened_at_unix_ms: now_unix_ms,
-                    instance_alias: alias,
-                    candidates: Vec::new(),
-                });
+            let burst = memory.pending.entry(joined).or_insert_with(|| Burst {
+                opened_at_unix_ms: now_unix_ms,
+                instance_alias: alias,
+                candidates: Vec::new(),
+            });
             if burst.candidates.len() < bound {
                 burst.candidates.push(trigger);
                 false
@@ -1022,8 +1053,10 @@ impl HostShared {
         Ok(())
     }
 
-    /// One instance's burst: each channel's strongest wake (`rules::choose`), unless its cool-down
-    /// or a day cap holds it (counted, never recorded); a wake that fills a cap says so once.
+    /// One instance's burst: each channel's strongest wake (`rules::choose`) of those its cool-down
+    /// and the day caps let through; a wake that fills a cap says so once. A candidate one of them
+    /// holds is counted once for the channel, never recorded, and takes no other one of the burst
+    /// with it: a matter told only once has no second record (since 0.12.205).
     fn wake_burst(
         &self,
         burst: &Burst,
@@ -1038,31 +1071,41 @@ impl HostShared {
             .map(|candidate| (candidate.kind, candidate.code.as_str()))
             .collect::<Vec<_>>();
         let day_of = |unix_ms: u64| self.agent_wake.local_day(unix_ms);
-        for choice in rules::choose(&config.rules, &kinds, alias) {
-            let (Some(rule), Some(trigger)) = (
-                config.rules.get(choice.rule),
-                burst.candidates.get(choice.candidate),
-            ) else {
-                continue;
-            };
+        for channel in rules::channels(&config.rules, &kinds, alias) {
+            // Read anew for each channel: the wake of the one before counts toward the budget.
             let rows = self.agent_wake.memory().rows.clone();
-            let prospect = Prospect {
-                rule,
-                instance_alias: alias,
-                spelling: trigger.code.as_str(),
-            };
-            let held = guards::hold(
-                &rows,
-                &prospect,
-                config.budget_daily_cap,
-                now_unix_ms,
-                today,
-                &day_of,
-            );
-            if held.is_some() {
-                self.count_suppressed(1, now_unix_ms);
-                continue;
+            let mut held = BTreeSet::new();
+            let choice = rules::choose(&config.rules, channel, &kinds, alias, |choice| {
+                let prospect = Prospect {
+                    rule: &config.rules[choice.rule],
+                    instance_alias: alias,
+                    spelling: kinds[choice.candidate].1,
+                };
+                let hold = guards::hold(
+                    &rows,
+                    &prospect,
+                    config.budget_daily_cap,
+                    now_unix_ms,
+                    today,
+                    &day_of,
+                );
+                if hold.is_some() {
+                    held.insert(choice.candidate);
+                }
+                hold.is_some()
+            });
+            if let Some(choice) = choice {
+                // Held for one rule of the channel, told by another: not suppressed.
+                held.remove(&choice.candidate);
             }
+            self.count_suppressed(u64::try_from(held.len()).unwrap_or(u64::MAX), now_unix_ms);
+            let Some(choice) = choice else {
+                continue;
+            };
+            let (rule, trigger) = (
+                &config.rules[choice.rule],
+                &burst.candidates[choice.candidate],
+            );
             let related = burst
                 .candidates
                 .iter()
@@ -2255,6 +2298,11 @@ impl RuntimeHost {
                 AuditInput::new(),
             ))
         };
+        // A record with an outcome has its category's severity, whatever is asked for here.
+        let severity = match &record {
+            WakeRecordForTest::StopAsked | WakeRecordForTest::RunSucceeded => EventSeverity::Info,
+            _ => EventSeverity::Error,
+        };
         let (links, payload) = match record {
             WakeRecordForTest::LadderExhausted => (
                 links,
@@ -2340,9 +2388,53 @@ impl RuntimeHost {
                     AuditInput::new(),
                 )),
             ),
+            WakeRecordForTest::Observed(outcome) => (
+                links,
+                EventPayloadDraft::from(RuntimePayloadDraft::lifecycle_observed(
+                    shared.owner_epoch,
+                    RuntimeLifecyclePhase::DeviceStateObserved { outcome },
+                    AuditInput::new(),
+                )),
+            ),
+            WakeRecordForTest::FailedOfNoInstance(outcome) => {
+                (shared.events.system_links()?, runtime_failed(outcome))
+            }
+            WakeRecordForTest::StopAsked => (
+                links,
+                EventPayloadDraft::from(CommandPayloadDraft::received(
+                    EventAction::ApplicationStop,
+                    AuditInput::new(),
+                )),
+            ),
+            WakeRecordForTest::RunSucceeded => (
+                links
+                    .with_task_id(
+                        issuer
+                            .mint_task_id()
+                            .map_err(|_| runtime_identifier_error())?,
+                    )
+                    .with_run_id(
+                        issuer
+                            .mint_run_id()
+                            .map_err(|_| runtime_identifier_error())?,
+                    ),
+                EventPayloadDraft::from(TaskPayloadDraft::semantic(
+                    TaskSemanticFact::TerminalCommitted {
+                        task_result: TaskOutcome::Success,
+                        final_page: None,
+                        executed_steps: Some(1),
+                        outcome: None,
+                        failure_severe: false,
+                        scheduling_disposition: None,
+                        task_timing: None,
+                        external_result: None,
+                    },
+                    AuditInput::new(),
+                )),
+            ),
         };
         shared.append_event_raw(
-            EventSeverity::Error,
+            severity,
             EventSource::Runtime,
             OriginModule::Runtime,
             EventActor::Runtime,
@@ -2374,4 +2466,14 @@ pub(crate) enum WakeRecordForTest {
     RunFailed(Outcome),
     /// Another writer's `task.failed` (the Lab's, the evidence export's), which is no terminal.
     OtherTaskFailed,
+    /// Since 0.12.205: a `device_state_observed` with `outcome`, as the idle check and the pauses
+    /// write theirs.
+    Observed(Outcome),
+    /// Since 0.12.205: `runtime.failed` with `outcome` and no instance, as the disk gate and the
+    /// policy's evaluations write theirs.
+    FailedOfNoInstance(Outcome),
+    /// Since 0.12.205: the stop of the instance's application was asked for, as a switch does.
+    StopAsked,
+    /// Since 0.12.205: a run's successful terminal.
+    RunSucceeded,
 }

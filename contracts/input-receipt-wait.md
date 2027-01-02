@@ -12,6 +12,7 @@ segmented gesture). The client uses these finite response wait allowances:
 | Operation | Response wait |
 | --- | --- |
 | Input, including tap, key, text and reset | `B + G + B + I` |
+| OpenLiveView with `ios_window` (`runtime-client` 54) | `12s + I` |
 | LiveViewControl: take_over, poll | `max(B, I)` |
 | LiveViewControl: release; CloseLiveView on a device window | `B + I` |
 | CloseLiveView on an ordinary preview | `I` |
@@ -48,7 +49,8 @@ added without changing its requested execution time.
 
 For [window control](live-view.md), a first refresh can require an emulator identity check
 (two 10 s reads plus 1 s of cleanup each) or closing a retained Android session (`B`) when
-a permanent pause prevented preparation. These paths are mutually exclusive. The client
+a permanent pause prevented preparation, or looking at an iPhone (5 s and 10 s, plus 1 s of
+cleanup each). These paths are mutually exclusive. The client
 allows the longer one before capture, failure cleanup and transport on every refresh, since
 it cannot tell which call needs it. That is 185 s in total with the defaults. This is only
 a receipt wait: it extends neither the view, the lease nor the frame's validity.

@@ -18,6 +18,10 @@
 //! | the resume not pressed, or not confirmed | nothing, or the resume | replaced | completed, `realtime_hand_over_unresumed` the cause, caused by that shortfall |
 //! | no frame could be taken before a press | nothing | stand | that failure |
 //!
+//! Since 0.12.205 `realtime_hand_over_unresumed` of a request is a record of the ledger too
+//! (`device_state_observed`, as every moment of a pause), so that what reads the ledger learns of it
+//! as it does of one at a deadline.
+//!
 //! Holds that stand are released by the caller as they always were (`ResumeScheduling`). Under a
 //! normal takeover the action answers `normal` at once: nothing is read, pressed or replaced.
 //!
@@ -89,6 +93,10 @@
 //!   ([`HostShared::put_run_out_back`]): the pause it displaced comes back in the step that would have
 //!   lifted its hold, with its reason, its start and its deadline, and the battle's row where another
 //!   write dropped it meanwhile. The looks go on as after a restart: they press nothing, and count anew.
+//!
+//! Since 0.12.205 so do they once a console's window had the device (`live_control.rs`,
+//! [`HostShared::forget_run_out_counts`]): a person may have left the battle, entered another or paused
+//! it there.
 
 use super::super::host_claims::{HostClaimWork, HostKey};
 use super::super::lease::HostClaim;
@@ -237,8 +245,9 @@ enum Sight {
 /// What the Runtime saw and pressed so far under one application's pause while a battle runs out
 /// (memory only): the pause's deadline, which tells it from another one; when the next look is due (the
 /// Runtime's monotonic clock); the rounds left that may press the resume, none once the battle was
-/// seen running; the looks one after another that showed a page outside the battle; whether a claim of
-/// a look is queued or runs; whether the battle is over; and the failures already said.
+/// seen running or a window had the device; the looks one after another that showed a page outside the
+/// battle; whether a claim of a look is queued or runs; whether the battle is over; and the failures
+/// already said.
 #[derive(Debug, Default)]
 pub(in crate::host) struct RunOutWatch {
     due_unix_ms: u64,
@@ -281,6 +290,13 @@ impl RunOutWatch {
         let left = self.rounds_left.checked_sub(1);
         self.rounds_left = left.unwrap_or(0);
         left.is_some()
+    }
+
+    /// Since 0.12.205: a person has the device. No look before counts as one of two, and the resume is
+    /// not pressed again: a battle found paused from now on may be that person's pause.
+    fn person_took_the_device(&mut self) {
+        self.rounds_left = 0;
+        self.clear_looks = 0;
     }
 }
 
@@ -351,6 +367,7 @@ impl HostShared {
         } = judged?;
         let mut run_out = None;
         let mut unwatched = None;
+        let mut replaced_here = false;
         if !judgements.found_no_battle() {
             let pressed = judgements.pressed();
             #[cfg(test)]
@@ -362,6 +379,7 @@ impl HostShared {
                 Ok((begun, warning)) => {
                     run_out = Some(begun);
                     unwatched = warning;
+                    replaced_here = true;
                 }
                 Err(failure) if ends_request(&action, &failure) => return Err(failure),
                 Err(failure) => {
@@ -401,6 +419,20 @@ impl HostShared {
             (Some(first), Some(unwatched)) => Some(first.link(CauseRelation::Secondary, unwatched)),
             (first, unwatched) => first.or(unwatched),
         };
+        // Since 0.12.205 the ledger says it too, under this request's links: the terminal record holds
+        // the answer, not its warning. Where the deadline replaced the holds, its own record says it.
+        if replaced_here
+            && let Some(unresumed) = outcome
+                .as_ref()
+                .filter(|outcome| outcome.is(RealtimeCode::HandOverUnresumed))
+        {
+            self.record_pause_moment(
+                Ok(context
+                    .request
+                    .event_links(Some(instance_id), Some(lease_id), None)),
+                unresumed.clone(),
+            );
+        }
         self.recorded(
             context,
             (instance_id, lease_id, package_id),
@@ -654,6 +686,23 @@ impl HostShared {
                 Err(error) => {
                     self.note_failed_look(&pause.alias, pause.expires_at_unix_ms, &error)?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Since 0.12.205: a console's window has taken `instance_id`'s device under its lease, so the looks at
+    /// the battles that run out on it start their counts again and press nothing
+    /// ([`RunOutWatch::person_took_the_device`]). Nothing where none runs out.
+    pub(in crate::host) fn forget_run_out_counts(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        let device = self.device_aliases(instance_id)?;
+        let mut watches = lock(&self.realtime_run_outs, HostLocation::RunRealtimeLook)?;
+        for alias in &device {
+            if let Some(watch) = watches.get_mut(alias) {
+                watch.person_took_the_device();
             }
         }
         Ok(())
@@ -913,6 +962,7 @@ impl HostShared {
             context: RealtimeRequest {
                 original: &key.request,
                 request: &request,
+                named: None,
                 holder_id: key.token.holder_id(),
                 connection_id: key.connection_id,
             },

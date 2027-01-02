@@ -10,11 +10,18 @@
 // fake answers no read of an emulator's status. A's stuck recovery is off (`backend_rows`) but in (10): a
 // failed preparation starts no ladder. Nothing reaches a device or runs a vendor's tool.
 
+use super::super::super::emulator_controller::{FAKE_EMULATOR_PORT, running_state};
+use super::super::super::gate_369_s6c::instance_status;
 use super::super::super::gate_398_rd1b::last_availability;
+use super::super::super::gate_412_b3_s2::{OPERATION, write_package};
+use super::super::handset::members::stop_at;
 use super::backends::{available, instruct_touch, recovering_rows};
 use super::*;
 use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
-use actingcommand_contract::{InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView};
+use actingcommand_contract::{
+    ContainedLabOperationRequest, InstanceDeviceChange, InstanceDeviceKind, InstanceDeviceView,
+    LabOperationSelection, LabOperationStage, LabProjectionHint,
+};
 use actingcommand_execution_kernel::DiscoveredInstanceBinding;
 
 /// The backends A's entry names, the touch backend first, in the file in use and in the changed one.
@@ -1145,6 +1152,459 @@ fn renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator() {
         .count();
     assert_eq!(said, 1, "the hold of the second start alone");
     restarted.close().expect("close the restarted host");
+}
+
+// (16) Since 0.12.205. A client asks A's lease while A's session closes for another number, so that it waits
+// in the queue as the change looks there again: `instance_not_quiet`, A on the number before, no binding
+// recorded and nothing adopted; the client's turn comes and its one tap goes to that emulator. Asked again,
+// the change is made while another request of the client, which named A before it, has not met the queue yet:
+// that one is denied, waits for nothing and taps nowhere; asked once more, it taps on the new number. Goes
+// red when a request asked for the emulator before taps on the one that A is given, and when A, renumbered,
+// takes no request any more.
+#[test]
+fn renumber_h16_no_request_asked_for_one_number_taps_on_the_other() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = devices();
+    let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+    let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| {
+        settings.with_runtime_clock(clock)
+    });
+    let host = &bench.host;
+    pause_released(host, A, 5785);
+    answer_on(&bench, &root, ids, AFTER);
+    let client = Tapper {
+        host,
+        alias: A,
+        id: ids[0],
+        connection: 5786,
+    };
+    let change = || {
+        let (receipt, outcome, _) = apply(host, CHANGED, None);
+        (receipt, outcome)
+    };
+    let tapped = || {
+        let taps = states[0].input_count.load(Ordering::Acquire);
+        (taps, registry_number(&bench))
+    };
+
+    let (asked, (receipt, outcome)) = client.asks_during_the_close(change);
+    assert_eq!(asked.state(), RuntimeReceiptState::Queued, "{asked:?}");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    assert_eq!(
+        problem(outcome),
+        InstanceChangeProblem::InstanceNotQuiet.as_str()
+    );
+    assert_eq!(tapped(), (0, Some(BEFORE.index)), "nothing changed");
+    assert_eq!(bound_records(host, A).len(), 1);
+    assert!(bench.reader.adopted().is_empty());
+    assert!(client.taps_in_turn(&asked), "its turn comes");
+    assert_eq!(tapped(), (1, Some(BEFORE.index)), "on the one before");
+
+    let (asked, (receipt, outcome)) = client.asks_before(change);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_changed(&receipt, ids, &renumbered(NUMBER), false);
+    assert_asked_too_late(host, &asked, "A renumbered");
+    assert!(!client.taps_in_turn(&asked));
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    assert_eq!(tapped(), (1, Some(AFTER.index)), "none on the one after");
+
+    assert!(client.taps_in_turn(&client.asks()), "asked once more");
+    assert_eq!(tapped(), (2, Some(AFTER.index)));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+/// A on the emulator [`BEFORE`], its session open, paused by a person; the file that puts it on [`AFTER`],
+/// not applied yet; and what a client asks of A while it is.
+struct Meanwhile {
+    ids: [InstanceId; 3],
+    state: Arc<FakeState>,
+    bench: EditBench,
+    request: RuntimeRequest,
+    /// The host's root, and the package the request names: it goes last.
+    _root: TempDir,
+}
+
+impl Meanwhile {
+    /// The client's request is made by `request` on the root and A's device, before the host starts.
+    fn start(request: impl FnOnce(&TempDir, &FakeState) -> RuntimeRequest) -> Self {
+        let root = TempDir::new().expect("tempdir");
+        let ids = [instance_id(), instance_id(), instance_id()];
+        let states = devices();
+        let request = request(&root, &states[0]);
+        let bench = start_on_emulator(&root, ids, &states, BEFORE, |settings| settings);
+        pause_released(&bench.host, A, 5790);
+        answer_on(&bench, &root, ids, AFTER);
+        Self {
+            ids,
+            state: Arc::clone(&states[0]),
+            bench,
+            request,
+            _root: root,
+        }
+    }
+
+    /// The client's answer, on a connection of its own.
+    fn answer(&self) -> RuntimeReceipt {
+        self.bench
+            .host
+            .process_request_for_test(&self.request, ConnectionId::new(5791).expect("connection"))
+            .expect("the client's answer")
+    }
+
+    /// Whether the client's request recorded an `event_type`.
+    fn recorded(&self, event_type: EventType) -> bool {
+        of_request(&self.bench.host, self.request.request_id())
+            .iter()
+            .any(|event| event.event_type() == event_type)
+    }
+
+    /// How often A's device took an input, a command of its application and a picture, whichever emulator
+    /// it was on.
+    fn touched(&self) -> [usize; 3] {
+        [
+            &self.state.input_count,
+            &self.state.application_count,
+            &self.state.capture_count,
+        ]
+        .map(|count| count.load(Ordering::Acquire))
+    }
+
+    /// A's emulator is changed while the client's request is on its way: the change closed A's session when
+    /// the request names A and makes ready what it does, and is made when the request meets A's queue.
+    /// The client's answer, with what holds of every such request: the change completes, A is on the new
+    /// number, and nothing of the request reached either emulator: it got no lease, waits for nothing and
+    /// A's device is as untouched as before.
+    fn asked_too_late(&self, label: &str) -> RuntimeReceipt {
+        let host = &self.bench.host;
+        let before = self.touched();
+        let (closed, look) = stop_at(host, MembershipPoint::SessionClosed);
+        let (ready, ask) = stop_at(host, MembershipPoint::LeaseAsked);
+        let ((receipt, outcome, _), answer) = thread::scope(|scope| {
+            let changing = scope.spawn(|| apply(host, CHANGED, None));
+            closed
+                .recv_timeout(GATE_WAIT)
+                .expect("A's session is closed");
+            let asking = scope.spawn(|| self.answer());
+            ready
+                .recv_timeout(GATE_WAIT)
+                .expect("the request is ready for the queue");
+            look.send(()).expect("let the change go on");
+            let changed = changing.join().expect("the change's thread");
+            ask.send(()).expect("let the request go on");
+            (changed, asking.join().expect("the client's thread"))
+        });
+        assert!(outcome.is_none(), "{label}: {outcome:?}");
+        assert_changed(&receipt, self.ids, &renumbered(NUMBER), false);
+        assert_eq!(registry_number(&self.bench), Some(AFTER.index), "{label}");
+        assert!(
+            !self.recorded(EventType::LeaseGranted),
+            "{label}: no lease: {answer:?}"
+        );
+        assert_eq!(claims_of_a(host), (None, Vec::new()), "{label}");
+        assert_eq!(self.touched(), before, "{label}: neither emulator");
+        answer
+    }
+
+    /// A's emulator is changed while the client's request, which came as A's session closed for it, waits in
+    /// A's queue as `kind`: the change is refused `instance_not_quiet`, A on the number before and nothing
+    /// adopted, and the request has its turn there.
+    fn waited_in_the_queue(&self, kind: ClaimKind, label: &str) {
+        let host = &self.bench.host;
+        let (closed, look) = stop_at(host, MembershipPoint::SessionClosed);
+        let ((receipt, outcome, _), answer) = thread::scope(|scope| {
+            let changing = scope.spawn(|| apply(host, CHANGED, None));
+            closed
+                .recv_timeout(GATE_WAIT)
+                .expect("A's session is closed");
+            let asking = scope.spawn(|| self.answer());
+            wait_until("the client's request in A's queue", || {
+                claims_of_a(host) == (None, vec![kind])
+            });
+            look.send(()).expect("let the change go on");
+            let changed = changing.join().expect("the change's thread");
+            (changed, asking.join().expect("the client's thread"))
+        });
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{label}: {receipt:?}"
+        );
+        assert_eq!(
+            problem(outcome),
+            InstanceChangeProblem::InstanceNotQuiet.as_str(),
+            "{label}"
+        );
+        assert_eq!(registry_number(&self.bench), Some(BEFORE.index), "{label}");
+        assert!(self.bench.reader.adopted().is_empty(), "{label}");
+        assert_ne!(
+            answer.state(),
+            RuntimeReceiptState::Denied,
+            "{label}: {answer:?}"
+        );
+        assert!(
+            self.recorded(EventType::LeaseGranted),
+            "{label}: its turn comes: {answer:?}"
+        );
+    }
+
+    fn end(self) {
+        let host = self.bench.host;
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close the host");
+    }
+}
+
+/// A person's request from the command line.
+fn from_the_cli(operation: impl FnOnce(&IdentifierIssuer) -> RuntimeOperation) -> RuntimeRequest {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let operation = operation(&ids);
+    runtime_request(&ids, operation)
+}
+
+/// A direct run of A, which takes one input on `state`, its package under `root`.
+fn direct_run(root: &TempDir, state: &FakeState) -> RuntimeRequest {
+    let task = ContainedTaskRequest::new(direct_run_package(root, state)).expect("task request");
+    from_the_cli(|ids| {
+        RuntimeOperation::run_contained_task(A, ids.mint_holder_id().expect("holder"), task)
+    })
+}
+
+fn safe_reset() -> RuntimeRequest {
+    from_the_cli(|ids| RuntimeOperation::safe_reset(A, ids.mint_holder_id().expect("holder")))
+}
+
+fn application_command(action: ApplicationLifecycleAction) -> RuntimeRequest {
+    from_the_cli(|ids| {
+        RuntimeOperation::application_lifecycle(A, ids.mint_holder_id().expect("holder"), action)
+    })
+}
+
+/// One step of the Lab on A by `selection`, its package under `root`: a page where a tap leads to another.
+fn lab_step(root: &TempDir, selection: LabOperationSelection) -> RuntimeRequest {
+    let package = write_package(
+        root,
+        (2, 1),
+        json!({
+            "id": OPERATION,
+            "from": "page_a",
+            "to": "page_b",
+            "click": {"kind": "point", "x": 1, "y": 0},
+            "unguarded_trusted_coordinate": true,
+            "retryable": false
+        }),
+    );
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    RuntimeRequest::new(
+        ids.mint_request_id().expect("request id"),
+        ids.mint_correlation_id().expect("correlation id"),
+        None,
+        EventActor::Lab,
+        EventSource::Lab,
+        unix_ms_now().expect("wall clock"),
+        RuntimeOperation::RunContainedLabOperation {
+            instance_alias: A.to_owned(),
+            holder_id: *ids.mint_holder_id().expect("holder").transport(),
+            request: ContainedLabOperationRequest {
+                package_path: text(&package),
+                selection,
+                projection_hint: LabProjectionHint::default(),
+                after: None,
+            },
+        },
+    )
+    .expect("runtime request")
+}
+
+// (17) Since 0.12.205. A direct run of A is asked while A's session closes for another number: it names A,
+// registers itself and reads its package, and meets A's queue once the change is made, which looked at a
+// queue and a lease that knew nothing of it. It is denied `runtime_instance_identity_mismatch`, without a
+// lease, a picture or an input on either emulator. Goes red when the run is judged by the registration A has
+// as it asks: it then runs whole on the new number.
+#[test]
+fn renumber_h17_a_direct_run_reading_its_package_through_the_change_runs_on_neither_number() {
+    let meanwhile = Meanwhile::start(direct_run);
+    let answer = meanwhile.asked_too_late("a direct run");
+    assert_asked_too_late(&meanwhile.bench.host, &answer, "a direct run");
+    meanwhile.end();
+}
+
+// (18) As (17), a step of the Lab: a tap by its coordinates, and an operation its package declares. Each
+// fails at its lease with that code, in its own record, no input sent: its display rule was settled by the
+// emulator before. Goes red when a step takes its lease by the registration A has as it asks.
+#[test]
+fn renumber_h18_a_lab_step_reading_its_package_through_the_change_taps_on_neither_number() {
+    for (label, selection) in [
+        (
+            "a tap of the Lab",
+            LabOperationSelection::Coordinates {
+                action: InputAction::Tap { x: 1, y: 0 },
+            },
+        ),
+        (
+            "an operation of the Lab",
+            LabOperationSelection::Operation {
+                operation_id: OPERATION.to_owned(),
+                seed: None,
+            },
+        ),
+    ] {
+        let meanwhile = Meanwhile::start(|root, _| lab_step(root, selection));
+        let answer = meanwhile.asked_too_late(label);
+        assert_eq!(
+            answer.state(),
+            RuntimeReceiptState::Failed,
+            "{label}: {answer:?}"
+        );
+        let Some(RuntimeResult::ContainedLabOperation { operation }) = answer.result() else {
+            panic!("{label}: the operation's record: {answer:?}");
+        };
+        let record = &operation.record;
+        let failure = record.failure.as_ref().expect("the operation's failure");
+        assert_eq!(failure.stage, LabOperationStage::Lease, "{label}");
+        assert_eq!(
+            failure.code,
+            HostCode::RuntimeInstanceIdentityMismatch.as_str(),
+            "{label}"
+        );
+        assert_eq!(failure.error.code, RuntimeErrorCode::RuntimeBusy, "{label}");
+        assert!(!record.input_returned, "{label}");
+        assert!(record.prepared.lease_id.is_none(), "{label}");
+        meanwhile.end();
+    }
+}
+
+// (19) As (17), a person's reset of A. Goes red when it resets the new emulator.
+#[test]
+fn renumber_h19_a_reset_named_before_the_change_resets_neither_number() {
+    let meanwhile = Meanwhile::start(|_, _| safe_reset());
+    let answer = meanwhile.asked_too_late("a reset");
+    assert_asked_too_late(&meanwhile.bench.host, &answer, "a reset");
+    meanwhile.end();
+}
+
+// (20) As (17), a launch and a stop of A's application. Goes red when either reaches the new emulator.
+#[test]
+fn renumber_h20_an_application_command_named_before_the_change_reaches_neither_number() {
+    for action in [
+        ApplicationLifecycleAction::Launch,
+        ApplicationLifecycleAction::Stop,
+    ] {
+        let label = format!("{action:?} of the application");
+        let meanwhile = Meanwhile::start(|_, _| application_command(action));
+        let answer = meanwhile.asked_too_late(&label);
+        assert_asked_too_late(&meanwhile.bench.host, &answer, &label);
+        meanwhile.end();
+    }
+}
+
+// (21) As (17), a start and a stop of A's emulator. Goes red when either is granted A's key after the change,
+// which would drive the new emulator.
+#[test]
+fn renumber_h21_an_emulator_control_named_before_the_change_drives_neither_number() {
+    for action in [EmulatorInstanceAction::Start, EmulatorInstanceAction::Stop] {
+        let label = format!("{action:?} of the emulator");
+        let meanwhile = Meanwhile::start(|_, _| {
+            from_the_cli(|_| RuntimeOperation::ControlEmulatorInstance {
+                instance_alias: A.to_owned(),
+                action,
+            })
+        });
+        let answer = meanwhile.asked_too_late(&label);
+        assert_asked_too_late(&meanwhile.bench.host, &answer, &label);
+        meanwhile.end();
+    }
+}
+
+// (22) The same requests where they reach A's queue while A's session still closes, each waiting there for
+// its turn: the change finds it at its last look and is refused, and the run, the reset and the launch have
+// their turn on the number before. (An emulator control that waits is among the refusals of (4); a step of
+// the Lab never waits in the queue.) Goes red when what a request brings to the queue denies it on the
+// device it was asked for, and when the change goes on over it.
+#[test]
+fn renumber_h22_a_request_that_waits_as_the_session_closes_is_served_on_the_number_before() {
+    let waits = |label: &str, kind: ClaimKind, meanwhile: Meanwhile| {
+        meanwhile.waited_in_the_queue(kind, label);
+        meanwhile.end();
+    };
+    waits(
+        "a direct run",
+        ClaimKind::DirectTaskRun,
+        Meanwhile::start(direct_run),
+    );
+    waits(
+        "a reset",
+        ClaimKind::InputLifecycle,
+        Meanwhile::start(|_, _| safe_reset()),
+    );
+    waits(
+        "a launch",
+        ClaimKind::InputLifecycle,
+        Meanwhile::start(|_, _| application_command(ApplicationLifecycleAction::Launch)),
+    );
+}
+
+// (23) On a host of its own, whose emulator's status is scripted: a direct run named A and made ready what
+// it does when A's emulator, the same one, answers at another port. A person's self-check recognizes it, so
+// A is bound to that port in place, before the run meets A's queue. No device was changed: the run gets its
+// lease, sends its input and ends a success. Goes red when a port bound anew gives the instance another
+// registration, which would deny what was asked of it each time its emulator comes back at another port.
+#[test]
+fn renumber_h23_a_run_whose_emulator_answers_at_another_port_meanwhile_still_runs() {
+    let root = TempDir::new().expect("tempdir");
+    let [state, ..] = devices();
+    state.emulator_control.store(true, Ordering::Release);
+    let run = direct_run(&root, &state);
+    let provider = FakeProvider::one(A, instance_id(), Arc::clone(&state));
+    let host = RuntimeHost::start(config(&root), Arc::new(provider)).expect("the host starts");
+    let moved = FAKE_EMULATOR_PORT + 1;
+    state.emulator.script_read(running_state(moved));
+    let (ready, go_on) = stop_at(&host, MembershipPoint::LeaseAsked);
+    let ran = thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            host.process_request_for_test(&run, ConnectionId::new(5795).expect("connection"))
+                .expect("the run's answer")
+        });
+        ready
+            .recv_timeout(GATE_WAIT)
+            .expect("the run is ready for the queue");
+        assert_eq!(
+            instance_status(&host, A).adb_port(),
+            Some(FAKE_EMULATOR_PORT),
+            "the port A had as the run named it"
+        );
+        let (checked, outcome, _) = ask(
+            &host,
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: A.to_owned(),
+                accept_name: None,
+            },
+        );
+        assert!(outcome.is_none(), "{checked:?} {outcome:?}");
+        assert_eq!(
+            instance_status(&host, A).adb_port(),
+            Some(moved),
+            "bound in place: {checked:?}"
+        );
+        go_on.send(()).expect("let the run go on");
+        running.join().expect("the run's thread")
+    });
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    assert!(
+        matches!(
+            ran.result(),
+            Some(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                ..
+            })
+        ),
+        "{ran:?}"
+    );
+    assert!(state.input_count.load(Ordering::Acquire) > 0, "it ran");
+    assert_eq!(instance_status(&host, A).adb_port(), Some(moved));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }
 
 // (14) The real registry: the new registration of A is built and resolved while the one before stays in

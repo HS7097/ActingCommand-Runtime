@@ -11,6 +11,13 @@ artifact store read-only, connects to no Runtime, touches no device and writes n
 not wired into any repository's CI. Whether it becomes a required gate is an open policy
 question (additions-v012 question 5).
 
+Opening the ledger has SQLite check the whole database file and keeps every record in memory. Since
+0.12.205 (#285 S2) a state root whose database file and write-ahead log are longer than 4 GiB together
+is refused before it is opened ([runtime-database.md](runtime-database.md), "A read of the whole
+file"), and no switch asks for it all the same. For a run such a root holds, write the frames its
+evidence names with the Lab's `material <ref> --out <directory>` and read a target on each with
+`recognize --scene`; the evidence's steps hold what the run recorded.
+
 ## Input
 
 - `--evidence` is the run's evidence: the answer of the Lab's `run evidence` or MCP
@@ -82,6 +89,7 @@ The command fails, and compares nothing, in these cases:
 |---|---|
 | `recognition_regression_evidence_unreadable` | an evidence file cannot be read |
 | `recognition_regression_evidence_invalid` | an evidence file is not a page of a run's evidence, its pages are of different runs, or it names no frame |
+| `state_database_whole_read_too_large` | the state root's database files are longer than 4 GiB together (`actual_bytes`, `limit_bytes`); nothing was opened |
 | `recognition_regression_ledger_unreadable` | the ledger does not open, is incomplete, or the run's events or an artifact do not read |
 | `recognition_regression_frame_unknown` | a reference names no verified capture frame of the run |
 | `recognition_regression_frame_invalid` | a referenced frame is not a PNG image, its material does not read for a reason other than its absence, or it does not decode |

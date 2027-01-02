@@ -24,7 +24,12 @@
 //! the scrub's whole-file check, how often the write-ahead log is copied back in the background,
 //! its limit, and how long it may stay over it (all read when the ledger opens). `actingd-config`
 //! revision 78 (0.12.200) adds the limit that log has while the whole-file check reads a table (read
-//! when the ledger opens).
+//! when the ledger opens). `actingd-config` revision 80 (0.12.205) adds how often at most the whole
+//! store of the Runtime's facts is written into the ledger (settable, read at every performance tick).
+//! `actingd-config` revision 81 (0.12.205) adds how fast that check reads a table and when low memory
+//! makes it yield, which were fixed until then, whether it estimates before each table if the log
+//! holds out for it, and how often in a row a table is put off before that is said (all read when the
+//! ledger opens).
 //!
 //! The section is read whole and checked whole (M387 §5.3): the tiers rise strictly within
 //! `(0, 1]`, the hysteresis lies within `(0, 1)` so each release line is below its activation
@@ -140,6 +145,39 @@ pub const WAL_LIMIT_BYTES: &str = "ledger_observer.wal_limit_bytes";
 /// Since 0.12.193: how long the log may stay longer than `wal_limit_bytes`, in milliseconds,
 /// before `ledger_wal_over_limit` says so.
 pub const WAL_OVER_LIMIT_MS: &str = "ledger_observer.wal_over_limit_ms";
+/// Since 0.12.205: how many bytes a second the scrub's check of a table reads, by its estimate (until
+/// then 32 MiB, fixed).
+pub const SCRUB_TABLE_CHECK_BYTES_PER_SECOND: &str =
+    "ledger_observer.scrub_table_check_bytes_per_second";
+/// Since 0.12.205: how many bytes that check may read at once before it waits (until then 4 MiB,
+/// fixed).
+pub const SCRUB_TABLE_CHECK_BURST_BYTES: &str = "ledger_observer.scrub_table_check_burst_bytes";
+/// Since 0.12.205: the share of the machine's physical memory, in thousandths, at or below which
+/// available memory makes that check yield (until then an eighth, fixed).
+pub const SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI: &str =
+    "ledger_observer.scrub_table_check_memory_yield_milli";
+/// Since 0.12.205: the least that line may be, in bytes, whatever the share (until then 512 MiB,
+/// fixed).
+pub const SCRUB_TABLE_CHECK_MEMORY_YIELD_MIN_BYTES: &str =
+    "ledger_observer.scrub_table_check_memory_yield_min_bytes";
+/// Since 0.12.205: the greatest that line may be, in bytes, whatever the share (until then 8 GiB,
+/// fixed). Never below the least.
+pub const SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES: &str =
+    "ledger_observer.scrub_table_check_memory_yield_max_bytes";
+/// Since 0.12.205: the share of that line, in thousandths, which available memory must reach before a
+/// check that yielded begins again (until then five quarters, fixed).
+pub const SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI: &str =
+    "ledger_observer.scrub_table_check_memory_resume_milli";
+/// Since 0.12.205: over how long, in milliseconds, the growth of the write-ahead log is measured, from
+/// which the scrub estimates before each table whether the log holds out for its check; a table for
+/// which it does not is not begun. 0, the default: nothing is measured or estimated.
+pub const SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS: &str =
+    "ledger_observer.scrub_table_check_estimate_window_ms";
+/// Since 0.12.205: after how many deferrals of one table in a row `ledger_check_table_deferred` says
+/// so, and then after each as many more; also after how many turns in a row in which its estimate kept
+/// a table from being begun it is begun all the same.
+pub const SCRUB_TABLE_CHECK_DEFERRALS_WARN: &str =
+    "ledger_observer.scrub_table_check_deferrals_warn";
 /// #422 LN-WS (R1; the stop of 2026-10-26 19:12:43): the SQLite virtual-machine steps between
 /// two looks at the clock of a read that serves a Runtime request (a view page, a subscription's
 /// replay); its budget then holds inside a statement too.
@@ -155,6 +193,19 @@ pub const FRAME_QUERY_STEPS_PER_SECOND: &str = "ledger_observer.frame_query_step
 /// #422 LN-7c Q (final-query §1.2): the live frames of one statement L of the frame cleaner, read
 /// when the Runtime starts.
 pub const FRAME_QUERY_CHUNK_FRAMES: &str = "ledger_observer.frame_query_chunk_frames";
+/// Since 0.12.205: the least time between two writes of the Runtime's whole fact store into the
+/// ledger (`runtime.fact_snapshot`), in milliseconds (600 000 by default; until then a constant
+/// 60 000). Each change is a record of its own the moment it is made; the whole store only shortens
+/// what a start replays, so a longer time writes less and leaves a start more single records to read.
+/// Settable: the host reads it at every performance tick.
+pub const FACT_SNAPSHOT_INTERVAL_MS: &str = "ledger_observer.fact_snapshot_interval_ms";
+
+/// Since 0.12.205: the whole fact store is written at most once a minute, as often as before the key,
+/// and at least once an hour while it changes, which bounds what a start replays.
+const FACT_SNAPSHOT_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 60_000,
+    max: 3_600_000,
+};
 
 /// #422 LN-7c Q: the frame queries' pace lies within 1 000 and 100 000 000 steps a second.
 const FRAME_QUERY_STEPS_PER_SECOND_RANGE: KeyRange = KeyRange::Integer {
@@ -214,6 +265,53 @@ const SCRUB_PROGRESS_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
 
 /// Since 0.12.196: a missing round is said after a day at the earliest and a year at the latest.
 const SCRUB_OVERDUE_DAYS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 365 };
+
+/// Since 0.12.205: a table's check reads 1 MiB a second at least and 1 GiB at most.
+const SCRUB_TABLE_CHECK_BYTES_PER_SECOND_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_048_576,
+    max: 1_073_741_824,
+};
+
+/// Since 0.12.205: it may read 64 KiB at once, the largest page of a database, at least and 256 MiB
+/// at most.
+const SCRUB_TABLE_CHECK_BURST_BYTES_RANGE: KeyRange = KeyRange::Integer {
+    min: 65_536,
+    max: 268_435_456,
+};
+
+/// Since 0.12.205: it yields at a hundredth of the physical memory at the lowest and at half of it at
+/// the highest.
+const SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI_RANGE: KeyRange =
+    KeyRange::Integer { min: 10, max: 500 };
+
+/// Since 0.12.205: and nowhere below 64 MiB or above 64 GiB, both for the least and for the greatest
+/// that line may be.
+const SCRUB_TABLE_CHECK_MEMORY_YIELD_BYTES_RANGE: KeyRange = KeyRange::Integer {
+    min: 67_108_864,
+    max: 68_719_476_736,
+};
+
+/// Since 0.12.205: a check that yielded begins again at that line at the earliest and at twice it at
+/// the latest, so never above the physical memory for the share alone.
+const SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_000,
+    max: 2_000,
+};
+
+/// Since 0.12.205: the log's growth is measured over a day at most, or (0) not at all; the section
+/// check keeps any other window at [`MIN_ESTIMATE_WINDOW_MS`] at least.
+const SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 86_400_000,
+};
+
+/// Since 0.12.205: the least window of the log's growth, as long as the longest time between two
+/// copies of the log, at which it is measured.
+const MIN_ESTIMATE_WINDOW_MS: u64 = 60_000;
+
+/// Since 0.12.205: a table put off twice in a row is said at the earliest, one put off a hundred times
+/// at the latest: never each time and never not at all.
+const SCRUB_TABLE_CHECK_DEFERRALS_WARN_RANGE: KeyRange = KeyRange::Integer { min: 2, max: 100 };
 
 /// Since 0.12.193: the write-ahead log is copied ten times a second at most and once a minute at
 /// least.
@@ -383,6 +481,30 @@ pub struct LedgerObserverFile {
     // file that does not name it keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scrub_whole_file_check_wal_limit_bytes: Option<Value>,
+    // Interface anchor `actingd-config` revision 80 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.205 refuses a file that names it, because the section denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fact_snapshot_interval_ms: Option<Value>,
+    // Interface anchor `actingd-config` revision 81 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.205 refuses a file that names one, because the section denies unknown members; a
+    // file that names none keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_bytes_per_second: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_burst_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_memory_yield_milli: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_memory_yield_min_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_memory_yield_max_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_memory_resume_milli: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_estimate_window_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scrub_table_check_deferrals_warn: Option<Value>,
 }
 
 /// The `buffer` member: the capture queue's tiers.
@@ -757,7 +879,74 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "SCRUB-1228",
         since: "0.12.200",
     },
+    // Since 0.12.205: read at every performance tick, where the host decides whether the store of its
+    // facts is due.
+    KeyRow {
+        name: KeyName::Exact(FACT_SNAPSHOT_INTERVAL_MS),
+        file_path: FilePath::Key,
+        value_type: ValueType::DurationMs,
+        range: FACT_SNAPSHOT_INTERVAL_RANGE,
+        default: DefaultSource::File,
+        settable: WHEN_USED,
+        reader: "#285 S1",
+        since: "0.12.205",
+    },
+    // Since 0.12.205: read when the ledger opens, as the scrub's other limits are.
+    table_check_row(
+        SCRUB_TABLE_CHECK_BYTES_PER_SECOND,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_BYTES_PER_SECOND_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_BURST_BYTES,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_BURST_BYTES_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_MEMORY_YIELD_MIN_BYTES,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_MEMORY_YIELD_BYTES_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_MEMORY_YIELD_BYTES_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS,
+        ValueType::DurationMs,
+        SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_RANGE,
+    ),
+    table_check_row(
+        SCRUB_TABLE_CHECK_DEFERRALS_WARN,
+        ValueType::Integer,
+        SCRUB_TABLE_CHECK_DEFERRALS_WARN_RANGE,
+    ),
 ];
+
+/// A key of the scrub's check of a table (since 0.12.205), read when the ledger opens.
+const fn table_check_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: AT_OPEN,
+        reader: "SCRUB-0102",
+        since: "0.12.205",
+    }
+}
 
 /// A milliseconds key read when the ledger opens, with the release that added its row.
 const fn row_since(
@@ -852,6 +1041,25 @@ pub struct LedgerObserverConfig {
     /// Since 0.12.200: the write-ahead log's limit while the scrub's whole-file check reads a table,
     /// never below `wal_limit_bytes`.
     pub scrub_whole_file_check_wal_limit_bytes: u64,
+    /// Since 0.12.205: the least time between two writes of the Runtime's whole fact store.
+    pub fact_snapshot_interval_ms: u64,
+    /// Since 0.12.205: how many bytes a second the scrub's check of a table reads, and how many at
+    /// once before it waits.
+    pub scrub_table_check_bytes_per_second: u64,
+    pub scrub_table_check_burst_bytes: u64,
+    /// Since 0.12.205: the share of the physical memory, in thousandths, at or below which available
+    /// memory makes that check yield, the least and the greatest that line may be, and the share of it
+    /// at which the check begins again.
+    pub scrub_table_check_memory_yield_milli: u64,
+    pub scrub_table_check_memory_yield_min_bytes: u64,
+    pub scrub_table_check_memory_yield_max_bytes: u64,
+    pub scrub_table_check_memory_resume_milli: u64,
+    /// Since 0.12.205: over how long the log's growth is measured for the estimate before each table;
+    /// 0: nothing is estimated.
+    pub scrub_table_check_estimate_window_ms: u64,
+    /// Since 0.12.205: after how many deferrals of one table in a row that is said, and after how many
+    /// for its estimate it is begun all the same.
+    pub scrub_table_check_deferrals_warn: u64,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -1001,6 +1209,26 @@ impl LedgerObserverConfig {
                 ConfigValueProblem::SectionCheck,
             ));
         }
+        // Since 0.12.205: the line at which a table's check yields has room between its bounds, and a
+        // window of the log's growth spans at least two of the copies it is measured at.
+        let scrub_table_check_memory_yield_min_bytes =
+            reader.count(SCRUB_TABLE_CHECK_MEMORY_YIELD_MIN_BYTES)?;
+        let scrub_table_check_memory_yield_max_bytes =
+            reader.count(SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES)?;
+        if scrub_table_check_memory_yield_max_bytes < scrub_table_check_memory_yield_min_bytes {
+            return Err(invalid(
+                SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES,
+                ConfigValueProblem::SectionCheck,
+            ));
+        }
+        let scrub_table_check_estimate_window_ms =
+            reader.duration(SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS)?;
+        if (1..MIN_ESTIMATE_WINDOW_MS).contains(&scrub_table_check_estimate_window_ms) {
+            return Err(invalid(
+                SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS,
+                ConfigValueProblem::SectionCheck,
+            ));
+        }
         Ok(Self {
             buffer_bytes,
             buffer_records: reader.count(BUFFER_RECORDS)?,
@@ -1042,6 +1270,17 @@ impl LedgerObserverConfig {
             scrub_progress_interval_ms: reader.duration(SCRUB_PROGRESS_INTERVAL_MS)?,
             scrub_overdue_days: reader.count(SCRUB_OVERDUE_DAYS)?,
             scrub_whole_file_check_wal_limit_bytes,
+            fact_snapshot_interval_ms: reader.duration(FACT_SNAPSHOT_INTERVAL_MS)?,
+            scrub_table_check_bytes_per_second: reader.count(SCRUB_TABLE_CHECK_BYTES_PER_SECOND)?,
+            scrub_table_check_burst_bytes: reader.count(SCRUB_TABLE_CHECK_BURST_BYTES)?,
+            scrub_table_check_memory_yield_milli: reader
+                .count(SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI)?,
+            scrub_table_check_memory_yield_min_bytes,
+            scrub_table_check_memory_yield_max_bytes,
+            scrub_table_check_memory_resume_milli: reader
+                .count(SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI)?,
+            scrub_table_check_estimate_window_ms,
+            scrub_table_check_deferrals_warn: reader.count(SCRUB_TABLE_CHECK_DEFERRALS_WARN)?,
         })
     }
 }

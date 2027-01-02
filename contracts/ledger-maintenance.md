@@ -59,7 +59,9 @@ the following flag rules apply to the other operations.
 `--full` (#422 LN-VERIFY, since 0.12.36, a flag without a value) makes `verify` of a formal
 root the complete read of every record ("`verify` of a formal root" below). It is never
 ignored: any operation other than `verify` refuses it with `maintenance_arguments_invalid`
-before the root is touched; a root that is not formal has one read, with or without it.
+before the root is touched; a root that is not formal has one read, with or without it. Since
+0.12.205 a formal root whose database files are longer than 4 GiB together is refused before the
+read, and `--structure` is the check for it ("On a large ledger" below).
 
 `--frame-query` (#422 LN-7c V, a flag without a value) implies `--full` and adds the frame
 query check described under the limits below. It is never ignored: any operation other than
@@ -228,13 +230,17 @@ resets nothing, and a root without the run index is not compared
 ([ledger-observer.md §11.9](ledger-observer.md)). `--frame-query`
 is `--full` with its check. The installer and `acsetup` never pass them.
 
-**On a large ledger `--full` cannot finish.** The pass's 120 s begin before it opens the file. The
-whole-file `quick_check(1)` of that open does not look at them and runs to its end (about 41 minutes
-on the production ledger of 2026-12-27), so the State digest after it finds the time over and the
-pass fails with `maintenance_budget_exceeded`, every time and before it read a record; the command
-takes no limit options. So `--full` is no check to fall back on there: `--structure` below checks the
-structure of the file, and the records are read by the Runtime's background re-check alone. Where
-`--full` does finish, it also keeps every event in memory.
+**On a large ledger `--full` is refused before the read** (#285 S2, since 0.12.205). When the main
+file and its write-ahead log of a formal root are longer than 4 GiB together, the most any pass may be
+given, `--full` and `--frame-query` fail with `state_database_whole_read_too_large` (`actual_bytes`,
+`limit_bytes`) and the developer text names `verify --structure`; only the files' lengths and the
+keyed meta row that says the root is a formal one were read. Until then the pass ran all the same and
+could not finish: its 120 s begin before it opens the file, the whole-file `quick_check(1)` of that
+open does not look at them and runs to its end, and the State digest after it found the time over and
+failed with `maintenance_budget_exceeded` before a record was read. The command takes no option for
+either limit. So `--full` is no check to fall back on there: `--structure` below checks the structure
+of the file, and the records are read by the Runtime's background re-check alone. Where `--full` does
+run, it also keeps every event in memory, and on a slow disk it can still end at its 120 s.
 
 A Missing (Segment) or candidate root behaves as before, with or without `--full`: the checked
 open, the State validation and digest, and the full status read under the limits (a Segment root
@@ -364,10 +370,10 @@ State validation and database mutex acquisition retain their owner semantics.
 The defaults bound one maintenance operation. Startup, `actingd unlock-owner` and
 `verify` of a formal root use only their deadline; their material bound is the
 authenticated Ledger extent (Workflow #375). `verify` classifies a formal root by
-its keyed meta row, as startup does. `verify --full` then verifies it in one complete
-read that reads no further than the authenticated head; its receipt's `ledger` comes from
-that read. #422 LN-7c V (`rd-1026/ln7c/final-query.md` §7 row V), opt-in: only with
-`--frame-query`, after that read passes, `verify` runs the frame cleaner's statements
+its keyed meta row, as startup does. `verify --full`, when the files are not too long for it ("On a
+large ledger" above), then verifies it in one complete read that reads no further than the
+authenticated head; its receipt's `ledger` comes from that read. #422 LN-7c V
+(`rd-1026/ln7c/final-query.md` §7 row V), opt-in: only with `--frame-query`, after that read passes, `verify` runs the frame cleaner's statements
 W, L and K, as the cleaner runs them, against the full frame view of the same records,
 over the root's `artifacts\` and `kept\` listings (directory entries only: no frame
 file is opened, hashed or read) at one clock, within the same deadline

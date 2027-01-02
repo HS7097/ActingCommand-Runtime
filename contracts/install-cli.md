@@ -45,8 +45,12 @@ files of the operations before the update but the newest one ("What an update ke
 INST-KEEP, since 0.12.133); `install leftovers` lists what is kept. The single-location kept files:
 
 - `<file>.old-<ms>`: a replaced program file, game-root item or game root;
-- `<file>.rolledback-<ms>`: a file an undo moved aside;
+- `<file>.rolledback-<ms>`: a file an undo moved aside (of the configuration and the build manifests,
+  since 0.12.205, a copy of it);
 - `actingd.config.json.prev-<ms>`: a replaced configuration (INST-3);
+- `<kept file>.copy`: since 0.12.205, a kept copy of the configuration or a build manifest, or a
+  swap's part made again as its file was put back, whose writing was cut off ("Stopped while a file is
+  replaced"); nothing reads it, and it refuses no plan;
 - `<name>.new-<ms>.part`: a file or folder an operation is staging; `<name>.abandoned-<ms>` when an
   undo abandoned it; the rescue module's `instance add` (INST-5) writes its candidate so before its
   operation opens, `<ms>` the command's own milliseconds;
@@ -434,7 +438,8 @@ stopped, and until INST-3 it leaves the configuration alone.
 6. `stage_file` for every `new` or `replace` file: the kept build's file copied to
    `<dst>.new-<ms>.part` and its SHA-256 checked.
 7. `swap_file`, `tools\` first, then `runtime\`: a replaced `<dst>` renamed `<dst>.old-<ms>`,
-   then the part renamed `<dst>`. Unchanged files are never touched.
+   then the part renamed `<dst>`; a build manifest stays at its path ("Stopped while a file is
+   replaced", below). Unchanged files are never touched.
 8. `verify_tree`: every manifest file in place.
 9. `record_state`: `state.json`'s live build is the target, installed by this operation.
 10. (INST-3: `--with-config`; INST-2: `--start`.)
@@ -540,7 +545,55 @@ rename, run `actinglab emu selfcheck <instance> --accept-name "<name>"` on each 
   `undo` may not reverse (not the last) is `actingctl_usage_invalid` (`argument` `--operation`,
   `argument_problem` `unusable`).
 
-**Status** (done) answers the layout, the live and kept builds, the pack
+**Stopped while a file is replaced** (Workflow #453, since 0.12.205). Every row finds the root by
+`runtime\BUILD-MANIFEST.json` and the state root by `actingd.config.json`. Those two files and
+`tools\BUILD-MANIFEST.json` are replaced with a copy of the old one kept first (`.old-<ms>`,
+`.prev-<ms>`) and the part then renamed over the path in one rename, so that a stop anywhere in the
+swap leaves a file there, the old one or the new one. An undo and an automatic rollback put them back
+the same way: a copy of the new one kept first (`.rolledback-<ms2>`), then the kept old one renamed over
+the path. Where the configuration or the private binding file is put back otherwise (the automatic return
+to a replaced configuration, a change a running Runtime refused, the undo of an external runner's change
+it took, the recovery of a change that allows no restart), that copy is the swap's part again
+(`<file>.new-<ms>.part`) and not a `.rolledback-`; it too is whole before it has its name, so the command
+run again goes on from a stop in its write. A rename the system refuses, another process holding the
+file open, changes nothing at the path; the command run again goes on once it is let go. Only a build
+before 0.12.205 still leaves no file there: between the two renames of its swap, and between the two by
+which its undo or its automatic rollback puts the old one back. From there:
+
+- `undo`, `op resume` and `op status`, and no other row, find the root by the folder their program lies
+  in and the unfinished operation of its `current.json`, when that journal's swap names the missing file
+  and the kept copy beside it is there (a journal that names another file is `state_invalid`, a
+  `related` link); the state root is read from the kept configuration. A file no unfinished operation
+  accounts for is not guessed: the answer is `install_root_unresolved` or
+  `install_state_root_unresolved` as before, with `operation_unfinished` naming an unfinished operation
+  as a `related` link.
+- `undo` and `op resume` first rename the kept copy back when the stop left the file away: its swap is
+  recorded started, or an undo or an automatic rollback began. They do so under the writer lock and,
+  where the command itself goes on by it, the stopped rule: not for a change made while the Runtime runs,
+  nor in the undo of a configuration replaced with a restart, whose new Runtime may run. Then they go on
+  as from any other stop. A file of a done swap that another hand took is not put back; give it back.
+- Nothing goes on by itself: the watchdog stands aside (row 7a″) until a person, or an agent, runs one.
+  Run it with a kept build's program (`install\builds\<commit>\tools\actinglab.exe`) when the live
+  one is itself between its two renames.
+- A rollback to a build before 0.12.205 that stops once a manifest's copy is kept and its part is not in
+  yet: that build's Lab, the live one by then, cannot resume it (it takes the copy for a swap half done,
+  moves nothing and answers `build_invalid` every time). Run `op resume` with the kept newer build's
+  program, or `undo`.
+
+**Status** (done) answers, since 0.12.205 and only while an operation is unfinished, where it stands and
+what goes on from there. `stopped_at`: `running` (`true` while a command holds the writer lock; `false`
+when it is free and this kind of operation holds it while it runs; `null` when the lock does not say,
+with a `note` that says whether a command still runs cannot be told: a stop, a release of a hold, a
+staging, an adopt, a host placed, and the undo of a configuration replaced with a restart, of a placement
+made while the Runtime ran or of any other operation that takes no lock); `undo` (one began); `ended`
+(its end is journalled, only `current.json` is left to retire); `step` `{n, kind, target, state}`, the
+first step not done, or the next one the undo reverses, `null` when there is none; `steps`, how many
+there are; `missing`, those of the files above it replaces that are not there now. `next`: `resume` (`op
+resume <id>`) and `undo` (`undo <id>`), each only where it goes on, and only while `running` is `false`:
+absent while a command runs, while that cannot be told, and when neither goes on. `undo` of an update or
+a rollback is left out while an actingd runs under the root or the processes cannot be read, since it
+would be refused `runtime_running` or `processes_unreadable`. Status
+always answers the layout, the live and kept builds, the pack
 register, the committed configuration SHA-256 and whether a candidate exists, the unfinished
 operation, the last finished operations, the leftovers count, and the rollback window's cheap
 parts (`rollback_window`, one row `{commit, ledger_edge_passes}` per kept build but the live one;
@@ -877,7 +930,9 @@ they cannot show is `not_evaluated`. A `StartReport` read that fails otherwise (
 not report `runtime_operation_unsupported`) fails the fail-class checks it feeds (`no_seeding`,
 `bindings`, `packs`, `instructions`, `no_dispatch`), never a vacuous pass. Only a failed
 fail-class check acts (the automatic rollback, or `post_check_failed`); `not_evaluated` never
-does.
+does. Since 0.12.205 the row `ready` also shows `timings`, how long each stage of the start and
+each instance's self-check took, as the report of a build of `runtime-client` 55 says it; nothing
+is judged by it.
 
 The `post_check` step's evidence is `{commit, checks, failed}`: every row, and the ids of the
 fail-class checks that failed. A step whose checks pass, and one that begins an automatic rollback
@@ -923,9 +978,11 @@ a read that failed) `no_seeding` requires `load` as before. The checks of the op
 read it from the newest close step before them that is not an automatic rollback's; `install
 start` reads it from the close of the operation that stopped the Runtime (`last_stop`, carried in
 its journal's `inputs` as `"first_epoch": true`), and only when that operation began no start of
-its own after its close. An automatic rollback's checks judge without it (their start follows the
-new build's Runtime, not S0's). Two cases judge a true first epoch not first, the safe side: (a) a
-close that finds no Runtime answering its status read, as when a close is resumed after the
+its own after its close. Since 0.12.205 the undo of that operation keeps the close's evidence whole,
+`kept` beside it, as it keeps a pause's (before, it was replaced, and the start after the undo of an
+update stopped in the middle failed `no_seeding` on a root started once). An automatic rollback's
+checks judge without it (their start follows the new build's Runtime, not S0's). Two cases judge a
+true first epoch not first, the safe side: (a) a close that finds no Runtime answering its status read, as when a close is resumed after the
 Runtime it stopped is gone, records `first_epoch` `false` with `first_epoch_unread`
 `runtime_not_running` and takes no fact; (b) an operation with a `start` step in any state other
 than `planned` counts as having started the Runtime itself (that start may have written the
@@ -1034,6 +1091,13 @@ not just the 4 MiB used to find the new start's open. A line over 4 MiB makes th
   [<alias>]` (absent when none; beside its `steps` where the module's answer has them), and the
   operation's outcome notes the caveat `emulators_unresolved` (`count`, `names`). Correct the entry
   with `config replace`, or the emulator and restart.
+
+**A handset without a phone** (since 0.12.205). A handset the private binding file binds no device to
+refuses no start, update, rollback or change of the configuration; nothing is scheduled on it
+([device-binding.md](device-binding.md), "Unbound handset"). The answers of `up`, `deploy`, `rollback`,
+`config replace` and `config restore` name each at their top, `unbound_handsets: [<alias>]` (absent when
+none), with the caveat `handsets_unbound` (`count`, `names`), from the live files as the command ends; a
+binding file that cannot be read then is noted with its failure.
 
 What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): the
 owed idle wakes are not
@@ -1264,10 +1328,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     the same stopped rule before anything is moved (`owner_lock_held`, `runtime_running`,
     `processes_unreadable` of `install_resume` or `install_undo`; no status read comes first, so a
     running Runtime is `owner_lock_held`), as those of `place` while stopped do; those of a
-    `config_replace` begun with a Runtime are unchanged. A crash between the swap's two renames
-    leaves no live configuration: `undo` (which then reads the file the swap kept, the input
-    `backup`) puts it back, while `resume` cannot load the root (`config_unreadable`), a known
-    limit of every `config_replace` that a later slice lifts. With a Runtime answering, the
+    `config_replace` begun with a Runtime are unchanged. Since 0.12.205 a stop between the swap's
+    two renames leaves the live configuration in place, and `undo` and `resume` both go on from it ("Stopped
+    while a file is replaced"; before, neither found the root). With a Runtime answering, the
     candidate, its commit and its answer are as before: no entry gains the member. Kept off the
     production root until 0.12.62 ("Journals across versions").
   - **Taking it back**: `config restore <backup>` puts the kept file back by the same path.
@@ -1289,9 +1352,17 @@ restore` ([lab-operations.json](lab-operations.json)).
     `--touch-backend` or `--capture-backend`, or `--device-group`, `--device-key` or
     `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting` (so was `--like`
     before 0.12.129: "An emulator like another", below); `--device-key` is
-    required (a handset is never added unbound: check-config refuses an unbound handset,
-    `device_binding_missing`), of the key's form (`unusable` otherwise). The entry is `{alias,
-    instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then `device_group`
+    required, of the key's form (`unusable` otherwise). These two commands, `instance add --handset`
+    and `instance device --handset`, never leave their own handset unbound: since
+    0.12.205, when check-config came to note an unbound handset (`device_binding_missing`) instead of
+    refusing it, the command itself looks, after that check and before anything live changes, for its
+    own instance's row in the binding file that goes in with the candidate, and without one is
+    `install_command_refused` `instance_invalid` with `alias` and `config_key` `device_binding`. Any
+    other handset of the file without a row is named in the step `check_config` (`unbound_handsets`)
+    and stops nothing. `config replace` and `config restore` put a file with an unbound handset in
+    place and say so ("A handset without a phone", above).
+    The entry is `{alias, instance_id, application_id, device: {kind: "handset", system: "ios"}}`,
+    then `device_group`
     and `idle: {action: "none"}` when a group is given, then the `startup_package` and
     `recognition_package` the `--like` entry names (an alias no entry of the same game has is
     `instance_invalid` with `aliases` and `game`), then `start_paused` as an emulator's; no
@@ -1373,16 +1444,44 @@ restore` ([lab-operations.json](lab-operations.json)).
     `start_paused`), and nothing else of it. Any other alias (no entry, another game or server, a
     handset's entry) is `instance_invalid` with `aliases` and `game`, before anything is written.
     `added` and the journal input then name `like` and `copied` (the members taken, by name).
-    Without `--like` an emulator's candidate, journal input and answer are those of before; a
+    Without `--like`: "The packages its server declares", next; a
     handset's `--like` is unchanged (its two members, from an entry of the same game).
+  - **The packages its server declares** (Workflow #453 P3, since 0.12.205; the coordinator's ruling, not
+    the owner's words). Without `--like`, the first application of a game included, `instance add` of an
+    emulator or a handset takes the startup package and the recognition package the game's `bundle.json`
+    declares for the asked server (`maintenance`, the uses `startup` and `recognition`;
+    [package-reference.md](package-reference.md)): the new entry names each as `startup_package` and
+    `recognition_package` `{package: <standard_packs.root>/<game>/<package_id>}`, the root as the
+    configuration writes it, where a `--like` entry's members go. Only that server's declarations are
+    read: another server's package is never taken in their place. `added` and the journal input name both,
+    `default_packages` `{startup_package, recognition_package}`, each the package's id or `null`. One the
+    server does not declare is `null` and not written, the instance added all the same, and every answer
+    of the command that has `added` notes the caveat `default_packages_undeclared` (`game`, `path` the
+    `bundle.json`, `names` the members not written). check-config judges the two as it judges any entry's:
+    it opens the recognition package, and one it refuses ends the command `config_refused_by_target`,
+    nothing swapped; it does not open the startup package, so one that cannot be used shows only at its
+    first run. With `--like` the candidate, the journal input and the answer are those of before, and a
+    member the `--like` entry does not name is not filled from the bundle. Fix round 1: **the first
+    recognition package takes one restart.** The paths are not alike there: while the running Runtime
+    uses no recognition package (its configuration names none, or none it can use), it refuses the dry
+    run of an instance that brings one (`subsystems_changed`, its `keys` `recognition_packages`). So the
+    addition takes the restart path, and with `--hot-only` it is refused, nothing swapped; the next
+    instance with a recognition package needs no restart for that. The answer says so in
+    `default_package` `{member, package_id, declared_in, note}`, in the step `dry_run` beside its
+    `restart_keys` where the restart follows: the package, the `bundle.json` that declares it, and in
+    `note` the reason and, of the refusal, what to do, in words and never as a `next`: the command without
+    `--hot-only`, which restarts the Runtime once, or that command while the Runtime is stopped. A
+    declared recognition package check-config refuses has the same member, whose `note` says that nobody
+    named the package and what to do: mend it first (`place` of a good bundle), or `--like` another entry.
   - **Requiring a hot addition or removal** (Workflow #513). Add `--hot-only` to
     `instance add <alias> …` or `instance remove <alias>` (Lab serve and MCP:
     `hot_only: true`). Only one ungrouped emulator is eligible. The default behavior
     below applies without the switch. There is no offline commit, global pause, shutdown,
     start, change of the private binding file, or fallback to `config replace` with it.
     An unsupported Runtime, a different owner or selection, a rejected check-config or
-    dry run, or a change of another instance refuses the operation. An addition starts
-    paused (`instance.added`). A removal uses only its target's existing lasting pause
+    dry run, or a change of another instance refuses the operation; so does the first
+    recognition package the Runtime would use ("The packages its server declares", above).
+    An addition starts paused (`instance.added`). A removal uses only its target's existing lasting pause
     or takes one quiet pause (`instance.removing`). A deadline pause is not borrowed.
     A successful removal takes the target's pause and only its own run-time instructions
     with it. Every remaining instruction must still match in full. The owner lock must
@@ -1402,11 +1501,14 @@ restore` ([lab-operations.json](lab-operations.json)).
     After an interruption use `op status <id>` and `op resume <id>`. Recovery never
     sends a pause or apply. With no apply sent, or a confirmed rejection, it can put
     back only the operation's own file and return only its own pause by the answering
-    epoch and revision, once. `undo` cannot bypass a possibly sent apply. A lost reply,
-    another owner's state, a changed file or missing proof keeps the operation
-    interrupted with its original error. Neither a matching reason nor the old or
-    new selection alone settles a request. An answered success can be checked again
-    without sending it again. If the pause was returned but the reconnect self-check
+    epoch and revision, once. While the owner it was sent to answers, `undo` cannot bypass
+    a possibly sent apply, and an apply whose reply was lost is settled by its terminal
+    alone, looked up in the ledger by its two ids (since 0.12.205). Without one, and with a
+    changed file, the operation stays interrupted with its original error. Neither a matching
+    reason nor the old or new selection alone settles a request. Once that owner is gone,
+    "Settling a change whose Runtime is gone" below applies; no pause is then set or
+    handed back: `next.resume` names the resume of the application when the operation's own pause
+    may still hold it. An answered success can be checked again without sending it again. If the pause was returned but the reconnect self-check
     failed, the answer reports failure and keeps the return revision, the original
     failure and the self-check cause. Recovery does not return the pause again.
     No recovery suggestion drops the restriction.
@@ -2064,15 +2166,17 @@ no binding row, device key, serial, salt or request body. It contains the privat
 `swap_file` and a distinct `apply_binding` step from the start. There is no configuration
 swap or `apply_change`: both versions have the same configuration hash. A Lab that cannot
 read the new step refuses to resume or undo this operation before running any step.
-The unfinished marker continues to hold off a start as for any other `config_replace`.
+The unfinished marker continues to hold off a start as for any other `config_replace`, but for the
+starts "Settling a change whose Runtime is gone" names.
 
 **Recovery.** Read `op status <operation_id>`. Use `op resume <operation_id>` to reconcile
 the original request; it never submits an apply. A still `planned` apply proves it was not
 sent. Once the owner, registration and files are verified, recovery restores the original
 file state, including absence, and reports `binding_not_submitted`. Once submission is
-possible, a read of the old state alone cannot rule out a late apply. Require a unique
-`command.received` and its `command.validated` or `command.rejected` with the original owner,
-request and correlation. Check the effect, terminal identity, registration and file versions.
+possible, a read of the old state alone cannot rule out a late apply while the owner it was sent
+to answers. Require a unique `command.received` and its `command.validated` or `command.rejected`
+with the original request and correlation. Check the effect, terminal identity, registration and
+file versions.
 
 - A validated apply with the intended registration and file completes the change. To
   reverse it, review a new comparison and issue a separate conditional change.
@@ -2081,6 +2185,94 @@ request and correlation. Check the effect, terminal identity, registration and f
 - Missing or conflicting evidence, an unconfirmed owner or a file replaced by another
   writer leaves the change unresolved. Keep the original error and identifiers. Neither
   `op resume` nor `undo` may overwrite another writer's change or replay an uncertain apply.
+  Since 0.12.205 another writer's file that the Runtime uses ends the operation, once the apply is
+  answered or was never sent (`superseded`, below).
+
+### Settling a change whose Runtime is gone
+
+Since 0.12.205, of a conditional binding (one instance or a group) and of an addition or removal
+with `--hot-only`. Another owner, or none, proves the one the request went to gone: nothing can
+take the request any more, so `op resume` and `undo` always have an end to reach. Nothing is sent.
+
+- **Another owner answers.** The terminal of the original request is looked up by its ids on the
+  current connection and kept in the journal when there is one. Whatever it says, when there is
+  none, and when that ledger cannot be read (`lookup_failed`, the failure, in the answer and the
+  journal), the operation ends only where what this owner uses (the configuration, and the
+  registration of every handset or of the instance) and the file are the same version. Both the
+  candidate: the change is in effect, `applied: true`, also when the original request had been
+  refused, since a start takes the files. Both the version before: it is not, and `op resume` ends
+  refused, `binding_not_submitted` or the Runtime's refusal where either is certain, else
+  `post_check_failed`. Any other pair stays interrupted and nothing is moved. `undo` of a change in
+  effect is `change_applied`.
+- **No Runtime runs** (no owner lock, no daemon under the root). What the journal holds decides:
+  - **A recorded success**, received or found in the ledger: the change stays with its file,
+    `applied: true`. It may have been in effect for days. `undo` is `change_applied`.
+  - **A removal that was sent** and not refused stays as well, as the ordinary removal does: a Runtime
+    that takes an instance out drops its pause, and the file from before would bring the application
+    back without the pause a person set. `undo` is `change_applied`.
+  - **A change another Runtime ran on since**, its file in place, stays too: that Runtime read the file and
+    may have used it for days. So does one that was never sent, and one that was refused: what counts is
+    that a Runtime ran on the file, not what the one asked said. `undo` is `change_applied`. Only a Runtime
+    that was ready counts. It is an owner that the owner journal of the state root
+    ([owner-journal.md](owner-journal.md)) holds after the one that was asked, or any owner of a journal
+    begun anew since, and a start's log written since it opened (`actingd-*.log`, in the root, its
+    `watchdog` folder and the console's log folder) holds actingd's `runtime_ready` line with its process
+    id.
+    - A start that took the state root and failed before it was ready does not count: the file may be why it
+      failed. **Of a removal it may have dropped the application's pause already**: a start drops, for good,
+      the pause of an application its file does not name, before it is ready. So where the file from before
+      goes back in such a case (the removal never sent, or refused), the outcome notes the caveat
+      `pause_may_be_dropped` (`names` the application): before the application may run, look whether its
+      pause is still there, and set it again if not. Nothing else that goes back says so: there was no such
+      start, or the change was an addition or a binding. That one was made is known by its records in the
+      owner journal, more than an opening and a close, or by the line a start writes once it holds the state
+      root (`actingd vendor_output`) in a start's log written since.
+    - Neither does the epoch `ledger verify` and `state-root claim` open there without a Runtime, closed or
+      cut off half way.
+    - Neither does a Runtime nothing says was ready: one started by hand without such a log, or one whose
+      log is gone.
+    - When the journal cannot be read, or a log cannot and no other one says that a Runtime ran, none
+      counts, and the answer and the operation's journal say why (`lookup_failed`).
+  - **Anything else** goes back to the file from before, from whichever step, by `op resume` and by
+    `undo`: a file in place is no proof that the change took effect. `op resume` ends refused,
+    `binding_not_submitted` or the Runtime's refusal where either is certain, else
+    `runtime_not_running`.
+- **Another change put its own file there** while the operation was unfinished: a binding file (a direct
+  `devices bind` or `devices unbind`), or the configuration of an addition or removal. Its file is neither
+  version; with no Runtime also the one from before, beside a recorded success or a sent removal. With no
+  Runtime, and with another owner that uses that file, the operation ends refused, `bindings_changed` or
+  `config_base_changed` (`path`), by `op resume` and by `undo`: that file stays, and nothing is moved. So
+  does a binding while the owner it went to uses that file, once nothing of the request can be on its way.
+  That change usually holds this one as well (a direct bind rewrites one row of the file as it is), so the
+  answer does not say whether this one is in effect: `applied`, and a binding's `changed`, are null, and
+  the `note` says so; compare before asking for it anew. Of a sent removal the note adds that the
+  application's pause may be gone. A conditional binding whose configuration another hand changed stays
+  interrupted until the configuration is back as it was.
+
+An undo that began and did not finish goes on by `op resume`. Where the change turns out to be in effect
+since, because a Runtime was started by hand on the file still in place, `op resume` ends the operation
+with the change in effect, and the undo's record goes.
+
+**While the owner it went to answers**, `op resume` of an addition or removal with a recorded success no
+longer waits for the other applications' pauses to be as they were when the apply was sent, and neither
+does the return of one refused or never sent. A recorded success still does not end while what that owner
+uses no longer compares with it: a setting changed since, or the pause of the new instance lifted.
+`op resume` then answers `way_out {steps, note}`: `restart`, which goes on beside the operation with its
+file (below), then `op resume`, which ends it under the new owner.
+
+The answers say `settled_by`: `in_use`, `answered` (the recorded success), `kept` (the removal nobody
+answered), `later_start` (another Runtime ran on the file since), `returned` or `superseded`, and say in
+`note` what nobody could compare any more. `next.up` names the start of an addition or removal that
+stays. An operation that had ended and was not retired yet keeps its recorded end.
+
+**A start goes on** beside two states of these changes, their files all in place. The watchdog starts
+a Runtime beside one that owes only its answer and beside one whose success is recorded, and names the
+operation (`unsettled_operation`, [runtime-watchdog.md](runtime-watchdog.md)); `op resume` then settles
+it as above. The Lab's `restart` goes on beside a recorded success alone and names it the same way.
+`up` ends such a one first, as `op resume` does, and names it (`settled_operation` `{operation_id,
+applied, settled_by, outcome}`, also where another change overtook it). For one that owes its answer,
+`restart`, `up` and every other installer command refuse as for any unfinished operation: with no
+Runtime, `op resume` first, then `up`.
 
 ## Conditional handset group binding
 
@@ -2114,13 +2306,15 @@ body. Use `op status <operation_id>` and
 - To restore the old file, verify the original registration of **every** member and the
   operation's file versions. Require proof either that the apply never started or that the
   original request ended in a confirmed rejection.
-- After submission, require the original owner's unique received command and validated terminal,
-  the corresponding selection and file versions and the complete adopted registry for success.
-  Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a committed
-  group to its former phone requires a new reviewed group move.
-- A missing answer, conflicting evidence, partial registration, changed owner or outside edit
-  cannot justify replay or overwriting another writer's file. Keep the original cause and both
-  request identifiers. While unresolved, `next.resume` names only the original operation.
+- After submission, and while the original owner answers, require its unique received command and
+  validated terminal, the corresponding selection and file versions and the complete adopted registry
+  for success. Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a
+  committed group to its former phone requires a new reviewed group move.
+- A missing answer, conflicting evidence, partial registration or outside edit cannot justify
+  replay or overwriting another writer's file. Keep the original cause and both request
+  identifiers. While unresolved, `next.resume` names only the original operation.
+- Once the original owner is gone, settle it as
+  [a single binding](#settling-a-change-whose-runtime-is-gone), by the whole registry.
 
 ## The Lab's rescue module (Workflow #434 LAB-3, since 0.12.48)
 
@@ -2156,7 +2350,9 @@ The rescue face:
 - **The initiator.** Every journal an operation of the module writes has `initiator` (§4.3 of the
   contract's words) from before its first step; an `undo` records its own initiator in the undo
   record; a resumed operation keeps the face its journal began with. `unlock` passes the initiator
-  as actingd's `--actor`.
+  as actingd's `--actor`; an unlock that is not done also answers `released` and `owner_lock`, and one
+  that got no report from actingd is `install_refusal` `unlock_unanswered` (#285 S2, since 0.12.205;
+  [actingd-unlock-owner.md](actingd-unlock-owner.md), "Through the Lab").
 - **No confirmation parameters.** `--plan <id>` for an apply, `--accept-ledger-one-way`,
   `--known-pause`, `--ack-guard`, `--ui-confirmed` and `--via` are refused
   (`actingctl_usage_invalid`, `argument_problem` `unknown`). `deploy`, `rollback`, `config replace`
@@ -3055,6 +3251,59 @@ The rescue face:
     `.abandoned-<ms2>`. Nothing is deleted, and no file the manifest does not name and no other
     folder under `models\` is touched. `leftovers` lists no item of a vision root, as it lists
     none of a game root.
+  - **A configuration without a `vision` section** (since 0.12.205), as a fresh root's: `vision
+    place --from <dir> --provider cpu|directml [--directml-device <identity>]` places the files and
+    writes the section, in the one operation.
+    - The files are those of the live build's `actingd vision manifest --provider <provider>`
+      (within its 30 s), compared here with what the default vision root `<root>\vision` holds; the
+      row creates that folder when it is not there (only here: nothing configured is resolved).
+      Files a person put there already are only checked, `--from` may name that folder itself, and a
+      complete one still gets its section.
+    - **`directml` names its adapter**, which its section must
+      ([actingd-check-config.md](actingd-check-config.md), "DirectML"). Without
+      `--directml-device` the one adapter a section can name on this machine is taken (`--adapters`,
+      [vision-model-folders.md](vision-model-folders.md), "The manifest"); with none or several the
+      row is `actingctl_usage_invalid` of `--directml-device` (`required`; `unusable` for one given
+      that no section can name), the answer's `adapters` listing them, before anything is written.
+      `gpu_fallback` is not written, so it is `cpu`.
+    - After the files, the step `vision_config`: the configuration with the section, every other
+      member as it was, written beside the live file, passed by the live build's check-config
+      (`--install-root <root>`), the version from before copied to `actingd.config.json.prev-<ms>`,
+      and the live file replaced in one rename, so that its path never goes without a whole file;
+      then `post_check`. The answer's `config` is `{path, section, config_sha256, backup}`.
+    - **A file laid out by hand is laid out anew, whole**: two spaces a level, one member or item a
+      line, no byte order mark, a number or an escape in its usual spelling. Every value, the order of
+      the members and the line ends stay; the version from before is kept byte for byte. A
+      configuration `new` wrote has that layout already.
+    - **The kept versions hold the salt, and a person deletes them.** `.prev-<ms>`,
+      `.rolledback-<ms2>` and `.abandoned-<ms2>` beside the configuration are whole versions of it,
+      `secret_fingerprint_salt` included; no row and no update ever deletes one (`undo` needs
+      `.prev-<ms>`, so delete that one once no undo is wanted). Each is made with the
+      access control list the configuration itself has, not the folder's, and so is the version put in
+      its place: none is open to more than the configuration was.
+    - **All or nothing.** A check-config that refuses it (`config_refused_by_target`) or does not
+      answer (`check_config_unanswered`), a live file another hand changed meanwhile
+      (`config_base_changed`; looked at again after check-config and right before the rename, so that
+      it is never written over) and a failed `post_check` (`post_check_failed`) take everything back
+      without being asked: the version from before over the configuration, then every placed file set
+      aside, a replaced one in its place. The operation ends refused, the answer `taken_back` `true`
+      with `kept` (the paths set aside) and no `next`. One stopped on the way goes on taking back
+      under `op resume`, and never ends as done. A step the machine fails (a full disk, a file held
+      open) leaves the operation unfinished as above, the configuration whole.
+    - **But never from under another hand's section.** A configuration another hand changed once the
+      section was in, or that another hand gave a `vision` section before, may name the placed files:
+      then nothing is taken back and nothing moved, and the operation stays unfinished,
+      `install_operation_interrupted` caused by `config_base_changed` (`path`), what else was found
+      (`post_check_failed`) its related link, with `taken_back` `false` and `next` naming `op resume`.
+      Put the file right (the operation's version again, or the one from before), then `op resume`.
+    - `undo` puts the version from before back over the configuration, the operation's own kept as
+      `.rolledback-<ms2>`, before it sets the files aside. With such a configuration of another hand
+      it is refused `config_base_changed`, and with the kept version gone `build_invalid`, nothing
+      moved.
+    - With a `vision` section already, both options only have to agree with it (`unusable` when one
+      does not, the answer's `provider` the section's); nothing else of the row changes. Without
+      `--provider`, a configuration without the section is refused as above, `next` the same row with
+      each provider (`cpu`, `directml`).
   - Until 0.12.62 it fell under the operating rule that kept the module's rows off the production
     root ("Journals across versions" below).
 - **The external runners of a configuration** (External runners E2, since 0.12.190;
@@ -3543,7 +3792,9 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
   every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
   only the release of its hold: every `pack_item` and its `post_check` `done`, its
   `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
-  journal that cannot be read, or of any other shape, stands aside. Workflow #453 S4's kind `new`
+  journal that cannot be read, or of any other shape, stands aside. Since 0.12.205 the tick also starts
+  beside a change that owes only its Runtime's answer, and the tick and the Lab's `restart` beside one
+  whose success is recorded ("Settling a change whose Runtime is gone"). Workflow #453 S4's kind `new`
   is off it too: a root `new` is building is not started (a watchdog before the kind reads the
   file as unreadable and stands aside as well).
 - `owner.lock` is only read, never locked. The ledger verification and check-config take their
@@ -4005,7 +4256,7 @@ table says, and its postconditions are unchanged.
 | `place_build` | `install\builds\<c>` holds the verified build | finish the rename | `install\builds\<c>` → `<c>.rolledback-<ms2>` |
 | `ledger_verify` | the target's verify exited 0 | run again | — |
 | `stage_file` | `<dst>.new-<ms>.part` holds the wanted SHA-256 | copy again | part → `.abandoned-<ms2>` |
-| `swap_file` | `<dst>` holds the new SHA-256; a replaced file's `.old-<ms>` holds the old one | finish whichever half is missing | `<dst>` → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; an added file → `.rolledback-<ms2>` |
+| `swap_file` | `<dst>` holds the new SHA-256; a replaced file's `.old-<ms>` holds the old one | finish whichever half is missing | `<dst>` → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; an added file → `.rolledback-<ms2>`. The configuration and the build manifests: "Stopped while a file is replaced" |
 | `record_state` | `state.json` says so | rewrite | rewrite the previous state |
 | `pause` | `status` shows the hold on every instance of the intent and every other pause as S0 had it (no Runtime: its pauses persist) | pause what is not yet held | — (the hold stays until `release-hold`; Workflow #515: the step's record kept whole, `kept` beside it, which `release-hold` reads) |
 | `close` | no Runtime answers; S0's head recorded | close again | — |
@@ -4021,6 +4272,7 @@ table says, and its postconditions are unchanged.
 | `apply_binding` | The original command's terminal and the live registration confirm this one private binding change | [Reconcile by id](#conditional-handset-binding), never send again | Return only an unsent change with verified ownership; never reverse a committed apply |
 | `apply_group_binding` | One command terminal, the private file and the entire registered group agree | [Reconcile the original group move](#conditional-handset-group-binding), never send again | Never undo one member or reverse a committed group move |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
+| `vision_config` | Since 0.12.205 (`vision place --provider`): `actingd.config.json` is the version with the `vision` section; the one from before is kept as `.prev-<ms>` | check the part (written again when it is not whole), then replace the file in one rename; a finding recorded as `taken_back` goes on taking back | a copy of the operation's version → `.rolledback-<ms2>`, `.prev-<ms>` renamed over `actingd.config.json`; a part → `.abandoned-<ms2>`; refused while another hand's file is there that may name the placed files |
 | `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
 | `place_host` | External runners L3 (`external-runner host place`): the version's folder holds the attachment's files and no other, and the part is gone | the part held to the journal's digests, unpacked again when it is not whole, then the rename | the version's folder → `install\runner-hosts\<kind>-<version>.rolledback-<ms2>` when the part is gone |
@@ -4038,7 +4290,8 @@ was composed from ("The base, looked at again").
 `<ms2>` is the undo's own Unix milliseconds. Crash points: before the first swap the live tree is
 untouched (resume restages, undo abandons the parts); between swaps every file is old or new,
 never torn (a rename is atomic), and between the two renames of one swap the live file is its
-`.old-<ms>` and the part waits (resume renames the part in, undo renames the `.old-<ms>` back);
+`.old-<ms>` and the part waits (resume renames the part in, undo renames the `.old-<ms>` back; the
+configuration and the build manifests stay at their path, "Stopped while a file is replaced");
 after the swaps the new tree is complete and the Runtime stopped (resume finishes, undo rolls
 back by record); after the end is journalled and before `current.json` is renamed, resume only
 renames it. While `current.json` exists every other mutating
@@ -4319,7 +4572,8 @@ the fragment registers, names the command.
     `post_check`, `release_hold`, `reverse_files`; the rescue module's place composite adds
     (Workflow #434 LAB-3, since 0.12.48) `pack_item`, its new row (Workflow #453 S4, since
     0.12.60) `write_config`, `create_state_root` and (fix round 1) `create_vision_root`, and its
-    vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; the step `apply_change` of a
+    vision place row (Workflow #453 S9, since 0.12.60) `vision_file` and (since 0.12.205)
+    `vision_config`, whose journal a build before it refuses at load; the step `apply_change` of a
     `config_replace` without a restart (Workflow #513 B1-2, since 0.12.132; listed in 0.12.180);
     an update's `prune` (#503 INST-KEEP, since 0.12.133); a host's `place_host` (External runners L3,
     since 0.12.198).
@@ -4541,6 +4795,15 @@ the fragment registers, names the command.
 - **An instance without an emulator** (since 0.12.200; "An instance the start left without an
   emulator"): `install_caveat` `emulators_unresolved` (`count`, `names` the aliases), a note of the
   outcome of every operation whose start left one, done or refused; no code, location or key is new.
+- **A handset without a phone** (since 0.12.205; the section of that name): `install_caveat`
+  `handsets_unbound` (`count`, `names` the aliases), a note of the outcome of `up`, `deploy`, `rollback`,
+  `config replace` and `config restore`; no code, location or key is new.
+- **Workflow #453 P3** (since 0.12.205; "The packages its server declares"): `install_caveat`
+  `default_packages_undeclared` (`game`, `path`, `names`), a note of every answer of `instance add` that
+  has `added`; no code, location or key is new.
+- **A removal that went back after a failed start** (since 0.12.205; "Settling a change whose Runtime is
+  gone"): `install_caveat` `pause_may_be_dropped` (`names` the application), a note of the outcome of the
+  `op resume` or `undo` that put the file from before back; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

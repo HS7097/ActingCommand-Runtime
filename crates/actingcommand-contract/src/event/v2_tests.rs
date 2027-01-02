@@ -4255,3 +4255,7 @@ mod gate_named_tap_read;
 // their closed shapes and their public projection.
 #[path = "gate_live_view_s5.rs"]
 mod gate_live_view_s5;
+// Workflow #531 (0.12.205): a completed capture's record stays what revision 21 of the ledger reads;
+// what captures measure of their own parts is not on it.
+#[path = "gate_531_capture_timing.rs"]
+mod gate_531_capture_timing;

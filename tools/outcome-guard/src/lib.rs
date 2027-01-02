@@ -15,6 +15,8 @@
 //!   release, `outcome-guard release <version>` (the release build runs it) also needs the
 //!   release's file `released/<version>.json` and, from v0.13.0 on, no pending entry (a
 //!   final of the 0.12 series may carry pending entries; coordinator decision of 2026-10-19);
+//!   since 0.12.205 a release candidate of any version has none either, and the vocabularies
+//!   are asked as the codes and locations are (coordinator ruling of 2027-01-02);
 //! - G7 key table and vocabularies = catalog (A1);
 //! - G8 naming and prefixes (A1);
 //! - G9 the fragments merge, and the released contract holds (A1), the ladder class included
@@ -766,6 +768,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: devices bind and devices unbind tell a binding the Runtime refused for a fence, which its next start takes, from one refused while somebody has the phone (Workflow #513 hot slice 6; contracts/device-binding.md, \"Choosing a device\"), by a code of the runtime host, which lab-ops does not depend on; this one function spells it",
     },
     AllowEntry {
+        path: "crates/lab-ops/src/live_view_probe/control.rs",
+        item: Some("frame_stale"),
+        checks: &[Check::G5],
+        reason: "standing: live-view control sends a refresh once more, before its one tap, only when the Runtime refused it for the age of its frame (contracts/lab-two-entries.md section 9.3, \"A probe of a window's control\"), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/runtime-client/src/client.rs",
         item: Some("RuntimeClient::instance_fact_snapshot_whole"),
         checks: &[Check::G5],
@@ -794,6 +802,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         item: Some("names_shutdown_accepted"),
         checks: &[Check::G5],
         reason: "standing: watchdog status reads who asked for the shutdown a formal close followed from the closed owner's daemon log, whose line names it by an info code of the runtime host (runtime_shutdown_accepted; contracts/runtime-interface.md, \"Who asked for an accepted shutdown\"), which the watchdog does not depend on outside its tests; this one function spells it",
+    },
+    AllowEntry {
+        path: "crates/watchdog/src/observe.rs",
+        item: Some("names_ready"),
+        checks: &[Check::G5],
+        reason: "standing: whether another Runtime ran on a change's file after the one it was asked of is read from the start logs, by the line actingd writes once it is ready (runtime_ready; contracts/install-cli.md, \"Settling a change whose Runtime is gone\"), a code of actingd, which the watchdog does not depend on; this one function spells it",
     },
     AllowEntry {
         path: "crates/actingcommand-contract/src/event/payload.rs",

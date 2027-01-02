@@ -609,6 +609,15 @@ actingcommand_contract::outcome_codes! {
         /// the wait before the next probe, absent when the hold ends; caused by the run's code).
         RecoveryRungScreenChanging => "recovery_rung_screen_changing": info / planned_stop,
         // #411 A35 (A35-S2) end
+        /// Info (Workflow #437 LADDER-FRONT, since 0.12.205). A ladder skipped the return-home rung
+        /// of a member of a device group of several: the member's own application was not in front
+        /// of the device when it was read before its package (another application or the home
+        /// screen, or no answer where the ladder did not know it in front), so the package was not
+        /// run and nothing was pressed (the rung's `recovery_rung_finished` outcome, `skipped`; the
+        /// cause of a climb's `recovery_ladder_exhausted` when no rung ran after it). Caused by
+        /// `application_foreground_unknown` when the device did not say what was in front; without a
+        /// cause it said that another application or the home screen was.
+        RecoveryRungSkippedNotInFront => "recovery_rung_skipped_not_in_front": info / none,
         // Workflow #390 DRILL-1 begin: a person's drill of an instance's ladder.
         /// Info. The trigger of a drill's ladder: a person asked for it (`DrillRecoveryLadder`);
         /// its `recovery_ladder_started` names it as the trigger's `failure_code`, stage `drill`.
@@ -638,6 +647,17 @@ actingcommand_contract::outcome_codes! {
         /// wake of that rule (or of any rule) is made again until the next local day. `config_key`
         /// names the cap, `label` the rule, `limit_count` the cap's value. No instance link.
         AgentBudgetExhausted => "agent_budget_exhausted": warning / none,
+        /// Warning (since 0.12.205; `contracts/agent-wake.md`, "What went wrong, by kind"). The
+        /// Runtime started after one that never closed (this start's record is `runtime.takeover`): it
+        /// was killed or crashed, the power went, the ledger gave a write up, or its close was not
+        /// clean. One that met a fatal error and then closed is none of these. The code of the wake
+        /// `runtime_started` makes of such a start, in its body and its row; no record of the ledger
+        /// carries it as its outcome.
+        RuntimeStartedAfterCrash => "runtime_started_after_crash": warning / none,
+        /// Info (since 0.12.205). The Runtime started with another build than the last start that
+        /// looked (`host.agent_wake_build`), and the one before it had closed. Where it is carried is
+        /// `runtime_started_after_crash`'s.
+        RuntimeStartedAfterUpdate => "runtime_started_after_update": info / none,
         /// Error. A drill was refused: a ladder holds or waits for the instance and
         /// `rules.already_running` is `suppress` (its `recovery_ladder_suppressed`, tagged
         /// `drill`, says `already_running`).
@@ -694,6 +714,26 @@ actingcommand_contract::outcome_codes! {
         /// Info (since 0.12.198). The gate opened again (keys `elapsed_ms`, how long it was closed,
         /// and `limit_bytes`, the hard line). Once for each opening.
         CapacityGateOpened => "capacity_gate_opened": info / none,
+        /// Warning (since 0.12.205; `contracts/capacity-admission.md`, "How much is stored and how
+        /// long the disk lasts"). The state root's volume has less free space than
+        /// `storage.free_warn_bytes` (keys `free_bytes`, `limit_bytes` the line, `elapsed_ms` since
+        /// it was first found so: 0 the first time). Said once as it begins and again each
+        /// `storage.warn_repeat_ms` while it lasts. It refuses nothing.
+        CapacityFreeLow => "capacity_free_low": warning / none,
+        /// Info (since 0.12.205). That volume had a tenth more free space than the line in three readings
+        /// in a row (keys `free_bytes`, `limit_bytes`, `elapsed_ms` how long the warning held).
+        CapacityFreeRecovered => "capacity_free_recovered": info / none,
+        /// Warning (since 0.12.205). At the growth of the last day that volume's free space lasts for
+        /// fewer days than `storage.days_left_warn` (keys `days_left`, `days_left_limit` the line,
+        /// `free_bytes`, `growth_bytes_per_day`, `elapsed_ms`). Said as `capacity_free_low` is.
+        CapacityDaysLow => "capacity_days_low": warning / none,
+        /// Info (since 0.12.205). In three readings in a row it lasted for half more days than the line,
+        /// or nothing grew (keys `days_left_limit`, `elapsed_ms`; `days_left` while something grows).
+        CapacityDaysRecovered => "capacity_days_recovered": info / none,
+        /// Warning (since 0.12.205). How large the ledger's database is could not be read; its cause
+        /// is the database's failure. Said once until a reading goes through; the other numbers are
+        /// reported all the same.
+        CapacityUsageUnreadable => "capacity_usage_unreadable": warning / none,
         CapacityInstallationPathFailed => "capacity_installation_path_failed": error / none,
         CapacityProjectionPoisoned => "capacity_projection_poisoned": error / none,
         CapacityRecordedFactMissing => "capacity_recorded_fact_missing": error / none,
@@ -708,6 +748,13 @@ actingcommand_contract::outcome_codes! {
         CaptureSummaryPhaseConflict => "capture_summary_phase_conflict": error / none,
         CaptureSummaryStateConflict => "capture_summary_state_conflict": error / none,
         CaptureSummaryStateInconsistent => "capture_summary_state_inconsistent": error / none,
+        /// Info (since 0.12.205; `contracts/performance-timing-signals.md`, "The parts of an
+        /// acquisition"). What captures of an application measured of their own parts, summed up
+        /// (keys `instance_id` the alias, `capture_purpose`, `capture_measures`): one
+        /// `device_state_observed` record at a run's end, under the run's links, and at most one a
+        /// minute for each purpose of the captures outside a run (`elapsed_ms` the time it covers).
+        /// None where no frame measured anything.
+        CaptureTimingSummarized => "capture_timing_summarized": info / none,
         CatalogActivationNotNewer => "catalog_activation_not_newer": error / none,
         CatalogActiveGenerationChanged => "catalog_active_generation_changed": error / none,
         CatalogActiveSourceMismatch => "catalog_active_source_mismatch": fatal / none,
@@ -1760,7 +1807,9 @@ actingcommand_contract::outcome_codes! {
         StrategyProposalInvalid => "strategy_proposal_invalid": error / none,
         StrategyVersionPatchInvalid => "strategy_version_patch_invalid": error / none,
         StuckRecoveryInstanceUnknown => "stuck_recovery_instance_unknown": error / none,
-        SuspendedLedgerIncomplete => "suspended_ledger_incomplete": error / none,
+        // `suspended_ledger_incomplete` is retired in 0.12.205: the suspension report reads the
+        // SQLite ledger alone, and a read its deadline cuts gives a report that names what it left
+        // out. A root still in segment format is `suspended_ledger_unavailable`.
         SuspendedLedgerUnavailable => "suspended_ledger_unavailable": error / none,
         SyntheticRequestInvalid => "synthetic_request_invalid": error / none,
         SystemClockOverflow => "system_clock_overflow": error / none,
@@ -1974,6 +2023,15 @@ actingcommand_contract::outcome_codes! {
         /// instance stays as last known.
         EmulatorStateReadFailed => "emulator_state_read_failed": warning / none,
         // ---- #411 A48: end
+        // ---- A status that contradicts itself (0.12.205; `contracts/emulator-control.md`): begin
+        /// Warning. The vendor's tool denies that the instance's Android started and still carries a
+        /// launch error, while its own state says that the start finished and gives an ADB port; ADB
+        /// was asked there (keys `alias`, `launch_error_code` the tool's, `adb_port`, `running`
+        /// whether ADB answered). Answered, the Runtime takes the emulator as running; silent, as the
+        /// tool says, ADB's failure its cause. A `device_state_observed` record under the instance and
+        /// a report line, once for as long as the tool goes on so and ADB's answer stays the same.
+        EmulatorStatusContradictory => "emulator_status_contradictory": warning / none,
+        // ---- A status that contradicts itself: end
         // ---- The emulator under a number (0.12.200; `contracts/provider-startup.md`): begin
         /// Error. Another emulator than the one the instance was last bound to is under its number, by
         /// its name (keys `alias`, `instance_index`, `instance_name` the name its own is to have,
@@ -2382,6 +2440,35 @@ actingcommand_contract::outcome_vocabulary! {
         Stop => "stop",
         StartupPackage => "startup_package",
         LeaseRenewal => "lease_renewal",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #531: what the captures a `capture_timing_summarized` sums up were taken for
+    /// (vocabulary `capture_purpose`).
+    pub enum CapturePurpose: "capture_purpose" {
+        /// One run's, to its end.
+        Run => "run",
+        /// The monitor's probes.
+        Monitor => "monitor",
+        /// The frames a control window of a live view acts on.
+        LiveControl => "live_control",
+        /// Every other frame taken outside a run: a client's observations, a Lab operation's
+        /// frames, the Runtime's own looks at a screen.
+        Observation => "observation",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #531: a number of `actingcommand_device::CaptureTiming`, its word the member's
+    /// name, which ends in the number's unit (vocabulary `capture_measure`).
+    pub enum CaptureMeasure: "capture_measure" {
+        FrameAge => "frame_age_us",
+        StreamFirstFrame => "stream_first_frame_us",
+        Decode => "decode_us",
+        AcibRequest => "acib_request_ms",
+        AcibCommand => "acib_command_ms",
+        ChildCpu => "child_cpu_us",
     }
 }
 
@@ -4287,6 +4374,15 @@ actingcommand_contract::outcome_codes! {
         /// positive above, negative below); never the reading or the expectation, and the daemon's
         /// log line names no number.
         Drift => "resource_book_drift": warning / none,
+        /// Info (Workflow #515, since 0.12.205). A real reading a run published of a key whose row was
+        /// in force on the record it replaced was what the book expected, or lay within the range it
+        /// expected: told whether the instance's switch is on or off, since a reading compared with
+        /// nothing tells nothing either way. One `device_state_observed` record for each such key under
+        /// the links of the run whose reading it was, never a `runtime.failed`. Keys `alias`,
+        /// `fact_key`, `match_exact` (false of a reading that only lay within a range, which does not
+        /// say that the booked amount is right), `operation`, and `first_run_id`, absent while no run
+        /// booked on the row; no amount, no count and no instant.
+        Matched => "resource_book_matched": info / none,
     }
 }
 
@@ -5042,7 +5138,8 @@ actingcommand_contract::outcome_codes! {
         /// `due_at_unix_ms`, but its battle was not seen running: the resume was not pressed or not
         /// confirmed (its `caused_by`, `realtime_not_pressed` or `realtime_unconfirmed`). The game may
         /// still be paused; the Runtime looks again and presses the resume of a paused battle in the
-        /// rounds left. The cause of the completed request's success code. Since 0.12.197 also of a
+        /// rounds left. The cause of the completed request's success code, and since 0.12.205 a
+        /// `device_state_observed` record under that request too. Since 0.12.197 also of a
         /// takeover handed over at its deadline, then the cause of the battle's application's
         /// `realtime_hand_over_at_deadline` and a line of the daemon's log; its `caused_by` is then also
         /// a failure before anything was seen (a capture's, a package that does not load).
@@ -5136,6 +5233,13 @@ actingcommand_contract::outcome_codes! {
         ControlUnsupported => "live_view_control_unsupported": error / none,
         /// A gesture names a point outside the refreshed picture, before inverse sampling.
         ControlPointOutside => "live_view_control_point_outside": error / none,
+        /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
+        /// open, or its controller's refresh or gesture was not carried out and the control given
+        /// back: the Runtime looked at the phone first and it was not as it has to be
+        /// (`live_view_phone_state`). Why a look gave no answer is `ios_front_problem`, with
+        /// `acib`'s own word (`acib_problem`) where it answered one; such a look takes no control
+        /// back. Denied; nothing was sent to the phone's screen.
+        PhoneUnready => "live_view_phone_unready": error / none,
         /// Info (since 0.12.182; the coordinator's rulings of 12-20 on S2, item 3). A view opened:
         /// the views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
         /// line only, numbers and nothing of a frame.
@@ -5202,6 +5306,24 @@ actingcommand_contract::outcome_vocabulary! {
         WriterThread => "writer_thread",
         /// The platform has no surface (it exists on Windows only).
         Platform => "platform",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.205 (vocabulary `live_view_phone_state`; `contracts/live-view.md`, "An iPhone's
+    /// window"): what of an iPhone kept its window from opening or its controller's action from
+    /// being carried out (`live_view_phone_unready` carries it).
+    pub enum LiveViewPhoneState: "live_view_phone_state" {
+        /// The phone streams its screen, and no work of the Runtime holds the phone.
+        ScreenStreamed => "screen_streamed",
+        /// The phone did not tell clearly whether it streams its screen.
+        StreamUnknown => "stream_unknown",
+        /// The phone is not listed over USB.
+        NotOnUsb => "not_on_usb",
+        /// The phone was unplugged and plugged in again since the takeover's first look.
+        PluggedAgain => "plugged_again",
+        /// The look gave no answer, so nothing is known of the phone: a control stays.
+        Unread => "unread",
     }
 }
 // ---- The console's live view, S2: end ----

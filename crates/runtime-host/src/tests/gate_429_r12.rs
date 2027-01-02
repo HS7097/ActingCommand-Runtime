@@ -85,7 +85,7 @@ fn summary(
 
 /// What the Runtime says of its own start: its owner epoch and when it began.
 fn start_report(client: &mut TestClient) -> RuntimeStartReport {
-    let request = client.request(RuntimeOperation::StartReport);
+    let request = client.request(RuntimeOperation::start_report());
     let receipt = client.send(&request);
     let Some(RuntimeResult::StartReport { report }) = receipt.result() else {
         panic!("a start report: {receipt:?}");

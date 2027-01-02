@@ -43,6 +43,13 @@
 //! generation in the state store), the decision memory's value records (LN-3 writes them),
 //! other artifact references, workbench snapshot sets and lifecycle records (each start writes
 //! its own).
+//!
+//! 0.12.205: [`write_synthetic_schedule`] writes those policy records, for a read of the closed
+//! root alone (`actingd suspended`; no start follows, for the reason above): rounds of scheduled
+//! runs of the same pairs, each with its dispatch intent and admission, its terminal, its execution
+//! record, its pair's value record and a planning signal, and one daemon start before the last
+//! round. Its identifiers have a namespace of their own, so one root can hold it and a history of
+//! the mix.
 
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
@@ -56,7 +63,7 @@ use actingcommand_artifact_store::{
     ArtifactStoreResult, ArtifactWriteContext, ArtifactWriteRequest,
 };
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::{Code, Location};
+use actingcommand_contract::outcome::{Code, Location, Outcome};
 use actingcommand_contract::page_projection::Rect;
 use actingcommand_contract::{
     ArtifactIssuePolicy, ArtifactKind, ArtifactLinksDraft, ArtifactProducer,
@@ -65,7 +72,11 @@ use actingcommand_contract::{
     EventActor, EventDraft, EventId, EventLinksDraft, EventOrigin, EventPayloadDraft,
     EventSeverity, EventSource, FactContent, FactPayloadDraft, FactRecord, FactScope, FactValue,
     IdentifierIssuer, InputAction, InputPayloadDraft, InstanceId, IssuedCorrelationId,
-    IssuedFrameId, IssuedInstanceId, IssuedRunId, OriginModule, OwnerEpoch,
+    IssuedFrameId, IssuedInstanceId, IssuedRunId, OriginModule, OwnerEpoch, PerformanceContext,
+    PolicyActivitySample, PolicyAdmissionRecord, PolicyBudgetReceipt, PolicyControlStateRecord,
+    PolicyDispatchEventData, PolicyExecutionEventData, PolicyExecutionOutcome, PolicyFailureClass,
+    PolicyFailureDisposition, PolicyFailureRecord, PolicyJournalDispatchRecord, PolicyPayloadDraft,
+    PolicyPlanningSignalEventData, PolicyPlanningSignalKind, PolicyReasonRecord,
     RecognitionCandidateScore, RecognitionCandidateScores, RecognitionPayloadDraft,
     RecognitionVerdict, RecognizedTarget, RecognizedTargetRole, RetentionClass, RuntimeFactRecord,
     RuntimeFactScope, RuntimePayloadDraft, TASK_RECOGNITION_CANDIDATE_SCORE_LIMIT,
@@ -81,6 +92,11 @@ use std::time::Instant;
 
 /// The issuer namespace every synthetic identifier carries: `SYNTHETI` in hex.
 const FIXED_NAMESPACE: &str = "53594e5448455449";
+/// 0.12.205: the namespace of the identifiers of [`write_synthetic_schedule`]: `SCHEDULE` in hex.
+const SCHEDULE_NAMESPACE: &str = "5343484544554c45";
+/// 0.12.205: the records of one scheduled run: its dispatch intent and admission, its terminal, its
+/// execution record, its pair's value record and a planning signal.
+const SCHEDULED_RUN_RECORDS: u64 = 6;
 /// The salt of the generator's secret fingerprints (its records carry no secret field).
 const FINGERPRINT_SALT: &[u8] = b"ln1-synthetic-ledger";
 /// The frame size every capture and recognition record names.
@@ -223,6 +239,21 @@ impl SyntheticLedgerSpec {
     }
 }
 
+/// 0.12.205: what [`write_synthetic_schedule`] writes: `rounds` rounds of scheduled runs, each round
+/// one run of every pair: each of the `tasks` policy tasks `synthetic-task-<nn>` on each instance,
+/// which a policy record names by its alias. Every third pair fails and is paused in every round, so
+/// its failures in a row are the round's number; the others succeed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntheticScheduleSpec {
+    pub instances: Vec<SyntheticInstance>,
+    pub tasks: u64,
+    pub rounds: u64,
+    /// The time of the one daemon start (`runtime.started`), which the last round follows; each
+    /// round before it starts `round_interval_ms` before the next one.
+    pub started_at_unix_ms: u64,
+    pub round_interval_ms: u64,
+}
+
 /// What [`write_synthetic_ledger`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SyntheticLedgerReport {
@@ -258,6 +289,38 @@ pub fn write_synthetic_ledger(
     database: &RuntimeDatabase,
     spec: &SyntheticLedgerSpec,
 ) -> GlobalLedgerResult<SyntheticLedgerReport> {
+    write_history(database, spec, FIXED_NAMESPACE, |generator| {
+        generator.write()
+    })
+}
+
+/// 0.12.205: appends the scheduler's history `schedule` says to the closed formal root of
+/// `database`, as [`write_synthetic_ledger`] appends its own; `runs` of the report are its
+/// scheduled runs. No Runtime starts on the result: its dispatches name no catalog generation.
+pub fn write_synthetic_schedule(
+    database: &RuntimeDatabase,
+    schedule: &SyntheticScheduleSpec,
+) -> GlobalLedgerResult<SyntheticLedgerReport> {
+    let pairs = schedule.instances.len() as u64 * schedule.tasks;
+    let spec = SyntheticLedgerSpec {
+        first_timestamp_unix_ms: schedule.started_at_unix_ms,
+        ..SyntheticLedgerSpec::new(
+            schedule.rounds * pairs * SCHEDULED_RUN_RECORDS + 1,
+            schedule.instances.clone(),
+        )
+    };
+    write_history(database, &spec, SCHEDULE_NAMESPACE, |generator| {
+        generator.schedule(schedule)
+    })
+}
+
+/// Writes the history `write` generates of `spec`, its identifiers in `namespace`, and reports it.
+fn write_history(
+    database: &RuntimeDatabase,
+    spec: &SyntheticLedgerSpec,
+    namespace: &'static str,
+    write: impl FnOnce(&mut Generator<'_>) -> GlobalLedgerResult<()>,
+) -> GlobalLedgerResult<SyntheticLedgerReport> {
     spec.validate()?;
     let started = Instant::now();
     let limits = MaintenanceLimits::default();
@@ -279,8 +342,13 @@ pub fn write_synthetic_ledger(
                 spec.first_timestamp_unix_ms,
             )?)
         };
-        let mut generator = Generator::new(spec, SyntheticAppender::open(database)?, frame_store)?;
-        generator.write()?;
+        let mut generator = Generator::new(
+            spec,
+            namespace,
+            SyntheticAppender::open(database)?,
+            frame_store,
+        )?;
+        write(&mut generator)?;
         generator.report(started)
     })();
     match (written, maintenance.close()) {
@@ -322,6 +390,10 @@ struct Generator<'a> {
     issuer: IdentifierIssuer,
     /// `_` and the issuer's namespace, as it appears in every identifier the issuer mints.
     issuer_namespace: String,
+    /// The namespace the written identifiers have in its place.
+    namespace: &'static str,
+    /// 0.12.205: the time of the next records in place of the spec's, where it is set.
+    at_unix_ms: Option<u64>,
     /// LN-8d: the root's artifact store, which stores the frames the mix stores.
     frame_store: Option<ArtifactStore>,
     fingerprinter: Sha256SecretFingerprinter,
@@ -346,6 +418,7 @@ struct Generator<'a> {
 impl<'a> Generator<'a> {
     fn new(
         spec: &'a SyntheticLedgerSpec,
+        namespace: &'static str,
         appender: SyntheticAppender<'a>,
         frame_store: Option<ArtifactStore>,
     ) -> GlobalLedgerResult<Self> {
@@ -361,7 +434,7 @@ impl<'a> Generator<'a> {
                 &error,
             )
         })?;
-        let namespace = probe
+        let issued_namespace = probe
             .as_str()
             .and_then(|text| text.strip_prefix("evt_"))
             .and_then(|hex| hex.get(..16))
@@ -375,7 +448,9 @@ impl<'a> Generator<'a> {
         let first_sequence = appender.next_sequence()?;
         Ok(Self {
             spec,
-            issuer_namespace: format!("_{namespace}"),
+            issuer_namespace: format!("_{issued_namespace}"),
+            namespace,
+            at_unix_ms: None,
             issuer,
             frame_store,
             fingerprinter: Sha256SecretFingerprinter::new(FINGERPRINT_SALT)?,
@@ -456,6 +531,9 @@ impl<'a> Generator<'a> {
     /// The time of the next `records` records, which share one (LN-WS: the inverted record's
     /// time when it is among them).
     fn timestamp_of(&self, records: u64) -> GlobalLedgerResult<u64> {
+        if let Some(at_unix_ms) = self.at_unix_ms {
+            return Ok(at_unix_ms);
+        }
         if let Some(inversion) = self.spec.inversion
             && (self.written..self.written.saturating_add(records)).contains(&inversion.record)
         {
@@ -984,6 +1062,191 @@ impl<'a> Generator<'a> {
         )
     }
 
+    /// 0.12.205: the rounds of `schedule`, with the daemon start before the last one. The records of
+    /// one run have one time, 1 ms after the run before it.
+    fn schedule(&mut self, schedule: &SyntheticScheduleSpec) -> GlobalLedgerResult<()> {
+        for round in 1..=schedule.rounds {
+            let before_the_last = (schedule.rounds - round) * schedule.round_interval_ms;
+            let mut at_unix_ms = schedule.started_at_unix_ms.saturating_sub(before_the_last);
+            self.at_unix_ms = Some(at_unix_ms);
+            if round == schedule.rounds {
+                let links = self.links_without_a_run()?;
+                self.push(
+                    (EventSource::Runtime, OriginModule::Runtime),
+                    links,
+                    RuntimePayloadDraft::started(EventAction::RuntimeStart, AuditInput::new())
+                        .into(),
+                )?;
+            }
+            for (position, instance) in schedule.instances.iter().enumerate() {
+                for task in 0..schedule.tasks {
+                    at_unix_ms += 1;
+                    self.at_unix_ms = Some(at_unix_ms);
+                    let fails = (position as u64 + task).is_multiple_of(3);
+                    self.scheduled_run(instance, task, if fails { round } else { 0 })?;
+                }
+            }
+        }
+        self.flush()
+    }
+
+    /// The links of one record of no run.
+    fn links_without_a_run(&self) -> GlobalLedgerResult<EventLinksDraft> {
+        let failed =
+            |error: actingcommand_contract::IdentifierIssuanceError| issue_failure(error.code());
+        Ok(EventLinksDraft::default()
+            .with_request_id(self.issuer.mint_request_id().map_err(failed)?)
+            .with_correlation_id(self.issuer.mint_correlation_id().map_err(failed)?)
+            .with_action_id(self.issuer.mint_action_id().map_err(failed)?))
+    }
+
+    /// One scheduled run of the policy task `task` on `instance`, which ends `failures` failed runs
+    /// of its pair in a row (0: it succeeded): the [`SCHEDULED_RUN_RECORDS`].
+    fn scheduled_run(
+        &mut self,
+        instance: &SyntheticInstance,
+        task: u64,
+        failures: u64,
+    ) -> GlobalLedgerResult<()> {
+        let at_unix_ms = self.timestamp()?;
+        let scheduler = (EventSource::Scheduler, OriginModule::Policy);
+        let task_id = format!("synthetic-task-{task:02}");
+        let instance_id = instance.alias.clone();
+        let decision_id = format!("decision:synthetic:{}", self.next_sequence);
+        let failed =
+            |error: actingcommand_contract::IdentifierIssuanceError| issue_failure(error.code());
+        let dispatch_links = self
+            .links_without_a_run()?
+            .with_instance_id(self.issuer.issue_registered_instance(instance.instance_id))
+            .with_task_id(self.issuer.mint_task_id().map_err(failed)?)
+            .with_run_id(self.issuer.mint_run_id().map_err(failed)?);
+        self.runs += 1;
+        let dispatch = PolicyDispatchEventData {
+            decision_id: decision_id.clone(),
+            task_id: task_id.clone(),
+            instance_id: instance_id.clone(),
+            operation_id: "synthetic-operation".to_owned(),
+            procedure_binding_digest: format!("sha256:{}", "6".repeat(64)),
+            reason_chain_id: "synthetic-reasons".to_owned(),
+            reasons: vec![PolicyReasonRecord(Outcome::new(
+                SharedCode::MaxStepsReached,
+            ))],
+            catalog_hash: format!("sha256:{}", "7".repeat(64)),
+            catalog_version: 1,
+            input_ledger_position: 1,
+            fact_snapshot_id: "synthetic-facts".to_owned(),
+            approval_fact_ids: Vec::new(),
+            urgency_milli: 0,
+        };
+        let intent_sequence = self.next_sequence;
+        self.push(
+            scheduler,
+            dispatch_links.clone(),
+            PolicyPayloadDraft::dispatch_intent(dispatch.clone(), AuditInput::new()).into(),
+        )?;
+        let admitted_sequence = self.next_sequence;
+        self.push(
+            scheduler,
+            dispatch_links.clone(),
+            PolicyPayloadDraft::dispatch_admitted(
+                dispatch,
+                synthetic_admission(at_unix_ms),
+                AuditInput::new(),
+            )
+            .into(),
+        )?;
+        let failure = (failures > 0).then(|| Outcome::new(SharedCode::ContainedTaskPageUnknown));
+        self.push(
+            (EventSource::Runtime, OriginModule::Runtime),
+            dispatch_links.clone(),
+            TaskPayloadDraft::semantic(
+                TaskSemanticFact::TerminalCommitted {
+                    task_result: if failure.is_some() {
+                        TaskOutcome::Failure
+                    } else {
+                        TaskOutcome::Success
+                    },
+                    final_page: None,
+                    executed_steps: Some(0),
+                    outcome: failure.clone(),
+                    failure_severe: failure.is_some(),
+                    scheduling_disposition: None,
+                    task_timing: None,
+                    external_result: None,
+                },
+                AuditInput::new(),
+            )
+            .into(),
+        )?;
+        let completed_sequence = self.next_sequence;
+        self.push(
+            scheduler,
+            dispatch_links,
+            PolicyPayloadDraft::execution_recorded(
+                PolicyExecutionEventData {
+                    decision_id,
+                    task_id: task_id.clone(),
+                    instance_id: instance_id.clone(),
+                    observed_at_unix_ms: at_unix_ms,
+                    outcome: match failure {
+                        Some(outcome) => synthetic_pause(outcome, at_unix_ms, failures),
+                        None => PolicyExecutionOutcome::Succeeded { runtime_ms: 1_000 },
+                    },
+                },
+                AuditInput::new(),
+            )
+            .into(),
+        )?;
+        let links = self.links_without_a_run()?;
+        self.push(
+            scheduler,
+            links,
+            PolicyPayloadDraft::control_state_recorded(
+                PolicyControlStateRecord {
+                    instance_id: instance_id.clone(),
+                    task_id: task_id.clone(),
+                    daily_counts: Vec::new(),
+                    window_counts: 0,
+                    window_runtime_ms: 0,
+                    active_window: None,
+                    failure_streak: None,
+                    retry_round: None,
+                    dispatch_clock: None,
+                    condition_reruns: None,
+                    failure_settled: None,
+                    dispatches: vec![PolicyJournalDispatchRecord {
+                        intent_sequence,
+                        admitted_sequence: Some(admitted_sequence),
+                        completed_sequence: Some(completed_sequence),
+                        failures: Some(failures),
+                    }],
+                    break_in: None,
+                },
+                AuditInput::new(),
+            )
+            .into(),
+        )?;
+        let links = self.links_without_a_run()?;
+        let signal_id = format!("signal:clock_slot:synthetic:{}", self.next_sequence);
+        self.push(
+            scheduler,
+            links,
+            PolicyPayloadDraft::planning_signal_observed(
+                PolicyPlanningSignalEventData {
+                    signal_id,
+                    instance_id,
+                    task_id: Some(task_id),
+                    kind: PolicyPlanningSignalKind::GoalMissed,
+                    outcome: Outcome::new(SharedCode::MaxStepsReached),
+                    observed_at_unix_ms: at_unix_ms,
+                    detection_budget: None,
+                },
+                AuditInput::new(),
+            )
+            .into(),
+        )
+    }
+
     /// Builds one record as the Runtime's own drafts are built (an issued event id, a sanitized
     /// draft, the persisted record), then gives its identifiers the fixed namespace.
     fn push(
@@ -1075,7 +1338,7 @@ impl<'a> Generator<'a> {
                     &error,
                 )
             })?;
-        let text = text.replace(&self.issuer_namespace, &format!("_{FIXED_NAMESPACE}"));
+        let text = text.replace(&self.issuer_namespace, &format!("_{}", self.namespace));
         let stored: StoredEventRecord = serde_json::from_str(&text).map_err(|error| {
             json_failure(
                 LedgerCode::CorruptLedgerRecord.code(),
@@ -1240,6 +1503,61 @@ fn candidate_scores(pages: &[String], matched: &str) -> RecognitionCandidateScor
             })
             .collect(),
         omitted: u32::try_from(pages.len() - listed).unwrap_or(u32::MAX),
+    }
+}
+
+/// 0.12.205: the admission of a scheduled run, under no budget.
+fn synthetic_admission(admitted_at_unix_ms: u64) -> PolicyAdmissionRecord {
+    PolicyAdmissionRecord {
+        activity: PolicyActivitySample {
+            profile_id: "synthetic-profile".to_owned(),
+            local_day: 1,
+            window_id: "synthetic-window".to_owned(),
+            window_until_unix_ms: None,
+            admitted_at_unix_ms,
+            seed: 1,
+            interval_ms: 0,
+            next_eligible_unix_ms: admitted_at_unix_ms,
+        },
+        budget: PolicyBudgetReceipt {
+            task_daily_used: None,
+            task_daily_limit: None,
+            task_window_used: None,
+            task_window_limit: None,
+            task_runtime_reserved_ms: None,
+            task_runtime_limit_ms: None,
+            activity_daily_used: None,
+            activity_daily_limit: None,
+            activity_window_used: None,
+            activity_window_limit: None,
+            activity_runtime_reserved_ms: None,
+            activity_runtime_limit_ms: None,
+        },
+    }
+}
+
+/// 0.12.205: a scheduled run that failed with `outcome`, the `failures`th in a row of the same
+/// error, and paused its pair.
+fn synthetic_pause(outcome: Outcome, at_unix_ms: u64, failures: u64) -> PolicyExecutionOutcome {
+    let count = u16::try_from(failures).unwrap_or(u16::MAX);
+    PolicyExecutionOutcome::Failed {
+        failure: PolicyFailureRecord {
+            outcome,
+            failure_identity: None,
+            reported_success: false,
+            original_class: PolicyFailureClass::Severe,
+            effective_class: PolicyFailureClass::Severe,
+            consecutive_same_error: count,
+            escalation_streak: count,
+            performance_tax_exempt: false,
+            retry_attempt: 0,
+            disposition: PolicyFailureDisposition::PausedTask,
+            retry_at_unix_ms: None,
+            runtime_ms: 1_000,
+            sensitive: false,
+            perf_context: Box::new(PerformanceContext::unavailable(at_unix_ms)),
+            condition: None,
+        },
     }
 }
 

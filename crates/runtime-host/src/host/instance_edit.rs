@@ -109,7 +109,11 @@
 //!   not confirmed on the emulator before ends only by a self-check there that passes, or with the
 //!   process, so when that emulator is gone a restart is the way out. Then, in this order: the stream kept
 //!   of the emulator before for the live views is taken down and none is opened until the change is over,
-//!   the session is closed as a changed backend's is, the records are written, and in memory the whole
+//!   the session is closed as a changed backend's is, the quiet of the queue is judged once more and the
+//!   registration of the emulator before sealed with it (since 0.12.205;
+//!   `HostShared::seal_registrations`: a request that came during the close refuses the change and is
+//!   served on that emulator, one that comes later on the word of that registration is denied), the
+//!   records are written, and in memory the whole
 //!   registration is replaced (`HostShared::replace_instance_registration_live`), over which the backends
 //!   in effect are taken again, since the registration is built of the file's; what an instruction set
 //!   would be lost otherwise. Of the emulator before nothing is kept: the self-check, the connection, the
@@ -160,6 +164,7 @@
 //!   too: another member's lease, run or waiting claim does not count, and nothing here reaches another
 //!   member.
 
+use super::device_membership::LastLook;
 use super::display_stream::DisplayHold;
 use super::failure_scope::Contained;
 use super::instance_add::resolved_registration;
@@ -801,7 +806,7 @@ impl HostShared {
             return Ok(Err(not_quiet(&plan.alias).caused_by(fence.outcome())));
         }
         let leaves_phone = matches!(plan.swap, Some(DeviceSwap::FromPhone(_)));
-        if leaves_phone && !self.phone_free_to_leave(plan.instance_id, false)? {
+        if leaves_phone && !self.phone_free_to_leave(plan.instance_id)? {
             return Ok(Err(not_quiet(&plan.alias)));
         }
         // The views' stream of the emulator before is no session of the instance: it is taken down here
@@ -832,10 +837,24 @@ impl HostShared {
                 ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
             ))));
         }
-        // A background step could start during the close. Remove the two memberships only
-        // with the final check: no other refusal can follow and the first binding is still ahead.
-        if leaves_phone && !self.phone_free_to_leave(plan.instance_id, true)? {
-            return Ok(Err(not_quiet(&plan.alias)));
+        // A request could join the queue, and a background step of the phone start, during the close.
+        // The registration before is sealed, and a phone's two memberships are removed, only with
+        // the final check: no other refusal can follow and the first binding is still ahead.
+        if plan.registration.is_some() {
+            let look = if leaves_phone {
+                LastLook::LeavesPhone
+            } else {
+                LastLook::Registration
+            };
+            if let Some(refused) = self.seal_registrations(
+                self.device_key(plan.instance_id),
+                &plan.alias,
+                &[plan.instance_id],
+                look,
+                false,
+            )? {
+                return Ok(Err(refused));
+            }
         }
         Ok(Ok(PassedEdit {
             checked,

@@ -802,6 +802,10 @@
       "type": "integer",
       "description": "How far a real reading of a key lay outside what the instance's resource book expected (Workflow #522 BOOK-B3): the reading less the upper bound of the expectation when above it (positive), less the lower bound when below it (negative); never 0, and neither the reading nor the expectation itself."
     },
+    "match_exact": {
+      "type": "boolean",
+      "description": "Whether a real reading that matched the instance's resource book was the one value that could have, on resource_book_matched: true for a key that does not regenerate; false where the reading lay within a range, as for a key that regenerates, whatever it read, and a wrong booking could have matched too (Workflow #515, contracts/resource-readings.md \"Reconciliation\", since 0.12.205)."
+    },
     "booked_amount": {
       "type": "integer",
       "description": "What a package's booking of one run (resource_bookings, per run) declares that a run changes its key by, a constant of the package's task file (Workflow #522 BOOK-B6)."
@@ -1729,6 +1733,10 @@
       "type": "vocab:device_process_presence",
       "description": "Whether a vendor device process of the emulator instance was still running when the Stop's process listing last looked."
     },
+    "launch_error_code": {
+      "type": "integer",
+      "description": "The launch error the vendor's emulator tool carries for the instance, by the tool's own code (contracts/emulator-control.md \"Tool dispatch, timeouts and wait criteria\" and \"A status that contradicts itself\", since 0.12.205). Left out when it carries none."
+    },
     "capture_open_cause": {
       "type": "vocab:capture_open_cause",
       "description": "Why opening an instance's capture backend failed, as far as the backend can tell (#411 A50)."
@@ -2183,7 +2191,7 @@
     },
     "ios_front_problem": {
       "type": "vocab:ios_front_problem",
-      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN); since 0.12.196 also why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread."
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN); since 0.12.196 also why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread; since 0.12.205 also why a look at the phone for its window gave no answer, beside live_view_phone_unready."
     },
     "acib_probe_part": {
       "type": "token",
@@ -3346,9 +3354,17 @@
       "type": "integer",
       "description": "The bytes the surfaces of the open live views map, beside count the views, on live_view_surface_mapped and live_view_surface_released, the daemon's lines at each open and end of a view (the console's live view, S2, contracts/live-view.md, since 0.12.182)."
     },
+    "live_view_phone_state": {
+      "type": "vocab:live_view_phone_state",
+      "description": "What of an iPhone kept its window from opening or its controller's action from being carried out, on live_view_phone_unready; ios_front_problem and acib_problem beside it say why a look gave no answer (contracts/live-view.md \"An iPhone's window\", since 0.12.205)."
+    },
     "live_view_probe_step": {
       "type": "vocab:live_view_probe_step",
       "description": "The step at which the Lab's live-view probe could not map or read the surface of the view it opened, on lab_live_view_surface_unreadable, with os_error beside it when a system call refused (the console's live view, the Lab's probe, contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183)."
+    },
+    "live_view_tap_stop": {
+      "type": "vocab:live_view_tap_stop",
+      "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing, on lab_live_view_tap_not_sent (contracts/lab-two-entries.md section 9.3 \"A probe of a window's control\", since 0.12.205)."
     },
     "realtime_press": {
       "type": "vocab:realtime_press",
@@ -3462,6 +3478,30 @@
       "type": "vocab:ledger_check_interruption",
       "description": "The log limit or Runtime end recorded with interrupted_at_unix_ms. A memory or budget warning leaves this pair unchanged (contracts/ledger-observer.md §15, since 0.12.196)."
     },
+    "check_deferrals": {
+      "type": "list<integer>",
+      "description": "For each table of check_tables_left, in the same order, how many times in a row the background check put it off or did not begin it since it was last found sound; 0 for one that was not. Absent while all are 0. A restart goes on counting (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_not_begun": {
+      "type": "list<integer>",
+      "description": "For each table of check_tables_left, in the same order, how many times in a row the background check did not begin it for its estimate, since it was last begun; 0 for one that it did not skip so. At ledger_observer.scrub_table_check_deferrals_warn it is begun in its next turn whatever is estimated. Absent while all are 0. A restart goes on counting (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_table": {
+      "type": "name",
+      "description": "The table of the database file that a record of the ledger's background check is about (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_read_bytes": {
+      "type": "integer",
+      "description": "About how many bytes the background check reads of check_table with its indexes, by an estimate that reads a few pages of each tree (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_read_ms": {
+      "type": "duration_ms",
+      "description": "How long the background check is expected to read check_table, at its configured pace or by what its latest check of that table since the Runtime started says (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "wal_bytes_per_second": {
+      "type": "integer",
+      "description": "The bytes commits added to the database's write-ahead log a second, over the latest ledger_observer.scrub_table_check_estimate_window_ms or since the Runtime started while that is shorter (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
     "capacity_purposes": {
       "type": "list<vocab:capacity_purpose>",
       "description": "What the volume that closed the disk capacity gate is used for, on capacity_gate_closed; the capacity sample of the perf.summary beside it names the volume by the same words (contracts/capacity-admission.md \"While the gate is closed\", since 0.12.198)."
@@ -3469,6 +3509,54 @@
     "runner_host_problem": {
       "type": "vocab:runner_host_problem",
       "description": "What is wrong with the attachment (a zip and the SHA256SUMS that lists it) a host of external runners is placed from, on install_command_refused with install_refusal runner_host_attachment_invalid (External runners L3, contracts/install-cli.md \"The hosts placed in the root\", since 0.12.198)."
+    },
+    "days_left": {
+      "type": "integer",
+      "description": "For how many whole days the free space of the state root's volume lasts at growth_bytes_per_day, an estimate (contracts/capacity-admission.md \"How much is stored and how long the disk lasts\", since 0.12.205)."
+    },
+    "days_left_limit": {
+      "type": "integer",
+      "description": "The days below which the Runtime warns, storage.days_left_warn in effect (contracts/capacity-admission.md \"How much is stored and how long the disk lasts\", since 0.12.205)."
+    },
+    "growth_bytes_per_day": {
+      "type": "integer",
+      "description": "How much the ledger's database and the materials on the state root's volume grew in a day, from two readings six hours to two days apart (contracts/capacity-admission.md \"How much is stored and how long the disk lasts\", since 0.12.205)."
+    },
+    "capture_purpose": {
+      "type": "vocab:capture_purpose",
+      "description": "What the captures a capture_timing_summarized sums up were taken for (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
+    },
+    "capture_measure": {
+      "type": "vocab:capture_measure",
+      "description": "Which part of a frame's acquisition an item of capture_measures is about; the word ends in the unit of the item's four values (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
+    },
+    "measure_min": {
+      "type": "integer",
+      "description": "The least value of a capture_measure over the frames that gave it, in the unit its word ends in (since 0.12.205)."
+    },
+    "measure_median": {
+      "type": "integer",
+      "description": "The median of a capture_measure by the nearest rank, a value a frame gave, in the unit its word ends in; of an even number of values the lower of the two in the middle. Past 1024 values it is of an even sample of them (since 0.12.205)."
+    },
+    "measure_p95": {
+      "type": "integer",
+      "description": "The 95th percentile of a capture_measure by the nearest rank, a value a frame gave, in the unit its word ends in. Past 1024 values it is of an even sample of them (since 0.12.205)."
+    },
+    "measure_max": {
+      "type": "integer",
+      "description": "The greatest value of a capture_measure over the frames that gave it, in the unit its word ends in (since 0.12.205)."
+    },
+    "capture_measures": {
+      "type": "records",
+      "fields": {
+        "capture_measure": "required",
+        "count": "required",
+        "measure_min": "required",
+        "measure_median": "required",
+        "measure_p95": "required",
+        "measure_max": "required"
+      },
+      "description": "What the captures of a capture_timing_summarized measured of their own parts, one record per measure that at least one frame gave: how many frames gave it (count), and its least, median, 95th percentile and greatest value (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
     }
   },
   "vocabularies": {
@@ -7848,7 +7936,7 @@
           "description": "The shutdown command answered an errcode envelope with errcode not 0 (mumu_manager_control_errcode)."
         },
         "launch_error": {
-          "description": "info reported launch_err_code not 0 (mumu_manager_launch_error)."
+          "description": "info reported launch_err_code not 0 (mumu_manager_launch_error). Since 0.12.205 no Stop gives it."
         },
         "wait_timeout": {
           "description": "The readiness wait for the stopped state expired (mumu_manager_wait_timeout)."
@@ -10708,7 +10796,7 @@
           "description": "A running daemon was found under the installation root where the operation required it to be stopped."
         },
         "owner_lock_held": {
-          "description": "The operation found an owner lock on the state root or could not complete the unlock-owner request. Inspect the linked failure; this reason alone does not identify a running daemon."
+          "description": "The operation found the owner lock of the state root held. This reason alone does not identify a running daemon: an offline command of actingd holds the lock too while it works, such as an unlock-owner that is still running."
         },
         "processes_unreadable": {
           "description": "The command could not determine the running state from the process list, owner record, Runtime status or current configuration selection."
@@ -10793,6 +10881,9 @@
         },
         "state_root_claim_unanswered": {
           "description": "The Lab's rescue module's state-root claim got no report from the live build's actingd claim-state-root (contracts/state-root-installation.md, \"Handing a state root over\"): it did not run (the child's failure as the caused_by link), printed no report (a build before 0.12.60 refuses the subcommand as a start's arguments: foreign_other_error with the exit code and stderr), or was still running at install.child.check_config_timeout_ms and was left running (pid and config_key). path is the state root. Whether actingd handed the state root over is then not known: run the row again once no actingd runs; a hand-over that was done answers that nothing changed. (Workflow #453 S12, since 0.12.60)"
+        },
+        "unlock_unanswered": {
+          "description": "The Lab's rescue module's unlock got no report from the live build's actingd unlock-owner (contracts/actingd-unlock-owner.md, \"Through the Lab\"): it did not run (the child's failure as the caused_by link), printed no report (foreign_other_error with the exit code and stderr), or was still running at install.child.check_config_timeout_ms and was left running (pid and config_key). path is the state root. Result: the release may stand all the same, because actingd records it in the owner journal first and writes the ledger after that. The answer's released says whether the journal holds it, null when that cannot be read, and its owner_lock whether the lock is held. Operation: while the process pid runs and owner_lock is locked, it holds the lock and nothing can start on the state root, so wait for it to end and neither end it nor unlock again; then start the Runtime when released is true, and unlock again when it is false or was null: an unlock of an owner already released writes nothing, is refused as owner_unlock_not_required and answers released true. (#285 S2, since 0.12.205)"
         },
         "place_authorization_missing": {
           "description": "The Lab's rescue module's place of a plan that changes something names no authorization: --authorization is absent or blank (contracts/install-cli.md, \"The authorization a placement names\"). plan_id and game name the plan. Only --plan and a plan that changes nothing need none; the tool records a reference and grants nothing, so it never supplies one. Refused after the plan and before the hold: nothing was paused or written, no journal begun. (Workflow #463 S3-2, since 0.12.64)"
@@ -10986,8 +11077,17 @@
         "emulators_unresolved": {
           "description": "The post-start check listed instances whose emulator binding could not be resolved or whose expected name did not match. count and names identify them. Check the emulators row and the operation result: an unresolved entry introduced by a configuration change can fail that check."
         },
+        "handsets_unbound": {
+          "description": "The configuration an operation started, updated under or put in place has handsets that the private binding file binds to no device. count and names identify their applications. The operation went on: the Runtime schedules nothing on them and sends nothing to a phone, and every other application runs as before. Bind each with the Lab's devices bind, which a running Runtime takes at once unless its answer says restart_required, or take its application out with instance remove."
+        },
+        "pause_may_be_dropped": {
+          "description": "A removal of an instance with --hot-only that was never sent, or was refused, went back to the file from before, and since the Runtime it was asked of was gone a start on the file without the application had taken the state root without getting ready, as the owner journal and the start logs say (contracts/install-cli.md, \"Settling a change whose Runtime is gone\"). A start drops the pause of an application its file does not name, for good, so that start may have dropped this one's (names its alias). Result: the application is back in the configuration, perhaps without the pause somebody set. Operation: before it may run, look whether its pause is still there, and set it again if not. A note of the operation's outcome, refused or undone. (Workflow #513, since 0.12.205)"
+        },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"
+        },
+        "default_packages_undeclared": {
+          "description": "The Lab's rescue module's instance add without --like takes the startup and recognition packages the game's bundle.json declares for the server by its maintenance uses, and that server's declarations name none for one of them or both (contracts/install-cli.md, \"The packages its server declares\"): game, path that bundle.json, names the members of the entry left unwritten (startup_package, recognition_package). Result: the instance is added without them, and no other server's package was taken: without a startup package its application is not restarted by a recovery, without a recognition package its facts are not refreshed. A note under every answer of the command that names the instance as added. Operation: place a bundle that declares them, then write the missing members into the entry (config replace), or take the instance out (instance remove) and add it again --like one that has them. (Workflow #453 P3, since 0.12.205)"
         }
       }
     },
@@ -11134,7 +11234,7 @@
           "description": "The operation returns a hold retained by the installer."
         },
         "config_replace": {
-          "description": "The journal operation shared by config replace, config restore, instance add, instance device and instance remove. Check the recorded inputs to identify the command and the steps to see how far it got."
+          "description": "The journal operation shared by config replace, config restore, instance add, instance device, instance remove, instance binding, instance group-binding and the external-runner changes. Check the recorded inputs to identify the command and the steps to see how far it got."
         },
         "pack_place": {
           "description": "The Lab's rescue module's place: one game's bundle placed into the standard-pack root. (Workflow #434 LAB-3, since 0.12.48)"
@@ -11143,7 +11243,7 @@
           "description": "The Lab's rescue module's new: a fresh installation root built from a release folder or a kept build folder, with its first configuration, its empty state root and, when the template names no vision root of its own, its empty vision root; off the watchdog's pass list. (Workflow #453 S4, since 0.12.60)"
         },
         "vision_place": {
-          "description": "The Lab's rescue module's vision place: the files of the configured vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. (Workflow #453 S9, since 0.12.60)"
+          "description": "The Lab's rescue module's vision place: the files of the vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. Since 0.12.205, for a configuration without a vision section and with a provider given, also that section written into the configuration, in the same operation. (Workflow #453 S9, since 0.12.60)"
         },
         "runner_host_place": {
           "description": "The Lab's rescue module's external-runner host place: one version of a host of external runners placed in a new folder of the root, whether or not a Runtime runs; no program file, configuration or registration is changed, so it is on the watchdog's pass list. (External runners L3, since 0.12.198)"
@@ -11215,14 +11315,17 @@
         "vision_file": {
           "description": "Stage, check and install one vision file, preserving an existing file and checking the result."
         },
+        "vision_config": {
+          "description": "Write the vision section into a configuration that has none, after the vision files are in place: prepare the configuration with the section beside the live one, check it with the live build's check-config, keep a copy of the version from before and replace the live file in one rename."
+        },
         "apply_change": {
-          "description": "Ask the running Runtime to apply the swapped configuration for an instance addition or removal without restarting, then check status and the configuration fact snapshot."
+          "description": "Ask the running Runtime to apply the swapped configuration for an instance addition, removal or change, or an external runner change, without restarting, then check status and the configuration fact snapshot."
         },
         "apply_binding": {
-          "description": "Ask the running Runtime to bind, rebind or unbind one ungrouped handset without changing the configuration. Neither the private file swap nor submission proves success. Require the original request's command.validated event, the intended live registration and the matching private file. Recovery never resends the request."
+          "description": "Ask the running Runtime to bind, rebind or unbind one ungrouped handset without changing the configuration. Neither the private file swap nor submission proves success. While the Runtime that was asked answers, require the original request's command.validated event, the intended live registration and the matching private file. Recovery never resends the request. Since 0.12.205, once that Runtime is gone, settled_by says what decided instead (contracts/install-cli.md, \"Settling a change whose Runtime is gone\")."
         },
         "apply_group_binding": {
-          "description": "Ask the running Runtime to move every member of one named group to a different unused USB phone of the same system in one request. Do not infer success from a file swap, submission or individual member records. Verify that the original owner recorded exactly one command.received and a matching command.validated with effect_disposition set to performed. Confirm the intended live registration of the entire group and the matching private file. Recovery never resends the request."
+          "description": "Ask the running Runtime to move every member of one named group to a different unused USB phone of the same system in one request. Do not infer success from a file swap, submission or individual member records. While the Runtime that was asked answers, verify that the original owner recorded exactly one command.received and a matching command.validated with effect_disposition set to performed. Confirm the intended live registration of the entire group and the matching private file. Recovery never resends the request. Since 0.12.205, once that Runtime is gone, settled_by says what decided instead (contracts/install-cli.md, \"Settling a change whose Runtime is gone\")."
         },
         "guard_instance": {
           "description": "Verify the original Runtime owner, selected configuration, settings, instance registrations and pauses before adding or removing one ungrouped emulator with --hot-only. Record the request and correlation IDs before each send. This step does not apply the change."
@@ -12787,7 +12890,7 @@
       }
     },
     "pairs_unread": {
-      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. The first two words hold for the whole answer and appear both in installation.pairs_unread, beside pairs_unread_outcome with the cause, and in every package's pairs; no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report that was read names no pair of that package, and when installation.report_warnings holds ledger_read_incomplete, that report may lack rows.",
+      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. suspension_report_not_read, bindings_not_read and suspended_pairs_not_read hold for the whole answer and appear both in installation.pairs_unread and in every package's pairs; pairs_unread_outcome beside the first two gives the cause. no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report read both tables the pairs come from and names no pair of that package.",
       "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
@@ -12802,6 +12905,9 @@
         },
         "no_task_bound": {
           "description": "The report and the bindings were read, but no bound task runs this package, so no report row can be matched to it. Examples are a package no composed rule runs, a game the composition left out, a composition refused as a whole and a configuration that binds its procedures itself."
+        },
+        "suspended_pairs_not_read": {
+          "description": "The report and the bindings were read, but the report did not read its table of suspended pairs or of break-ins whole: the table is null, or the report's unread names it, usually because its deadline passed. A suspended pair may be missing, so this does not say that nothing is suspended. No cause is given beside it; installation.report_warnings then holds ledger_read_incomplete. Ask again, or read the report itself with actingd suspended and a longer --deadline-ms."
         }
       }
     },
@@ -13563,6 +13669,31 @@
         }
       }
     },
+    "live_view_phone_state": {
+      "description": "What the Runtime found of an iPhone when it looked at it before its window opened or before an action of the window's controller: the value live_view_phone_state of live_view_phone_unready. Each look only reads.",
+      "review": "settled",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewPhoneState"
+      },
+      "tokens": {
+        "screen_streamed": {
+          "description": "The phone streams its screen while no work of the Runtime holds the phone. A gesture's end stops every stream of the phone, so none is begun over somebody else's. Also a stream that a Runtime killed in a gesture left behind."
+        },
+        "stream_unknown": {
+          "description": "The phone answered, but not clearly whether it streams its screen."
+        },
+        "not_on_usb": {
+          "description": "The phone is not listed over USB now. One listed over the network alone is not either."
+        },
+        "plugged_again": {
+          "description": "The phone is listed over USB under another connection than at the takeover's first look: it was unplugged meanwhile. The control is not restored; take it over again."
+        },
+        "unread": {
+          "description": "The look gave no answer: ios_front_problem says why where the Runtime knows, with acib's own word in acib_problem. Nothing is known of the phone then, so a control stays and the next refresh looks again."
+        }
+      }
+    },
     "live_view_probe_step": {
       "description": "The live_view_probe_step on lab_live_view_surface_unreadable identifies the Lab reader's failure after the Runtime returned a live-view surface.",
       "review": "settled",
@@ -13597,6 +13728,28 @@
         },
         "platform": {
           "description": "The Lab probe cannot use the Windows surface reader on this platform."
+        }
+      }
+    },
+    "live_view_tap_stop": {
+      "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing: the value live_view_tap_stop of lab_live_view_tap_not_sent (since 0.12.205). Nothing was pressed under any of these words. A refusal of the Runtime, a point outside the picture among them, keeps the Runtime's own code.",
+      "review": "settled",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "LiveViewTapStop"
+      },
+      "tokens": {
+        "window_not_live": {
+          "description": "The window the row opened ended, or its surface did not show live video within the 20 seconds the row waits for it. The row asks for the device only after that, so it asked for nothing. The answer's video says what the window showed last, with its pause or end word."
+        },
+        "control_waiting": {
+          "description": "The Runtime accepted the takeover, but the device was still with somebody else when the row's wait_seconds were over. The row neither shortens the other's work nor waits on."
+        },
+        "tap_not_offered": {
+          "description": "The window holds the device, and the capabilities the Runtime answered with the hold do not include a tap. No Runtime so far answers so: one without a usable pair of capture and input refuses the takeover with live_view_control_unsupported, which the row passes on."
+        },
+        "frame_not_shown": {
+          "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it."
         }
       }
     },
@@ -14076,6 +14229,56 @@
         },
         "written_differs": {
           "description": "What was unpacked into the root is not what the zip holds: the file at path, its place below the zip, is missing on the disk, another one, or one too many. Something else on the machine may have changed it, for example a virus scanner. No version folder was made, the operation ended, and the folder unpacked into is kept aside and named in the answer (abandoned)."
+        }
+      }
+    },
+    "capture_purpose": {
+      "description": "What the captures a capture_timing_summarized sums up were taken for (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205). Only a run has an end its one summary is written at; for the others one is written a minute, per application and word, while they take frames that measured something.",
+      "review": "settled",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "CapturePurpose"
+      },
+      "tokens": {
+        "run": {
+          "description": "The captures of one run, whoever started it, from its first frame to its end; the record is under the run's links."
+        },
+        "monitor": {
+          "description": "The probes of the application's monitor."
+        },
+        "live_control": {
+          "description": "The frames a control window of a live view acts on."
+        },
+        "observation": {
+          "description": "The other frames taken outside a run: a client's observations, a Lab operation's frames and the Runtime's own looks at a screen, such as a recovery ladder's."
+        }
+      }
+    },
+    "capture_measure": {
+      "description": "The parts of a frame's acquisition a capture backend measures while it takes the frame, each word ending in its unit (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205). A backend that has no such part gives no value for it.",
+      "review": "settled",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "CaptureMeasure"
+      },
+      "tokens": {
+        "frame_age_us": {
+          "description": "How old the picture was when the backend gave the frame, counted from the earliest time it can have been taken at (acipb). The real age is never more, and can be less by up to the time the frame's stream took to start: a small value is sure, a great one says little."
+        },
+        "stream_first_frame_us": {
+          "description": "From the start of a stream's adb to its first whole frame (acipb). Only the first frame given of each stream has it, so its count is the number of streams that gave a frame; one that ended before it gave any is not in it."
+        },
+        "decode_us": {
+          "description": "Making the frame's pixels of the picture as it came (acipb, acib_screen_capture)."
+        },
+        "acib_request_ms": {
+          "description": "The device's picture request alone, as the acib child that gave the picture says (acib_screen_capture)."
+        },
+        "acib_command_ms": {
+          "description": "The whole command of that acib child up to its answer, as it says (acib_screen_capture)."
+        },
+        "child_cpu_us": {
+          "description": "The CPU time, kernel and user, of the acib children one capture started, together (acib_screen_capture). The system counts it in steps of some 16 ms, and a process it starts beside a child, such as a console's host, is not in it."
         }
       }
     }
@@ -17087,6 +17290,7 @@
     "vision-ffi": "crates/vision-ffi",
     "ppocr-onnx-json-provider": "providers/ppocr-onnx-json",
     "actinglab-architecture": "tools/actinglab-architecture",
+    "ledger-stress": "tools/ledger-stress",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
     "live-view-surface": "crates/live-view-surface",

@@ -432,7 +432,7 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
 | Condition | Code | check-config | Start |
 |---|---|---|---|
 | The file cannot be read, is not JSON of its shape and schema, is too large, names an alias twice, binds a device to an alias no handset of the configuration has beside another alias (Workflow #479 G1; before it, any serial twice), or holds a serial of the wrong form | `device_binding_file_invalid` (`path`, `device_binding_problem`: `unreadable`, `malformed`, `duplicate_alias`, `duplicate_serial`, `serial_invalid`) | fails at `assemble`, `error.detail` `{path, device_binding_problem}` | refused |
-| A handset has no binding | `device_binding_missing` (`alias`) | fails at `assemble`, `error.detail` `{alias}` | goes on; the handset is registered unbound (below) |
+| A handset has no binding | `device_binding_missing` (`alias`) | since 0.12.205 passes, one note for each such handset (before, it failed at `assemble` on the first) | goes on; the handset is registered unbound (below) |
 | The file binds an alias no handset of the configuration has | `device_binding_unused` (`alias`, info) | one warning `device_binding_unused:<alias>`, status stays `ok` | nothing |
 | Workflow #479 F-2 fix round 1: a handset's row is of another device system than its configuration names | `device_binding_file_invalid` (`path`, `system_mismatch`) at check-config; `device_binding_ignored` (`alias`, `device_binding_problem`, warning) at a start | fails at `assemble` | goes on; that handset alone is registered unbound, one warning daemon line |
 
@@ -447,6 +447,25 @@ command, with the stage `device_endpoint_unbound`. Its policy availability
 self-check says ([instance-fact-store.md](instance-fact-store.md), "Backend self-check
 availability"); the other instances run. Binding it makes it a bound handset, since 0.12.200 without a
 restart.
+
+Since 0.12.205 the host refuses an application command of one itself, before it asks the registry:
+Denied `application_backend_operation_failed` (`control_application`), its `application.failed` with
+the effect `not_performed` and, as the `detail` of an unbound handset's `capture.failed` and
+`input.failed`, the stage `device_endpoint_unbound`. No refusal of an unbound handset fences it
+(before, the registry's refusal of such a command did, `instance_resources_fenced`).
+
+Since 0.12.205 one such handset stops neither a start nor an update of the installation: check-config
+notes it and passes, so the Lab's `up`, `deploy` and `rollback` and every change of another instance go
+on, and say so ([install-cli.md](install-cli.md), "A handset without a phone"). The Lab's `status` shows
+it: the row of an Android handset has `device` `{kind: "handset", system: "android", bound}`, as an iOS
+handset's does, where the install's Runtime declares `runtime-client` 50 or later. That a handset comes
+with its binding is asked where one is added: the Lab's `instance add
+--handset` and `instance device --handset` refuse their own instance without one
+([install-cli.md](install-cli.md), "A handset"). Which build judges matters on the way back: a build
+before 0.12.205 refuses the same configuration, so a rollback to one needs the handset bound, or its
+entry removed, first. A row of another device system than its handset's (`system_mismatch`) still fails
+check-config, and so does a device group of several with a member unbound (`device_mismatch`), which a
+start refuses too; `devices unbind` leaves no group so.
 
 ## Identity, label and fingerprint
 
@@ -631,8 +650,9 @@ the Lab's MCP server:
   §1.460; the coordinator's ruling on board #398). An installer that binds a phone while it
   installs creates the folders (the state root created empty), lays the programs, writes the
   candidate configuration, binds, runs check-config on the candidate, adopts the root and starts
-  it for the first time. check-config refuses a handset without a binding
-  (`device_binding_missing`, above), and `bind` looked its alias up in the selected configuration,
+  it for the first time. check-config refused a handset without a binding
+  (`device_binding_missing`, above; since 0.12.205 it notes it, so an installer that will not go on
+  with an unbound phone reads that note), and `bind` looked its alias up in the selected configuration,
   which a new installation does not have yet: neither could come first. `devices bind <alias>
   <handle> --config <file>` (the Lab's row `devices bind` with `config`; `actingctl devices bind`
   took it too until Workflow #434 LAB-7, the command being one) binds against the candidate `file`
@@ -989,8 +1009,9 @@ preparation").
   nothing is attempted, and no failure, ladder or stability count arises from it. What the ledger
   says of it is the availability withdrawal above, information and no failure, and the program
   facts `device.system` (`ios`) and `device.bound` (boolean), which the Lab's status shows on its
-  row as `device` `{kind: "handset", system, bound}` (nothing of these for an Android handset or an
-  emulator). Fix round 2, when they are written: on change, the rule every other availability
+  row as `device` `{kind: "handset", system, bound}` (neither fact is recorded for an Android handset,
+  whose row has the member by another read: "Unbound handset", above; an emulator's has none). Fix
+  round 2, when they are written: on change, the rule every other availability
   withdrawal follows (Workflow #398 RD-1b's unbound handset, `device_link:unbound`, is the
   precedent; the device link's, the device state's and the backend self-check gate's at a start
   follow it too). The start's preparation, and the self-check gate wherever it decides again,
@@ -1249,8 +1270,14 @@ preparation").
   ([policy-suspension.md](policy-suspension.md), "A failure at the entry"); elsewhere (a fact
   refresh's run, which checks no entry) the `pack_logic` trigger's ladder at its lease end. Until
   0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
-  takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
-  first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
+  takes, so each task only failed and the next one was dispatched. Since 0.12.205 (Workflow #522) a
+  run on any other handset ends so too, but for one the host starts itself, a ladder's rung among
+  them, whose climb goes on to its next rung at once, and for a person's on an instance whose rule is
+  `calibrated`, which ends with the refusal itself ([display-adapter.md](display-adapter.md)
+  section 15, "A first frame that gives no factor"); and on every handset the run's entry check,
+  where it asked for that frame, is recorded as one that matched no page, closed with that failure.
+  Only that refusal of a run's
+  first frame on a handset changes: another `display_problem`, a later frame, a run whose main
   package started (a frame after an application entry's own start included, which the arrival
   wait after a `launch` or a `restart` takes as a frame that did not confirm the step,
   [display-adapter.md](display-adapter.md) section 8) and every other instance end as before,
@@ -1269,7 +1296,11 @@ preparation").
   answer (`not_in_front`, `unknown`, a press not known to have ended, no `acib`) is no application
   in front, so the switch stops every other member and runs the member's startup package, as when
   an Android device reports no member's package in front ([device-group.md](device-group.md), "The
-  switch before a run"). A child whose end cannot be confirmed fails the read as an ADB failure
+  switch before a run"). Since 0.12.205 the ladder's return-home rung asks it too, and tells two of
+  them apart: `not_in_front` with `not_installed`, `not_running` or `suspended` says that the
+  application is not in front; any other but `in_front` says nothing
+  ([emulator-control.md](emulator-control.md), "Rungs", `return_home`). A child whose end cannot be
+  confirmed fails the read as an ADB failure
   does (the switch's step `foreground_read`, the instance fenced). It leaves no reading for an
   input, which reads its own orientation. `in_front` does not rule out that the application left the
   front within the last second (seen on a phone: the application just left still says `Running` for
@@ -1288,7 +1319,9 @@ preparation").
   `drag`: the vertical brake's and the pause and brake's points with their pause at the second
   point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
   32 points, as many as the Runtime's path drag sends); the reset is one `acib release`.
-  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press and the 3 s
+  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press (3 s for a
+  gesture of a person's window, since 0.12.205, which goes over USB alone with the read before it:
+  `--usb-only`, [live-view.md](live-view.md), "An iPhone's window") and the 3 s
   `acib` keeps to end it; the Runtime waits 2 s longer and **never ends a touching child before
   that wait**, whatever its streams do, so it ends no gesture `acib` is still within. A failure is
   `input_backend_operation_failed` (`input_backend_open_failed` for the probe) caused by
@@ -1310,7 +1343,8 @@ preparation").
   hardware button (power and lock among them), keyboard, scroll, edge gesture or text is ever
   sent: `acib` has no command for one.
 - **An ask that pressed nothing is asked again** (Workflow #479 IOS-INPUT, since 0.12.136; the
-  coordinator's rulings of 12-05). A gesture's ask pressed nothing when its answer names a word of a
+  coordinator's rulings of 12-05), except a gesture of a person's window (since 0.12.205), which
+  buys one ask ([live-view.md](live-view.md), "An iPhone's window"). A gesture's ask pressed nothing when its answer names a word of a
   step before the press and its line names no `gesture` or one whose `pressed` is false: the
   causes `ios_device_not_listed`, `ios_device_service_unreachable`, `ios_not_paired`,
   `ios_tunnel_failed`, `ios_touch_service_failed`, `ios_touchscreen_not_listed`,

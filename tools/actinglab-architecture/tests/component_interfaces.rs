@@ -198,7 +198,17 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   (0.12.200), raises it to 78: the `ledger_observer` key `scrub_whole_file_check_wal_limit_bytes`,
 ///   which an earlier Runtime refuses; revisions 5 to 77 are still read, so [5, 78]. The adb gate's
 ///   optional `adb_gate.check_device_registration` raises it to 79: an earlier Runtime refuses a
-///   file that names it; revisions 5 to 78 are still read, so [5, 79].
+///   file that names it; revisions 5 to 78 are still read, so [5, 79]. #285 S1 (0.12.205) raises it
+///   to 80: the `ledger_observer` key `fact_snapshot_interval_ms`, which an earlier Runtime refuses;
+///   revisions 5 to 79 are still read, so [5, 80]. What the ledger's background check of a table may
+///   use (0.12.205) raises it to 81: the `ledger_observer` keys `scrub_table_check_*`, which an
+///   earlier Runtime refuses; revisions 5 to 80 are still read, 80 another change's of the same
+///   release, so [5, 81]. #285 S12 (0.12.205) raises it to 82 (80 and 81 are other slices' of #285):
+///   the section `storage` and the kind `storage_low` of an `agent_wake` rule, each of which an
+///   earlier Runtime refuses; every earlier revision is still read, so [5, 82].
+///   The kinds of what went wrong (0.12.205) raise it to 83 (80 to 82 are other slices'): nine words of
+///   an `agent_wake` rule's `on.kinds`, each of which an earlier Runtime refuses; every earlier revision
+///   is still read, so [5, 83].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -592,19 +602,24 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Only a Status with `with_handset_bindings` gets the handset registry: [18, 50].
 ///   A conditional handset change adds only `ApplyInstanceChange.expected_binding`: [18, 51].
 ///   Only `expected_group_binding` asks to change an entire named group: [18, 52].
+///   Only a Status with `with_standby` gets how the instances' standby stands: [18, 53].
+///   Only `OpenLiveView.request.ios_window` opens an iPhone's window, without video; 53 is
+///   another slice's: [18, 54].
+///   Only a `StartReport` with `with_timings` gets how long the start took (53 and 54 are other
+///   slices'): [18, 55].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 79]),
+    ("actingd-config", [5, 83]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 52]),
+    ("runtime-client", [18, 55]),
     ("runtime-outcomes", [1, 1]),
 ];
 

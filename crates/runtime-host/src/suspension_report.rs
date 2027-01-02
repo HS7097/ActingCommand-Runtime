@@ -30,12 +30,19 @@
 //! `signal_id` starts with `signal:task_held:held:`) still open or ended within 48 h of the
 //! ledger's latest event, newest first, at most 200, each with its end when one was recorded
 //! (`signal:task_held:ended:` of the same `<hex>`).
+//!
+//! Since 0.12.205 the report is made to end in time on a long ledger with hundreds of pairs: it is
+//! judged against the generation the Runtime uses instead of a composition of its own
+//! (`crate::standard_pack_schedule_in_use`), it reads what [`reads`] says and no more, and at its
+//! deadline it answers the tables it read whole, names the others (`unread`, `null` in the report)
+//! and gives the rows it had of them (`read_in_part`).
+
+mod reads;
 
 use crate::RuntimeHostConfig;
 use crate::codes::{HostCode, HostLocation, SchedulingRuleHostCode};
 use crate::failure_identity::{
-    FailureIdentity, content_hash_prefix, failure_rows, failure_step, identifier_text,
-    locate_error_frame,
+    FAILURE_ROW_TYPES, FailureIdentity, content_hash_prefix, failure_step, identifier_text,
 };
 use crate::suspension_lift::{LiftCheckTime, LiftChecks, PausedPackages, SuspensionLiftView};
 use actingcommand_artifact_store::read_projected_verified;
@@ -44,22 +51,20 @@ use actingcommand_contract::outcome::{
     CauseRelation, Code, CodeStr, Location, Outcome, RemedyProblem, RemedySource,
 };
 use actingcommand_contract::{
-    CONFIG_SUBSYSTEMS_FACT_KEY, EventPayload, EventQuery, EventSeverity, EventType,
-    PolicyBudgetDimension, PolicyConditionReruns, PolicyExecutionOutcome, PolicyFailureDisposition,
-    PolicyFailureRecord, PolicyPayload, PolicyPlanningSignalKind, RunId, RuntimePayload,
+    EventPayload, EventSeverity, EventType, PolicyBudgetDimension, PolicyExecutionOutcome,
+    PolicyFailureDisposition, PolicyFailureRecord, PolicyPayload, RuntimePayload,
     TaskPauseLiftReason, TaskPayload, TaskSemanticFact, scheduled_failure_code_str,
 };
 use actingcommand_execution_kernel::{compare_failure_frames, failure_frame_ccoeff};
 use actingcommand_ledger::{
-    GlobalLedger, GlobalLedgerError, GlobalLedgerRangeRequest, GlobalLedgerSelection,
-    GlobalLedgerSelectionExtras, LedgerArtifactReference, LedgerCode, PersistedEvent,
+    DEFAULT_REPORT_CHECK_VM_STEPS, LedgerArtifactReference, LedgerCode, PersistedEvent,
 };
 use actingcommand_policy::{
     CatalogSources, CompiledCatalog, FACT_REFRESH_TASK_ID, PolicyCode, compile_catalog,
 };
+use reads::{Controls, Execution, Found, Pair, PairLatest, Pairs, Reads, Signals};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
@@ -78,7 +83,7 @@ const CLOCK_SLOT_LIMIT: usize = 200;
 /// The `signal_id` prefix of a clock-slot record (#372 K2).
 pub(crate) const CLOCK_SLOT_SIGNAL_PREFIX: &str = "signal:clock_slot:";
 /// Workflow #411 B15 R7: `remedies` keeps a lifted stop while its lift is within this span of
-/// the ledger's latest event; a stop in effect is kept whatever its age.
+/// the ledger's latest event; a stop in effect is kept whatever its age within the report's range.
 const REMEDY_LIFT_WINDOW_MS: u64 = 48 * 60 * 60 * 1000;
 /// `remedies` keeps at most this many entries, newest first; `remedies_total` then counts them
 /// all.
@@ -89,90 +94,40 @@ const HELD_END_WINDOW_MS: u64 = 48 * 60 * 60 * 1000;
 /// Workflow #438 HELD-1: `held` keeps at most this many entries, newest first; `held_total` then
 /// counts them all.
 const HELD_LIMIT: usize = 200;
-/// ROUT-L RL-1c fix 1 (#411 H1): the record types the report reads by the ledger's type index.
-/// The other types it reads are a run's own rows ([`RUN_TYPES`]). RL-1c fix 2 (#411 M2): no
-/// `runtime.lifecycle_observed` (nothing queried it) and no `runtime.fact_recorded`: of those
-/// only the newest `config.subsystems` fact is read ([`daemon_start_query`]), and the reference
-/// times are the ledger's own (the latest time and the head row's). Workflow #386 SR-2b-2: the
-/// pairs' value records (register L7), which `reruns` reads.
-const SELECTED_TYPES: [EventType; 7] = [
-    EventType::PolicyDispatchIntent,
-    EventType::PolicyExecutionRecorded,
-    EventType::PolicyDispatchAdmitted,
-    EventType::PolicyPlanningSignalObserved,
-    EventType::TaskFailed,
-    EventType::RuntimeFailed,
-    EventType::PolicyControlStateRecorded,
-];
-/// ROUT-L RL-1c fix 1 (#411 H1): a run's own rows the report reads (its step and its error
-/// frame), only for the runs it shows, each between its dispatch intent and its execution record.
-const RUN_TYPES: [EventType; 6] = [
-    EventType::TaskEntryPreflight,
-    EventType::TaskStepStarted,
-    EventType::TaskStepFinished,
-    EventType::ApplicationIntent,
-    EventType::CaptureCompleted,
-    EventType::ArtifactVerified,
-];
-/// The warning of a report whose ledger read ran out of its budget.
+/// The warning of a report whose read its deadline cut, or that could not tell something it shows:
+/// always the last one. Which tables it did not read is `unread`.
 const LEDGER_READ_INCOMPLETE: &str = "ledger_read_incomplete";
-/// A read without a caller's deadline (an in-process report): far enough that only
-/// `max_events` bounds it. `actingd suspended` always reads under a deadline (its
-/// `--deadline-ms`, else its default, RL-1c follow-up #411 L2). RL-1c follow-up (#411 L2, W1-9):
-/// by the tunables rule a configuration key with this default; it stays a constant until the
-/// `actingd-config` revision that adds the key (none in 0.12 wave 1).
+/// A read without a caller's deadline (an in-process report). `actingd suspended` always reads
+/// under a deadline (its `--deadline-ms`, else its default, RL-1c follow-up #411 L2). RL-1c
+/// follow-up (#411 L2, W1-9): by the tunables rule a configuration key with this default; it stays
+/// a constant until the `actingd-config` revision that adds the key (none in 0.12 wave 1).
 const NO_DEADLINE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-/// RL-1c follow-up (#411 review 2 L1, W1-9): the most `runtime.fact_recorded` rows the walk for
-/// the newest `config.subsystems` fact reads, newest first. A start records that fact once, and
-/// the Runtime records about 3.6 K fact rows a day of uptime (re-review 2 §3), so the fact of a
-/// start up to about 9 days back is found; past the bound the start is unknown
-/// (`daemon_start_unknown`) and the read incomplete (`ledger_read_incomplete`), and the rest of
-/// the report answers. Without the fact (an offline or old root) the walk ends here instead of
-/// at the ledger's first row. By the tunables rule a configuration key with this default; it
-/// stays a constant until the `actingd-config` revision that adds the key (none in 0.12 wave 1).
-pub const DAEMON_START_MAX_ROWS: usize = 32_768;
 
-/// ROUT-L RL-1c fix 1 (#411 H1): how much of the ledger `actingd suspended` may read. The report
-/// reads the record types it lists by the ledger's type index (`SELECTED_TYPES`) and a run's own
-/// rows only for the runs it shows, each over the rows between the run's dispatch intent and its
-/// execution record; it never reads the whole table. When the budget runs out the report answers
-/// with what it read and the warning `ledger_read_incomplete`.
+/// ROUT-L RL-1c fix 1 (#411 H1): how long `actingd suspended` may read. At the deadline, which a
+/// statement looks at while it runs (since 0.12.205), the report answers with what it read, the
+/// tables it did not read named (`unread`), and the warning `ledger_read_incomplete`. What the
+/// report reads is bounded by what it lists, not by a count of records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SuspendedReadBudget {
     /// When the read stops: the caller's deadline; `None`, none.
     pub deadline: Option<Instant>,
-    /// The most ledger records the report holds, selected and run rows together.
-    pub max_events: usize,
-    /// RL-1c follow-up (#411 review 2 L1, W1-9): the most rows the walk for the latest daemon
-    /// start's `config.subsystems` fact reads ([`DAEMON_START_MAX_ROWS`] by default).
-    pub daemon_start_rows: usize,
+    /// Since 0.12.205: the SQLite steps between two looks at the deadline inside a statement.
+    pub check_vm_steps: u32,
 }
 
 impl SuspendedReadBudget {
-    /// A read bounded by `deadline` alone (and the walk for the latest daemon start by
-    /// [`DAEMON_START_MAX_ROWS`]).
+    /// A read until `deadline`.
     pub const fn until(deadline: Option<Instant>) -> Self {
         Self {
             deadline,
-            max_events: usize::MAX,
-            daemon_start_rows: DAEMON_START_MAX_ROWS,
+            check_vm_steps: DEFAULT_REPORT_CHECK_VM_STEPS,
         }
     }
 
-    /// Judged by the clock the ledger's reads judge their deadline by (RL-1c fix 2).
-    fn out_of_time(&self) -> bool {
+    /// The instant the reads end at; [`NO_DEADLINE`] from now without a deadline.
+    pub(crate) fn ends_at(&self) -> Instant {
         self.deadline
-            .is_some_and(actingcommand_ledger::read_deadline_passed)
-    }
-}
-
-/// ROUT-L RL-1c fix 2 (#411 M2): the newest `config.subsystems` fact, the latest daemon start's,
-/// which the selected read gives alone (newest first through the type index).
-fn daemon_start_query() -> EventQuery {
-    EventQuery {
-        event_type: Some(EventType::RuntimeFactRecorded),
-        fact_key: Some(CONFIG_SUBSYSTEMS_FACT_KEY.to_owned()),
-        ..EventQuery::default()
+            .unwrap_or_else(|| Instant::now() + NO_DEADLINE)
     }
 }
 
@@ -246,212 +201,15 @@ impl fmt::Display for SuspensionReportError {
 
 impl std::error::Error for SuspensionReportError {}
 
-/// One recorded `policy.execution_recorded` of a pair.
-struct Execution {
-    sequence: u64,
-    /// UNSET-2 (register §1.296, ruling L1): the sequence of its dispatch's intent, by which a
-    /// pair's executions are ordered (admission order); 0 when the read holds no intent for it.
-    intent_sequence: u64,
-    severity: EventSeverity,
-    decision_id: String,
-    observed_at_unix_ms: u64,
-    outcome: PolicyExecutionOutcome,
-}
+/// What a shown execution's run recorded: the rows the report tells its failure and step from, in
+/// ledger order.
+struct RunRows(Vec<PersistedEvent>);
 
-/// The read-only ledger reads and the artifact root its frames are read from. ROUT-L RL-1c fix 1
-/// (#411 H1): the [`SELECTED_TYPES`] by the type index, and the rows of each run the report shows,
-/// read on first use within the budget.
-struct Snapshot<'a> {
-    selection: GlobalLedgerSelection,
-    state_root: &'a Path,
-    artifact_root: &'a Path,
-    budget: SuspendedReadBudget,
-    deadline: Instant,
-    /// The records held: the selection's and those of the runs read.
-    held: Cell<usize>,
-    /// The rows a run's own records lie in, after its dispatch intent and through its execution
-    /// record, by the run's id.
-    spans: BTreeMap<String, (u64, u64)>,
-    /// The rows of each run read; `None` for a run the budget left unread.
-    runs: RefCell<BTreeMap<String, Option<Vec<PersistedEvent>>>>,
-    /// Whether the budget ran out.
-    incomplete: Cell<bool>,
-}
-
-impl Snapshot<'_> {
-    fn query(&self, query: EventQuery) -> Result<Vec<PersistedEvent>, SuspensionReportError> {
-        let selected = query
-            .event_type
-            .is_some_and(|event_type| SELECTED_TYPES.contains(&event_type));
-        let mut events = if selected {
-            self.selection
-                .query(&query)
-                .map_err(|error| ledger_unavailable(self.state_root, &error))?
-        } else {
-            let rows = match query.run_id {
-                Some(run_id) if self.run_read(Some(run_id))? => self.run_rows(run_id),
-                _ => None,
-            };
-            let Some(rows) = rows else {
-                // Only a run's own rows are read outside the selection, and only a run read.
-                return Err(SuspensionReportError::new(
-                    HostCode::SuspendedLedgerIncomplete,
-                    HostLocation::OpenSuspensionLedger,
-                )
-                .with_outcome(|outcome| {
-                    outcome.caused_by(Outcome::new(LedgerCode::LedgerReadBudgetExceeded.code()))
-                }));
-            };
-            rows.into_iter()
-                .filter(|event| {
-                    query
-                        .event_type
-                        .is_none_or(|event_type| event.event_type() == event_type)
-                        && query
-                            .frame_id
-                            .is_none_or(|frame_id| event.links().frame_id() == Some(&frame_id))
-                })
-                .collect()
-        };
-        events.sort_by_key(PersistedEvent::sequence);
-        Ok(events)
-    }
-
-    /// Whether the rows of `run_id` are read, reading them on first use, once: the rows between
-    /// its dispatch intent and its execution record (`GlobalLedger::open_range_within`, of that
-    /// run), never past the deadline or the most records the budget holds. RL-1c follow-up (#411
-    /// L1, W1-9): the range read itself stops at the deadline (its extent check and every row it
-    /// reads), so a run read the deadline passes in is left unread with `ledger_read_incomplete`
-    /// instead of running on until the caller ends the process.
-    fn run_read(&self, run_id: Option<RunId>) -> Result<bool, SuspensionReportError> {
-        let Some(run_id) = run_id else {
-            return Ok(true);
-        };
-        let key = identifier_text(&run_id);
-        if let Some(read) = self.runs.borrow().get(&key) {
-            return Ok(read.is_some());
-        }
-        let rows = self.read_run(run_id, &key)?;
-        if rows.is_none() {
-            self.incomplete.set(true);
-        }
-        let read = rows.is_some();
-        self.runs.borrow_mut().insert(key, rows);
-        Ok(read)
-    }
-
-    fn read_run(
-        &self,
-        run_id: RunId,
-        key: &str,
-    ) -> Result<Option<Vec<PersistedEvent>>, SuspensionReportError> {
-        let Some(&(after_sequence, through_sequence)) = self.spans.get(key) else {
-            return Ok(None);
-        };
-        if self.budget.out_of_time() {
-            return Ok(None);
-        }
-        let room = self.budget.max_events.saturating_sub(self.held.get());
-        let request = GlobalLedgerRangeRequest {
-            query: EventQuery {
-                run_id: Some(run_id),
-                ..EventQuery::default()
-            },
-            after_sequence,
-            through_sequence: Some(through_sequence),
-            matches: room.saturating_add(1),
-            eviction_proofs: false,
-        };
-        let opened = match GlobalLedger::open_range_within(self.state_root, &request, self.deadline)
-        {
-            Ok(opened) => opened,
-            Err(error) if budget_exceeded(&error) => return Ok(None),
-            Err(error) => return Err(ledger_unavailable(self.state_root, &error)),
-        };
-        let rows = match opened {
-            Some(read) => {
-                let read = read.into_events();
-                // RL-1c fix 2 (#411 L3): the run's rows of every type count, so a read that
-                // stopped at `matches` leaves the run unread however few of its types it holds.
-                if read.len() > room {
-                    return Ok(None);
-                }
-                read.into_iter()
-                    .filter(|event| RUN_TYPES.contains(&event.event_type()))
-                    .collect::<Vec<_>>()
-            }
-            // A segment root has no range read: its run types are read whole, within the budget.
-            None => {
-                match GlobalLedger::open_selected_within(
-                    self.state_root,
-                    &RUN_TYPES,
-                    &GlobalLedgerSelectionExtras::default(),
-                    room,
-                    self.deadline,
-                ) {
-                    Ok(selection) => selection
-                        .events()
-                        .iter()
-                        .filter(|event| event.links().run_id() == Some(&run_id))
-                        .cloned()
-                        .collect(),
-                    Err(error) if budget_exceeded(&error) => return Ok(None),
-                    Err(error) => return Err(ledger_unavailable(self.state_root, &error)),
-                }
-            }
-        };
-        if rows.len() > room || self.budget.out_of_time() {
-            return Ok(None);
-        }
-        self.held.set(self.held.get() + rows.len());
-        Ok(Some(rows))
-    }
-
-    /// UNSET-2 (register §1.296, ruling L2): whether `execution`, of the run `run_id`, is a late
-    /// settlement: it settles its run as interrupted, and an earlier start refused to settle that
-    /// run (the run's `policy_settlement_dispatch_unsettled` record before the execution record).
-    fn settled_late(
-        &self,
-        run_id: Option<RunId>,
-        execution: &Execution,
-    ) -> Result<bool, SuspensionReportError> {
-        let Some(run_id) = run_id else {
-            return Ok(false);
-        };
-        if !crate::policy_host::settled_as_interrupted(&execution.outcome) {
-            return Ok(false);
-        }
-        Ok(self
-            .query(EventQuery {
-                event_type: Some(EventType::RuntimeFailed),
-                run_id: Some(run_id),
-                ..EventQuery::default()
-            })?
+impl RunRows {
+    fn of_type(&self, event_type: EventType) -> impl DoubleEndedIterator<Item = &PersistedEvent> {
+        self.0
             .iter()
-            .any(|event| {
-                event.sequence() < execution.sequence
-                    && matches!(
-                        event.payload(),
-                        EventPayload::Runtime(RuntimePayload::Failed(record))
-                            if record.outcome().is(HostCode::PolicySettlementDispatchUnsettled)
-                    )
-            }))
-    }
-
-    /// The rows of `run_id` read, `None` when the budget left them unread.
-    fn run_rows(&self, run_id: RunId) -> Option<Vec<PersistedEvent>> {
-        self.runs
-            .borrow()
-            .get(&identifier_text(&run_id))
-            .cloned()
-            .flatten()
-    }
-
-    /// The ledger's latest time (#411 A24: the maximum timestamp, not the last record's). RL-1c
-    /// fix 2 (#411 M2): the ledger's own, its row read through the time index, no longer the
-    /// maximum over the selected types.
-    fn latest_time(&self) -> Option<u64> {
-        self.selection.latest_time_unix_ms()
+            .filter(move |event| event.event_type() == event_type)
     }
 
     /// The run's `task.failed` terminal (its failure's spelling and the record's severity,
@@ -462,38 +220,24 @@ impl Snapshot<'_> {
     /// report showed it before ledger revision 3. Without a terminal, the run's failure severity
     /// is its `runtime.failed` record's: the lifecycle failure of that spelling, else the run's
     /// latest one (coordinator ruling, 2026-10-13); `None` when the run has neither.
-    fn run_failure(
-        &self,
-        run_id: Option<RunId>,
-        fallback: &CodeStr,
-    ) -> Result<RunFailure, SuspensionReportError> {
-        let Some(run_id) = run_id else {
-            return Ok((None, None, Value::Null));
-        };
-        let by_run = |event_type| EventQuery {
-            event_type: Some(event_type),
-            run_id: Some(run_id),
-            ..EventQuery::default()
-        };
-        let terminal = self
-            .query(by_run(EventType::TaskFailed))?
-            .iter()
-            .find_map(|event| match event.payload() {
-                EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
-                    TaskSemanticFact::TerminalCommitted {
-                        outcome: Some(outcome),
-                        ..
-                    } => Some((scheduled_failure_code_str(outcome), event.severity())),
+    fn failure(&self, fallback: &CodeStr) -> RunFailure {
+        let terminal =
+            self.of_type(EventType::TaskFailed)
+                .find_map(|event| match event.payload() {
+                    EventPayload::Task(TaskPayload::Semantic(payload)) => match payload.fact() {
+                        TaskSemanticFact::TerminalCommitted {
+                            outcome: Some(outcome),
+                            ..
+                        } => Some((scheduled_failure_code_str(outcome), event.severity())),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            });
+                });
         let code = terminal.as_ref().map_or(fallback, |(spelling, _)| spelling);
-        let runtime_failures = self.query(by_run(EventType::RuntimeFailed))?;
         // Ledger revision 3: the lifecycle failure's code is the record's outcome and its
         // native detail the `raw_text` of that outcome's direct foreign link.
-        let lifecycle_failures = runtime_failures
-            .iter()
+        let lifecycle_failures = self
+            .of_type(EventType::RuntimeFailed)
             .rev()
             .filter_map(|event| match event.payload() {
                 EventPayload::Runtime(RuntimePayload::Failed(payload))
@@ -518,133 +262,128 @@ impl Snapshot<'_> {
             None => lifecycle_failures
                 .first()
                 .map(|(event, _)| event.severity())
-                .or_else(|| runtime_failures.last().map(|event| event.severity())),
+                .or_else(|| {
+                    self.of_type(EventType::RuntimeFailed)
+                        .next_back()
+                        .map(PersistedEvent::severity)
+                }),
         };
-        Ok((
+        (
             terminal,
             severity,
             detail.map_or(Value::Null, Value::String),
-        ))
+        )
     }
 
-    /// §12.4 scope and step re-derived from the run's rows, for display; `null` when the budget
-    /// left the run's rows unread (RL-1c fix 1).
-    fn step(&self, run_id: Option<RunId>, terminal: bool) -> Result<Value, SuspensionReportError> {
-        let Some(run_id) = run_id.filter(|_| terminal) else {
-            return Ok(json!({ "scope": "prepare", "operation_label": "prepare" }));
-        };
-        if !self.run_read(Some(run_id))? {
-            return Ok(Value::Null);
+    /// §12.4 scope and step of `execution` re-derived from its run's rows, for display; `terminal`:
+    /// the run has a `task.failed` terminal.
+    fn step(&self, execution: &Execution, terminal: bool) -> Value {
+        if !terminal {
+            return json!({ "scope": "prepare", "operation_label": "prepare" });
         }
-        let rows = failure_rows(run_id, |query| self.query(query))?;
+        let rows = self
+            .0
+            .iter()
+            .filter(|event| {
+                event.sequence() <= execution.sequence
+                    && FAILURE_ROW_TYPES.contains(&event.event_type())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         let chain = rows
             .iter()
             .any(|event| event.event_type() == EventType::TaskEntryPreflight);
         let (scope, operation) = failure_step(&rows, chain);
-        Ok(json!({ "scope": scope, "operation_label": operation }))
+        json!({ "scope": scope, "operation_label": operation })
     }
+}
 
-    fn frame(
-        &self,
-        run_id: Option<RunId>,
-    ) -> Result<Option<LedgerArtifactReference>, SuspensionReportError> {
-        match run_id {
-            Some(run_id) => locate_error_frame(run_id, |query| self.query(query)),
-            None => Ok(None),
-        }
-    }
+/// A comparison of two error frames that was not made, and why.
+fn frames_unavailable(why: Outcome) -> Value {
+    json!({
+        "source": "recomputed", "status": "unavailable", "outcome": why,
+        "changed_cells_milli": null, "digest_mean_milli": null,
+        "ccoeff": null, "ccoeff_failure": null,
+    })
+}
 
-    /// The two error frames and their recomputed comparison; the verdict is returned too.
-    /// Workflow #378 A6a: why frames differ, or why they could not be compared, is the
-    /// comparison's `outcome` (a code with its links), and a failed `ccoeff` its
-    /// `ccoeff_failure`; v1 named them as text (`reason`, `ccoeff_error`).
-    fn frames(
-        &self,
-        previous_run: Option<RunId>,
-        current_run: Option<RunId>,
-    ) -> Result<(Value, Option<&'static str>), SuspensionReportError> {
-        // RL-1c fix 1: frames of a run the budget left unread are not compared.
-        if !(self.run_read(previous_run)? && self.run_read(current_run)?) {
-            return Ok((
-                json!({
-                    "previous": null,
-                    "current": null,
-                    "comparison": {
-                        "source": "recomputed", "status": "unavailable",
-                        "outcome": Outcome::new(LedgerCode::LedgerReadBudgetExceeded.code()),
-                        "changed_cells_milli": null, "digest_mean_milli": null,
-                        "ccoeff": null, "ccoeff_failure": null,
-                    },
-                }),
-                None,
-            ));
-        }
-        let previous = self.frame(previous_run)?;
-        let current = self.frame(current_run)?;
-        let describe = |artifact: &Option<LedgerArtifactReference>| {
-            artifact.as_ref().map_or(Value::Null, |artifact| {
-                json!({
-                    "frame_id": artifact.frame_id().map(identifier_text),
-                    "artifact_sha256": artifact.sha256(),
-                })
-            })
-        };
-        let unavailable = |why: Outcome| {
-            json!({
-                "source": "recomputed", "status": "unavailable", "outcome": why,
-                "changed_cells_milli": null, "digest_mean_milli": null,
-                "ccoeff": null, "ccoeff_failure": null,
-            })
-        };
-        let (comparison, verdict) = match (&previous, &current) {
-            (Some(previous), Some(current)) => {
-                let read = |artifact: &LedgerArtifactReference| {
-                    read_projected_verified(self.artifact_root, &artifact.project(true))
-                };
-                match (read(previous), read(current)) {
-                    (Ok(previous), Ok(current)) => {
-                        match compare_failure_frames(&previous, &current) {
-                            Ok(compared) => {
-                                let ccoeff = failure_frame_ccoeff(&previous, &current);
-                                (
-                                    json!({
-                                        "source": "recomputed",
-                                        "status": compared.verdict.as_str(),
-                                        "outcome": compared.reason.map(Outcome::new),
-                                        "changed_cells_milli": compared.changed_cells_milli,
-                                        "digest_mean_milli": compared.digest_mean_milli,
-                                        "ccoeff": ccoeff.as_ref().ok(),
-                                        "ccoeff_failure": ccoeff.as_ref().err().map(compare_failure),
-                                    }),
-                                    Some(compared.verdict.as_str()),
-                                )
-                            }
-                            Err(error) => (unavailable(compare_failure(&error)), None),
-                        }
+/// The two error frames and their recomputed comparison; the verdict is returned too. Workflow #378
+/// A6a: why frames differ, or why they could not be compared, is the comparison's `outcome` (a code
+/// with its links), and a failed `ccoeff` its `ccoeff_failure`; v1 named them as text (`reason`,
+/// `ccoeff_error`). RL-1c fix 1: frames the deadline left unread are not compared; the report is then
+/// incomplete.
+fn frames(
+    reads: &Reads<'_>,
+    artifact_root: &Path,
+    previous: &Found<Execution>,
+    current: &Execution,
+) -> Result<(Value, Option<&'static str>), SuspensionReportError> {
+    let previous = match previous {
+        Found::Read(previous) => reads.error_frame(previous)?,
+        Found::Absent => Found::Absent,
+        Found::Unread => Found::Unread,
+    };
+    let current = reads.error_frame(current)?;
+    let describe = |artifact: &Found<LedgerArtifactReference>| match artifact {
+        Found::Read(artifact) => json!({
+            "frame_id": artifact.frame_id().map(identifier_text),
+            "artifact_sha256": artifact.sha256(),
+        }),
+        Found::Absent | Found::Unread => Value::Null,
+    };
+    let (comparison, verdict) = match (&previous, &current) {
+        (Found::Read(previous), Found::Read(current)) => {
+            let read = |artifact: &LedgerArtifactReference| {
+                read_projected_verified(artifact_root, &artifact.project(true))
+            };
+            match (read(previous), read(current)) {
+                (Ok(previous), Ok(current)) => match compare_failure_frames(&previous, &current) {
+                    Ok(compared) => {
+                        let ccoeff = failure_frame_ccoeff(&previous, &current);
+                        (
+                            json!({
+                                "source": "recomputed",
+                                "status": compared.verdict.as_str(),
+                                "outcome": compared.reason.map(Outcome::new),
+                                "changed_cells_milli": compared.changed_cells_milli,
+                                "digest_mean_milli": compared.digest_mean_milli,
+                                "ccoeff": ccoeff.as_ref().ok(),
+                                "ccoeff_failure": ccoeff.as_ref().err().map(compare_failure),
+                            }),
+                            Some(compared.verdict.as_str()),
+                        )
                     }
-                    (Err(error), _) | (_, Err(error)) => (
-                        unavailable(Outcome::new(HostCode::SuspendedFrameUnreadable).joined(
-                            CauseRelation::CausedBy,
-                            crate::RuntimeHostError::artifact_read(error).outcome(),
-                        )),
-                        None,
-                    ),
-                }
+                    Err(error) => (frames_unavailable(compare_failure(&error)), None),
+                },
+                (Err(error), _) | (_, Err(error)) => (
+                    frames_unavailable(Outcome::new(HostCode::SuspendedFrameUnreadable).joined(
+                        CauseRelation::CausedBy,
+                        crate::RuntimeHostError::artifact_read(error).outcome(),
+                    )),
+                    None,
+                ),
             }
-            _ => (
-                unavailable(Outcome::new(HostCode::SuspendedFrameMissing)),
+        }
+        (Found::Unread, _) | (_, Found::Unread) => {
+            reads.leave_out();
+            (
+                frames_unavailable(Outcome::new(LedgerCode::LedgerReadBudgetExceeded.code())),
                 None,
-            ),
-        };
-        Ok((
-            json!({
-                "previous": describe(&previous),
-                "current": describe(&current),
-                "comparison": comparison,
-            }),
-            verdict,
-        ))
-    }
+            )
+        }
+        _ => (
+            frames_unavailable(Outcome::new(HostCode::SuspendedFrameMissing)),
+            None,
+        ),
+    };
+    Ok((
+        json!({
+            "previous": describe(&previous),
+            "current": describe(&current),
+            "comparison": comparison,
+        }),
+        verdict,
+    ))
 }
 
 /// Workflow #378 A6a: frames that could not be compared, as an outcome: the kernel's code with
@@ -689,6 +428,7 @@ pub fn suspension_report_within(
         manifest,
         compiled: &compiled,
         budget,
+        schedule: json!({ "basis": "configured_catalog" }),
         composition_warnings: &[],
     })
 }
@@ -741,6 +481,7 @@ pub fn composed_suspension_report_within(
         manifest,
         compiled,
         budget,
+        schedule: wire(request.schedule.basis()),
         composition_warnings: request.schedule.problem_warnings(),
     })
 }
@@ -770,12 +511,15 @@ struct ReportInputs<'a> {
     manifest: &'a crate::ProcedureManifest,
     compiled: &'a CompiledCatalog,
     budget: SuspendedReadBudget,
+    /// Since 0.12.205: which schedule that is, the report's `schedule`.
+    schedule: Value,
     /// RL-1c fix 1 (#411 M1): the composition's problems, first among the warnings.
     composition_warnings: &'a [String],
 }
 
-/// A ledger failure of the report: the ledger is unavailable, caused by the ledger's code.
-fn ledger_unavailable(state_root: &Path, error: &GlobalLedgerError) -> SuspensionReportError {
+/// A failure to read the state root's database, by its owner's code `cause`: the ledger is
+/// unavailable, caused by it.
+fn ledger_unavailable(state_root: &Path, cause: &str) -> SuspensionReportError {
     SuspensionReportError::new(
         HostCode::SuspendedLedgerUnavailable,
         HostLocation::OpenSuspensionLedger,
@@ -783,36 +527,130 @@ fn ledger_unavailable(state_root: &Path, error: &GlobalLedgerError) -> Suspensio
     .with_outcome(|outcome| {
         outcome
             .state_root(state_root)
-            .joined(CauseRelation::CausedBy, Outcome::relayed(error.code()))
+            .joined(CauseRelation::CausedBy, Outcome::relayed(cause))
     })
 }
 
-/// Whether a ledger read stopped at its budget (its deadline or its most records).
-fn budget_exceeded(error: &GlobalLedgerError) -> bool {
-    !error.is_fatal() && error.code() == LedgerCode::LedgerReadBudgetExceeded.as_str()
+/// One table of the report: its rows, how many there are when its list is cut at its limit, and
+/// whether it was read whole.
+struct Table {
+    rows: Vec<Value>,
+    total: Option<usize>,
+    whole: bool,
 }
 
-/// RL-1c fix 1 (#411 H1): the report when the budget ran out before the selected records were
-/// read: no rows, and the warnings with `ledger_read_incomplete` last.
-fn incomplete_report(inputs: &ReportInputs<'_>, mut warnings: Vec<String>) -> Value {
-    warnings.push(LEDGER_READ_INCOMPLETE.to_owned());
-    json!({
-        "schema_version": SCHEMA_VERSION,
-        "config_path": inputs.config_path.to_string_lossy(),
-        "state_root": inputs.host.state_root().to_string_lossy(),
-        "through_sequence": null,
-        "daemon_started_at_unix_ms": null,
-        "suspended": [],
-        "lifted": [],
-        "repeating": [],
-        "warnings": warnings,
-        "clock_slots": [],
-        "packs": [],
-        "remedies": [],
-        "reruns": [],
-        "held": [],
-        "break_ins": [],
-    })
+impl Table {
+    /// A table the report did not get to.
+    const UNREAD: Self = Self {
+        rows: Vec::new(),
+        total: None,
+        whole: false,
+    };
+
+    const fn new(rows: Vec<Value>, whole: bool) -> Self {
+        Self {
+            rows,
+            total: None,
+            whole,
+        }
+    }
+
+    /// `rows`, newest first, cut at the table's `limit`.
+    fn cut(mut rows: Vec<Value>, limit: usize, whole: bool) -> Self {
+        let total = rows.len();
+        rows.truncate(limit);
+        Self {
+            rows,
+            total: (total > limit).then_some(total),
+            whole,
+        }
+    }
+}
+
+/// The report's tables by name, in the order `unread` names them.
+struct Tables {
+    suspended: Table,
+    lifted: Table,
+    repeating: Table,
+    clock_slots: Table,
+    packs: Table,
+    remedies: Table,
+    reruns: Table,
+    held: Table,
+    break_ins: Table,
+}
+
+impl Tables {
+    /// Of a report whose opening the deadline passed in.
+    const UNREAD: Self = Self {
+        suspended: Table::UNREAD,
+        lifted: Table::UNREAD,
+        repeating: Table::UNREAD,
+        clock_slots: Table::UNREAD,
+        packs: Table::UNREAD,
+        remedies: Table::UNREAD,
+        reruns: Table::UNREAD,
+        held: Table::UNREAD,
+        break_ins: Table::UNREAD,
+    };
+
+    fn named(self) -> [(&'static str, Table); 9] {
+        [
+            ("suspended", self.suspended),
+            ("lifted", self.lifted),
+            ("repeating", self.repeating),
+            ("clock_slots", self.clock_slots),
+            ("packs", self.packs),
+            ("remedies", self.remedies),
+            ("reruns", self.reruns),
+            ("held", self.held),
+            ("break_ins", self.break_ins),
+        ]
+    }
+
+    /// Writes the tables into `report`. A table that was not read whole is `null`, never an empty
+    /// list, which says that it was read and holds nothing; `unread` names it, and the rows that
+    /// were read of it are `read_in_part`'s, which is absent without any. Returns whether every
+    /// table was read whole.
+    fn write(self, report: &mut Map<String, Value>) -> bool {
+        let mut unread = Vec::new();
+        let mut in_part = Map::new();
+        for (name, table) in self.named() {
+            if table.whole {
+                report.insert(name.to_owned(), Value::Array(table.rows));
+                if let Some(total) = table.total {
+                    report.insert(format!("{name}_total"), json!(total));
+                }
+                continue;
+            }
+            report.insert(name.to_owned(), Value::Null);
+            unread.push(name);
+            if !table.rows.is_empty() {
+                in_part.insert(name.to_owned(), Value::Array(table.rows));
+            }
+        }
+        let whole = unread.is_empty();
+        report.insert("unread".to_owned(), json!(unread));
+        if !in_part.is_empty() {
+            report.insert("read_in_part".to_owned(), Value::Object(in_part));
+        }
+        whole
+    }
+}
+
+/// The report's planning signals, by their `signal_id`.
+fn listed_signal(signal_id: &str) -> bool {
+    use crate::policy_host::held::{ENDED_SIGNAL_PREFIX, HELD_SIGNAL_PREFIX};
+
+    [
+        CLOCK_SLOT_SIGNAL_PREFIX,
+        crate::pack_admission::SIGNAL_PREFIX,
+        crate::remedy::SIGNAL_PREFIX,
+        HELD_SIGNAL_PREFIX,
+        ENDED_SIGNAL_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| signal_id.starts_with(prefix))
 }
 
 /// The report of the configured state root, judged against `host`'s procedure bindings
@@ -825,6 +663,7 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
         manifest,
         compiled,
         budget,
+        ref schedule,
         composition_warnings,
     } = *inputs;
     let procedure_refs = compiled
@@ -842,167 +681,242 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
         )
         .with_outcome(|outcome| outcome.state_root(state_root)));
     }
+    // Workflow #463 U1b: the pairs' break-ins, judged by the configuration the report loaded.
+    let break_in_settings = host.break_in_settings().map_err(|failure| {
+        SuspensionReportError::new(
+            failure.failure_code(),
+            ContractLocation::ReadSuspensionConfig,
+        )
+        .with_outcome(|outcome| failure.with_values(outcome))
+    })?;
     let mut warnings = composition_warnings.to_vec();
-    // RL-1c fix 1 (#411 H1): the selected types by the type index, within the budget; the whole
-    // table is never read.
-    let deadline = budget
-        .deadline
-        .unwrap_or_else(|| Instant::now() + NO_DEADLINE);
-    // RL-1c fix 2 (#411 M2): with the newest `config.subsystems` fact alone and the ledger's
-    // latest time, in the same read. RL-1c follow-up (#411 review 2 L1, W1-9): the walk for that
-    // fact reads at most `daemon_start_rows` rows, last; when it ends there or at the deadline
-    // the start is unknown and the rest of the report answers.
-    let extras = GlobalLedgerSelectionExtras {
-        newest: vec![daemon_start_query()],
-        newest_max_rows: Some(budget.daemon_start_rows),
-        latest_time: true,
-    };
-    let selection = match GlobalLedger::open_selected_within(
-        state_root,
-        &SELECTED_TYPES,
-        &extras,
-        budget.max_events,
-        deadline,
-    ) {
-        Ok(selection) => selection,
-        Err(error) if budget_exceeded(&error) => return Ok(incomplete_report(inputs, warnings)),
-        Err(error) => return Err(ledger_unavailable(state_root, &error)),
-    };
-    if !selection.is_complete() {
-        return Err(SuspensionReportError::new(
-            HostCode::SuspendedLedgerIncomplete,
-            HostLocation::OpenSuspensionLedger,
-        ));
+    let mut report = Map::new();
+    for (name, value) in [
+        ("schema_version", json!(SCHEMA_VERSION)),
+        ("config_path", json!(config_path.to_string_lossy())),
+        ("state_root", json!(state_root.to_string_lossy())),
+        ("schedule", schedule.clone()),
+        ("through_sequence", Value::Null),
+        ("daemon_started_at_unix_ms", Value::Null),
+        ("signals_since", Value::Null),
+    ] {
+        report.insert(name.to_owned(), value);
     }
-    let mut snapshot = Snapshot {
-        held: Cell::new(selection.events().len() + selection.newest().iter().flatten().count()),
-        // RL-1c follow-up (#411 review 2 L1): a walk for the daemon start that ended at its most
-        // rows or at the deadline leaves the start unknown; the read is incomplete.
-        incomplete: Cell::new(!selection.newest_complete()),
-        selection,
-        state_root,
-        artifact_root: state_root,
-        budget,
-        deadline,
-        spans: BTreeMap::new(),
-        runs: RefCell::new(BTreeMap::new()),
-    };
-    // Workflow #336 PKG-S3: each package is measured once for the whole report.
-    let checks = LiftChecks::default();
-    // Workflow #373 NAV-3a: the layers' packages are those the standard-pack registries name.
-    let view = SuspensionLiftView::new(
-        manifest,
-        host.standard_packs_root(),
-        &checks,
-        LiftCheckTime::ONE_READ,
-    );
-    let through_sequence = snapshot.selection.head_sequence();
-    let mut intents = BTreeMap::<String, Option<RunId>>::new();
-    let mut intent_sequences = BTreeMap::<String, u64>::new();
-    for event in snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyDispatchIntent),
-        ..EventQuery::default()
-    })? {
-        if let EventPayload::Policy(PolicyPayload::DispatchIntent(payload)) = event.payload() {
-            intents.insert(
-                payload.decision_id().to_owned(),
-                event.links().run_id().copied(),
+    let mut complete = false;
+    let tables = match Reads::open(state_root, budget, budget.ends_at())? {
+        // The deadline passed in the opening: nothing was read.
+        None => Tables::UNREAD,
+        Some(reads) => {
+            let start = reads.start();
+            report.insert("through_sequence".to_owned(), json!(reads.head_sequence()));
+            report.insert(
+                "daemon_started_at_unix_ms".to_owned(),
+                json!(start.map(|(_, started)| started)),
             );
-            intent_sequences.insert(payload.decision_id().to_owned(), event.sequence());
-        }
-    }
-    let mut pairs = BTreeMap::<(String, String), Vec<Execution>>::new();
-    for event in snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyExecutionRecorded),
-        ..EventQuery::default()
-    })? {
-        if let EventPayload::Policy(PolicyPayload::ExecutionRecorded(payload)) = event.payload() {
-            let execution = Execution {
-                sequence: event.sequence(),
-                intent_sequence: intent_sequences
-                    .get(payload.decision_id())
-                    .copied()
-                    .unwrap_or(0),
-                severity: event.severity(),
-                decision_id: payload.decision_id().to_owned(),
-                observed_at_unix_ms: payload.observed_at_unix_ms(),
-                outcome: payload.policy_result().clone(),
-            };
-            // UNSET-2 (register §1.296, ruling L2): a late settlement is not a failure of its
-            // pair: the pair's failures in a row and its latest failure are what they would be
-            // if its run did not exist.
-            if snapshot.settled_late(
-                intents.get(&execution.decision_id).copied().flatten(),
-                &execution,
-            )? {
-                continue;
-            }
-            // Workflow #429 R-6b (register §1.314 R6B-8): a stopped run is neither a failure nor
-            // a pause of its pair; the report lists the pair as its latest success or failure
-            // leaves it, as the decision memory does.
-            if matches!(execution.outcome, PolicyExecutionOutcome::Stopped { .. }) {
-                continue;
-            }
-            pairs
-                .entry((
-                    payload.task_id().to_owned(),
-                    payload.instance_id().to_owned(),
-                ))
-                .or_default()
-                .push(execution);
-        }
-    }
-    // UNSET-2 (register §1.296, ruling L1): a pair's executions in admission order, by their
-    // dispatch intents' sequences, so a run settled after the pair's later runs is not its latest.
-    for executions in pairs.values_mut() {
-        executions.sort_by_key(|execution| (execution.intent_sequence, execution.sequence));
-    }
-    // RL-1c fix 1 (#411 H1): the runs the report may show are those of each pair's last two
-    // executions; a run's own rows lie after its dispatch intent and through its execution record.
-    for executions in pairs.values() {
-        for execution in executions.iter().rev().take(2) {
-            if let (Some(Some(run_id)), Some(&intent)) = (
-                intents.get(&execution.decision_id),
-                intent_sequences.get(&execution.decision_id),
-            ) {
-                snapshot
-                    .spans
-                    .insert(identifier_text(run_id), (intent, execution.sequence));
-            }
-        }
-    }
-    // RL-1c fix 2 (#411 M2): the newest `config.subsystems` fact, read alone.
-    let daemon_started_at_unix_ms =
-        snapshot
-            .selection
-            .newest()
-            .iter()
-            .flatten()
-            .find_map(|event| match event.payload() {
-                EventPayload::Runtime(RuntimePayload::FactRecorded(payload))
-                    if payload.record().key == CONFIG_SUBSYSTEMS_FACT_KEY =>
-                {
-                    Some(payload.record().observed_at_unix_ms)
+            report.insert(
+                "signals_since".to_owned(),
+                json!({
+                    "daemon_start_sequence": start.map(|(sequence, _)| sequence),
+                    "unix_ms": reads.signals_since_unix_ms(),
+                }),
+            );
+            match start {
+                None => warnings.push("daemon_start_unknown".to_owned()),
+                Some((_, started)) => {
+                    if config_modified_unix_ms.is_some_and(|modified| modified > started) {
+                        warnings.push("config_newer_than_daemon_start".to_owned());
+                    }
                 }
-                _ => None,
-            });
-    match daemon_started_at_unix_ms {
-        None => warnings.push("daemon_start_unknown".to_owned()),
-        Some(started) => {
-            if config_modified_unix_ms.is_some_and(|modified| modified > started) {
-                warnings.push("config_newer_than_daemon_start".to_owned());
+            }
+            // Workflow #336 PKG-S3: each package is measured once for the whole report.
+            let checks = LiftChecks::until(budget.deadline);
+            // Workflow #373 NAV-3a: the layers' packages are those the standard-pack registries
+            // name.
+            let view = SuspensionLiftView::new(
+                manifest,
+                host.standard_packs_root(),
+                &checks,
+                LiftCheckTime::ONE_READ,
+            );
+            // Which pairs are paused first: the planning signals of two days or more may be many, and
+            // a deadline they use up leaves `suspended` and `lifted` read. What the shown runs tell
+            // and their frames, which take longest, and the suspended packages last.
+            let controls = reads.controls()?;
+            let pairs = reads.pairs(&controls)?;
+            let judge = Judge {
+                reads: &reads,
+                view: &view,
+                procedure_refs: &procedure_refs,
+                artifact_root: state_root,
+            };
+            let paused = judge.pauses(&pairs)?;
+            let reruns = reruns(&reads, &controls)?;
+            let break_ins = break_ins(&reads, &controls, break_in_settings);
+            let signals = reads.signals(listed_signal)?;
+            let clock_slots = clock_slots(&reads, &signals, compiled)?;
+            let remedies = remedies(&reads, &signals);
+            let held = held(&reads, &signals);
+            let judged = judge.tables(paused, &mut warnings)?;
+            let packs = packs(&reads, &signals, &view, &procedure_refs)?;
+            complete = !reads.left_out();
+            Tables {
+                suspended: judged.suspended,
+                lifted: judged.lifted,
+                repeating: judged.repeating,
+                clock_slots,
+                packs,
+                remedies,
+                reruns,
+                held,
+                break_ins,
             }
         }
+    };
+    complete &= tables.write(&mut report);
+    // RL-1c fix 1 (#411 H1): always the last one.
+    if !complete {
+        warnings.push(LEDGER_READ_INCOMPLETE.to_owned());
     }
-    // A pause lifted by hand: the lifts the ledger holds, by their `signal_id`.
-    let manual_lifts = manual_lifts(&snapshot)?;
-    let (mut suspended, mut lifted, mut repeating) = (Vec::new(), Vec::new(), Vec::new());
-    for ((task_id, instance_id), executions) in &pairs {
-        let Some(latest) = executions.last() else {
-            continue;
+    report.insert("warnings".to_owned(), json!(warnings));
+    Ok(Value::Object(report))
+}
+
+/// The failure a pair's latest execution is.
+struct Failed<'p> {
+    read: &'p PairLatest,
+    failure: &'p PolicyFailureRecord,
+    code: CodeStr,
+    /// Its failure identity, when it reads back.
+    identity: Option<FailureIdentity>,
+    /// What it is shown as when its run has no terminal.
+    base: String,
+}
+
+/// What one pair is by its pause alone.
+enum Judged<'p> {
+    /// Its failure paused it and nothing lifted that: the members of its row known from the pause.
+    Suspended {
+        failed: Failed<'p>,
+        procedure_ref: Option<&'p String>,
+        paused: Value,
+        package: Value,
+    },
+    Lifted(Value),
+    /// It is not paused and its failure does not accumulate: the report lists it when it repeats.
+    MayRepeat(Failed<'p>),
+    /// The report does not list it.
+    Unlisted,
+    /// It is paused, and what would say whether it is lifted was not read.
+    Unread,
+}
+
+/// The pairs judged by their pauses, in the order they were read, which is newest first, each with
+/// its warnings so far.
+struct JudgedPairs<'p> {
+    rows: Vec<(&'p Pair, Judged<'p>, Vec<String>)>,
+    /// Whether every pair that may be paused was judged, so that `suspended` and `lifted` are whole.
+    pauses_read: bool,
+    /// Whether every pair that may repeat is among them.
+    repeats_read: bool,
+}
+
+/// The pairs' three tables.
+struct PairTables {
+    suspended: Table,
+    lifted: Table,
+    repeating: Table,
+}
+
+/// What each pair's latest failure is judged by.
+struct Judge<'a> {
+    reads: &'a Reads<'a>,
+    view: &'a SuspensionLiftView<'a>,
+    procedure_refs: &'a BTreeMap<String, String>,
+    artifact_root: &'a Path,
+}
+
+impl Judge<'_> {
+    /// Each pair by its pause: whether it is paused and whether that is lifted, which is all
+    /// `suspended` and `lifted` need to be read.
+    fn pauses<'p>(&'p self, pairs: &'p Pairs) -> Result<JudgedPairs<'p>, SuspensionReportError> {
+        let mut judged = JudgedPairs {
+            rows: Vec::with_capacity(pairs.rows.len()),
+            pauses_read: pairs.whole,
+            repeats_read: pairs.repeats_whole,
         };
+        for pair in &pairs.rows {
+            let mut warnings = Vec::new();
+            match self.pause(pair, &mut warnings)? {
+                Judged::Unread => judged.pauses_read = false,
+                by_its_pause => judged.rows.push((&pair.pair, by_its_pause, warnings)),
+            }
+        }
+        Ok(judged)
+    }
+
+    /// The tables of the pairs `judged`, with what their runs tell and whether a pair repeats; each
+    /// table is in the order of its pairs, and so are the warnings of the pairs, which are added to
+    /// `warnings`.
+    fn tables(
+        &self,
+        judged: JudgedPairs<'_>,
+        warnings: &mut Vec<String>,
+    ) -> Result<PairTables, SuspensionReportError> {
+        let (mut suspended, mut lifted, mut repeating) =
+            (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let mut repeats_read = judged.repeats_read;
+        let mut warned = BTreeMap::<&Pair, Vec<String>>::new();
+        for (pair, by_its_pause, mut of_pair) in judged.rows {
+            match by_its_pause {
+                Judged::Suspended {
+                    failed,
+                    procedure_ref,
+                    paused,
+                    package,
+                } => {
+                    let row =
+                        self.suspended(&failed, (procedure_ref, paused, package), &mut of_pair)?;
+                    suspended.insert(pair, row);
+                }
+                Judged::Lifted(row) => {
+                    lifted.insert(pair, row);
+                }
+                Judged::MayRepeat(failed) => match self.repeating(&failed)? {
+                    Found::Read(row) => {
+                        repeating.insert(pair, row);
+                    }
+                    Found::Absent => {}
+                    Found::Unread => {
+                        repeats_read = false;
+                        continue;
+                    }
+                },
+                Judged::Unlisted | Judged::Unread => {}
+            }
+            warned.insert(pair, of_pair);
+        }
+        warnings.extend(warned.into_values().flatten());
+        Ok(PairTables {
+            suspended: Table::new(suspended.into_values().collect(), judged.pauses_read),
+            lifted: Table::new(lifted.into_values().collect(), judged.pauses_read),
+            repeating: Table::new(repeating.into_values().collect(), repeats_read),
+        })
+    }
+
+    /// One pair by its latest execution and, where that paused it, by its pause; its warnings are
+    /// added to `warnings`.
+    fn pause<'p>(
+        &'p self,
+        read: &'p PairLatest,
+        warnings: &mut Vec<String>,
+    ) -> Result<Judged<'p>, SuspensionReportError> {
+        let PairLatest {
+            pair: (task_id, instance_id),
+            latest,
+            ..
+        } = read;
         let PolicyExecutionOutcome::Failed { failure } = &latest.outcome else {
-            continue;
+            return Ok(Judged::Unlisted);
         };
         let pair = format!("{task_id}/{instance_id}");
         // Workflow #378 A2-P: the record keeps the failure's `outcome` and its identity apart;
@@ -1019,224 +933,290 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
         if identity.is_none() && recorded.contains("~v2~") {
             warnings.push(format!("error_code_unparsed:{pair}"));
         }
-        let previous = executions
-            .len()
-            .checked_sub(2)
-            .and_then(|index| executions.get(index));
-        let current_run = intents.get(&latest.decision_id).copied().flatten();
         let base = identity
             .as_ref()
             .map_or_else(|| recorded.clone(), |identity| identity.base.clone());
-        let (terminal, run_severity, detail) = snapshot.run_failure(current_run, &failure_code)?;
-        let failure_spelling = terminal
-            .as_ref()
-            .map_or(base.as_str(), |(spelling, _)| spelling.as_str());
+        let failed = Failed {
+            read,
+            failure,
+            code: failure_code,
+            identity,
+            base,
+        };
         // Workflow #490 FR-1 (`contracts/policy-suspension.md`, "Lifting (R19)"): a pair of the
         // fact refresh is never held by a pause, so its paused failure is judged as any other
         // failure: never `suspended` nor `lifted`, `repeating` when it repeats.
-        if failure.disposition == PolicyFailureDisposition::PausedTask
-            && task_id != FACT_REFRESH_TASK_ID
+        if failure.disposition != PolicyFailureDisposition::PausedTask
+            || task_id == FACT_REFRESH_TASK_ID
         {
-            let procedure_ref = procedure_refs.get(task_id);
-            if procedure_ref.is_none() {
-                warnings.push(format!("task_not_in_catalog:{pair}"));
-            }
-            // Workflow #336 PKG-S3: what the pause recorded, from its failure identity alone.
-            let paused_packages = PausedPackages::of_identity(failure.failure_identity.as_deref());
-            let package =
-                package_json(&view, procedure_ref, &paused_packages).map_err(|_| lift_failed())?;
-            let paused = json!({
-                "execution_sequence": latest.sequence,
-                "observed_at_unix_ms": latest.observed_at_unix_ms,
-                "decision_id": latest.decision_id,
-                "run_id": current_run.as_ref().map(identifier_text),
-            });
-            // A pause lifted by hand: a lift recorded for this pause, by the pair and its paused
-            // dispatch, as the running daemon reads it (`policy_control::pause_released_signal_id`).
-            let manual = manual_lifts.get(&crate::policy_control::pause_released_signal_id(
-                task_id,
-                instance_id,
-                &latest.decision_id,
-            ));
-            // Workflow #361 M6: the first interrupted settlement in a row is lifted by the
-            // restart that recorded it, whatever the configuration (review P5).
-            let lift = if crate::policy_control::interruption_lifted_by_restart(
-                &failure_code,
-                failure.consecutive_same_error,
-            ) {
-                Some(("restart".to_owned(), "active"))
-            } else if manual.is_some() {
-                // The running daemon lifts it at its next check of the pair, as a lift the daemon
-                // wrote itself; no package is measured.
-                Some((MANUAL_LIFT.to_owned(), "next_evaluation"))
-            } else if let Some(procedure_ref) = procedure_ref {
-                let verdict = view
-                    .lifted(procedure_ref, &latest.decision_id, &paused_packages)
-                    .map_err(|_| lift_failed())?;
-                if !verdict.unmeasured.is_empty() {
-                    warnings.push(format!("lift_check_hash_unmeasured:{pair}"));
-                }
-                // A package changed in place lifts the pause at the running daemon's next check
-                // of the pair, without a restart.
-                verdict.lifted.map(|lift| (lift.label(), "next_evaluation"))
+            let may_repeat = failed
+                .identity
+                .as_ref()
+                .is_some_and(|identity| !identity.accumulates());
+            return Ok(if may_repeat {
+                Judged::MayRepeat(failed)
             } else {
-                None
-            };
-            if let Some((lifted_by, effective)) = lift {
-                let mut row = json!({
-                    "task_id": task_id,
-                    "instance_id": instance_id,
-                    "lifted_by": lifted_by,
-                    "effective": effective,
-                    "paused": paused,
-                    "package": package,
-                });
-                // A pause lifted by hand carries the word of why, when its record reads back.
-                if let Some(Some(reason)) = manual {
-                    row["lift_reason"] = serde_json::to_value(reason).map_err(|_| lift_failed())?;
+                Judged::Unlisted
+            });
+        }
+        let procedure_ref = self.procedure_refs.get(task_id);
+        if procedure_ref.is_none() {
+            warnings.push(format!("task_not_in_catalog:{pair}"));
+        }
+        // A pause lifted by hand: a lift recorded for this pause, by the pair and its paused
+        // dispatch, as the running daemon reads it (`policy_control::pause_released_signal_id`),
+        // whenever it was recorded; its word when its outcome reads it back.
+        let released = crate::policy_control::pause_released_signal_id(
+            task_id,
+            instance_id,
+            &latest.decision_id,
+        );
+        let manual = match self.reads.signal(&released)? {
+            Found::Read(signal) => Some(
+                signal
+                    .outcome
+                    .value("lift_reason")
+                    .cloned()
+                    .and_then(|word| serde_json::from_value::<TaskPauseLiftReason>(word).ok()),
+            ),
+            Found::Absent => None,
+            Found::Unread => return Ok(Judged::Unread),
+        };
+        // Workflow #336 PKG-S3: what the pause recorded, from its failure identity alone.
+        let paused_packages = PausedPackages::of_identity(failure.failure_identity.as_deref());
+        let package =
+            package_json(self.view, procedure_ref, &paused_packages).map_err(|_| lift_failed())?;
+        let paused = json!({
+            "execution_sequence": latest.sequence,
+            "observed_at_unix_ms": latest.observed_at_unix_ms,
+            "decision_id": latest.decision_id,
+            "run_id": latest.run_id.as_ref().map(identifier_text),
+        });
+        // Workflow #361 M6: the first interrupted settlement in a row is lifted by the
+        // restart that recorded it, whatever the configuration (review P5).
+        let lift = if crate::policy_control::interruption_lifted_by_restart(
+            &failed.code,
+            failure.consecutive_same_error,
+        ) {
+            Some(("restart".to_owned(), "active"))
+        } else if manual.is_some() {
+            // The running daemon lifts it at its next check of the pair, as a lift the daemon
+            // wrote itself; no package is measured.
+            Some((MANUAL_LIFT.to_owned(), "next_evaluation"))
+        } else if let Some(procedure_ref) = procedure_ref {
+            let verdict = self
+                .view
+                .lifted(procedure_ref, &latest.decision_id, &paused_packages)
+                .map_err(|_| lift_failed())?;
+            if !verdict.unmeasured.is_empty() {
+                // A measurement the deadline ended tells nothing of the pause.
+                if verdict.lifted.is_none() && self.reads.deadline_passed() {
+                    return Ok(Judged::Unread);
                 }
-                lifted.push(row);
-                continue;
+                warnings.push(format!("lift_check_hash_unmeasured:{pair}"));
             }
-            // The failed execution this suspension repeats, when it counted more than one.
-            let previous = previous.filter(|previous| {
-                failure.consecutive_same_error > 1
-                    && matches!(previous.outcome, PolicyExecutionOutcome::Failed { .. })
+            // A package changed in place lifts the pause at the running daemon's next check
+            // of the pair, without a restart.
+            verdict.lifted.map(|lift| (lift.label(), "next_evaluation"))
+        } else {
+            None
+        };
+        let Some((lifted_by, effective)) = lift else {
+            return Ok(Judged::Suspended {
+                failed,
+                procedure_ref,
+                paused,
+                package,
             });
-            let previous_run =
-                previous.and_then(|previous| intents.get(&previous.decision_id).copied().flatten());
-            let (frames, verdict) = snapshot.frames(previous_run, current_run)?;
-            if verdict == Some("different")
-                && identity.as_ref().is_some_and(FailureIdentity::accumulates)
-            {
-                warnings.push(format!("comparison_disagrees_with_record:{pair}"));
-            }
-            let step = match &identity {
-                Some(_) => snapshot.step(current_run, terminal.is_some())?,
-                None => Value::Null,
-            };
-            let previous_json = previous.map(|previous| {
-                json!({
-                    "execution_sequence": previous.sequence,
-                    "disposition": execution_disposition(&previous.outcome),
-                    "run_id": previous_run.as_ref().map(identifier_text),
-                })
-            });
-            // Coordinator ruling 6: the severity of the run's failure terminal, which is its
-            // failure's category; without a terminal, the run's `runtime.failed` record's. The
-            // execution record's own severity, its failure outcome's category (Workflow #378
-            // A2-P), stands in only when the run has neither.
-            let severity = run_severity.unwrap_or(latest.severity);
-            suspended.push(json!({
-                "task_id": task_id,
-                "instance_id": instance_id,
-                "procedure_ref": procedure_ref,
-                "failure": failure.outcome,
-                "failure_identity": failure.failure_identity,
-                "run_failure": Outcome::relayed(failure_spelling),
-                "consecutive_same_error": failure.consecutive_same_error,
-                "effective_class": wire(&failure.effective_class),
-                // Workflow #469 H2 (register §1.398): why the settlement paused the pair, by the
-                // function the live pause takes it from, on the same execution record.
-                "pause_cause": crate::policy_control::pause_cause(failure)
-                    .map(crate::codes::PauseCause::as_str),
-                "severity": wire(&severity),
-                "paused": paused,
-                "previous": previous_json,
-                "step": step,
-                "detail": detail,
-                "package": package,
-                "frames": frames,
-                "lifts_when": LIFTS_WHEN,
-                "takeover": format!("actinglab run start {instance_id} <package>"),
-            }));
-            continue;
+        };
+        let mut row = json!({
+            "task_id": task_id,
+            "instance_id": instance_id,
+            "lifted_by": lifted_by,
+            "effective": effective,
+            "paused": paused,
+            "package": package,
+        });
+        // A pause lifted by hand carries the word of why, when its record reads back.
+        if let Some(Some(reason)) = manual {
+            row["lift_reason"] = serde_json::to_value(reason).map_err(|_| lift_failed())?;
         }
-        // Repeating: a failure that does not accumulate, after a failure with its prefix.
-        let Some(identity) = identity.filter(|identity| !identity.accumulates()) else {
-            continue;
+        Ok(Judged::Lifted(row))
+    }
+
+    /// The row of a suspended pair: its failure, the members known from its pause
+    /// (`procedure_ref`, `paused` and `package`), what its run tells, the failed execution the
+    /// suspension repeats and the two error frames; its warning is added to `warnings`.
+    fn suspended(
+        &self,
+        failed: &Failed<'_>,
+        (procedure_ref, paused, package): (Option<&String>, Value, Value),
+        warnings: &mut Vec<String>,
+    ) -> Result<Value, SuspensionReportError> {
+        let Failed {
+            read,
+            failure,
+            code,
+            ..
+        } = failed;
+        let (task_id, instance_id) = &read.pair;
+        let latest = &read.latest;
+        let told = self.run_tells(latest, code, &failed.base, failed.identity.is_some())?;
+        // The failed execution this suspension repeats, when it counted more than one.
+        let previous = if failure.consecutive_same_error > 1 {
+            match self.reads.before(read)? {
+                Found::Read(previous)
+                    if matches!(previous.outcome, PolicyExecutionOutcome::Failed { .. }) =>
+                {
+                    Found::Read(previous)
+                }
+                Found::Read(_) | Found::Absent => Found::Absent,
+                Found::Unread => Found::Unread,
+            }
+        } else {
+            Found::Absent
         };
-        let Some((previous, previous_failure)) =
-            previous.and_then(|previous| match &previous.outcome {
-                PolicyExecutionOutcome::Failed { failure } => Some((previous, failure)),
-                PolicyExecutionOutcome::Succeeded { .. }
-                | PolicyExecutionOutcome::Stopped { .. } => None,
-            })
-        else {
-            continue;
-        };
-        if previous_failure
-            .failure_identity
-            .as_deref()
-            .and_then(FailureIdentity::parse)
-            .is_none_or(|previous| previous.prefix() != identity.prefix())
+        let (frames, verdict) = frames(self.reads, self.artifact_root, &previous, latest)?;
+        if verdict == Some("different")
+            && failed
+                .identity
+                .as_ref()
+                .is_some_and(FailureIdentity::accumulates)
         {
-            continue;
+            warnings.push(format!(
+                "comparison_disagrees_with_record:{task_id}/{instance_id}"
+            ));
         }
-        let previous_run = intents.get(&previous.decision_id).copied().flatten();
-        repeating.push(json!({
+        let previous_json = match &previous {
+            Found::Read(previous) => json!({
+                "execution_sequence": previous.sequence,
+                "disposition": execution_disposition(&previous.outcome),
+                "run_id": previous.run_id.as_ref().map(identifier_text),
+            }),
+            Found::Absent | Found::Unread => Value::Null,
+        };
+        Ok(json!({
+            "task_id": task_id,
+            "instance_id": instance_id,
+            "procedure_ref": procedure_ref,
+            "failure": failure.outcome,
+            "failure_identity": failure.failure_identity,
+            "run_failure": told.run_failure,
+            "consecutive_same_error": failure.consecutive_same_error,
+            "effective_class": wire(&failure.effective_class),
+            // Workflow #469 H2 (register §1.398): why the settlement paused the pair, by the
+            // function the live pause takes it from, on the same execution record.
+            "pause_cause": crate::policy_control::pause_cause(failure)
+                .map(crate::codes::PauseCause::as_str),
+            "severity": told.severity,
+            "paused": paused,
+            "previous": previous_json,
+            "step": told.step,
+            "detail": told.detail,
+            "package": package,
+            "frames": frames,
+            "lifts_when": LIFTS_WHEN,
+            "takeover": format!("actinglab run start {instance_id} <package>"),
+        }))
+    }
+
+    /// The row of a pair whose failure does not accumulate, when the failure before it has its
+    /// prefix; `Absent` when it does not repeat.
+    fn repeating(&self, failed: &Failed<'_>) -> Result<Found<Value>, SuspensionReportError> {
+        let Failed {
+            read,
+            failure,
+            code,
+            ..
+        } = failed;
+        let (task_id, instance_id) = &read.pair;
+        let latest = &read.latest;
+        let previous = match self.reads.before(read)? {
+            Found::Read(previous) => previous,
+            Found::Absent => return Ok(Found::Absent),
+            Found::Unread => return Ok(Found::Unread),
+        };
+        let prefix = failed.identity.as_ref().map(FailureIdentity::prefix);
+        let repeats = match &previous.outcome {
+            PolicyExecutionOutcome::Failed { failure } => failure
+                .failure_identity
+                .as_deref()
+                .and_then(FailureIdentity::parse)
+                .is_some_and(|previous| Some(previous.prefix()) == prefix),
+            PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
+                false
+            }
+        };
+        if !repeats {
+            return Ok(Found::Absent);
+        }
+        let told = self.run_tells(latest, code, &failed.base, true)?;
+        Ok(Found::Read(json!({
             "task_id": task_id,
             "instance_id": instance_id,
             "failure": failure.outcome,
             "failure_identity": failure.failure_identity,
-            "run_failure": Outcome::relayed(failure_spelling),
-            "step": snapshot.step(current_run, terminal.is_some())?,
+            "run_failure": told.run_failure,
+            "step": told.step,
             "latest": {
                 "execution_sequence": latest.sequence,
-                "run_id": current_run.as_ref().map(identifier_text),
+                "run_id": latest.run_id.as_ref().map(identifier_text),
             },
             "previous": {
                 "execution_sequence": previous.sequence,
-                "run_id": previous_run.as_ref().map(identifier_text),
+                "run_id": previous.run_id.as_ref().map(identifier_text),
             },
-            "detail": detail,
-        }));
+            "detail": told.detail,
+        })))
     }
-    let (clock_slots, clock_slots_total) = clock_slots(&snapshot, compiled)?;
-    let packs = packs(&snapshot, &view, &procedure_refs, daemon_started_at_unix_ms)?;
-    let (remedies, remedies_total) = remedies(&snapshot)?;
-    let reruns = reruns(&snapshot)?;
-    let (held, held_total) = held(&snapshot)?;
-    // Workflow #463 U1b: the pairs' break-ins, judged by the configuration the report loaded.
-    let break_in_settings = host.break_in_settings().map_err(|failure| {
-        SuspensionReportError::new(
-            failure.failure_code(),
-            ContractLocation::ReadSuspensionConfig,
-        )
-        .with_outcome(|outcome| failure.with_values(outcome))
-    })?;
-    let break_ins = break_ins(&snapshot, break_in_settings)?;
-    // RL-1c fix 1 (#411 H1): a run the budget left unread is shown without its step and frames.
-    if snapshot.incomplete.get() {
-        warnings.push(LEDGER_READ_INCOMPLETE.to_owned());
+
+    /// What the run of the shown `execution` tells of its failure, recorded with the code
+    /// `failure_code` and shown as `base` without a terminal; its step only for a failure with an
+    /// identity (`identified`). Each is `null` when the deadline left the run unread, and the report
+    /// is then incomplete.
+    fn run_tells(
+        &self,
+        execution: &Execution,
+        failure_code: &CodeStr,
+        base: &str,
+        identified: bool,
+    ) -> Result<RunTells, SuspensionReportError> {
+        let Some(rows) = self.reads.run_rows(execution)?.map(RunRows) else {
+            self.reads.leave_out();
+            return Ok(RunTells {
+                run_failure: Value::Null,
+                severity: Value::Null,
+                detail: Value::Null,
+                step: Value::Null,
+            });
+        };
+        let (terminal, severity, detail) = rows.failure(failure_code);
+        let spelling = terminal
+            .as_ref()
+            .map_or(base, |(spelling, _)| spelling.as_str());
+        Ok(RunTells {
+            run_failure: wire(&Outcome::relayed(spelling)),
+            // Coordinator ruling 6: the severity of the run's failure terminal, which is its
+            // failure's category; without a terminal, the run's `runtime.failed` record's. The
+            // execution record's own severity, its failure outcome's category (Workflow #378
+            // A2-P), stands in only when the run has neither.
+            severity: wire(&severity.unwrap_or(execution.severity)),
+            detail,
+            step: if identified {
+                rows.step(execution, terminal.is_some())
+            } else {
+                Value::Null
+            },
+        })
     }
-    let mut report = json!({
-        "schema_version": SCHEMA_VERSION,
-        "config_path": config_path.to_string_lossy(),
-        "state_root": state_root.to_string_lossy(),
-        "through_sequence": through_sequence,
-        "daemon_started_at_unix_ms": daemon_started_at_unix_ms,
-        "suspended": suspended,
-        "lifted": lifted,
-        "repeating": repeating,
-        "warnings": warnings,
-        "clock_slots": clock_slots,
-        "packs": packs,
-        "remedies": remedies,
-        "reruns": reruns,
-        "held": held,
-        "break_ins": break_ins,
-    });
-    if let Some(total) = clock_slots_total {
-        report["clock_slots_total"] = json!(total);
-    }
-    if let Some(total) = remedies_total {
-        report["remedies_total"] = json!(total);
-    }
-    if let Some(total) = held_total {
-        report["held_total"] = json!(total);
-    }
-    Ok(report)
+}
+
+/// What a shown run tells of its failure ([`Judge::run_tells`]), each as the report writes it.
+struct RunTells {
+    run_failure: Value,
+    severity: Value,
+    detail: Value,
+    step: Value,
 }
 
 /// Workflow #386 SR-2b-2 (`contracts/policy-suspension.md`, "After a restart"): `reruns`, each
@@ -1245,74 +1225,49 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
 /// `expires_at_unix_ms` and `state`. `expired` once its `policy_rerun_expired` record was written
 /// (an evaluation at or past its window end, on the Runtime's clock); else `waiting` when its
 /// `policy_rerun_waiting` record was written (its pacing stage held it back); else `owed`.
-/// Ordered by task, then instance.
+/// Ordered by task, then instance. Since 0.12.205 the two records are looked up by their ids, so
+/// one of any age is found.
 ///
 /// SR-2b-2 fix round 2: not the ledger's latest time. That time is the maximum over every row,
 /// and the ledger stamps some rows of its own by the system clock, not the Runtime's (a start's
 /// prior-epoch close facts, `retention/prior_epoch.rs`); the Runtime alone judges the expiry,
 /// at each evaluation, and records it.
-fn reruns(snapshot: &Snapshot<'_>) -> Result<Vec<Value>, SuspensionReportError> {
-    let mut latest = BTreeMap::<(String, String), Option<PolicyConditionReruns>>::new();
-    for event in snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyControlStateRecorded),
-        ..EventQuery::default()
-    })? {
-        if let EventPayload::Policy(PolicyPayload::ControlStateRecorded(payload)) = event.payload()
-        {
-            let state = payload.state();
-            latest.insert(
-                (state.task_id.clone(), state.instance_id.clone()),
-                state.condition_reruns.clone(),
-            );
-        }
-    }
-    let recorded = snapshot
-        .query(EventQuery {
-            event_type: Some(EventType::PolicyPlanningSignalObserved),
-            ..EventQuery::default()
-        })?
-        .iter()
-        .filter_map(|event| match event.payload() {
-            EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload))
-                if payload.kind() == PolicyPlanningSignalKind::GoalMissed
-                    && RERUN_STATE_SIGNAL_PREFIXES
-                        .iter()
-                        .any(|prefix| payload.signal_id().starts_with(prefix)) =>
-            {
-                Some(payload.signal_id().to_owned())
+fn reruns(reads: &Reads<'_>, controls: &Controls) -> Result<Table, SuspensionReportError> {
+    let mut rows = BTreeMap::new();
+    let mut whole = controls.whole;
+    for (_, control) in &controls.rows {
+        let Some(owed) = &control.condition_reruns else {
+            continue;
+        };
+        let (task_id, instance_id) = (&control.task_id, &control.instance_id);
+        let mut state = Some("owed");
+        for kind in ["expired", "waiting"] {
+            let signal_id =
+                crate::policy_control::owed_rerun_signal_id(kind, task_id, instance_id, owed);
+            match reads.signal(&signal_id)? {
+                Found::Read(_) => state = Some(kind),
+                Found::Absent => continue,
+                Found::Unread => state = None,
             }
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    Ok(latest
-        .into_iter()
-        .filter_map(|((task_id, instance_id), owed)| {
-            let owed = owed?;
-            let written = |kind: &str| {
-                recorded.contains(&crate::policy_control::owed_rerun_signal_id(
-                    kind,
-                    &task_id,
-                    &instance_id,
-                    &owed,
-                ))
-            };
-            let state = if written("expired") {
-                "expired"
-            } else if written("waiting") {
-                "waiting"
-            } else {
-                "owed"
-            };
-            Some(wire(&RerunRow {
+            break;
+        }
+        let Some(state) = state else {
+            whole = false;
+            continue;
+        };
+        rows.insert(
+            (task_id, instance_id),
+            wire(&RerunRow {
                 task_id,
                 instance_id,
-                failure_code: owed.failure_code,
+                failure_code: &owed.failure_code,
                 count: owed.count,
                 expires_at_unix_ms: owed.expires_at_unix_ms,
                 state,
-            }))
-        })
-        .collect())
+            }),
+        );
+    }
+    Ok(Table::new(rows.into_values().collect(), whole))
 }
 
 /// Workflow #463 U1b (`contracts/policy-suspension.md`, "`actingd suspended`"): `break_ins`, one
@@ -1328,53 +1283,46 @@ fn reruns(snapshot: &Snapshot<'_>) -> Result<Vec<Value>, SuspensionReportError> 
 /// the rows the ledger stamps by the system clock and not by the Runtime's (SR-2b-2 fix round 2,
 /// `reruns`), while the first settlement is a time of the Runtime's clock.
 fn break_ins(
-    snapshot: &Snapshot<'_>,
+    reads: &Reads<'_>,
+    controls: &Controls,
     (runs_needed, ms_needed): (u32, u64),
-) -> Result<Vec<Value>, SuspensionReportError> {
-    let mut latest = BTreeMap::new();
-    for event in snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyControlStateRecorded),
-        ..EventQuery::default()
-    })? {
-        if let EventPayload::Policy(PolicyPayload::ControlStateRecorded(payload)) = event.payload()
-        {
-            let state = payload.state();
-            latest.insert(
-                (state.task_id.clone(), state.instance_id.clone()),
-                state.break_in.clone(),
-            );
-        }
-    }
-    let reference_unix_ms = snapshot.selection.head_time_unix_ms();
-    Ok(latest
-        .into_iter()
-        .filter_map(|((task_id, instance_id), break_in)| {
-            let break_in = break_in?;
+) -> Table {
+    let reference_unix_ms = reads.head_time_unix_ms();
+    let rows = controls
+        .rows
+        .iter()
+        .filter_map(|(_, control)| {
+            let break_in = control.break_in.as_ref()?;
             let since_first_ms = reference_unix_ms
                 .map(|reference| reference.saturating_sub(break_in.first_settled_at_unix_ms));
             let in_break_in =
                 break_in.runs < runs_needed || since_first_ms.is_none_or(|since| since < ms_needed);
-            Some(wire(&BreakInRow {
-                task_id,
-                instance_id,
-                content_hash_prefix: break_in.content_hash,
-                runs: break_in.runs,
-                runs_needed,
-                first_settled_at_unix_ms: break_in.first_settled_at_unix_ms,
-                since_first_ms,
-                ms_needed,
-                in_break_in,
-            }))
+            let (task_id, instance_id) = (&control.task_id, &control.instance_id);
+            Some((
+                (task_id, instance_id),
+                wire(&BreakInRow {
+                    task_id,
+                    instance_id,
+                    content_hash_prefix: &break_in.content_hash,
+                    runs: break_in.runs,
+                    runs_needed,
+                    first_settled_at_unix_ms: break_in.first_settled_at_unix_ms,
+                    since_first_ms,
+                    ms_needed,
+                    in_break_in,
+                }),
+            ))
         })
-        .collect())
+        .collect::<BTreeMap<_, _>>();
+    Table::new(rows.into_values().collect(), controls.whole)
 }
 
 /// One `break_ins` row (Workflow #463 U1b).
 #[derive(Serialize)]
-struct BreakInRow {
-    task_id: String,
-    instance_id: String,
-    content_hash_prefix: String,
+struct BreakInRow<'a> {
+    task_id: &'a str,
+    instance_id: &'a str,
+    content_hash_prefix: &'a str,
     runs: u32,
     runs_needed: u32,
     first_settled_at_unix_ms: u64,
@@ -1385,21 +1333,14 @@ struct BreakInRow {
 
 /// One `reruns` row (Workflow #386 SR-2b-2).
 #[derive(Serialize)]
-struct RerunRow {
-    task_id: String,
-    instance_id: String,
-    failure_code: CodeStr,
+struct RerunRow<'a> {
+    task_id: &'a str,
+    instance_id: &'a str,
+    failure_code: &'a CodeStr,
     count: u32,
     expires_at_unix_ms: u64,
     state: &'static str,
 }
-
-/// The `signal_id` prefixes of an owed rerun's `policy_rerun_expired` and `policy_rerun_waiting`
-/// records (Workflow #386 SR-2b-2).
-const RERUN_STATE_SIGNAL_PREFIXES: [&str; 2] = [
-    "signal:policy_rerun:expired:",
-    "signal:policy_rerun:waiting:",
-];
 
 /// The values of a copied task package suspension or lift, read back from its outcome.
 #[derive(Deserialize)]
@@ -1434,28 +1375,25 @@ struct PackEntry {
 }
 
 /// Workflow #386 SR-3 (`contracts/policy-suspension.md`, "Task package suspension"): `packs`,
-/// each task package suspended since the latest daemon start (every record when the start is
-/// unknown) and not lifted, by `package_id`: the refusal's code, the build, the content hash
-/// prefix the suspension measured and the one measured now (`null` when not measured), and the
-/// instances whose pairs it defers. A suspension is memory of one daemon process, so copies from
-/// before the latest start are not read.
+/// each task package suspended since the latest daemon start (every record of the report's range
+/// when the start is unknown) and not lifted, by `package_id`: the refusal's code, the build, the
+/// content hash prefix the suspension measured and the one measured now (`null` when not measured),
+/// and the instances whose pairs it defers. A suspension is memory of one daemon process, so copies
+/// from before the latest start are not read.
 fn packs(
-    snapshot: &Snapshot<'_>,
+    reads: &Reads<'_>,
+    signals: &Signals,
     view: &SuspensionLiftView<'_>,
     procedure_refs: &BTreeMap<String, String>,
-    daemon_started_at_unix_ms: Option<u64>,
-) -> Result<Vec<Value>, SuspensionReportError> {
+) -> Result<Table, SuspensionReportError> {
+    let started = reads.start().map_or(0, |(sequence, _)| sequence);
     let mut entries = BTreeMap::<String, PackEntry>::new();
-    for event in snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyPlanningSignalObserved),
-        from_timestamp_unix_ms: daemon_started_at_unix_ms,
-        ..EventQuery::default()
-    })? {
+    for event in &signals.events {
         let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload)) = event.payload()
         else {
             continue;
         };
-        if payload.kind() != PolicyPlanningSignalKind::GoalMissed
+        if event.sequence() < started
             || !payload
                 .signal_id()
                 .starts_with(crate::pack_admission::SIGNAL_PREFIX)
@@ -1497,9 +1435,16 @@ fn packs(
             .as_ref()
             .and_then(|task_id| procedure_refs.get(task_id))
         {
-            Some(procedure_ref) => view
-                .current_main_hash(procedure_ref)
-                .map_err(|_| lift_failed())?,
+            Some(procedure_ref) => {
+                let current = view
+                    .current_main_hash(procedure_ref)
+                    .map_err(|_| lift_failed())?;
+                // A measurement the deadline ended.
+                if current.is_none() && reads.deadline_passed() {
+                    reads.leave_out();
+                }
+                current
+            }
             None => None,
         };
         let paused_hash_prefix =
@@ -1515,41 +1460,7 @@ fn packs(
             instances: entry.instances,
         }));
     }
-    Ok(packs)
-}
-
-/// A pause lifted by hand (`contracts/policy-suspension.md`, "Lifting (R19)"): each lift the ledger
-/// holds (`goal_missed` planning signals whose `signal_id` starts with
-/// `signal:task_pause:released:`), by its `signal_id`, with its word when its outcome reads it back
-/// (`None` otherwise). A record is selected by its kind and prefix, never by its outcome.
-fn manual_lifts(
-    snapshot: &Snapshot<'_>,
-) -> Result<BTreeMap<String, Option<TaskPauseLiftReason>>, SuspensionReportError> {
-    let events = snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyPlanningSignalObserved),
-        ..EventQuery::default()
-    })?;
-    let mut lifts = BTreeMap::new();
-    for event in &events {
-        let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload)) = event.payload()
-        else {
-            continue;
-        };
-        if payload.kind() != PolicyPlanningSignalKind::GoalMissed
-            || !payload
-                .signal_id()
-                .starts_with(crate::policy_control::PAUSE_RELEASED_SIGNAL_PREFIX)
-        {
-            continue;
-        }
-        let reason = payload
-            .outcome()
-            .value("lift_reason")
-            .cloned()
-            .and_then(|word| serde_json::from_value::<TaskPauseLiftReason>(word).ok());
-        lifts.insert(payload.signal_id().to_owned(), reason);
-    }
-    Ok(lifts)
+    Ok(Table::new(packs, signals.whole))
 }
 
 // A lift check that could not read its own memory (a poisoned lock).
@@ -1842,22 +1753,40 @@ pub(crate) fn clock_slot_entry(
 /// its append time, so it is not monotonic in sequence (a run's diagnostic `artifact.created`
 /// carries the run's start and is appended at its end); the latest time is the maximum
 /// timestamp, not the last record's. Records are selected by their kind and their `signal_id`
-/// prefix, never by their outcome.
+/// prefix, never by their outcome. Since 0.12.205 the admissions are read from the newest back to
+/// the oldest record listed; a deadline that passes there leaves out the records before the last one
+/// read, whose next dispatch is not known.
 fn clock_slots(
-    snapshot: &Snapshot<'_>,
+    reads: &Reads<'_>,
+    of_range: &Signals,
     catalog: &CompiledCatalog,
-) -> Result<(Vec<Value>, Option<usize>), SuspensionReportError> {
-    let Some(reference_unix_ms) = snapshot.latest_time() else {
-        return Ok((Vec::new(), None));
+) -> Result<Table, SuspensionReportError> {
+    let Some(reference_unix_ms) = reads.latest_time_unix_ms() else {
+        return Ok(Table::new(Vec::new(), true));
     };
-    let in_window = |event_type| EventQuery {
-        event_type: Some(event_type),
-        from_timestamp_unix_ms: Some(reference_unix_ms.saturating_sub(CLOCK_SLOT_WINDOW_MS)),
-        ..EventQuery::default()
+    let since_unix_ms = reference_unix_ms.saturating_sub(CLOCK_SLOT_WINDOW_MS);
+    let listed = of_range
+        .events
+        .iter()
+        .filter(|event| {
+            event.timestamp_unix_ms() >= since_unix_ms
+                && matches!(
+                    event.payload(),
+                    EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload))
+                        if payload.signal_id().starts_with(CLOCK_SLOT_SIGNAL_PREFIX)
+                )
+        })
+        .collect::<Vec<_>>();
+    let Some(oldest) = listed.first() else {
+        return Ok(Table::new(Vec::new(), of_range.whole));
     };
+    let admissions = reads.admissions_after(oldest.sequence())?;
+    let whole = of_range.whole && admissions.read_down_to.is_none();
+    let read_down_to = admissions.read_down_to.unwrap_or(0);
     let mut dispatches = BTreeMap::<(String, String), Vec<SlotDispatch>>::new();
-    for event in snapshot.query(in_window(EventType::PolicyDispatchAdmitted))? {
-        if let EventPayload::Policy(PolicyPayload::DispatchAdmitted(payload)) = event.payload()
+    for event in &admissions.events {
+        if event.timestamp_unix_ms() >= since_unix_ms
+            && let EventPayload::Policy(PolicyPayload::DispatchAdmitted(payload)) = event.payload()
             && let Some(admission) = payload.admission()
         {
             dispatches
@@ -1872,18 +1801,16 @@ fn clock_slots(
                 });
         }
     }
-    let events = snapshot.query(in_window(EventType::PolicyPlanningSignalObserved))?;
     let mut signals = Vec::new();
-    for event in events.iter().rev() {
+    for event in listed
+        .iter()
+        .rev()
+        .filter(|event| event.sequence() >= read_down_to)
+    {
         let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload)) = event.payload()
         else {
             continue;
         };
-        if payload.kind() != PolicyPlanningSignalKind::GoalMissed
-            || !payload.signal_id().starts_with(CLOCK_SLOT_SIGNAL_PREFIX)
-        {
-            continue;
-        }
         // Workflow #372 K5: a record of an id the configured catalog's task continues settles
         // against the next admission of that id or of that task.
         let next_dispatch = payload.task_id().and_then(|task_id| {
@@ -1926,15 +1853,13 @@ fn clock_slots(
             (task_id.to_owned(), instance_id.to_owned(), occurrence)
         })
         .collect::<ExpiredSlots>();
-    let mut entries = signals
+    let entries = signals
         .iter()
         .map(|(signal, next_dispatch)| {
             clock_slot_entry(signal, *next_dispatch, reference_unix_ms, &expired)
         })
         .collect::<Vec<_>>();
-    let total = entries.len();
-    entries.truncate(CLOCK_SLOT_LIMIT);
-    Ok((entries, (total > CLOCK_SLOT_LIMIT).then_some(total)))
+    Ok(Table::cut(entries, CLOCK_SLOT_LIMIT, whole))
 }
 
 /// Workflow #411 B15 R7: the later `signal:remedy:lifted:` record of a stop's round, where the
@@ -2026,29 +1951,23 @@ fn remedy_stop(outcome: &Outcome) -> Option<(&str, &str, &str)> {
 /// Workflow #411 B15 R7 (`contracts/policy-suspension.md`, `remedies`; model-b15 §7.5, §7.6): the
 /// stopped remedy rounds, newest first and at most 200, and how many there are when the list is
 /// cut. A stop is a `signal:remedy:stopped:<hex>` record; a later `signal:remedy:lifted:<hex>`
-/// record of the same round lifts it. A stop in effect is listed whatever its age, a lifted one
-/// while its lift is within 48 h of the ledger's latest event. Records are selected by their kind
-/// and their `signal_id` prefix, never by their outcome; a stop whose outcome does not read back,
-/// or that names no task, is an unparsed entry and adds no warning.
-fn remedies(snapshot: &Snapshot<'_>) -> Result<(Vec<Value>, Option<usize>), SuspensionReportError> {
+/// record of the same round lifts it. A stop in effect that was recorded in the report's range is
+/// listed (since 0.12.205 an older one is not read), a lifted one while its lift is within 48 h of
+/// the ledger's latest event. Records are selected by their kind and their `signal_id` prefix, never
+/// by their outcome; a stop whose outcome does not read back, or that names no task, is an unparsed
+/// entry and adds no warning.
+fn remedies(reads: &Reads<'_>, signals: &Signals) -> Table {
     // RL-1c fix 2 (#411 M2): the ledger's latest event, its authenticated head row.
-    let Some(reference_unix_ms) = snapshot.selection.head_time_unix_ms() else {
-        return Ok((Vec::new(), None));
+    let Some(reference_unix_ms) = reads.head_time_unix_ms() else {
+        return Table::new(Vec::new(), true);
     };
-    let events = snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyPlanningSignalObserved),
-        ..EventQuery::default()
-    })?;
     let mut stops = Vec::new();
     let mut lifts = BTreeMap::<&str, Vec<RemedyLift>>::new();
-    for event in &events {
+    for event in &signals.events {
         let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload)) = event.payload()
         else {
             continue;
         };
-        if payload.kind() != PolicyPlanningSignalKind::GoalMissed {
-            continue;
-        }
         let Some(rest) = payload
             .signal_id()
             .strip_prefix(crate::remedy::SIGNAL_PREFIX)
@@ -2094,9 +2013,7 @@ fn remedies(snapshot: &Snapshot<'_>) -> Result<(Vec<Value>, Option<usize>), Susp
             }),
         });
     }
-    let total = entries.len();
-    entries.truncate(REMEDY_LIMIT);
-    Ok((entries, (total > REMEDY_LIMIT).then_some(total)))
+    Table::cut(entries, REMEDY_LIMIT, signals.whole)
 }
 
 /// Workflow #438 HELD-1: the end of a hold, where the ledger holds it: the `task_held_ended`
@@ -2212,30 +2129,25 @@ fn held_end_values(outcome: &Outcome) -> Option<(&'static str, Option<u64>)> {
 /// it"; `contracts/policy-suspension.md`, `held`): the held records, newest first and at most
 /// 200, and how many there are when the list is cut. A held record is a
 /// `signal:task_held:held:<hex>` record; the first later `signal:task_held:ended:<hex>` record
-/// of the same `<hex>` is its end. A hold still open is listed whatever its age, an ended one
-/// while its end is within 48 h of the ledger's latest event. Records are selected by their kind
-/// and their `signal_id` prefix, never by their outcome; a held record whose outcome does not
-/// read back, or that names no task, is an unparsed entry and adds no warning.
-fn held(snapshot: &Snapshot<'_>) -> Result<(Vec<Value>, Option<usize>), SuspensionReportError> {
+/// of the same `<hex>` is its end. A hold still open is listed whatever its age (a start ends every
+/// hold from before it, so an open one is always since the latest start, in the report's range), an
+/// ended one that was recorded in the range while its end is within 48 h of the ledger's latest
+/// event. Records are selected by their kind and their `signal_id` prefix, never by their outcome; a
+/// held record whose outcome does not read back, or that names no task, is an unparsed entry and
+/// adds no warning.
+fn held(reads: &Reads<'_>, signals: &Signals) -> Table {
     use crate::policy_host::held::{ENDED_SIGNAL_PREFIX, HELD_SIGNAL_PREFIX};
 
-    let Some(reference_unix_ms) = snapshot.selection.head_time_unix_ms() else {
-        return Ok((Vec::new(), None));
+    let Some(reference_unix_ms) = reads.head_time_unix_ms() else {
+        return Table::new(Vec::new(), true);
     };
-    let events = snapshot.query(EventQuery {
-        event_type: Some(EventType::PolicyPlanningSignalObserved),
-        ..EventQuery::default()
-    })?;
     let mut records = Vec::new();
     let mut ends = BTreeMap::<&str, Vec<(u64, u64, &Outcome)>>::new();
-    for event in &events {
+    for event in &signals.events {
         let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(payload)) = event.payload()
         else {
             continue;
         };
-        if payload.kind() != PolicyPlanningSignalKind::GoalMissed {
-            continue;
-        }
         if let Some(hex) = payload.signal_id().strip_prefix(HELD_SIGNAL_PREFIX) {
             records.push((event, payload, hex));
         } else if let Some(hex) = payload.signal_id().strip_prefix(ENDED_SIGNAL_PREFIX) {
@@ -2296,7 +2208,5 @@ fn held(snapshot: &Snapshot<'_>) -> Result<(Vec<Value>, Option<usize>), Suspensi
             }),
         });
     }
-    let total = entries.len();
-    entries.truncate(HELD_LIMIT);
-    Ok((entries, (total > HELD_LIMIT).then_some(total)))
+    Table::cut(entries, HELD_LIMIT, signals.whole)
 }

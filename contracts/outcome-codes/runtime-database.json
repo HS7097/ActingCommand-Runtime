@@ -378,8 +378,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A maintenance or startup checkpoint ran over its byte or file allowance or reached its deadline. Work already completed can remain on disk.",
-      "common_causes": "The inventory or copy may be too large, or the deadline may have elapsed. Offline maintenance uses a single 120-second deadline, including backup waits and restore copies. ledger-maintenance verify --full counts its whole-file check in it, so on a large ledger it always ends here, after that check found nothing and before it read a record.",
-      "handling": "Check the affected operation, sizes, item counts and elapsed time. Preserve partial output. For another backup or restore use an unused destination after addressing the cause; the command uses built-in limits. When verify --full ends here, running it again does not help: verify --structure checks the structure of the file without a time limit, and the Runtime's background scrub reads the records."
+      "common_causes": "The inventory or copy may be too large, or the deadline may have elapsed. Offline maintenance uses a single 120-second deadline, including backup waits and restore copies. ledger-maintenance verify --full counts its whole-file check in it, so on a slow or busy disk it can end here, after that check found nothing and before it read a record; a ledger too large for it is refused before the check, with state_database_whole_read_too_large.",
+      "handling": "Check the affected operation, sizes, item counts and elapsed time. Preserve partial output. For another backup or restore use an unused destination after addressing the cause; the command uses built-in limits. When verify --full ends here, run it again once the disk is free, or use verify --structure, which checks the structure of the file without a time limit; the Runtime's background scrub reads the records."
     },
     "maintenance_deadline_overflow": {
       "category": "error",
@@ -821,6 +821,28 @@
       "description": "A required database, key, manifest or material path failed the regular-file safety check.",
       "common_causes": "The entry may be a directory, symbolic link or Windows reparse point.",
       "handling": "Verify the root and file provenance. Use an ordinary file from the correct verified set without bypassing the guard."
+    },
+    "state_database_whole_read_too_large": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-database",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "actual_bytes": "optional",
+        "limit_bytes": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "A read of the whole state database was refused before it began, because the main file and its write-ahead log together are longer than such a read may be. actual_bytes is their length and limit_bytes the limit. Only the lengths were looked at: no record was read, and the refusal says nothing about the health of the file.",
+      "common_causes": "The state root holds a long history, or is the running Runtime's own. The command would have SQLite check the whole file, a check no time limit stops, and most would then keep every record in memory: ledger-maintenance verify --full and --frame-query, a diagnostic signature match on a large input root, the Lab's recognition regression and resource restore on the state root they read, and actingledger's open, chain, tail, repairs, frames, signatures and export without --performance.",
+      "handling": "For verify --full, use verify --structure, which checks the structure of the whole file without a time limit, and verify without flags for the newest records; the Runtime's background re-check reads the rest. In actingledger read a bounded part with events, views, facts or export --performance, or add --whole-ledger when the machine has the memory and the disk to spare, for it takes them from a Runtime running on the same machine. A signature match, a recognition regression and a resource restore have no switch around the limit: each reads only the state root of a shorter history. For a recognition regression of a run on a larger root, write each frame the run's evidence names to a file with actinglab material <ref> --out <directory>, which that root's Runtime answers, then read the package's targets on that file offline with actinglab recognize --scene <file>, and compare them with what the evidence's steps recorded. For a match, actingledger signatures is no way around it, because it also reads whole the ledger the signatures are registered in, which is the Runtime's own. Trying the same command again changes nothing."
     },
     "state_integrity_check_failed": {
       "category": "error",

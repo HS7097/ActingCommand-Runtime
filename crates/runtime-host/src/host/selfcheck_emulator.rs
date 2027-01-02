@@ -28,6 +28,9 @@
 //!   failure is the cause, and an adb child the wait left unconfirmed fences the instance as the
 //!   start's wait does): `emulator_device_unrecognized` with the status read (`process_started`,
 //!   `android_started`, `adb_port_present`, `adb_port`) and `elapsed_ms`; nothing opens.
+//!   Since 0.12.205 a status of its own emulator that denies Android for an old launch error although
+//!   the start finished is first settled by one ADB probe (`emulator_status.rs`): answered, it is
+//!   running; silent, it ends here as before.
 //! - **Running and recognized**: the reading is renewed and the opens go on as before.
 //! - **The read failed**: `emulator_state_read_failed` (warning, the read's failure as its cause)
 //!   is recorded and the check goes on from the Runtime's own state: a bound instance opens as
@@ -138,7 +141,16 @@ impl HostShared {
             // confirmation must end this check before any backend opens, even on a bound port.
             Ok(mut state) => {
                 match self.judge_emulator_state(instance_id, &record.instance_alias, &mut state)? {
-                    EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => Ok(state),
+                    // Since 0.12.205 (`emulator_status.rs`): its own, and then whether it is on.
+                    EmulatorNameVerdict::Its => {
+                        self.settle_emulator_status(
+                            instance_id,
+                            &record.instance_alias,
+                            &mut state,
+                        )?;
+                        Ok(state)
+                    }
+                    EmulatorNameVerdict::Unread(_) => Ok(state),
                     EmulatorNameVerdict::Other(_) => {
                         return self.end_selfcheck_of_other_emulator(instance_id, links);
                     }

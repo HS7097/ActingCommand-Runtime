@@ -203,6 +203,9 @@ mod gate_emu_watch;
 // EMU-BIND (0.12.28): the watch recognizes a running emulator whose endpoint the Runtime holds
 // pending or bound to another port, and binds it without starting anything.
 mod gate_emu_bind;
+// Since 0.12.205: a launch that passed the vendor tool's own bound and came up, whose status then denies
+// Android for good: ADB decides, once the emulator is known by its name.
+mod gate_emu_start_timeout;
 // WATCH-P (0.12.32, Alice's ruling 112): the watch neither restarts nor recognizes an instance its
 // own scheduling pause holds, in any stage.
 mod gate_watch_p;
@@ -360,6 +363,9 @@ mod gate_513_hot2;
 // The closed disk capacity gate (0.12.198): a due task waits with its reason and no dispatch intent,
 // no round writes a record, and the sample that opens the gate wakes the round that dispatches it.
 mod gate_capacity_closed;
+// #285 S12 (since 0.12.205): how much is stored and how long the disk lasts, the two lines the Runtime
+// warns at, once a day and over a restart, and the wake they make.
+mod gate_285_s12;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;
@@ -518,6 +524,10 @@ mod gate_437_ag1;
 // of a device group of several that its self-check made unavailable counts only that member's own
 // claims: another member's trip neither puts it off nor starts its interval again.
 mod gate_437_group_probe;
+// Workflow #437 LADDER-FRONT (0.12.205): on a member of a device group of several the recovery
+// ladder's return-home package runs only with the member's own application in front; otherwise the
+// rung is skipped and the application restart, which switches, recovers the member.
+mod gate_ladder_front;
 // Workflow #463 U1 (0.12.60; register §1.372): a linear step on a screen its package never
 // recorded ends with its own code, names its frame and pauses only its own pair, at once.
 mod gate_463_u1;
@@ -654,6 +664,8 @@ mod gate_agt_1b;
 mod gate_agt_2;
 // Workflow #432 AGT-2b: the daily summary, a timer rule's wake.
 mod gate_agt_2b;
+// Since 0.12.205: the kinds of what went wrong and of the Runtime's own start, one wake a matter.
+mod gate_agt_3;
 // CAP-IDX (since 0.12.27): capture takes the MuMu index from the discovery binding; a shifted
 // port is checked against MuMu's report before capture opens.
 mod gate_cap_idx;
@@ -842,6 +854,9 @@ mod gate_522_unmet;
 // Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
 // instance map by the row stored for their frame's shape, and store none.
 mod gate_522_stored;
+// Workflow #522, since 0.12.205: a dispatched run whose first frame gives no factor is recovered as
+// one on a page no package knows: measured on the way home, else after the application's restart.
+mod gate_522_self_recover;
 // Workflow #392 DA-2b-R: a reading off the base keeps its OCR observation bound to its frame.
 mod gate_392_da2b_r;
 // Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance
@@ -950,6 +965,9 @@ mod gate_526_standby;
 // handset; an application of none of its members in front, or one somebody opened, is left alone; a
 // failed move is set aside, and the member it had stopped is started again once.
 mod gate_526_standby_here;
+// Workflow #531: what a backend measured of its captures' parts is in the ledger as one summary a run
+// and one a minute for the captures of no run, by purpose, and on no capture's own record.
+mod gate_531_capture_timing;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;
@@ -1016,6 +1034,11 @@ mod gate_live_view_s5;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// An iPhone's window (0.12.205; `runtime-client` 54): opened without video on a phone seen to
+// stream to nobody, controlled by refreshed pictures and `acib`'s own presses, the phone looked for
+// before each action (Windows only, as the surface).
+#[cfg(windows)]
+mod gate_535_ios_window;
 // The console's live view (0.12.198; `runtime-client` 45): a view that follows a run says the run's
 // host deadline, and a slot names the run and the frame the ledger holds (Windows only, as the
 // surface).
@@ -1025,6 +1048,11 @@ mod gate_live_view_run;
 // shows the first one (Windows only, as the surface).
 #[cfg(windows)]
 mod gate_live_first_frame;
+// Since 0.12.205 (contracts/device-binding.md, "Unbound handset"): every way in, asked of a handset the
+// private binding file binds no device to, against a fake phone that counts: no command and no
+// connection (Windows only, as its adb is a batch file and the live views' surface is Windows').
+#[cfg(windows)]
+mod gate_513_unbound_entries;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
@@ -1231,6 +1259,12 @@ mod gate_ln_verify;
 // `ledger-maintenance verify --structure`: the whole-file structure check on a stopped Runtime, to its
 // end or said to be interrupted.
 mod gate_ledger_structure;
+// #285 S1 (since 0.12.205): the Runtime's whole fact store is sealed into the ledger at most once per
+// `ledger_observer.fact_snapshot_interval_ms`, and a start between two seals rebuilds it as it was.
+mod gate_285_s1;
+// #285 S2: the owner unlock, `verify --full` and a signature match never read a large ledger whole
+// by themselves.
+mod gate_285_s2;
 // #422 LN-WS: the incident's reads answer while an append commits behind them, and an append behind
 // a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;
@@ -1325,6 +1359,9 @@ mod gate_522_book_b4b1;
 // Workflow #522 BOOK-B4b-2: a key that regenerates is booked with what came back, never above what it
 // holds, and a match in a range wider than a change does not prove it.
 mod gate_522_book_b4b2;
+// Workflow #515: a reading that is what the book expected is told too, with the switch off as on, in a
+// record that holds no number; a drift is told as before.
+mod gate_515_book_match;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;
@@ -1343,9 +1380,11 @@ mod gate_rl1c_fix1;
 // ROUT-L RL-1c fix round 2 (#411; work order `rd-1027/brief-rl1c-fix2.md`, re-review M2 and L3):
 // the suspended report's smaller selection, its deadline path and a run it leaves unread.
 mod gate_rl1c_fix2;
-// ROUT-L RL-1c follow-ups (#411 L1 and review 2 L1; 0.12 wave 1 slice W1-9): a run's read within
-// the deadline, and the bounded walk for the daemon start that leaves the rest answered.
+// ROUT-L RL-1c follow-up (#411 L1; 0.12 wave 1 slice W1-9): a run's read within the deadline.
 mod gate_rl1c_follow;
+// Since 0.12.205: the suspended report ends in time on a long ledger with hundreds of pairs: the
+// generation in use, work that follows the pairs, and what a deadline leaves unread named.
+mod gate_diag_s2;
 // Workflow #442 REM-1 (register §1.326): in composer mode the remedy table the start builds reads
 // the composed packages, and every table says what it found.
 mod gate_442_rem1;

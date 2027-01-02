@@ -3181,7 +3181,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "An unfinished installation can block the start check. Watchdog status and overview can also flag it for attention independently of the primary decision, even while the Runtime is alive or an installer holds the writer lock. An unfinished update, rollback, config_replace, new or vision_place blocks this check. So does pack_place unless the journal shows that only hold release remains. A release_stage, adopt, stop, start, release_hold or runner_host_place marker alone does not block this check.",
+      "description": "An unfinished installation can block the start check. Watchdog status and overview can also flag it for attention independently of the primary decision, even while the Runtime is alive or an installer holds the writer lock. An unfinished update, rollback, config_replace, new or vision_place blocks this check. So does pack_place unless the journal shows that only hold release remains. One config_replace does not keep the watchdog's own tick from starting the Runtime: a conditional handset binding or a hot-only addition or removal whose journal shows its file in place, its apply sent and either no answer or a success received. The tick names it as unsettled_operation. The Lab's restart goes on beside the one with a success and still refuses for the one with no answer. A release_stage, adopt, stop, start, release_hold or runner_host_place marker alone does not block this check.",
       "common_causes": "A blocking operation is still recorded, or an existing current.json cannot be decoded. The operation ID need not be available. The status and overview paths can report this independently of the primary decision.",
       "handling": "Read the primary decision, attention list, lock and journal together. If an installer still holds the writer lock, wait for it to finish. Otherwise identify the operation and its outstanding step before a supported resume or undo. Do not remove the marker to force a start."
     },
@@ -3488,6 +3488,23 @@
       "description": "The Runtime opened a live view for alias, but the Lab probe could not open or read its shared surface. Lab attempted to close the view.",
       "common_causes": "The platform may not support the mapping, or its name, layout, header or frame metadata could not be read as required.",
       "handling": "Check live_view_probe_step, any os_error and the separate close result. Confirm the view ended and check platform, session and build compatibility before probing again."
+    },
+    "lab_live_view_tap_not_sent": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "live_view_tap_stop": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Lab row live-view control opened a device window of alias and sent the Runtime no tap, although the Runtime refused nothing; live_view_tap_stop says why. Nothing was pressed. The row then closed the window, which cancels a takeover that still waits and returns a device that was held; the answer's handed_back says whether the Runtime confirmed that.",
+      "common_causes": "window_not_live: the device's video did not start in time, or the window ended first, as one does whose emulator could not be verified or was replaced; the answer's video has the word. control_waiting: a run or another holder had the device when the row's wait_seconds were over, at once by default. tap_not_offered: no Runtime so far gives the device without a tap; one whose capture and input are no usable pair refuses the takeover with live_view_control_unsupported instead. frame_not_shown: the view's surface held another frame than the one the refresh answered, or could not be read whole in time.",
+      "handling": "Nothing was pressed, so the call may be made again. For window_not_live read video: paused backend_not_streaming is a video that was still starting, so call again, paused capture_failed is a video that did not open (the Runtime's log has the cause), instance_fenced, device_lent and host_busy say what holds it back, ended stream_failed is an emulator whose name and port could not be confirmed; live-view probe with window shows the same without touching the device. For control_waiting look at what holds the device (status, schedule) and call again once it is free, on a look at the screen as it is then; a longer wait_seconds taps a screen nobody looked at. The row never takes the device from a run. tap_not_offered is not expected: keep the answer and check that Lab and Runtime are of one installation. For frame_not_shown call again once; if it comes back, a console's window of the device shows the wrong picture too: report it and operate nothing through a window. If handed_back is false, read the status before anything else is sent to the device; after a video that ended it only means that the window was gone already, which holds nothing."
     }
   },
   "locations": {

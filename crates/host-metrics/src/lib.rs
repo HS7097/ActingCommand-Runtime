@@ -20,6 +20,10 @@ pub mod process_priority;
 // actingd's start; #398 DB-3: with its stdin, at the start of the workspace's other programs
 // that start a child.
 pub mod standard_handles;
+// Since 0.12.205: who may open a file, read from one file and given to a new copy of it before the copy
+// holds a byte; the Lab's `vision place` keeps its copies of the configuration, which holds a salt, so.
+#[cfg(windows)]
+pub mod file_access;
 // Since 0.12.198: in which external step's job a process is, by which the adb gate tells such a step's
 // programs.
 #[cfg(windows)]

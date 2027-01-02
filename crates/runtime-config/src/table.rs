@@ -193,6 +193,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
         display_safe_area::ROWS,
         frame_retention::ROWS,
         crate::artifact_store::ROWS,
+        // #285 S12: how often the Runtime reads how much it stores, and its two warning lines.
+        crate::storage::ROWS,
         install::ROWS,
         host::ROWS,
         // Since 0.12.195: the adb server the Runtime and its programs use.
@@ -221,7 +223,7 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
 /// `execution` section (PERF-B1), the `idle` section (IDLE-1), the `display_safe_area` section
 /// (Workflow #392 DA-4b-D), the evidence-frame key (#422 LN-7c Q) with the diagnostic JSON age
 /// (no default, so a file that does not name it renders no row), the `artifact_store` section
-/// (Workflow #407 PF-1), the `install` section
+/// (Workflow #407 PF-1), the `storage` section (#285 S12), the `install` section
 /// (Workflow #421 INST-1), the `host` section (RB-2), the `adb_gate` section, the
 /// `store_foreground` section (STORE-FG-2), the `live_view` section (the console's live view, S2),
 /// the `agent_wake` section (Workflow #432 AGT-1a), the `external_runners` key (Workflow #501 S2),

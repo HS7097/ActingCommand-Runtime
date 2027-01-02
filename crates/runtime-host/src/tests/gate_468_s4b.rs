@@ -438,13 +438,13 @@ fn published_generation(root: &Path) -> CatalogGeneration {
 /// A sequence as the ledger's tables store it: its top bit flipped (the ledger's `encode`), so
 /// that the signed column orders sequences as the numbers they are. A statement on the run index
 /// names a sequence so; one less in this form is still one sequence less.
-fn stored(sequence: u64) -> i64 {
+pub(super) fn stored(sequence: u64) -> i64 {
     (sequence ^ (1_u64 << 63)) as i64
 }
 
 /// Runs `statements` on the closed root's database: the run index as a test leaves it. They name
 /// sequences as the table stores them (`stored`).
-fn rewrite_run_index(root: &TempDir, statements: &[String]) {
+pub(super) fn rewrite_run_index(root: &TempDir, statements: &[String]) {
     let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
     let connection = database
         .connection(DatabaseLocation::OpenExistingDatabase.location())

@@ -53,11 +53,11 @@ fn facts() -> EvaluationFacts {
 }
 
 /// One composer-mode host over its game root, with its clock and the package's content hash.
-struct Scene {
-    host: RuntimeHost,
+pub(super) struct Scene {
+    pub(super) host: RuntimeHost,
     clock: Arc<ManualRuntimeClock>,
-    state: TempDir,
-    packs: TempDir,
+    pub(super) state: TempDir,
+    pub(super) packs: TempDir,
     facts: EvaluationFacts,
     resources: EvaluationResources,
     /// The SHA-256 of the package file, in lowercase hex.
@@ -67,7 +67,7 @@ struct Scene {
 impl Scene {
     /// Places game A's root (its bundle, `schedule.json` with the one rule, and the package) and
     /// starts the host in composer mode with the admission after start held by `hold`.
-    fn start(hold: Arc<PackAdmissionHold>) -> Self {
+    pub(super) fn start(hold: Arc<PackAdmissionHold>) -> Self {
         let state = TempDir::new().expect("state root");
         let packs = TempDir::new().expect("standard-pack root");
         let game = packs.path().join(GAME_A);
@@ -103,7 +103,7 @@ impl Scene {
     }
 
     /// The configuration of the host: composer mode over the standard-pack root.
-    fn config(&self) -> RuntimeHostConfig {
+    pub(super) fn config(&self) -> RuntimeHostConfig {
         host_config(&self.state, &self.packs, &self.facts, &self.clock)
     }
 
@@ -132,7 +132,11 @@ impl Scene {
 
     /// The first cycle composes the rules; once the admission after start has finished, the
     /// second cycle's evaluation.
-    fn suspend(&self, release: &mpsc::Sender<()>, finished: &mpsc::Receiver<()>) -> PolicyCycle {
+    pub(super) fn suspend(
+        &self,
+        release: &mpsc::Sender<()>,
+        finished: &mpsc::Receiver<()>,
+    ) -> PolicyCycle {
         release.send(()).expect("release the admission after start");
         self.cycle(0);
         finished

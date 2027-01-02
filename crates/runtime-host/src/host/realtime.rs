@@ -285,12 +285,14 @@ impl HoldRow {
     }
 }
 
-/// The request a `RealtimeControl` serves: the request itself and as validated, the holder its own
-/// lease takes, and its connection.
+/// The request a `RealtimeControl` serves: the request itself and as validated, the registration it
+/// named its instance by before its package was read (since 0.12.205; `None` for a look of the
+/// Runtime's own), the holder its own lease takes, and its connection.
 #[derive(Clone, Copy)]
 pub(super) struct RealtimeRequest<'a> {
     pub(super) original: &'a RuntimeRequest,
     pub(super) request: &'a ValidatedRuntimeRequest<'a>,
+    pub(super) named: Option<&'a RegisteredInstance>,
     pub(super) holder_id: HolderId,
     pub(super) connection_id: ConnectionId,
 }
@@ -1282,6 +1284,7 @@ impl HostShared {
             request: context.request,
             request_id: context.original.request_id(),
             instance_alias: alias,
+            named: context.named,
             holder_id: context.holder_id,
             connection_id: context.connection_id,
             run_links: None,

@@ -747,6 +747,23 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# A large table's check can end, and one that does not get its turn is said (since 0.12.205; actingd-config 81; the coordinator's work order of 01-02 on #285, slice 3; contracts/ledger-observer.md §15). On real formal roots, the scrub and the background copy each on a stepping clock: with an estimate before each table, one of 8 MiB for which the log, growing by 4 MiB in a few seconds, would pass the check's limit is not begun, one ledger_check_table_not_begun (info), a record and a line, with the bytes, the time at the configured pace, the growth counted once however often the log started again, and the length that would come to; the others are read before it, the pass's end records it as the only one left, the next pass's end does not begin it either, which is one ledger_check_table_deferred (warning) with that as its cause at the configured two times, and after a quiet window it is read alone and the round ends; the same table without an estimate, the default, is begun in the first check and no line speaks of an estimate (t5); a table put off for low memory at two passes' ends is no warning, at the third, the first of a new open, it is one with the table, the count, the default of three and the latest cause, not at the fourth and fifth and again at the sixth, and once it is found sound two more are none (t6); the default limits are the numbers that were fixed, another pace and burst give another wait to the millisecond, and the line at which low memory makes the check yield follows its share, its least and its greatest and the one at which it goes on, each as limit_bytes of ledger_check_memory_low; limits no check can go on within and a warning at each deferral are refused (t7); with an estimate whose statement fails for every table, each table is begun all the same, the round ends and nothing is found, and each has one ledger_check_estimate_failed (warning) with the failure as its cause, none more for its second turn in the round and one in the next round, where a damaged table is the finding of its own check, by name (t8); a table not begun for its estimate at two passes' ends and at the first of the next open is begun at the one after, although the log is still expected to pass the limit; the log passes it and ends that check, the table is not begun at three more passes' ends and is begun at the fourth, where it is read to its end and the round ends, and in the next round its counts begin at one; the records of all seven carry how often it was put off and how often not begun since it last was (t9). Pure: a table takes its bytes at the target pace, what its latest check in this open took to its end, or at the pace one that the log ended had read, a quarter more than that at least (f1); the log holds out up to its limit and not a MiB past it (f2); its growth is what commits added over the window whether it went on, started again shorter, longer or as long, not what it held before, none after a quiet window, and unknown after a copy that could not read its file (f3). On plain files: the bytes each table's check reads are within a factor of two of the pages counted one by one, in fewer SQLite steps than reading the trees takes, and the log's generation changes at the commit after a whole copy and not before
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_scrub_tables_1228::scrub_t5_a_table_the_log_would_not_outlast_is_not_begun_until_it_would",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_tables_1228::scrub_t6_a_table_put_off_three_times_in_a_row_is_a_warning_and_again_after_three_more",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_tables_1228::scrub_t7_each_limit_of_a_tables_check_is_in_effect_and_the_defaults_are_the_fixed_ones",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_tables_1228::scrub_t8_a_failed_estimate_is_a_warning_and_its_table_is_begun_all_the_same",
+    "actingcommand-ledger::lib::global::tests::gate_scrub_tables_1228::scrub_t9_a_table_not_begun_three_times_in_a_row_is_begun_the_fourth_and_counted_anew",
+    "actingcommand-ledger::lib::global::sqlite::scrub::forecast::tests::scrub_f1_a_table_takes_its_bytes_at_the_target_or_what_its_latest_check_says",
+    "actingcommand-ledger::lib::global::sqlite::scrub::forecast::tests::scrub_f2_the_log_holds_out_while_its_length_and_its_growth_stay_within_the_limit",
+    "actingcommand-ledger::lib::global::sqlite::wal_checkpoint::tests::scrub_f3_the_logs_growth_is_what_commits_added_however_often_it_started_again",
+    "actingcommand-runtime-database::gate::tables::gate_the_bytes_a_tables_check_reads_are_known_about_without_reading_the_tables",
+    "actingcommand-runtime-database::gate::tables::gate_the_logs_generation_changes_when_the_log_starts_again_and_not_before",
+]
+incident = ["12-27 stop"]
+
 # LN-8d (#422; brief rd-1026/brief-open-stall.md; the v0.12.14 start on the production ledger, 10-26): a history page of a link set with no other row condition picks its sequences in each dimension's own index, ordered and limited there, so its plan sorts nothing at its top and its SQLite work does not follow the linked records after the page (v0.12.14 sorted every linked record after the page, n²/(2·rows) visits); the writer open reads a link set's dimensions in one read, so its SQLite work per record read does not grow with a history whose live frames span it; the open's deadline (`ledger_observer.open_timeout_ms`) stops its retention read with `ledger_read_budget_exceeded`
 [[gate]]
 coverage = "Y"
@@ -869,6 +886,17 @@ tests = [
 ]
 incident = ["#422 LN-VERIFY"]
 
+# #285 S2 (0.12.205; contracts/runtime-database.md, "A read of the whole file"): the admission of a whole read measures the main file and its write-ahead log together and opens neither; files as long as the limit pass, one byte more is state_database_whole_read_too_large with both sizes. Of actingledger, open, chain, tail, repairs, frames, signatures and export without --performance refuse a ledger over the limit with nothing opened and nothing printed, print byte for byte the same up to the limit and with --whole-ledger, which also reads one over it, and take that flag once; signatures measures both ledgers before it reads either; events, views, facts and export --performance know no limit, check no whole file and refuse the flag
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-database::lib::gate_285_s2::s2_a_whole_read_is_admitted_by_the_length_of_both_files_and_opens_neither",
+    "actingledger::gate::whole_read::s2_a_command_that_reads_the_whole_ledger_refuses_a_large_one_before_it_opens_it",
+    "actingledger::gate::whole_read::s2_a_signature_replay_measures_both_ledgers_before_it_reads_either",
+    "actingledger::gate::whole_read::s2_a_bounded_command_knows_no_limit_and_refuses_the_flag",
+]
+incident = ["#285 S2"]
+
 # ROUT-L RL-1c fix round 3 (#411; work order rd-1027/brief-rl1c-fix3.md, re-review rd-1027/v01220-review/rl1c-fix2.md M1): the suspended report's latest time reads through the time index: MAX(timestamp_unix_ms) is one entry of ledger_view_index_time_v1 and the newest row at that time is read through the same index (timestamp_unix_ms=?), both passing the plan rule with no sort; the newest-first read of a type walks ledger_view_index_type_v1 (event_type=? AND sequence<?) with no sort and no scan, automatic or history-wide index
 [[gate]]
 coverage = "Y"
@@ -878,11 +906,24 @@ tests = [
 ]
 incident = ["#411 RL-1c"]
 
-# ROUT-L RL-1c follow-up (#411 6444982862 L1; 0.12 wave 1 slice W1-9, fix round 1, review rd-1028/review-w1-9.md L1): a range read under a deadline (GlobalLedger::open_range_within) on a formal root, its range several chunks below the head: at every count of looks of the fake read clock below the whole read's, the read is ledger_read_budget_exceeded, not fatal, and keeps nothing; by the rows each stopped read had read, deadlines pass in the middle of its chunked rows, at the head row's statement after every chunk and its link rows, and after the head row was read (its authentication, its link and artifact rows)
+# ROUT-L RL-1c follow-up (#411 6444982862 L1; 0.12 wave 1 slice W1-9, fix round 1, review rd-1028/review-w1-9.md L1): the read of one run a report shows, under a deadline (since 0.12.205 LedgerReportReader::linked_records, until then GlobalLedger::open_range_within), on a formal root with another run's records in turn: at every count of looks of the fake read clock below the whole read's, the read answers that it was not read and keeps none of the run, and is no error; by the rows each stopped read had read, deadlines pass between the run's first record and its last; the whole read reads no record of the other run
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-ledger::lib::global::tests::gate_rl1c_follow::rl1c_follow_l1_a_range_read_stops_at_its_deadline_in_its_chunked_rows_and_at_its_head_row",
+    "actingcommand-ledger::lib::global::tests::gate_rl1c_follow::rl1c_follow_l1_a_runs_read_its_deadline_stops_anywhere_keeps_none_of_the_run",
+]
+incident = ["#411 RL-1c"]
+
+# A report's reads (since 0.12.205; contracts/ledger-store.md, "A report's reads"; LedgerReportReader, actingd suspended): every statement is driven by an index with a key or a sequence bound and none sorts what it selects (a); wherever the deadline passes, in the middle of a statement too, the next look stops the read, whole pages read before it stay and the read says it is not whole, and an opening it stops answers no reader and no error (b); four times the earlier runs of the same 288 pairs (dispatch intents, admissions, terminals, execution records, value records and planning signals) and four times the capture records after them cost the reads of a report at most half as many SQLite steps again, and the same rows (c); a reader stays at the head it pinned while the writer commits (d); a task's dispatches come from the run index, newest first, and say when it does not hold the whole history (e); an index that ends before the asked bound answers no dispatch, and one reset after the opening is not taken for a whole one (f)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_a_every_statement_is_an_index_read_without_a_sort",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_b_a_deadline_inside_a_statement_keeps_the_pages_before_it",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_c_the_steps_do_not_follow_the_history",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_d_a_reader_stays_at_the_head_it_pinned",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_e_a_tasks_dispatches_come_from_the_run_index_and_say_what_it_lacks",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_f_an_index_that_ends_before_the_bound_answers_no_dispatch",
 ]
 incident = ["#411 RL-1c"]
 
@@ -1215,6 +1256,21 @@ tests = [
 ]
 incident = ["#468 S1", "#468 S2c"]
 
+# Workflow #285 M1 (contracts/ledger-observer.md section 11.10; no interface range moves, no configuration key): the usage tally, the records and bytes of each event type by segment, counted as they are written. Counts that cannot be written, whether the failure leaves the batch's transaction or takes it away, leave every batch committed with each record once; they wait and the next write takes them all, and once too many wait only their records are given up, in two lines, their segments never complete again; a writer killed between two writes of the tables leaves counts the next open makes equal to a count of every stored record; an older root without the tables opens without reading one row more, and its history is not listed while the segment the counting began in has a gap; of the records an older build wrote in between, a short stretch is counted at the open and a longer one is said and leaves its segment incomplete; a commit that reports a failure after it took effect counts its records once and one that did not take effect loses none and is a line with the commit's failure and SQLite's extended code; the open of an older root creates the tables schema.sql declares; every statement passes the plan rule; a write of one attempt (an offline writer's, and the Runtime's by a policy of one) whose batch fails with counts in it, before its commit, at it or after it took effect, is committed once without them or read back as committed, and every record is counted in the end; a batch of an offline writer that fails again without the counts, or that carried none, is reported after that attempt with nothing of it in the ledger, and the next open counts every record
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_a_counts_that_cannot_be_written_leave_every_batch_committed_and_only_their_records_uncounted",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_b_a_writer_killed_between_two_writes_leaves_counts_the_next_open_makes_whole",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_c_an_older_root_without_the_tables_opens_without_reading_one_row_more",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_d_records_an_older_build_wrote_are_counted_at_the_open_or_leave_their_segments_incomplete",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_e_a_commit_that_reports_a_failure_counts_its_records_once_whether_it_took_effect_or_not",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_f_every_statement_of_the_usage_tally_passes_the_plan_rule",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_g_a_write_of_one_attempt_that_fails_with_counts_in_it_is_committed_without_them",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_m1::m1_h_a_batch_that_fails_without_counts_is_reported_and_leaves_nothing",
+]
+incident = ["#285 M1"]
+
 # Workflow #468 S2a (contracts/ledger-observer.md section 11.9; no interface range moves, no configuration key): the run index's background fill on the Runtime's writer, at the scrub's rate, on a stepping clock of its own. An older root with many records and no run index is created after the head at the open, reading no record and saying nothing, and filled down to 1 with exactly each record's rows, one building and one complete line; the writer appends while the fill backfills and every batch commits and writes its rows; a fill closed half way goes on from its kept extent at the next start with no row twice; a gap an older build left is kept at the open without a line and filled up to the head; a batch whose index statement fails commits and is one stalled line with its code and operation for the stop, the fill's page fails too with one finding and is tried again after a wait that doubles, and once the fault is gone the gap is filled and the batches extend the extent; an untrusted extent is reset at the open with its line and filled back from the head; a record that fails its authentication stops the fill right before it with one non-fatal finding while the writer goes on; the close stops the fill inside its page, which is not written; the records looked at are exactly one page each page's pace and a new rate takes effect at the next page; every statement the fill adds passes the plan rule; a stall wakes the idle fill, whose gap page held while the writer appends moves the extent only to the head its snapshot saw, the lines being stalled, building, complete and the batches then extending the extent; a close whose writer is held in a commit while the fill waits for the shared connection ends at one bound and leaves the fill behind, which writes nothing; a stall is handed out only once its batch committed, not for an attempt whose commit failed; a read that fails in a record's authentication is tried again and stops no direction; a finding is said once per cause in each direction, again after that direction wrote a page
 [[gate]]
 coverage = "Y"
@@ -1360,3 +1416,73 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_diag_evict::viewed_diag_statement_d_keeps_a_lab_runs_diagnostic_confirmed_or_not",
 ]
 incident = ["viewed diagnostics"]
+
+# #285 S12 (since 0.12.205), the two measurements (contracts/runtime-database.md, "How large the file is"; contracts/capacity-admission.md, "How much is stored and how long the disk lasts"). On a real database, by SQLite's own counter of the pages a connection read: its size, page count and free pages cost at most four pages for two rows, for a file of more than four thousand pages and for one whose free pages are all but a few of them, and the numbers are the files' lengths and the pages a deletion freed. On a real store: the frame cleaner's one walk sums every file of the shard folders, with or without the JSON objects' key, and the kept frames' sizes are summed from their listing; a size that cannot be read fails no walk: every name is listed as ever, the sum leaves that file out and counts it as unread, and a file that vanished is neither
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-database::gate::usage::gate_the_databases_size_is_read_from_its_first_page_however_large_it_is",
+    "actingcommand-artifact-store::lib::kept::tests::the_live_walk_and_the_kept_listing_say_how_large_the_materials_are",
+    "actingcommand-artifact-store::lib::kept::tests::a_size_that_cannot_be_read_costs_the_sum_one_file_and_the_walk_nothing",
+]
+incident = ["#285"]
+
+# The ledger stress tool (Workflow #285; tools/ledger-stress) never runs on a state root a Runtime uses: a directory shaped like a production one, given to both commands that open a ledger, is refused with every name, byte and time of change in it and beside it as it was and no output directory made, when nobody marked it (also with a running owner in it; with an installation record too the refusal names that alone and not the marker's text), when its marker names another directory, when its marker is not the two lines, when its owner journal is locked, names a running process or cannot be read, when an installation record, one a hand-over kept, an `install` folder or an installation root above it is there, when its database, key or writer lock is missing, when its database, log, shared memory file, key, writer lock or owner journal is a hard link of another directory's file, which is as it was too, when its `ledger` folder is a junction, and when the output directory lies inside it; an output directory that is or lies in another directory with a database, a key, an owner journal, a writer lock or an installation record, or in an installation root, is refused by `run`, `segment` and `summary` with nothing made in it, one that a junction leads into a folder of such a directory too, and one behind a folder of it that is a junction out of it; a copy whose marker is gone once the ledger's lock is held is refused, unchanged, as a refusal by its exit code; a marked copy without an owner, with a closed one or with one whose process is gone is found, unchanged too; the program ends a refusal with exit code 2
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::refusals::a_directory_nobody_marked_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marker_of_another_directory_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marker_that_does_not_say_it_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_with_a_live_owner_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_with_an_installation_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_that_is_no_whole_copy_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_copy_with_a_hard_linked_file_is_refused_and_the_other_directory_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_copy_whose_ledger_folder_is_a_junction_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_copy_that_is_none_any_more_once_its_lock_is_held_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_in_any_state_root_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_a_junction_leads_into_or_out_of_a_state_root_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_inside_the_copy_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_copy_is_found_without_a_change_to_it",
+    "actingcommand-ledger-stress::gate::refusals::the_program_ends_a_refusal_with_its_own_exit_code",
+]
+incident = []
+
+# The ledger stress tool is in no release and no installation (Workflow #285): the release build names it once, to leave it out, and release.yml, the files shipped as they are and the installer's sources do not name it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::not_shipped::the_release_build_leaves_the_tool_out",
+    "actingcommand-ledger-stress::gate::not_shipped::no_shipped_file_and_no_installer_names_the_tool",
+]
+incident = []
+
+# The brakes of the ledger stress tool (Workflow #285), on the test's own clock and counters: with the available memory and the free disk at their lines a process goes on writing; with the memory one byte below at second 2 it sends nothing more, the record due then included, sees what it sent committed, closes its writer and ends with its writing time at 2 s; with the disk below from the start the next one opens no ledger and leaves the copy as it was; with enough left again the run goes on and becomes whole, and its page names both brakes as crossed all the same; the program below a brake ends with exit code 3, the copy as it was, and a command line that leaves a brake out is refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::brake::a_run_below_a_brake_stops_writing_ends_and_says_so",
+    "actingcommand-ledger-stress::gate::brake::the_program_below_a_brake_opens_no_ledger_and_ends_with_the_exit_code_of_a_crossed_limit",
+]
+incident = []
+
+# The ledger stress tool hands its writer what the Runtime hands its own (Workflow #285; `failure_plan` of tools/ledger-stress beside `ledger_failure_plan` of the host): the two functions read the same members of the `ledger_observer` section and set the same parts of the plan but for the build's commit, which the host alone sets, and without a setting the tool's section is that of a Runtime without a configuration file
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::same_plan::the_tool_hands_its_writer_the_values_the_runtime_hands_its_own",
+]
+incident = []
+
+# What the ledger stress tool measures (Workflow #285), on small ledgers: on a clock of the test's own one process sends exactly the records its rate and its fact store make due, sees them committed, has one line for every second, names the table the check reads while it is held in one and the writes go on, asks to be ended once at the kill point, and its page names ledger_events as read to its end; the program ends its own process at work and starts it cold on what that one left, every record the first saw committed is there for the second, the seconds and the curve go on, the same command again does nothing more and another load is refused; of each limit the page says within, crossed and where, or not measured, a run that stopped half way or missed a kill point is not within, and a line its process did not get to end is counted where its lines end and refused anywhere else
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::walk::a_process_writes_at_its_rate_beside_the_check_with_a_line_a_second",
+    "actingcommand-ledger-stress::gate::restart::a_process_ended_at_work_is_followed_by_one_that_goes_on_where_it_was",
+    "actingcommand-ledger-stress::gate::summary::a_curve_at_every_limit_is_within",
+    "actingcommand-ledger-stress::gate::summary::each_limit_is_crossed_by_its_own_quantity_alone_and_says_where",
+    "actingcommand-ledger-stress::gate::summary::a_limit_nothing_was_measured_for_is_not_kept",
+    "actingcommand-ledger-stress::gate::summary::a_line_its_process_did_not_end_is_counted_and_any_other_is_refused",
+]
+incident = []

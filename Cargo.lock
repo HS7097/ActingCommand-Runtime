@@ -65,6 +65,7 @@ dependencies = [
  "actingcommand-recognition-pack",
  "actingcommand-resource-tooling",
  "actingcommand-runtime-client",
+ "actingcommand-runtime-database",
  "actingcommand-runtime-host",
  "actingcommand-scheduler",
  "actingcommand-watchdog",
@@ -354,6 +355,22 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "actingcommand-ledger-stress"
+version = "0.1.0"
+dependencies = [
+ "actingcommand-contract",
+ "actingcommand-host-metrics",
+ "actingcommand-ledger",
+ "actingcommand-runtime-config",
+ "actingcommand-runtime-database",
+ "actingcommand-runtime-state",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

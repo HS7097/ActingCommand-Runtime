@@ -437,7 +437,9 @@ pub(crate) const LAB_PROGRAM: &str = "actinglab.exe";
 /// at which the child is ended (it is read only: ending it loses nothing). The child reads the
 /// registry and the runtime pin compiled into it and waits on nothing: no file of the root, no
 /// other program; 30 s is the start of the process with a wide margin for a machine under load.
-/// A bound of what the child does, not a tunable.
+/// A bound of what the child does, not a tunable. Since 0.12.205 also that of the manifest `vision
+/// place --provider` asks for ([`vision_manifest_to_write`]), which for `directml` lists this
+/// machine's adapters too, one read of the system.
 pub(crate) const VISION_MANIFEST_TIMEOUT_MS: u64 = 30_000;
 
 /// Workflow #453 S7: the bound of `actingd vision check` in the rescue row `vision check`, at
@@ -518,6 +520,22 @@ pub(crate) fn vision_manifest(
         &["vision", "manifest", "--provider", provider],
         VISION_MANIFEST_TIMEOUT_MS,
     )
+}
+
+/// Since 0.12.205 (`contracts/vision-model-folders.md`, "Placing a vision root from a folder"): the
+/// manifest of the `provider` whose `vision` section `vision place --provider` writes, as
+/// [`vision_manifest`] runs it, and for `directml` with `--adapters`, whose report also lists this
+/// machine's adapters, one of which the section has to name.
+pub(crate) fn vision_manifest_to_write(
+    host: &dyn Host,
+    runtime: &Path,
+    provider: &str,
+) -> Result<VisionReported, Unanswered> {
+    let mut arguments = vec!["vision", "manifest", "--provider", provider];
+    if provider == "directml" {
+        arguments.push("--adapters");
+    }
+    vision(host, runtime, &arguments, VISION_MANIFEST_TIMEOUT_MS)
 }
 
 /// Workflow #453 S7: `<runtime>\actingcommand-actingd.exe vision check --config <config>

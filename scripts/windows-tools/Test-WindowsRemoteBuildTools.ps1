@@ -218,6 +218,8 @@ function New-ArtifactFixture {
         [ValidateSet('actinglab-mcp.exe', 'actingcommand-mcp-entry-g2.exe', 'actingcommand-adb-guard.exe', 'actingcommand-adb-gate.exe')][string[]] $McpPrograms = @(),
         # Workflow #479 (since 0.12.111): acib and its third-party notices a Tools fixture carries.
         [ValidateSet('acib.exe', 'acib-third-party-notices.md')][string[]] $AcibFiles = @(),
+        # Workflow #441 (since 0.12.205): the license files a fixture of either half carries.
+        [ValidateSet('LICENSE', 'THIRD-PARTY-NOTICES.txt')][string[]] $LicenseFiles = @(),
         [string] $UnlistedPayload,
         [string] $UnwrittenPayload
     )
@@ -262,6 +264,11 @@ function New-ArtifactFixture {
             @{ name = 'platform-tools/source.properties'; content = 'Pkg.Revision=37.0.1' }
         )
     }
+    $payloads = @($payloads) + @(
+        foreach ($licenseFile in $LicenseFiles) {
+            @{ name = $licenseFile; content = "synthetic $licenseFile payload" }
+        }
+    )
     $records = @()
     foreach ($payload in $payloads) {
         $path = Join-Path $directory $payload.name
@@ -431,7 +438,9 @@ try {
     $toolsSplit = '\$toolFiles\s*=\s*@\(\s*''actinglab\.exe'',\s*''actingledger\.exe'',\s*''actingcommand-vision-provider-check\.exe'',\s*''actingwatch\.exe'',\s*''actinglab-mcp\.exe'',\s*''actingcommand-mcp-entry-g2\.exe'',\s*''actingcommand-adb-guard\.exe'',\s*''actingcommand-adb-gate\.exe'',\s*''acib\.exe''\s*\)'
     Assert-True -Condition ([regex]::IsMatch($workflowText, $runtimeSplit)) -Message 'workflow Runtime artifact split is not exact'
     Assert-True -Condition ([regex]::IsMatch($workflowText, $toolsSplit)) -Message 'workflow Tools artifact split is not exact'
-    Assert-True -Condition ($workflowText.Contains('$acibNoticeFiles = @(''acib-third-party-notices.md'')') -and $workflowText.Contains('-Names ($toolFiles + $acibNoticeFiles + $platformToolsFiles)')) -Message 'workflow Tools manifest does not list acib''s third-party notices'
+    Assert-True -Condition ($workflowText.Contains('$acibNoticeFiles = @(''acib-third-party-notices.md'')') -and $workflowText.Contains('-Names ($toolFiles + $acibNoticeFiles + $licenseFiles + $platformToolsFiles)')) -Message 'workflow Tools manifest does not list acib''s third-party notices and the license files'
+    # Workflow #441 (since 0.12.205): both halves list LICENSE and their third-party notices.
+    Assert-True -Condition ($workflowText.Contains('$licenseFiles = @(''LICENSE'', ''THIRD-PARTY-NOTICES.txt'')') -and $workflowText.Contains('-Names ($runtimeFiles + $licenseFiles)')) -Message 'workflow Runtime manifest does not list the license files'
     foreach ($retired in @(
         '--package actingcommand-ppocr-onnx-json-provider',
         'actingcommand_ppocr_onnx_json_provider.dll',
@@ -450,7 +459,8 @@ try {
     $uses = @([regex]::Matches($workflowText, '(?m)^\s*uses:\s*([^\s#]+)') | ForEach-Object { $_.Groups[1].Value })
     # #390 (10-26): checkout, the two acceptance uploads and the release-files upload (same upload-artifact pin).
     # Workflow #479 ACIB-0: and the upload of acib, an artifact of its own outside the two halves.
-    Assert-True -Condition ($uses.Count -eq 5) -Message 'workflow must contain exactly five pinned action uses'
+    # Workflow #453 P4: and the packages of a release run whose install walk is red.
+    Assert-True -Condition ($uses.Count -eq 6) -Message 'workflow must contain exactly six pinned action uses'
     $uploads = @($uses | Where-Object { $_ -like 'actions/upload-artifact@*' } | Sort-Object -Unique)
     Assert-True -Condition ($uploads.Count -eq 1) -Message 'every upload-artifact use must carry the same pin'
     Assert-True -Condition $workflowText.Contains('- name: Keep the release files') -Message 'workflow does not keep the release files'
@@ -618,6 +628,31 @@ try {
     $env:ACTINGCOMMAND_FAKE_GH_MODE = 'tools-acib-alone'
     Invoke-FailCase -Name 'artifact-tools-acib-without-notices' -MessagePattern 'Manifest payload count mismatch' -Action {
         & $downloader -Repository $repository -SourceSha $sourceSha -ArtifactKind Tools -TaskRoot $testRootFull -OutputPath (Join-Path $testRootFull 'downloads/tools-acib-alone') -GhExecutable $fakeGh
+    }
+    $env:ACTINGCOMMAND_FAKE_GH_MODE = 'success'
+
+    # Workflow #441 (since 0.12.205): an artifact of either half whose manifest declares LICENSE or
+    # THIRD-PARTY-NOTICES.txt requires both (eight Runtime and seventeen Tools payloads); the
+    # artifacts above, which declare neither, still pass.
+    $licenseFiles = @('LICENSE', 'THIRD-PARTY-NOTICES.txt')
+    $script:CurrentCase = 'artifact-license-files'
+    New-ArtifactFixture -Root $fixtureRoot -Mode 'licenses' -ArtifactName $runtimeArtifactName -ArtifactKind Runtime -Repository $repository -CommitSha $sourceSha -TreeSha $treeSha -CargoLockSha256 $lockSha -CorruptPayload $false -LicenseFiles $licenseFiles
+    New-ArtifactFixture -Root $fixtureRoot -Mode 'licenses' -ArtifactName $toolsArtifactName -ArtifactKind Tools -Repository $repository -CommitSha $sourceSha -TreeSha $treeSha -CargoLockSha256 $lockSha -CorruptPayload $false -McpPrograms $mcpPrograms -AcibFiles $acibFiles -LicenseFiles $licenseFiles
+    New-ArtifactFixture -Root $fixtureRoot -Mode 'license-alone' -ArtifactName $runtimeArtifactName -ArtifactKind Runtime -Repository $repository -CommitSha $sourceSha -TreeSha $treeSha -CargoLockSha256 $lockSha -CorruptPayload $false -LicenseFiles @('LICENSE')
+    $env:ACTINGCOMMAND_FAKE_GH_MODE = 'licenses'
+    foreach ($half in @(@{ Kind = 'Runtime'; Count = 8 }, @{ Kind = 'Tools'; Count = 17 })) {
+        $licensedOutput = Join-Path $testRootFull "downloads/licenses-$($half.Kind)"
+        $licensed = (& $downloader -Repository $repository -SourceSha $sourceSha -ArtifactKind $half.Kind -TaskRoot $testRootFull -OutputPath $licensedOutput -GhExecutable $fakeGh) | ConvertFrom-Json -Depth 20
+        Assert-True -Condition ($licensed.status -ceq 'PASS' -and @($licensed.verified_files).Count -eq $half['Count']) -Message "a $($half.Kind) artifact with its license files did not verify exactly $($half['Count']) payloads"
+        foreach ($licenseFile in $licenseFiles) {
+            Assert-True -Condition ((@($licensed.verified_files) -ccontains $licenseFile) -and (Test-Path -LiteralPath (Join-Path $licensedOutput $licenseFile) -PathType Leaf)) -Message "the $($half.Kind) artifact verifier did not verify and publish $licenseFile"
+        }
+    }
+    $env:ACTINGCOMMAND_FAKE_GH_MODE = 'success'
+    Complete-Case -Name $script:CurrentCase
+    $env:ACTINGCOMMAND_FAKE_GH_MODE = 'license-alone'
+    Invoke-FailCase -Name 'artifact-license-without-notices' -MessagePattern 'Manifest payload count mismatch' -Action {
+        & $downloader -Repository $repository -SourceSha $sourceSha -ArtifactKind Runtime -TaskRoot $testRootFull -OutputPath (Join-Path $testRootFull 'downloads/license-alone') -GhExecutable $fakeGh
     }
     $env:ACTINGCOMMAND_FAKE_GH_MODE = 'success'
 

@@ -666,15 +666,17 @@ impl ExecutionKernel {
     /// Since 0.12.196: read-only, the interface's orientation of an iOS handset for a frame of
     /// `width` x `height` a coordinate input was decided on
     /// (`ExecutionBackendProvider::observe_ios_orientation`), driven on the provider directly outside
-    /// any session; the device error comes back untyped for the host.
+    /// any session; the device error comes back untyped for the host. `usb_only` for an input of a
+    /// person's window (since 0.12.205).
     pub fn observe_ios_orientation(
         &self,
         instance_alias: &str,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFrameOrientation> {
         self.provider
-            .observe_ios_orientation(instance_alias, width, height)
+            .observe_ios_orientation(instance_alias, width, height, usb_only)
     }
 
     /// Workflow #479 IOS-RUN: read-only, whether the application is in front of an iOS handset for a
@@ -688,6 +690,36 @@ impl ExecutionKernel {
     ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFront> {
         self.provider
             .observe_ios_front(instance_alias, width, height)
+    }
+
+    /// Workflow #437 LADDER-FRONT (0.12.205): read-only, whether the application is in front of an iOS
+    /// handset, of either shape (`ExecutionBackendProvider::observe_ios_application_front`), driven on
+    /// the provider directly outside any session; the device error comes back untyped for the host.
+    pub fn observe_ios_application_front(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFront> {
+        self.provider.observe_ios_application_front(instance_alias)
+    }
+
+    /// Since 0.12.205: read-only, whether the iOS handset is plugged in now
+    /// (`ExecutionBackendProvider::observe_ios_cable`), driven on the provider directly outside any
+    /// session; the device error comes back untyped for the host.
+    pub fn observe_ios_cable(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosCable> {
+        self.provider.observe_ios_cable(instance_alias)
+    }
+
+    /// Since 0.12.205: read-only, whether the iOS handset streams its screen now
+    /// (`ExecutionBackendProvider::observe_ios_screen_stream`), driven on the provider directly
+    /// outside any session; the device error comes back untyped for the host.
+    pub fn observe_ios_screen_stream(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosScreenStream> {
+        self.provider.observe_ios_screen_stream(instance_alias)
     }
 
     /// Drives the provider's instance control surface directly: no session is opened, touched
@@ -711,14 +743,34 @@ impl ExecutionKernel {
         self.provider.read_instance_state(instance_alias)
     }
 
-    /// Since 0.12.200: the name the emulator under the instance's number has now, `None` when the
-    /// vendor tool's answer names none: one bounded read, driven like
-    /// [`Self::read_emulator_instance_state`].
-    pub fn read_emulator_instance_name(
+    /// Since 0.12.200: which emulator is under the instance's number now, by the name in the vendor
+    /// tool's answer, `None` when it names none: one bounded read, driven like
+    /// [`Self::read_emulator_instance_state`]; since 0.12.205 the whole answer.
+    pub fn read_emulator_instance_identity(
         &self,
         instance_alias: &str,
-    ) -> actingcommand_device::DeviceResult<Option<String>> {
-        self.provider.read_instance_name(instance_alias)
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::InstanceState> {
+        self.provider.read_instance_identity(instance_alias)
+    }
+
+    /// Since 0.12.205: one ADB probe of a discovery-bound instance at the port its vendor's tool
+    /// reports (`ExecutionBackendProvider::probe_reported_adb_until`), bound to it or not, driven and
+    /// told like [`Self::probe_adb_baseline_until`].
+    pub fn probe_reported_adb_until(
+        &self,
+        instance_alias: &str,
+        adb_port: u16,
+        deadline: Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> ExecutionKernelResult<()> {
+        self.provider
+            .probe_reported_adb_until(instance_alias, adb_port, deadline, stopped)
+            .map_err(|error| {
+                ExecutionKernelError::device(
+                    ExecutionKernelCode::ApplicationAdbBaselineFailed.code(),
+                    &error,
+                )
+            })
     }
 
     /// Re-runs the provider's instance discovery on demand, driven on the provider directly

@@ -162,16 +162,17 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG §3.1�
    `host.contained_settlement` (#411 A65), `host.idle_state` (#405 IDLE-1P), `host.agent_wake`
    (#432 AGT-1b, [agent-wake.md](agent-wake.md)), `host.capped_episodes` (#428 SCHED-C1d,
    0.12.53), `host.state_root_installation` (Workflow #453 S11, 0.12.60),
-   `host.start_pause_applied` (Workflow #453 S2, 0.12.60) and `host.realtime_holds` (Realtime S2,
-   0.12.181). Keys under
+   `host.start_pause_applied` (Workflow #453 S2, 0.12.60), `host.realtime_holds` (Realtime S2,
+   0.12.181) and `host.storage` (#285 S12, 0.12.205). Keys under
    `ledger_observer.tag.reobserve_prefixes` (`device.`, `backend.`, `application.`, `lease.`,
    `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.`) are not
    loaded: this start observes or replays them again, so the takeover invalidation of
    `device.`/`backend.`/`application.` and `task.page` has nothing left to drop. Any other key is
    not loaded and reports `ledger_tag_key_unclassified` once per prefix.
-5. **Snapshot.** The core stops sealing `runtime.fact_snapshot` (AO-4); the ledger seals it itself
-   when a revision changed (probe T2, AO-8), so the offline "latest snapshot plus later records"
-   read keeps working.
+5. **Snapshot.** Not built: the host seals `runtime.fact_snapshot` itself, on the performance
+   monitor's thread, as "Periodic snapshot" below says, and no thread of the ledger does. The model
+   has the core stop (AO-4) and the ledger seal it when a revision changed (probe T2, AO-8), so that
+   the offline "latest snapshot plus later records" read keeps working.
 6. **Workbench changes use only** `runtime.fact_recorded` / `runtime.fact_invalidated`; the key
    tells what changed (no per-feature record type).
 
@@ -222,7 +223,11 @@ events, next to the instance fact store's recovery:
    detail. Nothing else is skipped.
 
 Replay marks nothing dirty; the ledger already holds everything the store
-holds.
+holds. What it rebuilds does not depend on how long ago the last set was sealed:
+a longer `ledger_observer.fact_snapshot_interval_ms` ("Periodic snapshot" below)
+only leaves it more events to read after the set, in step 4. Their number has no
+limit of its own; they are read by their `origin_module` index, a page of
+`ledger_observer.history_page_rows` events at a time.
 
 ## Takeover invalidation
 
@@ -267,13 +272,33 @@ skips. A store that never changed appends nothing, so there is no ledger noise
 before producers exist.
 
 The performance monitor thread calls it with its own elapsed accumulator, so a
-seal is attempted at most once every `RUNTIME_FACT_SNAPSHOT_INTERVAL_MS`
-(60 000 ms) regardless of the performance sample interval. When that thread
+seal is attempted at most once every `ledger_observer.fact_snapshot_interval_ms`
+(600 000 ms unless set, `60000..=3600000`; until 0.12.205 a constant 60 000 ms)
+regardless of the performance sample interval. The key is settable and read at
+every performance tick: a changed interval is in force from the next one and
+measured from the last attempt. Each set carries the whole store, so it is the
+interval and not the number of changes that decides how much it adds to the
+ledger ([runtime-config.md](runtime-config.md), "The `ledger_observer` section").
+Two attempts do not wait for the interval. Until a start has sealed once, one is
+due every minute, so that starts that each run longer than a minute but shorter
+than the interval do not leave the next one ever more changes to replay. And an
+attempt whose read of the ledger's position the writer did not answer in time
+is skipped, said in the daemon's log, and made again one minute later. A
+Runtime that closes seals nothing: the next start replays the changes since the
+last set. When that thread
 is not spawned (no performance sample interval and frame retention disabled)
 or has exited (sampling stopped with retention disabled), periodic snapshots
 stop; durability then rests entirely on the per-record events, which is the
 rule anyway (instance-scoped records are observational, durable across power
 loss from the next durable commit). The snapshot only shortens replay.
+
+So the interval costs no fact when the process crashes. A power loss is another
+matter: it can take the observational records after the last durable commit,
+whatever the interval ([ledger-store.md](ledger-store.md), "Durability
+classes"). A set is itself a durable commit. While nothing else commits durably
+and a long read snapshot keeps the write-ahead log from being copied back, it is
+the only thing that makes those records durable, and they wait for it up to the
+interval: ten minutes by default, where it was one until 0.12.205.
 
 ## Read operation
 
@@ -936,6 +961,36 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the record, an hour at most while programs go on being refused or their servers ended. A gate that does
   not answer is recorded once that lasted half a minute. Its family is observed anew by every start
   (`tag.reobserve_prefixes`), so it is never tagged.
+- `host.storage` (#285 S12, since 0.12.205; [capacity-admission.md](capacity-admission.md), "How much
+  is stored and how long the disk lasts") — runtime scope, `record_list`, no lifetime, source `runtime`:
+  how much the Runtime stores and how long the disk lasts, one record a reading, a minute after the start
+  and then every `storage.sample_interval_ms`. In the default `tag.workbench_patterns`: each reading goes
+  on from the record before it, of an earlier start too, and nothing else remembers anything.
+
+  *The first row* is the reading. Always there: `free_warn_bytes` and `days_left_warn` (integers, the two
+  lines it was judged by, 0 off). Where they are known: `free_bytes`; `database_bytes`,
+  `database_free_bytes` and `log_bytes`; `materials_bytes`, `materials_files` and
+  `materials_counted_at_unix_ms`, with `materials_unread_files` when the size of so many more files could
+  not be read; `growth_bytes_per_day` (negative when less is stored) and
+  `growth_since_unix_ms`; `days_left`. While a warning holds, since when and when it was last said:
+  `free_low_since_unix_ms` and `free_low_said_at_unix_ms`, `days_low_since_unix_ms` and
+  `days_low_said_at_unix_ms`; and, when the reading was clear of the line, how many in a row were,
+  `free_low_clear_readings` and `days_low_clear_readings`: the third ends the warning. Every time is a
+  `timestamp_ms`, every other member an `integer`. The Lab's `status` shows this row as its block
+  `storage`, with the time of the reading (`observed_at_unix_ms`) and `archive_bytes` and
+  `migration_peak_bytes`, `null` until a build records them.
+
+  *Each further row*, fourteen at most, is an earlier reading the growth is measured from: `at_unix_ms`,
+  `database_bytes` and, where the materials lay on the same volume and were counted, `materials_bytes`.
+  A reader passes over a member it does not know. No row names a path, an instance or a game.
+- `host.agent_wake_build` (since 0.12.205; [agent-wake.md](agent-wake.md), "What went wrong, by kind")
+  — runtime scope, a text, no lifetime, source `runtime`: the commit of the build that ran last, as a
+  start notes it whose `agent_wake` section has a rule that names `runtime_started`, when it knows its
+  build and another or none is noted. Without such a rule nothing writes or reads it. The next such
+  start compares its own build with it and wakes the rule when they differ. It is not in the default
+  `tag.workbench_patterns`, whose list is every installation's: today's start replays it with the
+  program facts, and one that loads only tagged facts would find none and tell no update. A value of
+  another shape counts as none.
 - `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
   coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
   `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source
@@ -1095,6 +1150,10 @@ close of a retained session and before its opens:
 
 - stopped (no emulator process): the check ends `instance_not_running` (stage
   `read_instance_state`); nothing opens and nothing is started;
+- (since 0.12.205) a status of its own emulator that contradicts itself
+  (`emulator-control.md`, "A status that contradicts itself") is first settled
+  by one ADB probe at the reported port: answered, the emulator is running as
+  in the next item; silent, its device cannot be recognized;
 - running while the Runtime holds the instance stopped or unrecognized (its
   binding pending, its emulator reading not `on`, or bound to another port
   than the one reported): the recognition that follows a Runtime `start`

@@ -22,11 +22,17 @@ use actingcommand_ledger_forensics::{
     ForensicOutput, ForensicReplayRequest, ForensicReport, ForensicRequest,
     ForensicRuntimeFactsResult, ForensicViewOptions, ForensicViewRequest, ForensicsCode,
     ForensicsLocation, FrameClassFilter, LocalDate, MAX_FORENSIC_EVENTS, TaskRecordsRequest,
+    WholeLedgerRead,
 };
 
 /// Cooperative deadline of each phase of one `facts` replay, from the phase's own start
 /// (Workflow #395).
 const FACTS_READ_BUDGET: Duration = Duration::from_secs(30);
+
+/// #285 S2: the flag without a value by which a person asks a command that reads the whole ledger
+/// (`open`, `chain`, `tail`, `repairs`, `frames`, `signatures` and `export` without `--performance`)
+/// to read it however long it is.
+const WHOLE_LEDGER_FLAG: &str = "--whole-ledger";
 
 enum CliRequest {
     Material(Box<actingcommand_ledger_forensics::ForensicMaterialRequest>),
@@ -89,7 +95,21 @@ where
     I: IntoIterator<Item = OsString>,
     W: Write,
 {
-    let report = match parse_args(args)? {
+    run_within(args, output, WholeLedgerRead::default())
+}
+
+/// [`run`] with `whole_ledger` in place of the default limit of the commands that read the whole
+/// ledger; `--whole-ledger` among `args` overrides it.
+pub fn run_within<I, W>(
+    args: I,
+    output: &mut W,
+    whole_ledger: WholeLedgerRead,
+) -> Result<(), CliError>
+where
+    I: IntoIterator<Item = OsString>,
+    W: Write,
+{
+    let report = match parse_args(args, whole_ledger)? {
         CliRequest::Codes(request) => return catalog_codes::write(&request, output),
         CliRequest::Material(request) => {
             return actingcommand_ledger_forensics::read_material_to(*request, output).map_err(
@@ -196,7 +216,7 @@ pub fn run_env() -> Result<(), CliError> {
     run(std::env::args_os().skip(1), &mut std::io::stdout().lock())
 }
 
-fn parse_args<I>(args: I) -> Result<CliRequest, CliError>
+fn parse_args<I>(args: I, whole_ledger: WholeLedgerRead) -> Result<CliRequest, CliError>
 where
     I: IntoIterator<Item = OsString>,
 {
@@ -246,9 +266,11 @@ where
             return parse_views(state_root, args)
                 .map(|request| CliRequest::Views(Box::new(request)));
         }
-        "signatures" => return parse_signatures(state_root, args).map(CliRequest::Signatures),
+        "signatures" => {
+            return parse_signatures(state_root, args, whole_ledger).map(CliRequest::Signatures);
+        }
         "frames" => {
-            return parse_frames(state_root, args)
+            return parse_frames(state_root, args, whole_ledger)
                 .map(|request| CliRequest::Frames(Box::new(request)));
         }
         "facts" => {
@@ -264,7 +286,7 @@ where
         }
         "open" => ForensicCommand::Open,
         "events" => {
-            return parse_events(state_root, args, ForensicCommand::Events)
+            return parse_events(state_root, args, ForensicCommand::Events, whole_ledger)
                 .map(CliRequest::StateRoot);
         }
         "chain" => {
@@ -278,30 +300,59 @@ where
         "tail" => ForensicCommand::Tail,
         "repairs" => ForensicCommand::Repairs,
         "export" => {
-            if let Some(option) = args.next() {
-                let option = option
-                    .into_string()
-                    .map_err(|_| invalid_arguments("export mode is not valid UTF-8"))?;
-                let mode = match option.as_str() {
-                    "--performance" => ForensicCommand::Performance,
-                    "--stability" => ForensicCommand::Stability,
-                    "--task-evidence" => ForensicCommand::TaskEvidence,
-                    _ => return Err(invalid_arguments("unsupported export mode")),
-                };
-                return parse_events(state_root, args, mode).map(CliRequest::StateRoot);
-            }
-            ForensicCommand::Export
+            let Some(option) = args.next() else {
+                return Ok(whole_request(
+                    state_root,
+                    ForensicCommand::Export,
+                    whole_ledger,
+                ));
+            };
+            let option = option
+                .into_string()
+                .map_err(|_| invalid_arguments("export mode is not valid UTF-8"))?;
+            let mode = match option.as_str() {
+                "--performance" => ForensicCommand::Performance,
+                "--stability" => ForensicCommand::Stability,
+                "--task-evidence" => ForensicCommand::TaskEvidence,
+                WHOLE_LEDGER_FLAG => {
+                    if args.next().is_some() {
+                        return Err(unexpected_argument());
+                    }
+                    return Ok(whole_request(
+                        state_root,
+                        ForensicCommand::Export,
+                        WholeLedgerRead::Any,
+                    ));
+                }
+                _ => return Err(invalid_arguments("unsupported export mode")),
+            };
+            return parse_events(state_root, args, mode, whole_ledger).map(CliRequest::StateRoot);
         }
         _ => return Err(invalid_arguments("unsupported command")),
     };
-    if args.next().is_some() {
-        return Err(invalid_arguments(
-            "unexpected argument or unsupported filter",
-        ));
+    // Each command left here reads the whole ledger and takes that one flag.
+    let Some(option) = args.next() else {
+        return Ok(whole_request(state_root, command, whole_ledger));
+    };
+    if option != WHOLE_LEDGER_FLAG || args.next().is_some() {
+        return Err(unexpected_argument());
     }
-    Ok(CliRequest::StateRoot(ForensicRequest::new(
-        state_root, command,
-    )))
+    Ok(whole_request(state_root, command, WholeLedgerRead::Any))
+}
+
+fn unexpected_argument() -> CliError {
+    invalid_arguments("unexpected argument or unsupported filter")
+}
+
+/// #285 S2: a command without a page of its own, which reads the whole ledger.
+fn whole_request(
+    state_root: PathBuf,
+    command: ForensicCommand,
+    whole_ledger: WholeLedgerRead,
+) -> CliRequest {
+    CliRequest::StateRoot(
+        ForensicRequest::new(state_root, command).with_whole_ledger_read(whole_ledger),
+    )
 }
 
 fn parse_views<I>(state_root: PathBuf, mut args: I) -> Result<ForensicViewRequest, CliError>
@@ -346,8 +397,12 @@ where
 }
 
 /// Workflow #375 R5e: `frames [--class <class>] [--before <YYYY-MM-DD>] [--instance <id>]
-/// [--run <id>] [--error-sequence <n>] [--paths]`; each option at most once.
-fn parse_frames<I>(state_root: PathBuf, mut args: I) -> Result<ForensicFramesRequest, CliError>
+/// [--run <id>] [--error-sequence <n>] [--paths] [--whole-ledger]`; each option at most once.
+fn parse_frames<I>(
+    state_root: PathBuf,
+    mut args: I,
+    mut whole_ledger: WholeLedgerRead,
+) -> Result<ForensicFramesRequest, CliError>
 where
     I: Iterator<Item = OsString>,
 {
@@ -366,6 +421,10 @@ where
                 return Err(invalid_arguments("duplicate frames option --paths"));
             }
             paths = true;
+            continue;
+        }
+        if option == WHOLE_LEDGER_FLAG {
+            ask_for_the_whole_ledger(&mut whole_ledger)?;
             continue;
         }
         let value = next_value(&mut args, &option)?;
@@ -413,12 +472,23 @@ where
         run,
         error_sequence,
         paths,
+        whole_ledger,
     })
+}
+
+/// #285 S2: takes `--whole-ledger`, which is given once at most.
+fn ask_for_the_whole_ledger(whole_ledger: &mut WholeLedgerRead) -> Result<(), CliError> {
+    if *whole_ledger == WholeLedgerRead::Any {
+        return Err(invalid_arguments("duplicate --whole-ledger"));
+    }
+    *whole_ledger = WholeLedgerRead::Any;
+    Ok(())
 }
 
 fn parse_signatures<I>(
     input_state_root: PathBuf,
     mut args: I,
+    mut whole_ledger: WholeLedgerRead,
 ) -> Result<actingcommand_ledger_forensics::ForensicSignatureRequest, CliError>
 where
     I: Iterator<Item = OsString>,
@@ -432,6 +502,10 @@ where
         let option = option
             .into_string()
             .map_err(|_| invalid_arguments("signature option is not UTF-8"))?;
+        if option == WHOLE_LEDGER_FLAG {
+            ask_for_the_whole_ledger(&mut whole_ledger)?;
+            continue;
+        }
         let value = next_value(&mut args, &option)?;
         match option.as_str() {
             "--catalog-state-root" if catalog_state_root.is_none() => {
@@ -480,6 +554,7 @@ where
             limit: limit.unwrap_or(actingcommand_ledger_forensics::MAX_SIGNATURE_PAGE_ROWS),
             cursor,
         },
+        whole_ledger,
     };
     request
         .page
@@ -526,6 +601,7 @@ fn parse_events<I>(
     state_root: PathBuf,
     mut args: I,
     command: ForensicCommand,
+    mut whole_ledger: WholeLedgerRead,
 ) -> Result<ForensicRequest, CliError>
 where
     I: Iterator<Item = OsString>,
@@ -550,6 +626,16 @@ where
                 return Err(invalid_arguments("duplicate --include-private"));
             }
             include_private = true;
+            continue;
+        }
+        // #285 S2: `events` and `export --performance` read their range alone and refuse the flag.
+        if option == WHOLE_LEDGER_FLAG
+            && matches!(
+                command,
+                ForensicCommand::Stability | ForensicCommand::TaskEvidence
+            )
+        {
+            ask_for_the_whole_ledger(&mut whole_ledger)?;
             continue;
         }
         if command != ForensicCommand::Events
@@ -623,7 +709,8 @@ where
             })
             .map_err(|error| invalid_arguments(error.to_string()))?,
         _ => ForensicRequest::events(state_root, events),
-    })
+    }
+    .with_whole_ledger_read(whole_ledger))
 }
 
 fn next_value<I>(args: &mut I, option: &str) -> Result<String, CliError>

@@ -551,7 +551,9 @@ mod tests {
             hold_after_start: true,
             hot_idle_wait_ms: 600_000,
             rollback_open_margin_ms: 20_000,
-            guard_min_available_memory_mb: 10_000,
+            // Since 0.12.205 2 000 and, below, 30 000 (10 000 and 120 000 before): free memory is no
+            // longer what a start waits for; what is left holds only a machine that has none.
+            guard_min_available_memory_mb: 2_000,
             guard_before_next_start_ms: 900_000,
             guard_adb_timeout_ms: 15_000,
             // INST-1b-F fix round 1 (review S1 F4): the deadlines of the installer's children.
@@ -570,7 +572,7 @@ mod tests {
             start_stall_after_ms: 720_000,
             start_stall_read_bytes: 53_687_091_200,
             // INST-2 fix round 1 (review S2 M2, M4; revision 18).
-            start_memory_wait_ms: 120_000,
+            start_memory_wait_ms: 30_000,
             stop_busy_wait_ms: 300_000,
             retired_named: Vec::new(),
         };

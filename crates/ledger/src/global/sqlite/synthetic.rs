@@ -6,9 +6,9 @@
 //! writer's own batch commit (`SqliteStorage::commit_batch`) is: the records' projections
 //! chained from the authenticated head (record hash, keyed tag, predecessor), their link rows,
 //! their `ledger_index` rows under the default index policy, their frame index rows with the
-//! extent (#422 LN-7c R), their run index rows with its extent (Workflow #468 S1) and the keyed
-//! meta row. The formal open and every authenticated read
-//! therefore accept the result. Test hooks only.
+//! extent (#422 LN-7c R), their run index rows with its extent (Workflow #468 S1), their counts in
+//! the usage tally (Workflow #285 M1) and the keyed meta row. The formal open and every
+//! authenticated read therefore accept the result. Test hooks only.
 
 use super::{
     ARTIFACT_COLUMNS, BatchRows, EVENT_COLUMNS, IndexRows, LINK_COLUMNS, SqliteMarker,
@@ -181,7 +181,9 @@ impl<'a> SyntheticAppender<'a> {
             super::frame_refs::write_batch(self.database, &transaction, events)?;
             // Workflow #468 S1: and its run index rows and extent, as the writer's batch (S2a: with
             // no fill to tell, as an offline writer's).
-            super::run_facts::write_batch(self.database, &transaction, events, None)
+            super::run_facts::write_batch(self.database, &transaction, events, None)?;
+            // Workflow #285 M1: and its counts in the usage tally, each batch its own.
+            super::usage_tally::write_batch(self.database.root(), &transaction, events, &projected)
         })();
         if let Err(error) = written {
             let rolled_back = transaction

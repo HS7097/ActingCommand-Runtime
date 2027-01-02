@@ -16,8 +16,8 @@ use actingcommand_ledger::{
     GlobalLedgerError, LedgerMaintenance, LedgerSourceIdentity, LedgerStorageStatus,
 };
 use actingcommand_runtime_database::{
-    DatabaseBackup, MaintenanceLimits, RuntimeDatabase, RuntimeDatabaseError, list_material,
-    require_disjoint,
+    DatabaseBackup, DatabaseCode, MaintenanceLimits, RuntimeDatabase, RuntimeDatabaseError,
+    list_material, require_disjoint,
 };
 use actingcommand_runtime_state::{RuntimeStateError, RuntimeStateStore};
 use serde::{Deserialize, Serialize};
@@ -206,7 +206,11 @@ impl From<GlobalLedgerError> for LedgerMaintenanceFailure {
 }
 impl From<RuntimeDatabaseError> for LedgerMaintenanceFailure {
     fn from(error: RuntimeDatabaseError) -> Self {
-        let outcome = Outcome::new(error.code()).operation(error.operation());
+        // #285 S2: with the values it attached (the sizes of a refused read of the whole file).
+        let outcome = error
+            .outcome_values()
+            .cloned()
+            .unwrap_or_else(|| Outcome::new(error.code()).operation(error.operation()));
         let failure = Self::new(outcome, error.to_string());
         error.warnings().iter().fold(failure, |failure, warning| {
             failure.linked(CauseRelation::Note, warning.outcome.clone())
@@ -239,11 +243,19 @@ struct BackupBinding {
     artifact_material_included: bool,
 }
 
-/// `frame_query`: #422 LN-7c V, what `verify` of a formal root runs the frame cleaner's statements
-/// with (`RuntimeHost::maintain_ledger` gives it for `verify` with `frame_query` only).
-/// `bounded_tail`: #422 LN-VERIFY, the newest records `verify` of a formal root authenticates
-/// (`ledger_observer.open_verify_tail_records`; `RuntimeHost::maintain_ledger` gives it for `verify`
-/// without `full` and without `frame_query` only).
+/// What `verify` of a formal root reads with, as `RuntimeHost::maintain_ledger` gives it.
+pub(crate) struct VerifyReads {
+    /// #422 LN-7c V: what it runs the frame cleaner's statements with; given for `verify` with
+    /// `frame_query` only.
+    pub(crate) frame_query: Option<actingcommand_ledger::FrameQueryCheckSettings>,
+    /// #422 LN-VERIFY: the newest records it authenticates
+    /// (`ledger_observer.open_verify_tail_records`); given for `verify` without `full` and without
+    /// `frame_query` only.
+    pub(crate) bounded_tail: Option<usize>,
+    /// #285 S2: the longest database files, in bytes together, that `full` and `frame_query` read.
+    pub(crate) full_limit_bytes: u64,
+}
+
 /// `installation_root`: see [`hold`].
 pub(crate) fn run(
     root: &Path,
@@ -251,9 +263,13 @@ pub(crate) fn run(
     salt: &[u8],
     clock: Arc<dyn RuntimeClock>,
     mut request: LedgerMaintenanceRequest,
-    frame_query: Option<actingcommand_ledger::FrameQueryCheckSettings>,
-    bounded_tail: Option<usize>,
+    verify: VerifyReads,
 ) -> Result<LedgerMaintenanceReceipt> {
+    let VerifyReads {
+        frame_query,
+        bounded_tail,
+        full_limit_bytes,
+    } = verify;
     validate_request(&request)?;
     for path in [&mut request.backup, &mut request.target]
         .into_iter()
@@ -274,7 +290,10 @@ pub(crate) fn run(
             bounded_tail,
         ) {
             Ok(Some(receipt)) => Ok(receipt),
-            Ok(None) => run_locked(root, events, maintenance, &request, deadline, frame_query),
+            Ok(None) => {
+                admit_full_verify(root, maintenance, &request, full_limit_bytes)?;
+                run_locked(root, events, maintenance, &request, deadline, frame_query)
+            }
             Err(error) => Err(error),
         },
     )
@@ -452,6 +471,40 @@ fn verify_bounded(
             request.limits,
         )),
     }
+}
+
+/// #285 S2: refuses `verify --full` (and `--frame-query`, which implies it) of a formal root before it
+/// reads the file, when the database's files are longer than `limit_bytes` together
+/// (`state_database_whole_read_too_large`): the whole-file check looks at no deadline, so on a large
+/// ledger it read the file to its end and the pass then failed all the same, with its time over and
+/// no record read. Of a file that large only the keyed meta row is read, on a connection without
+/// that check, to classify the root: a meta row that does not authenticate is its own failure, and a
+/// root that is not formal goes on to `run_locked`'s checked open, where `--full` says nothing.
+fn admit_full_verify(
+    root: &Path,
+    maintenance: &LedgerMaintenance,
+    request: &LedgerMaintenanceRequest,
+    limit_bytes: u64,
+) -> Result<()> {
+    if request.operation != LedgerMaintenanceOperation::Verify
+        || !(request.full || request.frame_query)
+    {
+        return Ok(());
+    }
+    let too_large = match RuntimeDatabase::admit_whole_read(root, limit_bytes) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.code() == DatabaseCode::StateDatabaseWholeReadTooLarge.code() => error,
+        Err(error) => return Err(error.into()),
+    };
+    if !maintenance.formal_ready(&RuntimeDatabase::open_existing_unchecked(root)?)? {
+        return Ok(());
+    }
+    let mut refused = LedgerMaintenanceFailure::from(too_large);
+    refused.cause.push_str(
+        "; verify --structure checks the structure of the whole file without a time limit, and the \
+         Runtime's background re-check reads the records",
+    );
+    Err(refused)
 }
 
 fn run_locked(

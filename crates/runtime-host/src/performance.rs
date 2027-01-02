@@ -39,12 +39,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 mod capacity;
-pub(crate) use capacity::{CapacityPreflightConfig, CapacityResampler, CapacityRoots};
+pub(crate) use capacity::{CapacityPreflightConfig, CapacityResampler, CapacityRoots, StateVolume};
 // Workflow #385 P-m: the shadow measurement (PERF §3, §4, §4.6).
 mod pacing;
 pub(crate) use pacing::{
     EffectivePacing, PacingBackendRole, PacingSample, PacingSampleSource, PacingShadow, SlowRecord,
-    action_gap_drawn, action_gap_fell_back, apply_settled_path, floor_pressure,
+    action_gap_drawn, action_gap_fell_back, apply_settled_path, floor_pressure, quantile_of,
 };
 // #503 NOISE-A (0.12.102; register §1.552): the monitor under owned processes, the images the
 // host hands over, and an application step's completion.

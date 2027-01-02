@@ -131,8 +131,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// (`ac_realtime_pause`, `ac_realtime_resume`, `ac_realtime_step`), through a `serve` child.
 /// A pause lifted by hand (`TASK-LIFT`): its row `task lift` (`ac_task_lift`), served in this
 /// process (`lab_ops::core_ops`).
-/// The console's live view, the Lab's probe (`LIVE-VIEW-PROBE`): its row `live-view probe`
-/// (`ac_live_view_probe`), served in this process (`lab_ops::core_ops`).
+/// The console's live view, the Lab's probes (`LIVE-VIEW-PROBE`): its row `live-view probe`
+/// (`ac_live_view_probe`) and, since 0.12.205, `live-view control` (`ac_live_view_control`), served in
+/// this process (`lab_ops::core_ops`).
 /// Workflow #522 C (`522-C`): its row `layout boxes` (`ac_layout_boxes`), through a `serve` child.
 /// The offline trial of an unknown screen (`UNKNOWN-SCREEN-S4`): its row `unknown-screen probe`
 /// (`ac_unknown_screen_probe`), through a `serve` child, its answer never exported
@@ -140,9 +141,10 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// The colors of a rectangle (`COLOR-PROBE`): its row `color probe` (`ac_color_probe`), through a
 /// `serve` child.
 /// Workflow #526 standby (`526-STANDBY`): its rows `standby set` and `standby clear`
-/// (`ac_standby_set`, `ac_standby_clear`), served in this process (`lab_ops::core_ops`), and
-/// `standby` (`ac_standby`) and `standby packages` (`ac_standby_packages`), which read packages,
-/// through a `serve` child.
+/// (`ac_standby_set`, `ac_standby_clear`) and, since 0.12.205, `standby here set` and `standby here
+/// clear` (`ac_standby_here_set`, `ac_standby_here_clear`), served in this process
+/// (`lab_ops::core_ops`), and `standby` (`ac_standby`) and `standby packages`
+/// (`ac_standby_packages`), which read packages, through a `serve` child.
 pub(crate) const ACTINGLAB_SLICES: [&str; 33] = [
     "392-DAL0",
     "463-RC1",

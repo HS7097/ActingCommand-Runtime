@@ -739,8 +739,9 @@ fn first_with_review(
 }
 
 /// A catalog for the release half of G10 that holds one settled code and one settled location
-/// of this workspace's catalog and nothing else in the two tables, with their names: what the
-/// release gate asks is shown on it, so no test needs the catalog to still hold pending entries.
+/// of this workspace's catalog and nothing else in the two tables, with their names, and the
+/// catalog's vocabularies with every `review` there is settled: what the release gate asks is
+/// shown on it, so no test needs the catalog to still hold pending entries, or to hold none.
 fn release_fixture() -> (
     actingcommand_outcome_guard::catalog::Catalog,
     String,
@@ -755,6 +756,11 @@ fn release_fixture() -> (
     let location = first_with_review(&catalog.locations, "settled").expect("one settled location");
     catalog.codes.retain(|name, _| name == &code);
     catalog.locations.retain(|name, _| name == &location);
+    for vocabulary in catalog.vocabularies.values_mut() {
+        if let Some(review) = vocabulary.get_mut("review") {
+            *review = "settled".into();
+        }
+    }
     (catalog, code, location)
 }
 
@@ -904,25 +910,76 @@ fn gate_g10_a_retired_entry_still_pending_fails_the_release() {
     assert_eq!(violations.len(), 1, "{violations:?}");
 }
 
-/// #378 G10 as it stands: the release gate reads the codes and the locations alone. A vocabulary
-/// whose `review` is pending is no violation of it, at v1.0.0 either; whether a vocabulary is
-/// settled is counted outside this gate, and asking it here would be a change of the gate's
-/// contract, not of a test.
-#[test]
-fn gate_g10_a_pending_vocabulary_is_not_the_release_gate_s() {
+/// The release fixture with its first vocabulary pending and its second without a `review`; the
+/// first one's name.
+fn with_a_pending_vocabulary() -> (actingcommand_outcome_guard::catalog::Catalog, String) {
     let (mut catalog, _, _) = release_fixture();
-    let mut marked = 0_usize;
-    for vocabulary in catalog.vocabularies.values_mut() {
-        if let Some(entry) = vocabulary.as_object_mut() {
-            make_pending(entry);
-            marked += 1;
+    let mut vocabularies = catalog.vocabularies.iter_mut();
+    let (name, pending) = vocabularies.next().expect("a vocabulary");
+    let name = name.clone();
+    make_pending(pending.as_object_mut().expect("a vocabulary's entry"));
+    let (_, unmarked) = vocabularies.next().expect("another vocabulary");
+    unmarked
+        .as_object_mut()
+        .expect("a vocabulary's entry")
+        .remove("review");
+    (catalog, name)
+}
+
+/// #378 G10, the coordinator's ruling of 2027-01-02 (since 0.12.205): the release gate asks the
+/// vocabularies too. One whose `review` is pending fails v1.0.0, named; the others, one without a
+/// `review` among them, do not; a final of the 0.12 series passes with it as with a code.
+#[test]
+fn gate_g10_a_pending_vocabulary_fails_the_release_as_a_code_does() {
+    let (catalog, name) = with_a_pending_vocabulary();
+    let violations = check_release(&catalog, "1.0.0", &BTreeSet::from(["1.0.0".to_owned()]));
+    assert_eq!(
+        violations,
+        [format!(
+            "G10 release 1.0.0: vocabulary {name} is still pending"
+        )]
+    );
+    assert_none(
+        "G10 release 0.12.205",
+        check_release(
+            &catalog,
+            "0.12.205",
+            &BTreeSet::from(["0.12.205".to_owned()]),
+        ),
+    );
+}
+
+/// #378 G10, the same ruling: a release candidate is asked for settled entries whatever its
+/// version, those of the 0.12 series included: a pending code, location or vocabulary fails it,
+/// each named. It still needs no release file, and passes once nothing is pending.
+#[test]
+fn gate_g10_a_release_candidate_fails_with_a_pending_entry_whatever_its_version() {
+    let (settled, code, location) = release_fixture();
+    let (pending_vocabulary, vocabulary) = with_a_pending_vocabulary();
+    let mut pending_code = settled.clone();
+    make_pending(pending_code.codes.get_mut(&code).expect("the code"));
+    let mut pending_location = settled.clone();
+    make_pending(
+        pending_location
+            .locations
+            .get_mut(&location)
+            .expect("the location"),
+    );
+    for candidate in ["0.12.205-rc.1", "1.0.0-rc.2"] {
+        assert_none("G10", check_release(&settled, candidate, &BTreeSet::new()));
+        for (catalog, pending) in [
+            (&pending_code, format!("code {code}")),
+            (&pending_location, format!("location {location}")),
+            (&pending_vocabulary, format!("vocabulary {vocabulary}")),
+        ] {
+            assert_eq!(
+                check_release(catalog, candidate, &BTreeSet::new()),
+                [format!(
+                    "G10 release {candidate}: {pending} is still pending"
+                )]
+            );
         }
     }
-    assert!(marked > 0, "the catalog declares vocabularies");
-    assert_none(
-        "G10 release 1.0.0",
-        check_release(&catalog, "1.0.0", &BTreeSet::from(["1.0.0".to_owned()])),
-    );
 }
 
 /// #378 G10 (Alice 2026-10-19: the 0.12 series releases plain Z versions, no `-rc.N`; the

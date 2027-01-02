@@ -8,11 +8,12 @@
 use super::gate_369_s6c::{instance_scope, pause};
 use super::*;
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Closed, ClosedProgram,
-    ClosedServer, Counted, Counts, DeviceOwnership, DeviceQueries, HeldLoan, KeptGate, LeftServer,
-    Loan, Mode, News, Place, ProtectedServer, Refused, Rules, Status, Trouble,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, AskedDevice, Closed,
+    ClosedProgram, ClosedServer, Counted, Counts, DeviceOwnership, DeviceQueries, HeldLoan,
+    KeptGate, LeftServer, Loan, Mode, News, Place, ProtectedServer, Refused, Rules, Status,
+    Trouble,
 };
-use actingcommand_contract::adb_request::{AdbRequestClass, device_token};
+use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{
@@ -85,12 +86,12 @@ struct FakeGate {
 
 /// One gate's questions. Dropping the sender ends that gate's line.
 struct Questions {
-    asked: mpsc::Receiver<[u8; 32]>,
+    asked: mpsc::Receiver<AskedDevice>,
     answers: mpsc::Sender<DeviceOwnership>,
 }
 
 impl DeviceQueries for Questions {
-    fn next(&mut self, _until: Instant) -> Result<Option<[u8; 32]>, Trouble> {
+    fn next(&mut self, _until: Instant) -> Result<Option<AskedDevice>, Trouble> {
         self.asked
             .recv_timeout(GATE_WAIT)
             .map(Some)
@@ -256,6 +257,18 @@ fn started(
     instance: InstanceId,
     clock: Arc<ManualRuntimeClock>,
 ) -> Runs {
+    let state = Arc::new(FakeState::default());
+    let provider = FakeProvider::one("node.a", instance, Arc::clone(&state));
+    started_with(root, gate, (instance, state, provider), clock)
+}
+
+/// The same with the instances of `provider`, "node.a" among them as `instance` with the device of `state`.
+fn started_with(
+    root: &TempDir,
+    gate: Option<Arc<FakeGate>>,
+    (instance, state, provider): (InstanceId, Arc<FakeState>, FakeProvider),
+    clock: Arc<ManualRuntimeClock>,
+) -> Runs {
     let port = if gate.is_some() { 25_037 } else { 5037 };
     let mut parameters = [
         ("adb_gate.server_port", FactScalar::Integer(port)),
@@ -288,12 +301,7 @@ fn started(
     if let Some(gate) = gate {
         host = host.with_adb_gate(gate);
     }
-    let state = Arc::new(FakeState::default());
-    let host = RuntimeHost::start(
-        host,
-        Arc::new(FakeProvider::one("node.a", instance, Arc::clone(&state))),
-    )
-    .expect("a Runtime");
+    let host = RuntimeHost::start(host, Arc::new(provider)).expect("a Runtime");
     Runs {
         host,
         instance,
@@ -308,7 +316,39 @@ fn runs(root: &TempDir, gate: &Arc<FakeGate>) -> Runs {
     started(root, Some(Arc::clone(gate)), instance_id(), clock)
 }
 
+/// A Runtime with a gate, "node.a", of which nothing is known yet, and "node.b", the phone `serial` on USB.
+fn beside_a_phone(root: &TempDir, serial: &str) -> Runs {
+    let clock = Arc::new(ManualRuntimeClock::new(1_800_000_000_000, 0));
+    let (instance, state) = (instance_id(), Arc::new(FakeState::default()));
+    let provider = FakeProvider::from_entries([
+        ("node.a".to_owned(), instance, Arc::clone(&state)),
+        (
+            "node.b".to_owned(),
+            instance_id(),
+            Arc::new(FakeState::default()),
+        ),
+    ]);
+    let gate = Some(Arc::new(FakeGate::new()));
+    let runtime = started_with(root, gate, (instance, state, provider), clock);
+    let phone = ResolvedAdbEndpoint::new("127.0.0.1", 0, true)
+        .with_handset(gate_398_rd1b::bound("node.b", serial));
+    runtime
+        .host
+        .replace_instance_endpoint_for_test("node.b", Some(ResolvedInstanceEndpoint::Bound(phone)))
+        .expect("the handset");
+    runtime
+}
+
 impl Runs {
+    /// What the Runtime answers the gate of the device `name`, and how long it paused before, while
+    /// another has the registered set for the first `held_for` pauses.
+    fn answered(&self, name: &str, held_for: u32) -> (DeviceOwnership, Duration) {
+        let asked = AskedDevice::named(name).expect("a target");
+        self.host
+            .device_ownership_for_test(asked, held_for)
+            .expect("an answer")
+    }
+
     fn tick(&self) {
         self.host.adb_gate_tick_for_test().expect("a tick");
     }
@@ -1388,6 +1428,186 @@ fn another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs() {
     runtime.close();
 }
 
+// An emulator the Runtime cannot place now (the start's discovery resolved none for its entry, nobody knows
+// whether it runs, or it runs and reported no port) leaves undecided whatever may be a port of this machine,
+// an address elsewhere too. It says nothing of a phone on USB, which is judged beside it as ever: one the
+// Runtime manages is managed, any other is not. An instance nothing at all is known of may be that phone.
+#[test]
+fn an_emulator_that_cannot_be_placed_leaves_phones_on_usb_decided() {
+    const PHONE: &str = "TESTGATEPHONE1";
+    const OTHER: &str = "TESTGATEPHONE2";
+    let root = TempDir::new().expect("a state root");
+    let runtime = beside_a_phone(&root, PHONE);
+    let answered = |name: &str| runtime.answered(name, 0).0;
+    let emulator = |endpoint, state| {
+        runtime
+            .host
+            .set_emulator_for_test("node.a", endpoint, state)
+            .expect("the emulator");
+    };
+    let found = |port| {
+        fake_discovered_instance(runtime.instance, port)
+            .adb_endpoint()
+            .cloned()
+    };
+    let refused = ResolvedInstanceEndpoint::Unresolved(
+        Outcome::relayed("instance_discovery_no_match").alias("node.a"),
+    );
+    for (why, endpoint, state) in [
+        (
+            "its entry is not resolved",
+            Some(refused),
+            EmulatorRunningState::Unknown,
+        ),
+        (
+            "nobody knows whether it runs",
+            found(None),
+            EmulatorRunningState::Unknown,
+        ),
+        (
+            "it runs without a port",
+            found(None),
+            EmulatorRunningState::observed(true, 1),
+        ),
+    ] {
+        emulator(endpoint, state);
+        assert_eq!(answered(PHONE), DeviceOwnership::Managed, "{why}");
+        assert_eq!(answered(OTHER), DeviceOwnership::Unmanaged, "{why}");
+        for name in [
+            "127.0.0.1:16512",
+            "[::1]:16512",
+            "emulator-16511",
+            "192.0.2.7:5555",
+            "phone.example:5555",
+        ] {
+            assert_eq!(answered(name), DeviceOwnership::Unknown, "{why}: {name}");
+        }
+    }
+
+    emulator(found(Some(16_512)), EmulatorRunningState::observed(true, 2));
+    assert_eq!(answered("emulator-16511"), DeviceOwnership::Managed);
+    assert_eq!(answered("127.0.0.1:16513"), DeviceOwnership::Unmanaged);
+    assert_eq!(answered(OTHER), DeviceOwnership::Unmanaged);
+
+    emulator(None, EmulatorRunningState::Unknown);
+    assert_eq!(answered(PHONE), DeviceOwnership::Managed);
+    assert_eq!(answered(OTHER), DeviceOwnership::Unknown);
+    runtime.close();
+}
+
+// The port of a managed device says enough to refuse it under every name of a host: this machine's own in
+// each spelling are that device, and a name or an address that is not known to be this machine's may be one
+// of its own, so nothing is decided of it. The same of a managed device that is at an address elsewhere. A
+// target on a port no managed device has is none the Runtime manages, whatever its host, and neither is
+// another phone on USB.
+#[test]
+fn a_managed_devices_port_is_not_let_through_under_another_name_of_a_host() {
+    const PHONE: &str = "TESTGATEPHONE1";
+    let root = TempDir::new().expect("a state root");
+    let runtime = beside_a_phone(&root, PHONE);
+    let all_are = |ownership: DeviceOwnership, names: &[&str]| {
+        for name in names {
+            assert_eq!(runtime.answered(name, 0).0, ownership, "{name}");
+        }
+    };
+    let placed = fake_discovered_instance(runtime.instance, Some(16_512))
+        .adb_endpoint()
+        .cloned();
+    runtime
+        .host
+        .set_emulator_for_test("node.a", placed, EmulatorRunningState::observed(true, 1))
+        .expect("the emulator");
+    all_are(
+        DeviceOwnership::Managed,
+        &[
+            "127.0.0.1:16512",
+            "127.0.0.2:16512",
+            "tcp:127.0.0.1:016512",
+            "localhost:16512",
+            "LOCALHOST.:16512",
+            "[::1]:16512",
+            "[::ffff:127.0.0.1]:16512",
+            "emulator-16511",
+            PHONE,
+        ],
+    );
+    all_are(
+        DeviceOwnership::Unknown,
+        &[
+            "workstation:16512",
+            "tcp:workstation:16512",
+            "phone.example:16512",
+            "192.0.2.7:16512",
+            "0.0.0.0:16512",
+            "[2001:db8::7]:016512",
+        ],
+    );
+    all_are(
+        DeviceOwnership::Unmanaged,
+        &[
+            "127.0.0.1:5555",
+            "emulator-5554",
+            "workstation:5555",
+            "phone.example:5555",
+            "192.0.2.7:16513",
+            "TESTGATEPHONE2",
+        ],
+    );
+
+    let elsewhere = ResolvedAdbEndpoint::new("192.0.2.7", 5555, false);
+    runtime
+        .host
+        .replace_instance_endpoint_for_test(
+            "node.a",
+            Some(ResolvedInstanceEndpoint::Bound(elsewhere)),
+        )
+        .expect("the device elsewhere");
+    all_are(DeviceOwnership::Managed, &["192.0.2.7:5555"]);
+    all_are(
+        DeviceOwnership::Unknown,
+        &["phone.example:5555", "127.0.0.1:5555"],
+    );
+    all_are(
+        DeviceOwnership::Unmanaged,
+        &["192.0.2.7:16512", "127.0.0.1:16512", "TESTGATEPHONE2"],
+    );
+    runtime.close();
+}
+
+// While another thread has the registered set, a question waits for it and is answered by it once it is let
+// go. The wait has an end, far before the gate gives the answer up after a second: then nobody can say
+// whose the device is, be it one that is managed or a phone that is not.
+#[test]
+fn a_question_waits_for_the_registered_set_and_never_for_long() {
+    const PHONE: &str = "TESTGATEPHONE1";
+    let root = TempDir::new().expect("a state root");
+    let runtime = beside_a_phone(&root, PHONE);
+    runtime
+        .host
+        .set_emulator_for_test(
+            "node.a",
+            fake_discovered_instance(runtime.instance, None)
+                .adb_endpoint()
+                .cloned(),
+            EmulatorRunningState::observed(false, 1),
+        )
+        .expect("a stopped emulator");
+    for (name, ownership) in [
+        (PHONE, DeviceOwnership::Managed),
+        ("TESTGATEPHONE2", DeviceOwnership::Unmanaged),
+    ] {
+        let (after_a_while, waited) = runtime.answered(name, 3);
+        assert_eq!(after_a_while, ownership, "{name}");
+        assert!(!waited.is_zero(), "{name}");
+
+        let (never_let_go, waited) = runtime.answered(name, u32::MAX);
+        assert_eq!(never_let_go, DeviceOwnership::Unknown, "{name}");
+        assert!(!waited.is_zero(), "{name}");
+        assert!(waited < Duration::from_millis(100), "{name}: {waited:?}");
+    }
+    runtime.close();
+}
+
 // The watch asks the gate without being told to. On its other line an answer follows the current
 // registration, including a phone bound anew and a stopped emulator, without waiting for a look.
 // A lost line is reported once and replaced. Both threads end with the Runtime.
@@ -1418,7 +1638,7 @@ fn the_watch_asks_the_gate_by_itself_and_ends_with_the_runtime() {
     let before = opens();
 
     let query = |name: &str| {
-        ask.send(device_token(name).expect("a target"))
+        ask.send(AskedDevice::named(name).expect("a target"))
             .expect("a question");
         receive.recv_timeout(GATE_WAIT).expect("an answer")
     };
@@ -1445,9 +1665,10 @@ fn the_watch_asks_the_gate_by_itself_and_ends_with_the_runtime() {
     assert_eq!(query("127.0.0.1:16512"), DeviceOwnership::Unmanaged);
     assert_eq!(query("[::1]:16513"), DeviceOwnership::Managed);
     emulator(None, EmulatorRunningState::Unknown);
-    assert_eq!(query(PHONE), DeviceOwnership::Unknown);
-    emulator(None, EmulatorRunningState::observed(false, 3));
+    assert_eq!(query("127.0.0.1:16513"), DeviceOwnership::Unknown);
     assert_eq!(query(PHONE), DeviceOwnership::Unmanaged);
+    emulator(None, EmulatorRunningState::observed(false, 3));
+    assert_eq!(query("127.0.0.1:16513"), DeviceOwnership::Unmanaged);
 
     let bind = |phone| {
         let endpoint = ResolvedAdbEndpoint::new("127.0.0.1", 0, true).with_handset(phone);
@@ -1495,7 +1716,7 @@ fn the_watch_asks_the_gate_by_itself_and_ends_with_the_runtime() {
 
     drop(ask);
     again
-        .send(device_token(PHONE).expect("a target"))
+        .send(AskedDevice::named(PHONE).expect("a target"))
         .expect("a new line");
     assert_eq!(
         after.recv_timeout(GATE_WAIT).expect("an answer"),
