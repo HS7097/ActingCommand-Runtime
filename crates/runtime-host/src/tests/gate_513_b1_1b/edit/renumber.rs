@@ -10,6 +10,8 @@
 // fake answers no read of an emulator's status. A's stuck recovery is off (`backend_rows`) but in (10): a
 // failed preparation starts no ladder. Nothing reaches a device or runs a vendor's tool.
 
+use super::super::super::emulator_controller::{FAKE_EMULATOR_PORT, running_state};
+use super::super::super::gate_369_s6c::instance_status;
 use super::super::super::gate_398_rd1b::last_availability;
 use super::super::super::gate_412_b3_s2::{OPERATION, write_package};
 use super::super::handset::members::stop_at;
@@ -1541,6 +1543,68 @@ fn renumber_h22_a_request_that_waits_as_the_session_closes_is_served_on_the_numb
         ClaimKind::InputLifecycle,
         Meanwhile::start(|_, _| application_command(ApplicationLifecycleAction::Launch)),
     );
+}
+
+// (23) On a host of its own, whose emulator's status is scripted: a direct run named A and made ready what
+// it does when A's emulator, the same one, answers at another port. A person's self-check recognizes it, so
+// A is bound to that port in place, before the run meets A's queue. No device was changed: the run gets its
+// lease, sends its input and ends a success. Goes red when a port bound anew gives the instance another
+// registration, which would deny what was asked of it each time its emulator comes back at another port.
+#[test]
+fn renumber_h23_a_run_whose_emulator_answers_at_another_port_meanwhile_still_runs() {
+    let root = TempDir::new().expect("tempdir");
+    let [state, ..] = devices();
+    state.emulator_control.store(true, Ordering::Release);
+    let run = direct_run(&root, &state);
+    let provider = FakeProvider::one(A, instance_id(), Arc::clone(&state));
+    let host = RuntimeHost::start(config(&root), Arc::new(provider)).expect("the host starts");
+    let moved = FAKE_EMULATOR_PORT + 1;
+    state.emulator.script_read(running_state(moved));
+    let (ready, go_on) = stop_at(&host, MembershipPoint::LeaseAsked);
+    let ran = thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            host.process_request_for_test(&run, ConnectionId::new(5795).expect("connection"))
+                .expect("the run's answer")
+        });
+        ready
+            .recv_timeout(GATE_WAIT)
+            .expect("the run is ready for the queue");
+        assert_eq!(
+            instance_status(&host, A).adb_port(),
+            Some(FAKE_EMULATOR_PORT),
+            "the port A had as the run named it"
+        );
+        let (checked, outcome, _) = ask(
+            &host,
+            RuntimeOperation::SelfCheckInstance {
+                instance_alias: A.to_owned(),
+                accept_name: None,
+            },
+        );
+        assert!(outcome.is_none(), "{checked:?} {outcome:?}");
+        assert_eq!(
+            instance_status(&host, A).adb_port(),
+            Some(moved),
+            "bound in place: {checked:?}"
+        );
+        go_on.send(()).expect("let the run go on");
+        running.join().expect("the run's thread")
+    });
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    assert!(
+        matches!(
+            ran.result(),
+            Some(RuntimeResult::ContainedTaskCompleted {
+                task_result: TaskOutcome::Success,
+                ..
+            })
+        ),
+        "{ran:?}"
+    );
+    assert!(state.input_count.load(Ordering::Acquire) > 0, "it ran");
+    assert_eq!(instance_status(&host, A).adb_port(), Some(moved));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }
 
 // (14) The real registry: the new registration of A is built and resolved while the one before stays in
