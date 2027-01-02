@@ -52,6 +52,8 @@ mod nemu_input;
 // #402 RD-3: the scrcpy continuous-stream backend, an explicit choice on a handset or (#402
 // SCRCPY-EMU) an emulator.
 mod scrcpy;
+// Workflow #531: what a backend measured of a frame's acquisition.
+mod timing;
 pub use acib::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
     ACIB_APPLICATION_WAY, ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, ACIB_GESTURE_LIMIT_MS,
@@ -92,6 +94,7 @@ pub use scrcpy::{
     SCRCPY_SERVER_SHA256, SCRCPY_SERVER_VERSION, ScrcpyBackend, ScrcpyConfig,
     open_scrcpy_display_stream,
 };
+pub use timing::CaptureTiming;
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const IHDR_LENGTH: [u8; 4] = [0, 0, 0, 13];
@@ -324,6 +327,8 @@ pub struct Frame {
     pub stream: Option<FrameStreamStamp>,
     /// The original producer call, excluding selection, retained-frame take and material work.
     capture_acquire_us: Option<u64>,
+    /// Since 0.12.205: the parts of that call its backend measured; `None` when it measured none.
+    timing: Option<Box<CaptureTiming>>,
     /// Dropped after the owned pixel/PNG buffers; never shared by a physical copy.
     memory_charge: Option<crate::FrameMemoryCharge>,
 }
@@ -342,12 +347,25 @@ impl PartialEq for Frame {
             && self.geometry == other.geometry
             && self.stream == other.stream
             && self.capture_acquire_us == other.capture_acquire_us
+            && self.timing == other.timing
     }
 }
 
 impl Frame {
     pub fn capture_acquire_us(&self) -> Option<u64> {
         self.capture_acquire_us
+    }
+
+    /// Since 0.12.205 (`contracts/performance-timing-signals.md`, "The parts of an acquisition"):
+    /// the parts of this frame's acquisition that its backend measured.
+    pub fn capture_timing(&self) -> Option<CaptureTiming> {
+        self.timing.as_deref().copied()
+    }
+
+    /// The producer's: what it measured while it took this frame. A timing that names nothing is
+    /// kept as none.
+    pub fn set_capture_timing(&mut self, timing: CaptureTiming) {
+        self.timing = (!timing.is_empty()).then(|| Box::new(timing));
     }
 
     pub fn memory_charge(&self) -> Option<&crate::FrameMemoryCharge> {
@@ -418,6 +436,7 @@ impl Frame {
             geometry: self.geometry.clone(),
             stream: self.stream,
             capture_acquire_us: self.capture_acquire_us,
+            timing: self.timing.clone(),
             memory_charge: charge,
         };
         if let Some(charge) = &mut copy.memory_charge {
@@ -468,6 +487,7 @@ impl Frame {
             pixels: image.into_raw(),
             backend_open_observations: Vec::new(),
             capture_acquire_us: None,
+            timing: None,
             memory_charge: None,
             pixel_format: PixelFormat::Rgba8,
             original_png: Some(png),
@@ -501,6 +521,7 @@ impl Frame {
             pixels,
             backend_open_observations: Vec::new(),
             capture_acquire_us: None,
+            timing: None,
             memory_charge: None,
             pixel_format,
             original_png: None,
@@ -1631,14 +1652,23 @@ impl CaptureBackend for PrimedCaptureBackend {
     /// returned as before. A stream frame primed at open is handed back to the stream backend's
     /// own freshness check: the backend still holds it as its latest frame and returns it only
     /// if it meets the floor. Workflow #515 S2d: what the backend opened again for the primed frame
-    /// is told all the same, before what it opened for this one.
+    /// is told all the same, before what it opened for this one. Since 0.12.205 so is how long the
+    /// stream that gave the primed frame took to start, unless this frame is the first of another.
     fn capture_fresh(&mut self, floor: Option<CaptureFloor>) -> DeviceResult<Frame> {
-        let mut opened = match self.primed.take() {
+        let (mut opened, started) = match self.primed.take() {
             Some(frame) if floor.is_none() || frame.stream.is_none() => return Ok(frame),
-            Some(frame) => frame.backend_open_observations,
-            None => Vec::new(),
+            Some(frame) => (
+                frame.backend_open_observations,
+                frame.timing.and_then(|timing| timing.stream_first_frame_us),
+            ),
+            None => (Vec::new(), None),
         };
-        let captured = self.inner.capture_fresh(floor);
+        let mut captured = self.inner.capture_fresh(floor);
+        if let (Ok(frame), Some(started)) = (&mut captured, started) {
+            let mut timing = frame.capture_timing().unwrap_or_default();
+            timing.stream_first_frame_us.get_or_insert(started);
+            frame.set_capture_timing(timing);
+        }
         if opened.is_empty() {
             return captured;
         }

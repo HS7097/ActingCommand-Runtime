@@ -14,6 +14,8 @@
 
 // Workflow #515 S2d: the gate of the stream as the capture `acipb` (exec gate map row "#515 S2d").
 mod gate_515_s2d;
+// Workflow #531: what a capture says of its parts (exec gate map row "#531 capture timing").
+mod gate_531_capture_timing;
 
 use super::super::clock::InputBridgePhoneClock;
 use super::super::command::InputBridgeCommand;

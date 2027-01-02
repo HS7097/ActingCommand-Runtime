@@ -61,10 +61,10 @@ use crate::codes::DeviceStage;
 use crate::{
     AcipbFailure, AcipbFrameSizes, AcipbProblem, BackendOpenObservation, CaptureBackend,
     CaptureBackendName, CaptureExtent, CaptureFloor, CaptureGeometry, CaptureGeometryObservation,
-    CaptureGeometryUnknownReason, DeviceCloseAuthority, DeviceError, DeviceErrorCategory,
-    DeviceErrorSensitivity, DeviceResourceCloseOutcome, DeviceResourceClosePhase,
-    DeviceResourceKind, DeviceResourceQuiescence, DeviceResult, Frame, FrameStreamStamp,
-    STREAM_FRAME_MAX_AGE, StreamCaptureCode,
+    CaptureGeometryUnknownReason, CaptureTiming, DeviceCloseAuthority, DeviceError,
+    DeviceErrorCategory, DeviceErrorSensitivity, DeviceResourceCloseOutcome,
+    DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence, DeviceResult, Frame,
+    FrameStreamStamp, STREAM_FRAME_MAX_AGE, StreamCaptureCode,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendObservationStatus, BackendOpenEntry, BackendOpenReport,
@@ -649,6 +649,21 @@ struct Wanted {
     after_sequence: Option<u64>,
 }
 
+/// The frame a wait gave, and what its timing is told from (since 0.12.205).
+struct Given {
+    frame: Frame,
+    /// The earliest it can have been taken at.
+    taken: Instant,
+    decode: Duration,
+    /// How long its stream took to its first whole frame.
+    first_frame: Option<Duration>,
+}
+
+/// `span` as the records keep one.
+fn micros(span: Duration) -> Option<u64> {
+    u64::try_from(span.as_micros()).ok()
+}
+
 /// Why a wait gave no frame.
 enum Missed {
     /// The stream ended.
@@ -669,6 +684,9 @@ pub struct AcipbFrameStream {
     label: String,
     /// The stream started last, until its end was taken in.
     running: Option<Arc<InputBridgeStreamSlot>>,
+    /// Since 0.12.205: whether the stream started last has given no frame yet, so that the first one
+    /// it gives says how long it took to start.
+    start_untold: bool,
     /// When a stream broke, each for as long as it counts.
     breaks: VecDeque<Instant>,
     /// What of a stream could not be confirmed ended; no other is started after it.
@@ -690,6 +708,7 @@ impl AcipbFrameStream {
             host: Arc::new(SystemInputBridgeStreamHost),
             label,
             running: None,
+            start_untold: false,
             breaks: VecDeque::new(),
             unconfirmed: None,
             last: None,
@@ -863,6 +882,7 @@ impl AcipbFrameStream {
         clock.stream_started(launched_at);
         let slot = Arc::new(InputBridgeStreamSlot::new(launched_at));
         self.running = Some(Arc::clone(&slot));
+        self.start_untold = true;
         let started = self.host.run(InputBridgeStreamParts {
             watch: InputBridgeStreamWatch {
                 slot: Arc::clone(&slot),
@@ -948,15 +968,19 @@ impl AcipbFrameStream {
         (young && after_input).then_some(taken)
     }
 
-    /// The frame `held` decoded, taken at `taken` or a little later; `None` when it cannot be.
-    fn decoded(&self, held: &HeldFrame, taken: Instant) -> Option<Frame> {
+    /// The frame `held` decoded, taken at `taken` or a little later, and how long its decoding took;
+    /// `None` when it cannot be.
+    fn decoded(&self, held: &HeldFrame, taken: Instant) -> Option<(Frame, Duration)> {
         let extent = CaptureExtent::new(held.header.width, held.header.height)?;
+        let picture = held.payload.clone();
+        let decoding = self.source.clock.now();
         let mut frame = match self.format {
             InputBridgeFrameFormat::Png => {
-                Frame::from_png(held.payload.clone(), CaptureBackendName::Acipb).ok()?
+                Frame::from_png(picture, CaptureBackendName::Acipb).ok()?
             }
         };
-        let age = self.source.clock.now().saturating_duration_since(taken);
+        let decoded = self.source.clock.now();
+        let age = decoded.saturating_duration_since(taken);
         if let Some(captured_at) = frame.captured_at.checked_sub(age) {
             frame.captured_at = captured_at;
         }
@@ -970,7 +994,7 @@ impl AcipbFrameStream {
             device_pts_us: held.header.capture_monotonic_ns / 1_000,
             received_at: held.arrived_at,
         });
-        Some(frame)
+        Some((frame, decoded.saturating_duration_since(decoding)))
     }
 
     /// Waits on the stream of `slot` for a frame `wanted` takes. A frame it holds is taken whether
@@ -983,19 +1007,26 @@ impl AcipbFrameStream {
     /// are of after it. A stream that gives frames therefore has, beside `fresh_wait`, the time it
     /// took to its first whole frame; else one slow to start would fail every capture after an
     /// input.
-    fn wait_for(&self, slot: &InputBridgeStreamSlot, wanted: &Wanted) -> Result<Frame, Missed> {
+    fn wait_for(&self, slot: &InputBridgeStreamSlot, wanted: &Wanted) -> Result<Given, Missed> {
         loop {
             let now = self.source.clock.now();
             let view = slot.view();
             if let Some(held) = &view.latest
                 && let Some(taken) = self.meets(held, wanted)
             {
-                let Some(frame) = self.decoded(held, taken) else {
+                let Some((frame, decode)) = self.decoded(held, taken) else {
                     slot.undecodable(held.sequence, self.bounds.bad_pictures);
                     continue;
                 };
                 slot.update(|state| state.undecoded = 0);
-                return Ok(frame);
+                return Ok(Given {
+                    frame,
+                    taken,
+                    decode,
+                    first_frame: view
+                        .first_frame_at
+                        .map(|first| first.saturating_duration_since(slot.launched_at)),
+                });
             }
             if let Some(end) = view.end {
                 return Err(Missed::Ended(end));
@@ -1040,7 +1071,7 @@ impl AcipbFrameStream {
         &mut self,
         wanted: &Wanted,
         reopened: &mut Vec<BackendOpenObservation>,
-    ) -> DeviceResult<Frame> {
+    ) -> DeviceResult<Given> {
         let mut broke = false;
         // Why the stream this capture waits on was started, when another ended before it.
         let mut before: Option<InputBridgeStreamEnd> = None;
@@ -1063,14 +1094,14 @@ impl AcipbFrameStream {
                 state.asking = false;
                 state.asked_at = answered_at;
             });
-            let frame = waited.as_ref().ok();
+            let frame = waited.as_ref().ok().map(|given| &given.frame);
             reopened.extend(
                 before
                     .take()
                     .map(|end| self.reopened(end, Some(&slot), frame)),
             );
             let end = match waited {
-                Ok(frame) => return Ok(frame),
+                Ok(given) => return Ok(given),
                 Err(Missed::Stale(waited)) => return Err(Self::stale(waited)),
                 Err(Missed::OutOfTime) => return Err(self.out_of_time()),
                 Err(Missed::Ended(end)) => end,
@@ -1129,7 +1160,8 @@ impl CaptureBackend for AcipbFrameStream {
 
     /// A frame that meets `floor`, or none: `capture_frame_stale` when the stream gives frames and
     /// none is new enough, and when the capture's own time passed. The streams started again for it
-    /// are reported on the frame, or on the failure.
+    /// are reported on the frame, or on the failure. The frame says how old it is, how long its
+    /// decoding took and, the first one of a stream, how long that stream took to start.
     fn capture_fresh(&mut self, floor: Option<CaptureFloor>) -> DeviceResult<Frame> {
         if self.unconfirmed.is_some() {
             return Err(self.not_ended());
@@ -1146,9 +1178,22 @@ impl CaptureBackend for AcipbFrameStream {
         };
         let mut reopened = Vec::new();
         match self.take(&wanted, &mut reopened) {
-            Ok(mut frame) => {
-                let spent = self.source.clock.now() - wanted.called;
-                frame.capture_acquire_us = u64::try_from(spent.as_micros()).ok();
+            Ok(given) => {
+                let Given {
+                    mut frame,
+                    taken,
+                    decode,
+                    first_frame,
+                } = given;
+                let now = self.source.clock.now();
+                frame.capture_acquire_us = micros(now - wanted.called);
+                let untold = std::mem::take(&mut self.start_untold);
+                frame.set_capture_timing(CaptureTiming {
+                    frame_age_us: micros(now.saturating_duration_since(taken)),
+                    stream_first_frame_us: first_frame.filter(|_| untold).and_then(micros),
+                    decode_us: micros(decode),
+                    ..CaptureTiming::default()
+                });
                 frame.backend_open_observations = reopened;
                 if let CaptureGeometryObservation::Observed(geometry) = &frame.geometry {
                     self.last = Some(geometry.clone());

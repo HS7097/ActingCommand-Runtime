@@ -44,7 +44,7 @@ pub(crate) use capacity::{CapacityPreflightConfig, CapacityResampler, CapacityRo
 mod pacing;
 pub(crate) use pacing::{
     EffectivePacing, PacingBackendRole, PacingSample, PacingSampleSource, PacingShadow, SlowRecord,
-    action_gap_drawn, action_gap_fell_back, apply_settled_path, floor_pressure,
+    action_gap_drawn, action_gap_fell_back, apply_settled_path, floor_pressure, quantile_of,
 };
 // #503 NOISE-A (0.12.102; register §1.552): the monitor under owned processes, the images the
 // host hands over, and an application step's completion.

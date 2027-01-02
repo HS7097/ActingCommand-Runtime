@@ -1859,6 +1859,45 @@ pub(crate) fn wait_for_child_exit(_child: &Child, wait: Duration) -> io::Result<
     Ok(())
 }
 
+/// Since 0.12.205: the CPU time, kernel and user, `child` used, for a child that ended: the host's
+/// own sampling is too rare to see one that lives less than it. The system counts in its clock's
+/// ticks (some 16 ms), so one short child's is rough and can be 0; over many it adds up. `None`
+/// when the system does not say.
+#[cfg(windows)]
+pub(crate) fn child_cpu_time(child: &Child) -> Option<Duration> {
+    use std::os::windows::io::AsRawHandle;
+    process_cpu_time(child.as_raw_handle())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn child_cpu_time(_child: &Child) -> Option<Duration> {
+    None
+}
+
+/// The CPU time, kernel and user, of the process `handle` (a live handle with at least limited
+/// query access); `None` when it cannot be read.
+#[cfg(windows)]
+pub(crate) fn process_cpu_time(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Duration> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    let none = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut creation, mut exit, mut kernel, mut user) = (none, none, none, none);
+    // SAFETY: a live handle, and four writable FILETIMEs.
+    if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    let units =
+        |time: FILETIME| u64::from(time.dwLowDateTime) | (u64::from(time.dwHighDateTime) << 32);
+    // In units of 100 ns.
+    units(kernel)
+        .checked_add(units(user))?
+        .checked_mul(100)
+        .map(Duration::from_nanos)
+}
+
 /// Workflow #191 E2: a pipe reader thread and its completion signal, so the owner wakes
 /// on completion instead of polling `is_finished`.
 struct PipeReader {

@@ -6,7 +6,7 @@
 use super::live_control::{Control, control_refusal};
 use super::live_view::unix_ms_at;
 use super::*;
-use crate::codes::LiveViewCode;
+use crate::codes::{CapturePurpose, LiveViewCode};
 use actingcommand_contract::{
     CaptureFrameTransform, CaptureGeometryObservation, CaptureGeometrySource,
     CaptureRotationObservation, CaptureRotationSource, EmulatorCapability,
@@ -256,6 +256,11 @@ impl HostShared {
             frame.height,
             frame.capture_acquire_us(),
         )?;
+        self.note_capture_timing(
+            control.alias(),
+            CapturePurpose::LiveControl,
+            frame.capture_timing(),
+        );
         self.check_live_control(control, token)?;
         if capture.producer.instance_id() != instance || !same_screen(&frame, backend) {
             return Err(stale());

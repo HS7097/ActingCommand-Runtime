@@ -2456,6 +2456,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     last_capture_input_action_id: Option<ActionId>,
     /// Backend acquisition span of the last successful capture, consumed by its `CaptureCompleted` trace.
     last_capture_acquire_us: Option<u64>,
+    /// Workflow #531: what the run's captures so far measured of their own parts, for the one record
+    /// of it at the run's end (`record_capture_timings`).
+    pub(super) capture_timings: super::capture_timing::CaptureTimings,
     expected_stability_declaration: Option<StabilityTerminationDeclaration>,
     stability: Option<RuntimeContainedTaskStability>,
     expects_post_admission_ocr: bool,
@@ -6702,6 +6705,9 @@ impl RuntimeContainedTask<'_> {
                         self.last_frame_captured_at = Some(frame.captured_at);
                         self.last_capture_input_action_id = input_action_id;
                         self.last_capture_acquire_us = frame.capture_acquire_us();
+                        if let Some(timing) = frame.capture_timing() {
+                            self.capture_timings.add(&timing);
+                        }
                         self.last_frame_sequence = frame.stream.map(|stamp| stamp.sequence);
                         if self.configuration_records > 0 && !self.configuration_capture_recorded {
                             let selection = frame.selection.as_ref().map(|selection| {
@@ -12495,6 +12501,7 @@ impl HostShared {
             last_frame_sequence: None,
             last_capture_input_action_id: None,
             last_capture_acquire_us: None,
+            capture_timings: super::capture_timing::CaptureTimings::default(),
             expected_stability_declaration,
             stability: None,
             expects_post_admission_ocr,
@@ -12855,13 +12862,23 @@ impl HostShared {
             Err(ContainedTaskRunError::Boundary(failure) | ContainedTaskRunError::NonfatalOperation(failure))
                 if failure.error.code() == SharedCode::CapacityAdmissionRefused.as_str()
                     && !failure.error.is_fatal());
+        // Workflow #531 (since 0.12.205): the run's one summary of what its captures measured, before
+        // its terminal, whatever the run ended with but a failure of the Runtime's. Refused by the
+        // ledger it is handled as a diagnostic that could not be ended, below.
+        let summarized = if fatal {
+            Ok(())
+        } else {
+            runtime.record_capture_timings()
+        };
         // The refusal already carries its Ledger fact reference. Abort the unpublished
         // diagnostic if its new bytes were refused; task terminal/settlement still run.
-        let diagnostic_result = if fatal || capacity_refused {
-            runtime.abort_diagnostic()
-        } else {
-            runtime.finish_diagnostic(&execution)
-        };
+        let diagnostic_result = summarized.and_then(|()| {
+            if fatal || capacity_refused {
+                runtime.abort_diagnostic()
+            } else {
+                runtime.finish_diagnostic(&execution)
+            }
+        });
         #[cfg(test)]
         self.consume_contained_task_checkpoint_for_test(
             ContainedTaskCheckpointPoint::DiagnosticEnded,
@@ -15614,6 +15631,10 @@ impl HostShared {
                 return cleanup;
             }
             error = error.with_related_failure("diagnostic_cleanup", &cleanup.error);
+        }
+        // Workflow #531: what the run's captures measured is told of this end too.
+        if let Err(refused) = runtime.record_capture_timings() {
+            return refused;
         }
         if let Err(warning) = self.warn_run_breach(
             &error,

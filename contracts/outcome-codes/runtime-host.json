@@ -3182,6 +3182,26 @@
       "common_causes": "The run history would have to contain duplicate summary events, or a summary record with another payload that passed the ledger's read check.",
       "handling": "Preserve the stored chain and payloads and report the broken invariant. If host_halted is true, verify the original terminal after restart; do not recreate evidence by replaying the task."
     },
+    "capture_timing_summarized": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "instance_id": "required",
+        "capture_purpose": "required",
+        "capture_measures": "required",
+        "elapsed_ms": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "What captures of one application measured of their own parts, summed up. capture_measures has one record for each measure at least one frame gave: how many frames gave it, and its least, median, 95th percentile and greatest value. A run has one, at its end and under its links, whether it succeeded or not. Captures outside a run are summed by what they were taken for (capture_purpose), at most one record a minute for each, and elapsed_ms is the time it covers. Nothing is recorded where no frame measured anything, as through any other backend than acipb and acib_screen_capture. The record is an observation: no score, limit or decision reads it.",
+      "common_causes": "The application's frames came through the backend acipb or acib_screen_capture, which measure parts of each acquisition while they take it.",
+      "handling": "Nothing has to be done. Compare the numbers of runs on the same device and backend with each other, not with a fixed limit: what each measure counts and leaves out is in contracts/performance-timing-signals.md, \"The parts of an acquisition\"."
+    },
     "catalog_activation_not_newer": {
       "category": "error",
       "ladder_class": "none",

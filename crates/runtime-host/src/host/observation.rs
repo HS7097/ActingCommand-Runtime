@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::codes::{HostCode, HostLocation};
+use crate::codes::{CapturePurpose, HostCode, HostLocation};
 use crate::error::spelled;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::{
@@ -768,6 +768,7 @@ impl HostShared {
             frame.backend_name,
             frame.capture_acquire_us(),
         );
+        let capture_timing = frame.capture_timing();
         // Workflow #522 S5: kept before the frame moves into the pipeline.
         let producer_geometry = frame.geometry.clone();
         let reference = pipeline
@@ -840,6 +841,7 @@ impl HostShared {
             observation.height(),
             capture_acquire_us,
         )?;
+        self.note_capture_timing(instance_alias, CapturePurpose::Observation, capture_timing);
         let event = self.append_event(
             EventSeverity::Info,
             EventSource::Runtime,

@@ -9369,3 +9369,14 @@ tests = [
     "actingcommand-runtime-host::lib::storage_preview::gate_285_preview::m285_the_developer_profile_answers_once_a_target_is_named",
 ]
 incident = []
+
+# #531 capture timing, the host's half (0.12.205; contracts/performance-timing-signals.md, "The parts of an acquisition"), on the fixture's backend: a run of two frames that measured ends with one info capture_timing_summarized, after its last capture and before its terminal, under the links of its run and instance, whose counts, least, median, 95th percentile and greatest are worked out by hand, a number only one frame gave counted once, and neither capture.completed names a part (1); a run whose frames measured nothing has none (2); on a manual clock, with the performance and the monitor loop held, two probes of the monitor and an observation are two records at the first tick a minute after the window began and none a millisecond before, a window without a capture and one whose capture measured nothing write none, and the next record counts from nothing and says the time it covers (3); of 1025 values the 1024 kept become an even half, the count, the least and the greatest staying those of all, and a number beyond an i64 is the greatest one (4). Red before: nothing was recorded of the parts
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_531_capture_timing::ct_host_1_a_run_ends_with_one_summary_of_what_its_frames_measured",
+    "actingcommand-runtime-host::lib::tests::gate_531_capture_timing::ct_host_2_a_run_whose_frames_measured_nothing_has_no_summary",
+    "actingcommand-runtime-host::lib::tests::gate_531_capture_timing::ct_host_3_captures_of_no_run_are_summed_up_once_a_minute_by_purpose",
+    "actingcommand-runtime-host::lib::tests::gate_531_capture_timing::ct_host_4_past_its_bound_a_number_keeps_an_even_half_of_its_values",
+]
+incident = ["#531 capture timing"]

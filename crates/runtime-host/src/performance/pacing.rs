@@ -819,7 +819,7 @@ fn slow_settings(
 
 /// The `percent` quantile of `values` (the baseline's rank: the ⌈n × percent / 100⌉-th
 /// smallest, the smallest at 0); 0 for none.
-fn quantile_of(values: impl Iterator<Item = u64>, percent: u8) -> u64 {
+pub(crate) fn quantile_of(values: impl Iterator<Item = u64>, percent: u8) -> u64 {
     let mut sorted = values.collect::<Vec<_>>();
     sorted.sort_unstable();
     let rank = (sorted.len() * usize::from(percent.min(100))).div_ceil(100);

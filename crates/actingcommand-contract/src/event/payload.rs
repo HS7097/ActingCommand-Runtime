@@ -2177,6 +2177,9 @@ pub enum RuntimeLifecyclePhase {
     /// 0.12.205 that a real reading was what the instance's resource book expected
     /// (`resource_book_matched`, info; `contracts/resource-readings.md`, "Reconciliation"), under the
     /// links of the run whose reading it was.
+    /// Since 0.12.205 what captures measured of their own parts, summed up
+    /// (`capture_timing_summarized`, info; `contracts/performance-timing-signals.md`, "The parts of
+    /// an acquisition"), under the links of their run, else linked to their instance.
     DeviceStateObserved {
         outcome: Outcome,
     },

@@ -1244,4 +1244,16 @@ outcome_keys! {
     days_left: integer,
     days_left_limit: integer,
     growth_bytes_per_day: integer,
+    // ---- Workflow #531 (since 0.12.205; contracts/performance-timing-signals.md, "The parts of an
+    // acquisition"): what captures measured of their own parts, summed up
+    // (`capture_timing_summarized`): what the captures were taken for, and for each measure how many
+    // frames gave it and its least, its median, its 95th percentile and its greatest value, in the
+    // unit the measure's word ends in. ----
+    capture_purpose: vocab(capture_purpose),
+    capture_measure: vocab(capture_measure),
+    measure_min: integer,
+    measure_median: integer,
+    measure_p95: integer,
+    measure_max: integer,
+    capture_measures: records(capture_measure, count, measure_min, measure_median, measure_p95, measure_max),
 }

@@ -32,7 +32,7 @@
 //! (`capture_ios_retried`, [`AcibCaptureSource::with_warnings`]); a capture that still takes no
 //! frame after more than one ask says how many it made (`attempts`).
 
-use super::{CaptureBackend, CaptureBackendName, Frame, PixelFormat};
+use super::{CaptureBackend, CaptureBackendName, CaptureTiming, Frame, PixelFormat};
 use crate::codes::IosCaptureCode;
 use crate::{
     AcibProblem, AcibStage, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome,
@@ -89,6 +89,10 @@ mod gate_479_f3a;
 // IOS-SHOT-RETRY").
 #[cfg(test)]
 mod gate_503_ios_shot;
+// Workflow #531: what a capture says of its parts, its children's CPU time among them (exec gate map
+// row "#531 capture timing").
+#[cfg(test)]
+mod gate_531_capture_timing;
 
 /// The environment variable the Runtime gives `acib` the salt of the handset's key under (the
 /// installation's own `secret_fingerprint_salt`), in that one child's environment alone: the name
@@ -232,6 +236,11 @@ pub trait AcibProcess {
     fn pause(&mut self, span: Duration) -> io::Result<()>;
     /// Ends it and confirms its end ([`crate::stop_child`]).
     fn end(&mut self) -> DeviceResult<DeviceResourceCloseOutcome>;
+    /// Since 0.12.205: the CPU time, kernel and user, it used, asked once it ended; `None` when that
+    /// cannot be read.
+    fn cpu_time(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// The system's processes.
@@ -294,6 +303,10 @@ impl AcibProcess for SystemAcibProcess {
 
     fn end(&mut self) -> DeviceResult<DeviceResourceCloseOutcome> {
         crate::stop_child(&mut self.child, ACIB_END_WAIT, ACIB_BACKEND)
+    }
+
+    fn cpu_time(&self) -> Option<Duration> {
+        crate::adb::child_cpu_time(&self.child)
     }
 }
 
@@ -455,8 +468,23 @@ impl CaptureBackend for AcibScreenCaptureBackend {
     }
 
     fn capture(&mut self) -> DeviceResult<Frame> {
-        let (reply, asks) = take_picture(&self.source, &self.device_key)?;
+        let TakenPicture {
+            reply,
+            asks,
+            child_cpu,
+        } = take_picture(&self.source, &self.device_key)?;
+        let launcher = &*self.source.launcher;
+        let decoding = launcher.now();
         let mut frame = frame_of(reply.png(), asks)?;
+        let decode = launcher.now().saturating_sub(decoding);
+        let micros = |span: Duration| u64::try_from(span.as_micros()).ok();
+        frame.set_capture_timing(CaptureTiming {
+            decode_us: micros(decode),
+            acib_request_ms: reply.request_ms,
+            acib_command_ms: reply.command_ms,
+            child_cpu_us: child_cpu.and_then(micros),
+            ..CaptureTiming::default()
+        });
         drop(reply);
         // Workflow #479 IOS-RUN: the frame carries its geometry, where the host stamps a declared
         // safe area (`contracts/display-adapter.md` section 9) and a run's map reads it.
@@ -875,6 +903,18 @@ fn run_child(
     poll: Duration,
     output_limit: usize,
 ) -> Result<ChildEnded, ChildRefused> {
+    run_measured_child(launcher, command, wait, poll, output_limit).map(|(ended, _)| ended)
+}
+
+/// [`run_child`], with the CPU time the child used beside its answer: `None` when it could not be
+/// read, which changes nothing of the answer.
+fn run_measured_child(
+    launcher: &dyn AcibLauncher,
+    command: &AcibCommand,
+    wait: Duration,
+    poll: Duration,
+    output_limit: usize,
+) -> Result<(ChildEnded, Option<Duration>), ChildRefused> {
     let mut process = launcher
         .launch(command)
         .map_err(|_| ChildRefused::of(ChildProblem::NotStarted))?;
@@ -930,6 +970,7 @@ fn run_child(
             ));
         }
     };
+    let cpu = process.cpu_time();
     if !readers.settle(ACIB_END_WAIT) {
         // The child ended, but a stream of it did not: its answer is cut short where it stands.
         let mut refused = ChildRefused::of(ChildProblem::AnswerIncomplete);
@@ -940,7 +981,7 @@ fn run_child(
         return Err(ChildRefused::of(problem));
     }
     match readers.output.take() {
-        Some(StreamRead::Ended(output)) => Ok(ChildEnded { output, success }),
+        Some(StreamRead::Ended(output)) => Ok((ChildEnded { output, success }, cpu)),
         _ => Err(ChildRefused::of(ChildProblem::AnswerUnreadable)),
     }
 }
@@ -949,12 +990,26 @@ fn run_child(
 struct PictureReply {
     answer: Box<[u8]>,
     png_start: usize,
+    /// Since 0.12.205: what the line says of its own time (`elapsed_ms`), the picture request alone
+    /// and the whole command; `None` what it does not say as a whole number.
+    request_ms: Option<u64>,
+    command_ms: Option<u64>,
 }
 
 impl PictureReply {
     fn png(&self) -> &[u8] {
         &self.answer[self.png_start..]
     }
+}
+
+/// A picture taken, with what taking it took.
+struct TakenPicture {
+    reply: PictureReply,
+    /// How many `acib screenshot` children were asked for it.
+    asks: u32,
+    /// Since 0.12.205: the CPU time of all those children together; `None` when that of one of them
+    /// could not be read.
+    child_cpu: Option<Duration>,
 }
 
 /// The picture of the phone whose key is `device_key`, with how many `acib screenshot` children
@@ -964,7 +1019,7 @@ impl PictureReply {
 /// has by then used more than [`ACIB_SCREENSHOT_ASK_AGAIN_WITHIN`]; each ask again is one warning
 /// (`capture_ios_retried`). Any other end of an ask ends the capture; after more than one ask its
 /// cause says how many (`attempts`).
-fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(PictureReply, u32)> {
+fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<TakenPicture> {
     let Some(program) = source.program().filter(|program| program.is_file()) else {
         return Err(Refused::of(IosCaptureProblem::AcibMissing).into_error());
     };
@@ -973,9 +1028,16 @@ fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(P
     let started = launcher.now();
     let mut waits = ACIB_SCREENSHOT_ASK_WAITS.iter();
     let mut asks = 1_u32;
+    let mut child_cpu = Some(Duration::ZERO);
     loop {
-        let refused = match ask_picture(source, &command) {
-            Ok(picture) => return Ok((picture, asks)),
+        let refused = match ask_picture(source, &command, &mut child_cpu) {
+            Ok(reply) => {
+                return Ok(TakenPicture {
+                    reply,
+                    asks,
+                    child_cpu,
+                });
+            }
             Err(refused) => refused,
         };
         let again = refused.asks_again()
@@ -995,14 +1057,19 @@ fn take_picture(source: &AcibCaptureSource, device_key: &str) -> DeviceResult<(P
     }
 }
 
-/// One `acib screenshot` child of `command`: the picture's bytes, or why it gave none.
-fn ask_picture(source: &AcibCaptureSource, command: &AcibCommand) -> Result<PictureReply, Refused> {
+/// One `acib screenshot` child of `command`: the picture's bytes, or why it gave none. The CPU time
+/// of a child that ended is added to `child_cpu`, whether it gave one or not.
+fn ask_picture(
+    source: &AcibCaptureSource,
+    command: &AcibCommand,
+    child_cpu: &mut Option<Duration>,
+) -> Result<PictureReply, Refused> {
     let bounds = source.bounds;
     let output_limit = bounds
         .line_limit
         .saturating_add(1)
         .saturating_add(bounds.picture_limit);
-    let ended = run_child(
+    let (ended, cpu) = run_measured_child(
         &*source.launcher,
         command,
         bounds.wait,
@@ -1010,6 +1077,9 @@ fn ask_picture(source: &AcibCaptureSource, command: &AcibCommand) -> Result<Pict
         output_limit,
     )
     .map_err(Refused::seen)?;
+    *child_cpu = child_cpu
+        .zip(cpu)
+        .and_then(|(before, this)| before.checked_add(this));
     read_answer(ended.output, ended.success, &bounds).map_err(Refused::from)
 }
 
@@ -1023,6 +1093,8 @@ struct AcibScreenshotLine {
     bytes: Option<u64>,
     out: Option<String>,
     format: Option<String>,
+    /// Read for the record alone: whatever it is, the picture is taken.
+    elapsed_ms: Option<serde_json::Value>,
 }
 
 /// The picture of the answer `answer` of a child that ended with status 0 when `success`: its
@@ -1074,6 +1146,8 @@ fn read_answer(
         return Err(failed(IosCaptureProblem::AcibAnswerTooLong));
     }
     let png_start = end + 1;
+    let elapsed = |part: &str| line.elapsed_ms.as_ref()?.get(part)?.as_u64();
+    let (request_ms, command_ms) = (elapsed("request"), elapsed("command"));
     match (answer[png_start..].len() as u64).cmp(&announced) {
         std::cmp::Ordering::Less => Err(failed(IosCaptureProblem::AcibAnswerIncomplete)),
         std::cmp::Ordering::Greater => Err(failed(IosCaptureProblem::AcibAnswerTooLong)),
@@ -1083,6 +1157,8 @@ fn read_answer(
                 // a buffer with spare capacity, but an exact fit keeps its allocation.
                 answer: answer.into_boxed_slice(),
                 png_start,
+                request_ms,
+                command_ms,
             })
         }
         std::cmp::Ordering::Equal => Err(failed(IosCaptureProblem::IosPictureUnreadable)),

@@ -739,6 +739,13 @@ actingcommand_contract::outcome_codes! {
         CaptureSummaryPhaseConflict => "capture_summary_phase_conflict": error / none,
         CaptureSummaryStateConflict => "capture_summary_state_conflict": error / none,
         CaptureSummaryStateInconsistent => "capture_summary_state_inconsistent": error / none,
+        /// Info (since 0.12.205; `contracts/performance-timing-signals.md`, "The parts of an
+        /// acquisition"). What captures of an application measured of their own parts, summed up
+        /// (keys `instance_id` the alias, `capture_purpose`, `capture_measures`): one
+        /// `device_state_observed` record at a run's end, under the run's links, and at most one a
+        /// minute for each purpose of the captures outside a run (`elapsed_ms` the time it covers).
+        /// None where no frame measured anything.
+        CaptureTimingSummarized => "capture_timing_summarized": info / none,
         CatalogActivationNotNewer => "catalog_activation_not_newer": error / none,
         CatalogActiveGenerationChanged => "catalog_active_generation_changed": error / none,
         CatalogActiveSourceMismatch => "catalog_active_source_mismatch": fatal / none,
@@ -2413,6 +2420,35 @@ actingcommand_contract::outcome_vocabulary! {
         Stop => "stop",
         StartupPackage => "startup_package",
         LeaseRenewal => "lease_renewal",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #531: what the captures a `capture_timing_summarized` sums up were taken for
+    /// (vocabulary `capture_purpose`).
+    pub enum CapturePurpose: "capture_purpose" {
+        /// One run's, to its end.
+        Run => "run",
+        /// The monitor's probes.
+        Monitor => "monitor",
+        /// The frames a control window of a live view acts on.
+        LiveControl => "live_control",
+        /// Every other frame taken outside a run: a client's observations, a Lab operation's
+        /// frames, the Runtime's own looks at a screen.
+        Observation => "observation",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #531: a number of `actingcommand_device::CaptureTiming`, its word the member's
+    /// name, which ends in the number's unit (vocabulary `capture_measure`).
+    pub enum CaptureMeasure: "capture_measure" {
+        FrameAge => "frame_age_us",
+        StreamFirstFrame => "stream_first_frame_us",
+        Decode => "decode_us",
+        AcibRequest => "acib_request_ms",
+        AcibCommand => "acib_command_ms",
+        ChildCpu => "child_cpu_us",
     }
 }
 
