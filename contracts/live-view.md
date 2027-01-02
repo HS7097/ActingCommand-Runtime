@@ -11,11 +11,13 @@ stream** ("The stream", below); **since 0.12.185 (S6) the Runtime may open a str
 for its views alone** ("The managed stream", below; for no application by default); **since 0.12.194
 (S5) that a view opened and that it ended are recorded** ("The two records of a view", below).
 The four reads confer no input authority. A separate instruction controls a video window
-(`runtime-client` 48, "Window control" below). Shapes:
+(`runtime-client` 48, "Window control" below; since 0.12.206, `runtime-client` 57, on the video itself,
+"Control on the live video" below). Shapes:
 `crates/actingcommand-contract`, `runtime/live_view.rs`, `runtime/live_view_control.rs` and
 `event/payload/live_view_ended.rs`; the hub: `crates/runtime-host`, `host/live_view.rs`,
 `host/live_control.rs`, `host/live_view_record.rs` and
-`host/display_stream.rs`; the stream's handle: `crates/device`, `capture/live_stream.rs`. The
+`host/display_stream.rs`, and for presses on the video `host/live_video.rs`, `host/live_press.rs` and
+`host/live_picture.rs`; the stream's handle: `crates/device`, `capture/live_stream.rs`. The
 coordinator's rulings of 12-20 on S2 (items 1 to 11), on S3 (items 1 to 12) and on S6 (items 1 to 9),
 and of 12-25 on the S6 review, shaped what follows.
 
@@ -169,7 +171,7 @@ handoff, an expiring pause, a fence or a loan on a member can prevent control of
   window waits behind runs alone: somebody else's control, a self-check, a reconnect or a recovery
   is still `live_view_control_busy` at the takeover.
 - *Holding the device.* The grant is the hold time, `live_view.control.hold_ms` (120 seconds by
-  default, 10 to 1 800). What a person does renews it to that time from then, but only once less than
+  default, 60 to 1 800). What a person does renews it to that time from then, but only once less than
   half of it is left: a `refresh`, or a gesture on a current picture. So **the device comes back half
   the hold time to the whole of it after the last thing a person did**, 60 to 120 seconds by default:
   an act 59 seconds into the grant renews nothing, and the grant ends at 120. A `poll`,
@@ -185,7 +187,11 @@ handoff, an expiring pause, a fence or a loan on a member can prevent control of
 - *The settings.* Since 0.12.206 these times and a picture's greatest age (below) are keys of the
   configuration ([runtime-config.md](runtime-config.md), "The `live_view` section"). A window keeps
   the values it opened with for every takeover of it, so read each deadline off the answers, never
-  off a number here.
+  off a number here. Three things the settings cannot do: a picture ends with its window's lease, 30
+  seconds at most, so an iPhone's picture set to last longer than that does not; one set to last 4 to
+  6 seconds leaves hardly any time to press, since 3 of them are the command's; and a gesture longer
+  than half the hold time can be refused `live_view_control_unavailable`, since the grant is not
+  renewed before less than that is left.
 
 **A battle that runs out** (since 0.12.205; [scheduling-pause.md](scheduling-pause.md)). One
 expiring pause does not prevent control: the Runtime's own `takeover.running_out`, under which
@@ -285,7 +291,129 @@ Use the receipt state as well as the code. A refusal before input is not a faile
 write. A surface write failure ends the affected window; a backend failure retains its own
 outcome. Control uses the normal command, lease, capture and input records, including the input intent
 and outcome. These are separate from the two records of watching a view. The window saves
-neither video nor a screenshot file.
+neither video nor a screenshot file; control on the live video (below) stores pictures of its presses.
+
+## Control on the live video (`runtime-client` 57)
+
+Since 0.12.206 a window can act on the video it shows: the person takes the device over, the video goes
+on, and a press is made on the frame that was on the surface. There is no picture to ask for first. It
+is a second kind of window control beside the one above, and **everything above about taking, holding
+and returning a device holds for it too**: one window a device group, the queue, the two deadlines, the
+settings read as the window opens, the pauses left as they are, the links and bindings that end it. A
+control is of the kind that began it. An action of the other kind is `live_view_control_invalid` and
+changes nothing of the control.
+
+**Which kind.** Send `take_over_video` only to a Runtime that advertises revision 57, since an earlier
+one ends the connection at an action it does not know, and only in a window whose open answered
+`source: stream`. An iPhone's window, a device whose touch is neither MuMu's `nemu_ipc` nor an Android
+handset's `acipb`, and an application on a display of its own are refused; use `take_over` for them.
+How the device's pictures are captured does not matter here.
+
+| Action and members | Successful answer and additional members |
+|---|---|
+| `take_over_video` | `waiting` or `held`, as `take_over` answers |
+| `press {control_id, frame_seq, geometry_seq, gesture}` | `pressed {action_id, expires_at_unix_ms, picture}`; the receipt's terminal is the input's own record |
+| `presence {control_id}` | `present {expires_at_unix_ms, renewed}` |
+| `poll`, `release` | as above |
+
+**Taking over.** Before the first `held` the Runtime confirms that the device is the one the window
+was opened on, opens its touch (no capture) and reads the screen its presses land on, which has to be
+the device's main one: the video shows no other. While another window's check of the same emulator is
+under way, or another work is at the device, the answer is `waiting` although the lease is granted:
+poll again. A full disk refuses the takeover (`capacity_admission_refused`), and a touch that does not
+open or does not answer fails it with its own code; the device is given back either way. The window's
+status stays `live` all the time; whether it has the device says `held`, never `following_work`. A
+`poll` leaves the video as it is.
+
+**A press.** As the finger goes down, remember the frame on the surface: `frame_seq`, `geometry_seq`,
+`image_width`, `image_height` and the point in its pixels. Send one `press` once it is lifted;
+`duration_ms` of a hold or a drag is how long it really took, 60 000 at most. The end of a drag counts
+in the same frame; take one that left the picture to its edge, or the whole press is
+`live_view_control_point_outside`. `back` is not supported. The Runtime plays the gesture then, from
+its beginning: it does not follow the finger. Send the next press once this one is answered. Two
+presses on one frame are both made. Never send again what was not answered.
+
+- *Where it lands.* The Runtime takes each point to the device's pixel the frame's was sampled from,
+  through the scale of the surface and the part of the screen the video leaves out.
+- *Too old.* The Runtime compares the frame with what the stream says now, just before the finger comes
+  down: a frame that the screen still stands on is good however old it is. It is refused
+  (`live_view_control_video_late`) when the device's screen had been another one, and the video was
+  behind, for longer than `live_view.control.video_max_lag_ms` (3 s by default) by the time the gesture
+  began; and when the screen changed and the gesture is longer than
+  `live_view.control.changed_gesture_max_ms` (3 s by default). How far behind a picture is counts from
+  the fastest one the stream brought within `video_lag_window_ms`, so a delay that is always there is
+  not seen. A lag counts no more once nothing has come for as long as it, or for `video_quiet_ms`.
+- *The screen.* The touch reads it once more just before the finger. Another size, another way round
+  (on a phone; half a turn looks the same in the video) or another display presses nothing, and the next
+  press goes by the new one.
+- *How long.* A phone's touch cannot hold for 9 s or longer, and a gesture on an emulator has to end
+  within the time of its input command less what the lift needs, `command_timeout_ms` less
+  `shutdown_timeout_ms` of the instance, 11 s by default. Longer ones are
+  `live_view_control_gesture_too_long` before anything is written; a phone's drag has no such bound.
+- *The session.* Another work's failure can close the device's session under a control. The press
+  after it confirms the device and opens the touch again by itself, which takes as long as a takeover.
+- *Renewal.* A press renews the grant as a gesture on a current picture does. A refused one does not.
+
+**Somebody is there.** `presence` renews the grant as a press does, once less than half of it is left, but
+only for `live_view.control.presence_alone_ms` (five minutes by default; 0: never) from `held` or the
+last press. Send one only for a person who moves the mouse or presses a key in the window, and only
+when less than half the time is left that the grant had when it was given or last renewed. Never send
+one on a timer. `renewed` says whether this call moved the end. When it did not although so little is
+left, stop sending, show the time that is left, and begin again after the next press.
+
+**The pictures of a press** are two frames of the video, lossy as it is, and not screenshots: the one
+pressed on, and the newest one `live_view.control.picture_after_ms` (0.4 s by default, 0: none) after
+the press, sooner when the next press, the end of the control or the Runtime's stop comes first. The
+device and the next press wait for neither. `picture` in the answer is `{kind: bound, frame_id,
+frame_seq}` for the first, `frame_seq` being the frame it is of: the one named, or the nearest that was
+still kept. `{kind: none, reason}` (`not_kept`, `busy`, `capacity`) says that there is none; the press
+was made all the same, and nothing has to stop for it.
+
+**In the ledger** a press is, all under its own request:
+
+| Record | What it says |
+|---|---|
+| `input.intent` | the gesture on the device, with the first picture's `before_frame_id` when there is one |
+| `live_view_press_mapped`, a `runtime.lifecycle_observed` with the input's action | the frame named and the one pictured, its numbers on the surface and in the stream, the sizes of picture, video and screen, where the video begins on the screen, each point on both, how late the frame was, how long the screen had been another one, how long ago the frame came, and what became of its picture |
+| `input.committed` or `input.failed` | the end, which is the receipt's |
+| the first picture: `capture.requested`, `artifact.created`, `artifact.verified`, `artifact.pin_recorded`, `capture.completed` | without an action; once for all presses on a frame, `capture.failed` if it could not be stored |
+| the second one: the same five | with the action; or one `live_view_press_after_absent` that says why there is none, for which `unchanged` is usual |
+
+- No record of the command is added beside them. A press refused before its intent is one
+  `command.rejected`; one refused just before the finger is an `input.failed` that was not performed, and
+  its first picture is stored all the same.
+- Both pictures carry the time of the press, and `frame_age_ms` says how long the frame had been there.
+- **An intent that names a picture of which the ledger has neither the records nor a failure means that
+  the Runtime was killed in between: whether it was stored is not known.** A regular stop stores what
+  waits, for `picture_stop_within_ms` at most, and records the rest as failed.
+- They are kept as any picture of a run is, a day, and for the time of evidence when something on the
+  application is refused or fails within 30 seconds after them. A gesture that takes longer than that
+  before it fails leaves its first picture to the day.
+
+**Refusals.** The codes above keep their meaning. New with this kind of control are five, and two of the
+old ones have more to them. After each of these but the last two rows the window still has the device:
+
+| Code | Meaning | What the console does |
+|---|---|---|
+| `live_view_control_geometry_changed`, `live_view_geometry_part` `sequence` or `size` | the press named an old geometry, or the screen has another size by now | lets nobody press until a frame with a newer `geometry_seq` is there; drops the gesture |
+| the same, `rotation` | the screen was turned, and the window shows it as it is or cannot tell | the person can press again at once |
+| `live_view_control_video_late`, `live_view_late_cause` `behind` | the video is behind the device by `elapsed_ms` | says so; the person waits for it |
+| the same, `superseded` | the screen had changed before the press | the person looks and presses again |
+| the same, `gesture` | the screen changed under a gesture of `elapsed_ms`, longer than `limit_ms` | the person holds for less |
+| `live_view_control_video_unusable`, `live_view_video_problem` `not_live` or `geometry_unknown` | there is no video now, or none whose place on the screen is known | waits for `live` and a new frame; if none comes, `release` and `take_over` |
+| `live_view_control_gesture_too_long` | the device's touch cannot make it, whatever the screen does; `required_ms` is not below `limit_ms` | says how long it may be |
+| `live_view_control_busy` at a press | another work is at the device, or closed its session just then | the person can press again |
+| `live_view_control_other_display` | the application's touches land on another display | at the takeover, `take_over` instead; at a press, `release` first |
+| `live_view_control_unsupported` at the takeover | no such control of this device | `take_over` instead |
+
+A gesture that was refused is never sent again by the console: the person decides anew.
+
+**What the Runtime cannot tell the console.** A video that hangs looks like a screen that stands still.
+If three presses in a row are made and no new frame is drawn within two seconds of each, say that the
+video may hang and offer to hand back and take over again. And a phone that slept and woke can make every
+picture seem late for a while (the time it slept): presses are refused `superseded` or `behind` until the
+picture has stood still for `video_quiet_ms`, or for as long as `video_lag_window_ms`. Closing the window
+and opening it again ends that at once.
 
 ## Where the frames come from (S2)
 
@@ -325,7 +453,7 @@ neither video nor a screenshot file.
   the mailbox at the end is counted in `frames_dropped`. Each view has one writer thread, which
   resamples the frame (nearest neighbour) to RGBA8 within the view's edge, never up, and writes it.
 - The configuration's `live_view` section bounds the views ([runtime-config.md](runtime-config.md),
-  "The `live_view` section"; eighteen keys, five of them the managed stream's and four of them window
+  "The `live_view` section"; thirty keys, five of them the managed stream's and sixteen of them window
   control's): how many may be open
   (`max_streams`), the most frames a second at each performance level (`fps_by_level`, whose
   `normal` is the everyday bound; there is no other, item 7), the original tier's longest edge. The cap is the request's `max_fps`, or the

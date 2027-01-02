@@ -200,7 +200,8 @@ pub enum LiveViewControlAnswer {
         expires_at_unix_ms: u64,
         picture: LiveViewPressPicture,
     },
-    /// `renewed`: whether this call moved the hold's end.
+    /// `renewed`: whether this call moved the hold's end. It does not while half of the hold is left,
+    /// nor once presence alone has kept it for as long as it may.
     Present {
         view_id: u64,
         control_id: RequestId,
