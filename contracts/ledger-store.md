@@ -571,6 +571,10 @@ a filter. The subscription owner validates replay sizes (default 256, maximum
 1024), registers the subscriber and captures the current high-water mark in one
 serialized writer command. History is fetched in bounded pages; committed events
 above the mark are delivered live. Future cursors suppress earlier events.
+A page says how far it goes, so a replay steps over reclaimed records
+([ledger-observer.md](ledger-observer.md) §11.12, since 0.12.206) and live
+delivery follows the mark; at any other gap the replay is refused, after the
+records before it were delivered when the page has none after it.
 The writer sends an append acknowledgement before live delivery, both after
 commit. A reconnect can replay from its last observed sequence when a process
 exits between commit and notification. Live queues are bounded (default 64);

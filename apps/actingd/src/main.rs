@@ -334,6 +334,8 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// again and again, and, with an estimate before each table, `… at=estimate table=…` for one that
     /// is begun and `INFO actingd: ledger_check_table_not_begun table=…` for one that is not, and `WARN
     /// actingd: ledger_check_estimate_failed table=… error=…` when a statement of that estimate failed.
+    /// Since 0.12.206 `WARN actingd: ledger_reclaimed_unreadable table=ledger_reclaimed segment=… …`
+    /// once a pass for a row of that table the background check cannot trust.
     fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&daemon_lines(outcome, Some(developer)));
     }

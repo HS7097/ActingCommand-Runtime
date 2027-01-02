@@ -19650,12 +19650,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host would reject a saved ledger position that cannot fit its event index. A validated, materialized prefix normally guarantees a representable position.",
-      "common_causes": "The requested boundary would have to exceed the index range despite the earlier complete-prefix checks.",
-      "handling": "Preserve the prefix boundary, event count and reader build and report the indexing defect. Verify a coherent source on a supported host before reevaluation."
+      "description": "The host would reject a saved segment source that has no record at its declared end. A segment source keeps every record, and the earlier checks normally guarantee that one.",
+      "common_causes": "The read would have to have left out the record at the declared end despite the earlier complete-prefix checks.",
+      "handling": "Preserve the declared end, event count and reader build and report the reading defect. Verify a coherent source on a supported host before reevaluation."
     },
     "saved_source_root_unavailable": {
       "category": "error",

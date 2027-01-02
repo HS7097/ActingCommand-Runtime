@@ -36,7 +36,9 @@
 //! No name starts with `ledger_view_`, and the table count stays at the four ledger tables, so an
 //! older build opens, writes and scrubs the database unchanged.
 
-use super::{ProjectedRecord, decode, encode, failure, id_from_text, read_rows_bound, sql_error};
+use super::{
+    ProjectedRecord, Reclaimed, decode, encode, failure, id_from_text, read_rows_bound, sql_error,
+};
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
@@ -115,13 +117,13 @@ const EVENT_TYPE: usize = 3;
 const CANONICAL_RECORD: usize = 10;
 
 /// The segment of `sequence`, and its first and its last sequence.
-const fn segment_of(sequence: u64) -> u64 {
+pub(super) const fn segment_of(sequence: u64) -> u64 {
     sequence.saturating_sub(1) / SEGMENT_RECORDS
 }
-const fn first_of(segment: u64) -> u64 {
+pub(super) const fn first_of(segment: u64) -> u64 {
     segment.saturating_mul(SEGMENT_RECORDS).saturating_add(1)
 }
-const fn last_of(segment: u64) -> u64 {
+pub(super) const fn last_of(segment: u64) -> u64 {
     segment.saturating_add(1).saturating_mul(SEGMENT_RECORDS)
 }
 
@@ -667,8 +669,14 @@ fn resume(database: &RuntimeDatabase, head: u64) -> GlobalLedgerResult<Resumed> 
         });
     }
     if head - after <= CATCH_UP_RECORDS {
+        // One snapshot: the rows, and what tells of the records without one (Workflow #285 R2).
+        let snapshot = connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(sql)?;
+        let tail = read_tail(database, &snapshot, after, head)?;
+        snapshot.commit().map_err(sql)?;
         return Ok(Resumed {
-            tail: read_tail(&connection, after, head)?,
+            tail,
             uncounted: None,
         });
     }
@@ -695,7 +703,13 @@ fn counted_through(connection: &Connection) -> GlobalLedgerResult<Option<u64>> {
 }
 
 /// The counts of the records `after < sequence <= head`, by their lengths: no record is read.
-fn read_tail(connection: &Connection, after: u64, head: u64) -> GlobalLedgerResult<Counts> {
+/// Workflow #285 R2: a reclaimed one among them is not counted, and no damage.
+fn read_tail(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    after: u64,
+    head: u64,
+) -> GlobalLedgerResult<Counts> {
     let mut counts = Counts::default();
     if after == head {
         return Ok(counts);
@@ -708,6 +722,7 @@ fn read_tail(connection: &Connection, after: u64, head: u64) -> GlobalLedgerResu
         &mut 0,
         false,
     )?;
+    let mut stored = Vec::with_capacity(rows.len());
     for row in &rows {
         let [
             SqlValue::Integer(sequence),
@@ -726,9 +741,12 @@ fn read_tail(connection: &Connection, after: u64, head: u64) -> GlobalLedgerResu
             timestamp_unix_ms: decode(*timestamp),
             bytes: u64::try_from(*bytes).map_err(|_| unreadable())?,
         });
+        stored.push(decode(*sequence));
     }
     if counts.records != head - after {
-        return Err(failure(LedgerCode::SequenceDiscontinuity.code(), OPERATION));
+        Reclaimed::of(database, connection).cover((after, head), stored, || {
+            failure(LedgerCode::SequenceDiscontinuity.code(), OPERATION)
+        })?;
     }
     Ok(counts)
 }
@@ -759,7 +777,8 @@ pub(super) fn write_batch(
 /// ledger (`GlobalLedger::usage_tally`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerUsageTally {
-    /// The ledger's head. Its sequences run from 1, so this is also how many records it holds.
+    /// The ledger's head. Its sequences run from 1, so this is also how many records it was given;
+    /// the reclaimed ones (Workflow #285 R2) are among them and among the counts.
     pub head_sequence: u64,
     /// The segments of which a record is counted, ascending. Nothing is known of any other.
     pub segments: Vec<LedgerUsageSegment>,
@@ -780,7 +799,8 @@ pub struct LedgerUsageSegment {
     pub last_timestamp_unix_ms: u64,
     /// A record before `through_sequence` is not counted.
     pub has_gap: bool,
-    /// Every record the ledger holds of the segment is counted.
+    /// Every record the ledger was given of the segment is counted. Whether it still has them all
+    /// this does not say.
     pub complete: bool,
     /// In the order of the event type, then below warning before the others.
     pub counts: Vec<LedgerUsageCount>,

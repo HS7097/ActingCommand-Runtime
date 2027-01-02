@@ -244,9 +244,11 @@ pub(super) fn open_metadata(
     })?;
     let bytes = snapshot.storage_snapshot.read_bytes;
     snapshot.segment_snapshots.clear();
-    super::retention::annotate_metadata_checked(&mut snapshot.events, |count| {
-        check_read_budget(budget, bytes, count)
-    })?;
+    super::retention::annotate_metadata_checked(
+        &mut snapshot.events,
+        super::retention::ReplayedRecords::Every,
+        |count| check_read_budget(budget, bytes, count),
+    )?;
     Ok(snapshot)
 }
 
@@ -392,6 +394,7 @@ impl GlobalLedgerReadOnly {
         let bytes = snapshot.storage_snapshot.read_bytes;
         let retention = super::retention::RetentionIndex::from_events_checked(
             &snapshot.events,
+            super::retention::ReplayedRecords::Every,
             &mut |count| check_read_budget(budget, bytes, count),
         )?;
         let mut events = Vec::with_capacity(snapshot.events.len());

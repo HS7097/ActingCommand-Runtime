@@ -219,10 +219,15 @@ impl HostShared {
             .writer_metadata()
             .readable()
             .map(|writer| writer.owner_id().to_owned());
-        let through_event_id =
-            *snapshot.events()[usize::try_from(input.source.through_sequence - 1)
-                .map_err(|error| source_error(HostCode::SavedSourcePositionInvalid, error))?]
-            .event_id();
+        // Workflow #285 R2: a reclaimed record at the declared end has no event id left to name.
+        let through_event_id = record_at(snapshot.events(), input.source.through_sequence)
+            .map(|event| *event.event_id());
+        if through_event_id.is_none() && snapshot.segment().is_some() {
+            return Err(source_error(
+                HostCode::SavedSourcePositionInvalid,
+                "the segment source has no record at the declared end",
+            ));
+        }
         let storage_backend = snapshot.backend();
         let read_complete = snapshot.read_complete();
         let storage_snapshot = snapshot
@@ -410,17 +415,23 @@ impl HostShared {
     }
 }
 
+/// The source's record at `sequence`. `events` ascend, and an SQLite ledger has none for a reclaimed
+/// one (Workflow #285 R2), so a record's sequence is not its position.
+fn record_at(events: &[PersistedEvent], sequence: u64) -> Option<&PersistedEvent> {
+    events
+        .binary_search_by_key(&sequence, PersistedEvent::sequence)
+        .ok()
+        .map(|position| &events[position])
+}
+
 fn prove_source<'a>(
     snapshot: &'a GlobalLedgerEvidence,
     source: &SavedArtifactOcrSource,
 ) -> RuntimeHostResult<&'a PersistedEvent> {
     let locate = |position: TerminalEvent, kind: EventType| {
-        snapshot
-            .events()
-            .get(usize::try_from(position.sequence - 1).unwrap_or(usize::MAX))
+        record_at(snapshot.events(), position.sequence)
             .filter(|event| {
-                event.sequence() == position.sequence
-                    && *event.event_id() == position.event_id
+                *event.event_id() == position.event_id
                     && event.event_type() == kind
                     && event.links().frame_id() == Some(&source.frame_id)
             })
@@ -538,12 +549,7 @@ fn unavailable_source_artifact(
             );
         }
     };
-    let availability = source
-        .created
-        .sequence
-        .checked_sub(1)
-        .and_then(|index| usize::try_from(index).ok())
-        .and_then(|index| current.events().get(index))
+    let availability = record_at(current.events(), source.created.sequence)
         .filter(|event| *event.event_id() == source.created.event_id)
         .and_then(|event| {
             event

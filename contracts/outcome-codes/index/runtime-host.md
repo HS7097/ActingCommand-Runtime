@@ -1267,7 +1267,7 @@ hand. The [summary](README.md) says what each column means. 1360 codes.
 | `saved_source_links_mismatch` | error | none | 0.12.0 | active | settled | written | The saved artifact's own run or correlation link differs from the capture completion. |
 | `saved_source_lock_unavailable` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR could not open the source ledger's writer lock file. |
 | `saved_source_not_frozen` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR opened the source writer lock file but could not acquire a shared lock. |
-| `saved_source_position_invalid` | error | none | 0.12.0 | active | settled | written | The host would reject a saved ledger position that cannot fit its event index. |
+| `saved_source_position_invalid` | error | none | 0.12.0 | active | pending | written | The host would reject a saved segment source that has no record at its declared end. |
 | `saved_source_root_unavailable` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR could not resolve the requested source state root. |
 | `saved_target_ledger_unavailable` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR resolved the source ledger but could not resolve the receiving Runtime's ledger path. |
 | `scheduler_cleanup_state_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduler refused to end a lease as missing or mismatched, yet its list of active leases still holds that exact token. |

@@ -20,5 +20,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 actingcommand-artifact-store = { path = "../artifact-store", features = ["capture"] }
+# Workflow #285 R2: a ledger with reclaimed records, made by hand.
+actingcommand-ledger = { workspace = true, features = ["test-hooks"] }
 actingcommand-runtime-database = { workspace = true }
 tempfile = "3"

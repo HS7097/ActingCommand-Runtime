@@ -2711,6 +2711,24 @@
       "common_causes": "The read covered more records than its limit allows, or a slow or busy disk used up its time. The limits are ledger_observer.open_timeout_ms for the ledger open of a start, ledger_observer.read_budget_ms for most reads after that open, in the start's recovery as on a running Runtime, and separate limits for each offline command.",
       "handling": "At start, the ledger's verification and its retention read share one deadline, and reaching it refuses the start: read the phase times in the ledger_open_measured note, relieve the disk, raise ledger_observer.open_timeout_ms again if it was lowered (600000 is the most), then start again. A start refused without that note stopped in a recovery read after the open, with this code on top or as the cause of ledger_failure: its limit is ledger_observer.read_budget_ms, so relieve the disk or raise that key (9999 is the most), then start again. On a running Runtime the request or background step usually fails alone and the next one reads again; narrow or page the query. If host_halted is true there, or this code is the cause under ledger_failure, that Runtime stopped because it could not skip that read, for example a run's settlement; after the restart check how that run was settled. An offline command fails alone, and its detail, when present, names the limit or phase. Never take the missing answer for an absent record."
     },
+    "ledger_reclaimed_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "required",
+        "ledger_sequence": "required",
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The ledger's background check cannot trust the row that says which of the count records from ledger_sequence on were reclaimed, that is removed when their look-back was over. A record missing among them is therefore not told from a lost one and not reported as damage. Said once in each pass of the check; the Runtime starts, writes and reads the ledger as before. Only a ledger in which records were reclaimed has such rows.",
+      "common_causes": "The row was changed by something other than the ledger, or damaged on the disk: its form, its length, its integrity tag or its own count does not fit.",
+      "handling": "Keep the database and the plan the records were reclaimed by. The daemon's warning line names the segment and the check the row did not pass. Look for other findings of the same pass, which may point to the disk. Do not delete the row: without it every reclaimed record of the segment is reported as lost."
+    },
     "ledger_record_mismatch": {
       "category": "error",
       "ladder_class": "none",

@@ -153,6 +153,12 @@ pub struct GlobalLedgerReadExtent {
     pub ledger_bytes: Option<u64>,
     /// Wall time per phase of an SQLite record-path opening; `None` for other paths.
     pub phases: Option<GlobalLedgerReadPhases>,
+    /// Workflow #285 R2 (since 0.12.206): of how many segments of what was read the row that says
+    /// which records are reclaimed cannot be trusted, as in `LedgerStorageStatus::Ready`.
+    pub reclaimed_unreadable_segments: u64,
+    /// Workflow #285 R2 (since 0.12.206): why the retention records were not checked against the
+    /// earlier records they go by, as in `LedgerStorageStatus::Ready`; `None` when they were.
+    pub retention_unchecked: Option<LedgerRetentionUnchecked>,
 }
 
 /// Wall time per phase of an SQLite record-path opening (Workflow #363).
@@ -203,8 +209,10 @@ impl GlobalLedgerEvidence {
             }
         }
     }
-    /// The sequence of the last event read. For an `sqlite_prefix` opening this is the prefix
-    /// end, not the source's head; use `read_extent().head_sequence` for the head.
+    /// The sequence of the last event read. For an `sqlite_prefix` opening this is within the prefix,
+    /// not the source's head; use `read_extent().head_sequence` for the head. Workflow #285 R2: nor
+    /// is it the prefix's end when the records there are reclaimed; that is
+    /// `read_extent().through_sequence`.
     pub fn latest_sequence(&self) -> u64 {
         self.events().last().map_or(0, PersistedEvent::sequence)
     }
@@ -241,6 +249,8 @@ impl GlobalLedgerEvidence {
                 event_count: source.events().len(),
                 ledger_bytes: Some(source.storage_snapshot().read_bytes),
                 phases: None,
+                reclaimed_unreadable_segments: 0,
+                retention_unchecked: None,
             },
             EvidenceSource::Sqlite(source) => GlobalLedgerReadExtent {
                 through_sequence: source.latest_sequence(),
@@ -248,6 +258,8 @@ impl GlobalLedgerEvidence {
                 event_count: source.events().len(),
                 ledger_bytes: None,
                 phases: None,
+                reclaimed_unreadable_segments: source.unreadable_segments(),
+                retention_unchecked: retention::ReplayedRecords::Stored.unchecked(source.events()),
             },
         }
     }
@@ -591,7 +603,8 @@ impl GlobalLedgerMetadata {
     /// `corrupt_tail` and `latest_sequence` for its boundary. #422 LN-OFF-1: on an SQLite root
     /// it is the pinned head, whose records `1..=head` the opening found contiguous; it read and
     /// authenticated only the newest of them (`ledger_observer.open_verify_tail_records`), and
-    /// each other record is authenticated when a read reads it.
+    /// each other record is authenticated when a read reads it. Workflow #285 R2: the reclaimed
+    /// records are counted with them.
     pub fn event_count(&self) -> usize {
         match &self.sqlite {
             Some(sqlite) => usize::try_from(sqlite.head()).unwrap_or(usize::MAX),
@@ -888,8 +901,11 @@ impl GlobalLedger {
                     sqlite::read_metadata(&database, config.budget, config.prefix)?;
                 let restore_started = Instant::now();
                 let mut check = |count| read_only::check_read_budget(config.budget, 0, count);
-                let retention =
-                    retention::RetentionIndex::from_events_checked(&metadata, &mut check)?;
+                let retention = retention::RetentionIndex::from_events_checked(
+                    &metadata,
+                    retention::ReplayedRecords::Stored,
+                    &mut check,
+                )?;
                 let material_checked = config.material == EvidenceMaterial::PerArtifact;
                 let mut material_verifier = material_checked.then_some(&mut verifier);
                 let mut events = Vec::with_capacity(metadata.len());
@@ -907,6 +923,8 @@ impl GlobalLedger {
                         verify: read.verify,
                         retention_restore: read.annotate + restore_started.elapsed(),
                     }),
+                    reclaimed_unreadable_segments: read.unreadable_segments,
+                    retention_unchecked: retention::ReplayedRecords::Stored.unchecked(&events),
                 };
                 let writer = read_only::read_writer_metadata(&ledger_root)?;
                 return Ok(GlobalLedgerEvidence {
