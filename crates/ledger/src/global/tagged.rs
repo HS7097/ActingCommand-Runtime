@@ -20,7 +20,7 @@ use super::{GlobalLedgerError, GlobalLedgerResult};
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{EventPayload, EventQuery, FactPayload, is_adjustment_invalidation};
+use actingcommand_contract::{EventPayload, EventQuery, FactPayload};
 
 /// One `state` row of the index table as stored (§11.1), with the stored hash of the record its
 /// sequence names; `record_sha256` is `None` when no record has that sequence.
@@ -94,14 +94,10 @@ impl<B: DurableStorage> EventStore<B> {
                 return Err(mismatch(&row));
             };
             self.retention.annotate_event(&mut event);
-            // Before an adjustment's `fact.invalidated` no newer reading of its key can stand, so none
-            // is looked for: the host writes it in one hold of its fact write gate, which every
-            // publication takes, and only while the reading it ends is the key's newest. One of a
-            // `task.step_finished` that the reading lists looks the same, and there is none before it
-            // either: the host writes the step and then this record in one hold of the gate, and after
-            // a stop between the two it writes it before it publishes anything.
+            // Which publication is looked at for it, and that none is before an adjustment's, is said in
+            // one place for this read and for what a reclaim keeps because of it
+            // (`sqlite::tagged::publication_looked_at`).
             if let EventPayload::Fact(FactPayload::Invalidated(invalidated)) = event.payload()
-                && !is_adjustment_invalidation(invalidated.invalidation())
                 && let Some(published) = self.backend.overtaken_publication(
                     &row.key,
                     row.sequence,

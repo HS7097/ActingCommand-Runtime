@@ -299,8 +299,8 @@ pub(super) trait DurableStorage: Send + 'static {
     /// Workflow #285 (`contracts/ledger-observer.md` §11.5 step 2): the sequence of the
     /// `fact.published` that holds a newer reading of the fact `key` than `ended`, the
     /// `fact.invalidated` at `invalidated_at`, names, and stands before it; `None` when that one names
-    /// the newest. Asked of the keys of [`Self::state_index_rows`] alone, so never of a store that keeps
-    /// no index, and never of an adjustment's `ended`, which always names the newest.
+    /// the newest, as an adjustment's always does, before which nothing is read. Asked of the keys of
+    /// [`Self::state_index_rows`] alone, so never of a store that keeps no index.
     fn overtaken_publication(
         &self,
         _key: &str,

@@ -24,8 +24,9 @@ pub const LEDGER_RECLAIM_PLAN_SCHEMA: &str = "actingcommand.ledger-reclaim-plan.
 /// The rules the plan was judged by: another number when a rule is added, dropped or read otherwise.
 /// 2: the place a look-back ends at steps back behind a stretch of a clock that was reset, and the
 /// holds are the ones the Runtime keeps. 3: of a fact's key the latest publication stays and the latest
-/// invalidation, not the later of the two alone.
-pub(super) const RULE_VERSION: u32 = 3;
+/// invalidation, not the later of the two alone. 4: what a start looks at beside the latest record of a
+/// fact stays ([`LedgerReclaimRule::LookedAtByStart`]).
+pub(super) const RULE_VERSION: u32 = 4;
 /// The longest `plan.json` that is read: its parts are the event types, the rules and the holds.
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 const PLAN_FILE: &str = "plan.json";
@@ -115,6 +116,10 @@ pub enum LedgerReclaimRule {
     /// It is the latest publication or the latest invalidation of its key as of the watermark, is after
     /// the watermark, or names a stored file.
     Fact,
+    /// The next start looks at it: a fact's latest record is the invalidation a trigger led to, and this
+    /// is the publication in which the start looks for a newer reading of that fact. One for each such
+    /// fact at most, and mostly a replaced one of another key.
+    LookedAtByStart,
     /// A hold covers it or a record of its run.
     Held,
     /// The only trace of a run that was cut before it was admitted.
@@ -136,6 +141,7 @@ impl LedgerReclaimRule {
             Self::Lab => "Lab 来源",
             Self::LastNamed => "失败时最后一帧和每次启动的第一条",
             Self::Fact => "每个键最后一次发布、最后一次作废和点名文件的",
+            Self::LookedAtByStart => "启动时会看一眼的发布",
             Self::Held => "特意标的",
             Self::FirstEntry => "没准入就断的任务",
         }

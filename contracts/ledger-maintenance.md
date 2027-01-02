@@ -353,6 +353,7 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `lab` | What the Lab wrote. |
 | `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
 | `fact` | Each key's last `fact.published` and its last `fact.invalidated` as of the steps' cutoff, each by its sequence and whatever follows it; every one after the cutoff; and one that names a stored file. What reads the facts afterwards relies on it ([ledger-observer.md](ledger-observer.md) §11.12, `facts_before_sequence`). Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
+| `looked_at_by_start` | Of each key whose last record is a `fact.invalidated` that a trigger led to, the one `fact.published` a start looks at for a newer reading of the key ([ledger-observer.md](ledger-observer.md) §11.5 step 2): the last one between the trigger and that record, or the last one before it where the trigger is gone. None beside an adjustment's, where a start looks at none. Mostly it is a replaced one of another key, and a start loads the same without it; it stays because a start reads it, so at most one a key. |
 | `held` | What a person marked: every record of a run that is held or reaches into a range that is held, and every record of that range, by the Runtime's fact `host.ledger_holds` in the database and the request's `holds_file`. A mark that says neither a run nor a range refuses the plan. |
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 
@@ -360,7 +361,8 @@ What cannot be judged (a type or severity this build does not know, no link row,
 decode) stays too and is counted apart (`unjudged`, in sum `undecided`). A missing link row that would hide
 what a run began or how it ended, of a type that never goes or of `task.step_started`, refuses the plan
 instead (`ledger_index_mismatch` of `verify_sqlite_relations`): other records of the run would go because of
-it.
+it. So does a `fact.invalidated` that is its key's last record and does not decode (`invalid_sqlite_value` of
+`ledger_reclaim_plan`): it hides what `looked_at_by_start` keeps, and no start gets past it.
 
 **The plan.** `plan.bits` has one bit for each sequence, the lowest bit of the first byte for sequence 1, set
 where the record would go. `plan.json` has the head and its time, the cutoffs, the start line and its four
@@ -379,7 +381,7 @@ but the owners' of the latest starts and the head's place in the chain.
 version alone: a plan of another is refused (`ledger_reclaim_plan_mismatch`, `field` `/plan/rule_version`),
 so what an earlier build let go has to be planned again. 2: the line of `time_out_of_order` and the marks;
 3: `fact` keeps each key's last `fact.published` and its last `fact.invalidated`, not the later of the two
-alone.
+alone; 4: `looked_at_by_start`.
 
 ## A database without the reclaimed records (since 0.12.206)
 
