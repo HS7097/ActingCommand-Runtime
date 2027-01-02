@@ -11,12 +11,12 @@
 // write them; that what they really write is read so is asserted beside them (crates/lab-rescue,
 // `swap_t12`, `b12_t12`, `b13b_t22`).
 //
-// And what the Lab asks of the owner journal once no Runtime runs (`observe::started_since`): whether
-// another Runtime was started on those files since.
+// And what the Lab asks of the owner journal and the start logs once no Runtime runs
+// (`observe::ran_since`): whether another Runtime ran on those files since.
 
 use super::gate_382_a4::{Behaviour, FakeMachine, describe, install_root, tick};
 use super::install_state::{awaits_only_its_answer, owes_only_its_end, unfinished_operation};
-use super::observe::started_since;
+use super::observe::ran_since;
 use actingcommand_contract::outcome::Outcome;
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -328,8 +328,10 @@ fn unsettled_t2_every_state_near_it_stands_aside_as_before() {
 const ASKED: &str = "epoch-asked";
 const LATER: &str = "epoch-later";
 const OFFLINE: &str = "epoch-offline";
+const FAILED: &str = "epoch-failed";
 const FIRST_OPENED: u64 = 1_700_000_000_000;
 const HOUR: u64 = 3_600_000;
+const FIRST_PID: u64 = 10;
 
 // How an owner went, by the records its guard leaves (contracts/owner-journal.md).
 #[derive(Clone, Copy)]
@@ -338,22 +340,35 @@ enum Went {
     Served,
     // A device used, its process died.
     Died,
-    // Opened and closed, nothing between: an offline command, or a Runtime that used no device.
+    // Opened and closed, nothing between: an offline command, or a start that used no device.
     Quiet,
+    // Opened, and nothing after: the same, its process ended half way.
+    Cut,
 }
 
-// The records of `owners`, the first opened at FIRST_OPENED, each an hour after the one before it and
-// closed half an hour after it opened.
-fn owner_records(owners: &[(&str, Went)]) -> Vec<Value> {
+// What the owner's log says: an offline command has none, and neither has a start nobody logged.
+#[derive(Clone, Copy)]
+enum Logged {
+    Ready,
+    Unready,
+    Nothing,
+}
+
+// An owner: its epoch, how it went and what its log says.
+type Owner = (&'static str, Went, Logged);
+
+// The records of `owners`, the first opened at FIRST_OPENED, each an hour after the one before it, by the
+// next process id, and closed half an hour after it opened.
+fn owner_records(owners: &[Owner]) -> Vec<Value> {
     let mut records: Vec<Value> = Vec::new();
-    let mut opened_at = FIRST_OPENED;
-    for (epoch, went) in owners {
+    for (index, (epoch, went, _)) in (0_u64..).zip(owners) {
+        let opened_at = FIRST_OPENED + index * HOUR;
         let record = |closed_at: Option<u64>, disposition: &str| {
             json!({
                 "schema_version": "actingcommand.runtime-owner.v2",
                 "revision": 1,
                 "owner_epoch": epoch,
-                "pid": 10,
+                "pid": FIRST_PID + index,
                 "started_at_unix_ms": opened_at,
                 "active": closed_at.is_none(),
                 "active_instances": [],
@@ -371,8 +386,8 @@ fn owner_records(owners: &[(&str, Went)]) -> Vec<Value> {
             }
             Went::Died => records.push(record(None, "in_use")),
             Went::Quiet => records.push(closed),
+            Went::Cut => {}
         }
-        opened_at += HOUR;
     }
     for (index, record) in records.iter_mut().enumerate() {
         record["revision"] = json!(index + 1);
@@ -380,90 +395,210 @@ fn owner_records(owners: &[(&str, Went)]) -> Vec<Value> {
     records
 }
 
-// The owner journal of `records`, and, with `logged_at`, one start's log last written then: what
-// `started_since` says of ASKED.
-fn since(records: &[Value], logged_at: Option<u64>) -> Result<bool, Outcome> {
+// actingd's line of one outcome in its log.
+fn daemon_line(code: &str, category: &str, values: &Value) -> String {
+    let envelope = json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": code,
+        "category": category,
+        "values": values,
+    });
+    format!("OUTCOME actingd: {envelope}\n")
+}
+
+// The log of a start of the process `pid`, which ended: with its ready line, if it was `ready`, and more
+// after that one than the end of a log anybody reads back from.
+fn start_log(pid: u64, ready: bool) -> String {
+    let mut log = daemon_line("ledger_opened", "info", &json!({}));
+    if ready {
+        log.push_str(&daemon_line(
+            "runtime_ready",
+            "success",
+            &json!({"pid": pid}),
+        ));
+        log.push_str(&"actingd neutral line\n".repeat(4_000));
+    }
+    log.push_str(&daemon_line("runtime_stopped", "info", &json!({})));
+    log
+}
+
+// The logs `owners` leave, each with when it was last written: a quarter of an hour after its owner opened.
+fn logs_of(owners: &[Owner]) -> Vec<(u64, String)> {
+    (0_u64..)
+        .zip(owners)
+        .filter_map(|(index, (_, _, logged))| {
+            let ready = match logged {
+                Logged::Ready => true,
+                Logged::Unready => false,
+                Logged::Nothing => return None,
+            };
+            Some((
+                FIRST_OPENED + index * HOUR + HOUR / 4,
+                start_log(FIRST_PID + index, ready),
+            ))
+        })
+        .collect()
+}
+
+// What `ran_since` says of ASKED by the owner journal of `records` and the start logs `logs`.
+fn ran(records: &[Value], logs: &[(u64, String)]) -> Result<bool, Outcome> {
     let base = TempDir::new().expect("tempdir");
-    let logs = base.path().join("watchdog");
-    fs::create_dir_all(&logs).expect("the log folder");
+    let folder = base.path().join("watchdog");
+    fs::create_dir_all(&folder).expect("the log folder");
     let text = records
         .iter()
         .map(|record| format!("{record}\n"))
         .collect::<String>();
     fs::write(base.path().join("owner.lock"), text).expect("the owner journal");
-    if let Some(logged_at) = logged_at {
-        File::create(logs.join("actingd-1.log"))
-            .and_then(|log| log.set_modified(UNIX_EPOCH + Duration::from_millis(logged_at)))
-            .expect("the start's log");
+    for (index, (written_at, text)) in logs.iter().enumerate() {
+        let path = folder.join(format!("actingd-{index}.log"));
+        fs::write(&path, text).expect("a start's log");
+        File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|log| log.set_modified(UNIX_EPOCH + Duration::from_millis(*written_at)))
+            .expect("when the log was written");
     }
-    started_since(base.path(), &[logs], ASKED)
+    ran_since(base.path(), &[folder], ASKED)
 }
 
-// Goes red when a Runtime started after the asked one is not seen, so that the file it ran on is taken
-// away: one that stopped in order, one whose process died, one an offline command's epoch follows, one
-// that used no device but left its log, and one of a journal folded or begun anew since. And when what
-// is no start is taken for one: the asked owner's own records, or the epoch `ledger-maintenance` and
-// `claim-state-root` open and close. A journal that does not read is a failure, never an answer.
+// Goes red when a Runtime that was ready after the asked one is not seen, so that the file it ran on is
+// taken away: one that stopped in order, one whose process died, one that used no device, one that an
+// offline command's epoch or a failed start follows, and one of a journal folded or begun anew since. And
+// when what never ran is taken for one, so that a file no Runtime ran on stays: the asked owner's own
+// records, the epoch `ledger-maintenance` and `claim-state-root` open, closed or cut off half way, a start
+// that took the state root and failed before it was ready, and one nothing says was ready, its log gone or
+// another process's. A journal that does not read is a failure, never an answer.
 #[test]
 fn unsettled_t3_a_runtime_started_since_is_told_from_an_offline_commands_epoch() {
-    use Went::{Died, Quiet, Served};
-    for (case, owners, started) in [
-        ("the asked one alone, dead", vec![(ASKED, Died)], false),
-        ("the asked one alone, closed", vec![(ASKED, Served)], false),
-        ("one before it", vec![(LATER, Served), (ASKED, Died)], false),
+    use Logged::{Nothing, Ready, Unready};
+    use Went::{Cut, Died, Quiet, Served};
+    const DEAD: Owner = (ASKED, Died, Ready);
+    const CUT: Owner = (OFFLINE, Cut, Nothing);
+    for (case, owners, expected) in [
+        ("the asked one alone, dead", vec![DEAD], false),
         (
-            "one that stopped",
-            vec![(ASKED, Died), (LATER, Served)],
+            "the asked one alone, closed",
+            vec![(ASKED, Served, Ready)],
+            false,
+        ),
+        ("one before it", vec![(LATER, Served, Ready), DEAD], false),
+        ("one that stopped", vec![DEAD, (LATER, Served, Ready)], true),
+        (
+            "one that died",
+            vec![(ASKED, Served, Ready), (LATER, Died, Ready)],
             true,
         ),
-        ("one that died", vec![(ASKED, Served), (LATER, Died)], true),
-        ("offline", vec![(ASKED, Died), (OFFLINE, Quiet)], false),
         (
-            "one that stopped, then offline",
-            vec![(ASKED, Died), (LATER, Served), (OFFLINE, Quiet)],
+            "one that used no device",
+            vec![DEAD, (LATER, Quiet, Ready)],
+            true,
+        ),
+        (
+            "one that died before it used a device",
+            vec![DEAD, (LATER, Cut, Ready)],
+            true,
+        ),
+        ("offline", vec![DEAD, (OFFLINE, Quiet, Nothing)], false),
+        ("offline, cut off", vec![DEAD, CUT], false),
+        (
+            "a start that failed",
+            vec![DEAD, (FAILED, Served, Unready)],
+            false,
+        ),
+        (
+            "a start that failed, no device used",
+            vec![DEAD, (FAILED, Quiet, Unready)],
+            false,
+        ),
+        (
+            "a start that died",
+            vec![DEAD, (FAILED, Died, Unready)],
+            false,
+        ),
+        (
+            "one without a log",
+            vec![DEAD, (LATER, Served, Nothing)],
+            false,
+        ),
+        (
+            "one that stopped, then offline and a failed start",
+            vec![DEAD, (LATER, Served, Ready), CUT, (FAILED, Served, Unready)],
             true,
         ),
         (
             "offline, then one that died",
-            vec![(ASKED, Died), (OFFLINE, Quiet), (LATER, Died)],
+            vec![DEAD, CUT, (LATER, Died, Ready)],
             true,
         ),
-        ("a journal begun anew", vec![(LATER, Served)], true),
+        ("a journal begun anew", vec![(LATER, Served, Ready)], true),
+        ("a journal begun anew offline", vec![CUT], false),
         ("none", Vec::new(), false),
     ] {
-        assert_eq!(since(&owner_records(&owners), None), Ok(started), "{case}");
+        let said = ran(&owner_records(&owners), &logs_of(&owners));
+        assert_eq!(said, Ok(expected), "{case}");
     }
 
-    // An epoch with its opening and its close alone: a start's log written meanwhile makes it a Runtime's;
-    // the asked one's own log does not.
-    let quiet = owner_records(&[(ASKED, Served), (LATER, Quiet)]);
-    let opened_at = FIRST_OPENED + HOUR;
-    for (logged_at, started) in [
-        (opened_at - 1, false),
-        (opened_at, true),
-        (opened_at + HOUR / 2, true),
-        (opened_at + HOUR, false),
+    // The ready line is its own, whole, and in a log written since it opened.
+    let records = owner_records(&[DEAD, (LATER, Served, Nothing)]);
+    let (opened_at, pid) = (FIRST_OPENED + HOUR, FIRST_PID + 1);
+    let whole = daemon_line("runtime_ready", "success", &json!({"pid": pid}));
+    let torn = whole[..whole.len() - 5].to_owned();
+    for (case, written_at, log, expected) in [
+        ("its own", opened_at, start_log(pid, true), true),
+        ("from before", opened_at - 1, start_log(pid, true), false),
+        ("another's", opened_at, start_log(FIRST_PID, true), false),
+        ("torn", opened_at, torn, false),
     ] {
-        assert_eq!(since(&quiet, Some(logged_at)), Ok(started), "{logged_at}");
+        assert_eq!(ran(&records, &[(written_at, log)]), Ok(expected), "{case}");
     }
 
-    // Folded by the one that runs: the asked one's last record in the checkpoint, or no more named there.
-    let fold = |records: &[Value], folded: usize| {
+    // Folded by a later owner: the last folded record stands in the checkpoint, and of every owner folded a
+    // summary.
+    let fold = |owners: &[Owner], folded: usize| {
+        let records = owner_records(owners);
+        let epochs = records[..folded]
+            .chunk_by(|one, next| one["owner_epoch"] == next["owner_epoch"])
+            .map(|owner| {
+                json!({
+                    "owner_epoch": owner[0]["owner_epoch"],
+                    "pid": owner[0]["pid"],
+                    "started_at_unix_ms": owner[0]["started_at_unix_ms"],
+                    "first_revision": owner[0]["revision"],
+                    "final_revision": owner[owner.len() - 1]["revision"],
+                })
+            })
+            .collect::<Vec<_>>();
         let mut lines = vec![json!({
             "schema_version": "actingcommand.runtime-owner-checkpoint.v1",
             "last_record": records[folded - 1],
+            "epochs": epochs,
         })];
         lines.extend_from_slice(&records[folded..]);
         lines
     };
-    let asked = owner_records(&[(ASKED, Served)]);
-    assert_eq!(since(&fold(&asked, 3), None), Ok(false));
-    let both = owner_records(&[(ASKED, Died), (LATER, Served)]);
+    let alone = [(ASKED, Served, Ready)];
+    assert_eq!(ran(&fold(&alone, 3), &logs_of(&alone)), Ok(false));
+    let both = [DEAD, (LATER, Served, Ready)];
     for folded in [2, 3, 4] {
-        assert_eq!(since(&fold(&both, folded), None), Ok(true), "{folded}");
+        let said = ran(&fold(&both, folded), &logs_of(&both));
+        assert_eq!(said, Ok(true), "{folded}");
+    }
+    // A failed start folded all before it: the one that ran counts by its summary, if it came after the
+    // asked one.
+    let failed = (FAILED, Died, Unready);
+    for (owners, expected) in [
+        ([DEAD, (LATER, Served, Ready), failed], true),
+        ([(LATER, Served, Ready), DEAD, failed], false),
+    ] {
+        let said = ran(&fold(&owners, 7), &logs_of(&owners));
+        assert_eq!(said, Ok(expected), "{}", owners[0].0);
     }
 
-    let unread = since(&[json!({"schema_version": "neutral"})], None)
-        .expect_err("no owner record, so no answer");
-    assert_eq!(unread.code().as_str(), "watchdog_journal_unrecognised");
+    let mut unsummarised = fold(&both, 3);
+    unsummarised[0]["epochs"] = Value::Null;
+    for journal in [vec![json!({"schema_version": "neutral"})], unsummarised] {
+        let unread = ran(&journal, &logs_of(&both)).expect_err("an unread journal is no answer");
+        assert_eq!(unread.code().as_str(), "watchdog_journal_unrecognised");
+    }
 }

@@ -203,17 +203,17 @@ pub(crate) fn answering_epoch(
     Ok(None)
 }
 
-/// Since 0.12.205: whether a Runtime was started on `state_root` after the owner `owner_epoch` an
-/// operation asked, asked once none runs ([`answering_epoch`] gave `None`). That owner still answered
-/// once the operation's file was in place, so any later one read that file
-/// ([`observe::started_since`], by the owner journal and the start logs).
-pub(crate) fn started_since(
+/// Since 0.12.205: whether a Runtime ran on `state_root` after the owner `owner_epoch` an operation
+/// asked, asked once none runs ([`answering_epoch`] gave `None`): one that was ready, not one that
+/// failed while it started ([`observe::ran_since`], by the owner journal and the start logs). The owner
+/// asked still answered once the operation's file was in place, so any later one read that file.
+pub(crate) fn ran_since(
     host: &dyn Host,
     paths: &Paths,
     state_root: &Path,
     owner_epoch: &str,
 ) -> Result<bool, Outcome> {
-    observe::started_since(state_root, &host.log_dirs(&paths.root), owner_epoch)
+    observe::ran_since(state_root, &host.log_dirs(&paths.root), owner_epoch)
 }
 
 /// LAB-DECOUPLE fix 1: the check that nothing of the Runtime an operation closed still runs, by its

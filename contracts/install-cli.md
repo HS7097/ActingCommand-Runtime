@@ -2111,15 +2111,22 @@ take the request any more, so `op resume` and `undo` always have an end to reach
   - **A removal that was sent** and not refused stays as well, as the ordinary removal does: a Runtime
     that takes an instance out drops its pause, and the file from before would bring the application
     back without the pause a person set. `undo` is `change_applied`.
-  - **A change another Runtime was started on since**, its file in place, stays too, sent or not and
-    whatever was answered: that Runtime read the file and may have used it for days. `undo` is
-    `change_applied`. The owner journal of the state root says it ([owner-journal.md](owner-journal.md)):
-    an owner after the last record of the one that was asked. `ledger verify` and `state-root claim` open
-    and close an epoch there as well, without a Runtime. So an owner that wrote nothing but its opening and
-    its close counts only when a start's log (`actingd-*.log`, in the root and its `watchdog` folder) was
-    written meanwhile. A start that failed after it took the state root counts, and so does every owner of a
-    journal begun anew since. When the journal or the logs cannot be read none counts, and the answer and
-    the operation's journal say why (`lookup_failed`).
+  - **A change another Runtime ran on since**, its file in place, stays too: that Runtime read the file and
+    may have used it for days. So does one that was never sent, and one that was refused: what counts is
+    that a Runtime ran on the file, not what the one asked said. `undo` is `change_applied`. Only a Runtime
+    that was ready counts. It is an owner that the owner journal of the state root
+    ([owner-journal.md](owner-journal.md)) holds after the one that was asked, or any owner of a journal
+    begun anew since, and a start's log written since it opened (`actingd-*.log`, in the root, its
+    `watchdog` folder and the console's log folder) holds actingd's `runtime_ready` line with its process
+    id.
+    - A start that took the state root and failed before it was ready does not count: the file may be why it
+      failed.
+    - Neither does the epoch `ledger verify` and `state-root claim` open there without a Runtime, closed or
+      cut off half way.
+    - Neither does a Runtime nothing says was ready: one started by hand without such a log, or one whose
+      log is gone.
+    - When the journal cannot be read, or a log cannot and no other one says that a Runtime ran, none
+      counts, and the answer and the operation's journal say why (`lookup_failed`).
   - **Anything else** goes back to the file from before, from whichever step, by `op resume` and by
     `undo`: a file in place is no proof that the change took effect. `op resume` ends refused,
     `binding_not_submitted` or the Runtime's refusal where either is certain, else
@@ -2148,9 +2155,9 @@ uses no longer compares with it: a setting changed since, or the pause of the ne
 file (below), then `op resume`, which ends it under the new owner.
 
 The answers say `settled_by`: `in_use`, `answered` (the recorded success), `kept` (the removal nobody
-answered), `later_start` (another Runtime was started on the file since), `returned` or `superseded`, and
-say in `note` what nobody could compare any more. `next.up` names the start of an addition or removal
-that stays. An operation that had ended and was not retired yet keeps its recorded end.
+answered), `later_start` (another Runtime ran on the file since), `returned` or `superseded`, and say in
+`note` what nobody could compare any more. `next.up` names the start of an addition or removal that
+stays. An operation that had ended and was not retired yet keeps its recorded end.
 
 **A start goes on** beside two states of these changes, their files all in place. The watchdog starts
 a Runtime beside one that owes only its answer and beside one whose success is recorded, and names the

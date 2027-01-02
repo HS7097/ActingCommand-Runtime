@@ -32,6 +32,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, UNIX_EPOCH};
 
 pub(super) const C1: &str = "1111111111111111111111111111111111111111";
 pub(super) const C2: &str = "2222222222222222222222222222222222222222";
@@ -282,30 +283,53 @@ pub(super) fn live_root(base: &Path, name: &str, build: &BuildSpec) -> PathBuf {
 /// How an owner of [`write_owners`] went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OwnerRun {
-    /// A Runtime that used a device and stopped in order.
+    /// A Runtime that was ready, used a device and stopped in order.
     Stopped,
-    /// A Runtime whose process died: its journal ends open.
+    /// A Runtime that was ready and whose process died: its journal ends open.
     Died,
+    /// A start that took the state root, used a device and failed before it was ready.
+    Failed,
     /// An offline command's: opened and closed, nothing between.
     Offline,
+    /// An offline command's whose process was ended: opened, and nothing after.
+    Cut,
 }
 
 /// The owner journal of `root`'s state root: `owners`, each its epoch and how it went, one after the
-/// other, as the Runtime's owner guard writes them (`contracts/owner-journal.md`).
+/// other, as the Runtime's owner guard writes them (`contracts/owner-journal.md`). And the log of each
+/// that was a start, with actingd's ready line where it was ready.
 pub(super) fn write_owners(root: &Path, owners: &[(&str, OwnerRun)]) {
     let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
     let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
     let state_root = config["state_root"].as_str().expect("the state root");
+    let logs = root.join("watchdog");
+    fs::create_dir_all(&logs).expect("the log folder");
     let mut lines: Vec<Value> = Vec::new();
     let mut opened_at = 1_800_000_000_000_u64;
-    for (epoch, run) in owners {
+    for (pid, (epoch, run)) in (7_000_u32..).zip(owners) {
+        if !matches!(run, OwnerRun::Offline | OwnerRun::Cut) {
+            let mut text = start_lines(&[]);
+            if *run != OwnerRun::Failed {
+                let ready = json!({"schema_version": "actingcommand.outcome.v1",
+                    "code": "runtime_ready", "category": "success", "values": {"pid": pid}});
+                text.push_str(&format!("OUTCOME actingd: {ready}\n"));
+            }
+            let log = logs.join(format!("actingd-{opened_at}.log"));
+            fs::write(&log, text).expect("a start's log");
+            let written_at = UNIX_EPOCH + Duration::from_millis(opened_at + 30_000);
+            File::options()
+                .write(true)
+                .open(&log)
+                .and_then(|log| log.set_modified(written_at))
+                .expect("when the log was written");
+        }
         let mut add = |closed_at: Option<u64>, disposition: &str| {
             let revision = lines.len() + 1;
             lines.push(json!({
                 "schema_version": "actingcommand.runtime-owner.v2",
                 "revision": revision,
                 "owner_epoch": epoch,
-                "pid": 7_000,
+                "pid": pid,
                 "started_at_unix_ms": opened_at,
                 "active": closed_at.is_none(),
                 "active_instances": [],
@@ -314,13 +338,13 @@ pub(super) fn write_owners(root: &Path, owners: &[(&str, OwnerRun)]) {
             }));
         };
         add(None, "none");
-        if *run != OwnerRun::Offline {
+        if !matches!(run, OwnerRun::Offline | OwnerRun::Cut) {
             add(None, "in_use");
         }
-        if *run == OwnerRun::Stopped {
+        if matches!(run, OwnerRun::Stopped | OwnerRun::Failed) {
             add(None, "confirmed_closed");
         }
-        if *run != OwnerRun::Died {
+        if !matches!(run, OwnerRun::Died | OwnerRun::Cut) {
             add(Some(opened_at + 60_000), "none");
         }
         opened_at += 3_600_000;

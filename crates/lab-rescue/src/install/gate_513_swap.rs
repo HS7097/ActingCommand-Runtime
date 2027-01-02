@@ -3607,15 +3607,16 @@ fn swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back
     }
 }
 
-// Goes red when, with no Runtime running, a change another Runtime was started on since goes back to the
-// file from before: that one may have used it for days. When an owner of the state root that was no such
-// start, the asked one itself or an offline command's, keeps a change nobody answered, or an owner journal
-// that does not read goes unsaid. When an undo that stopped half way before such a start keeps the
+// Goes red when, with no Runtime running, a change another Runtime was started on since, and was ready,
+// goes back to the file from before: that one may have used it for days. When an owner of the state root
+// that was no such Runtime, the asked one itself, an offline command's, ended half way or not, or a start
+// that failed before it was ready, keeps a change nobody answered or has its undo refused, or an owner
+// journal that does not read goes unsaid. When an undo that stopped half way before such a start keeps the
 // operation unfinished for good. And when `op resume` of a recorded success that its own Runtime's changed
 // settings keep from ending names no way out, or the restart it names does not let it end.
 #[test]
 fn swap_t13_a_binding_another_runtime_was_started_on_since_stays() {
-    use OwnerRun::{Died, Offline, Stopped};
+    use OwnerRun::{Cut, Died, Failed, Offline, Stopped};
     const LATER: &str = "epoch-later";
     let temp = TempDir::new().expect("tempdir");
     let resume = |host: &FakeHost, root: &Path, id: &str| {
@@ -3658,21 +3659,29 @@ fn swap_t13_a_binding_another_runtime_was_started_on_since_stays() {
         }
     }
 
-    // No such start, or a journal that cannot say: the file from before goes back.
-    for case in ["asked alone", "offline", "unread"] {
-        let (host, phone, old, id) = stopped_binding(temp.path(), "bind", "unanswered", case);
+    // No Runtime was ready on it, or a journal that cannot say: the file from before goes back.
+    for (case, since, command) in [
+        ("asked alone", None, "op resume"),
+        ("offline", Some(Offline), "op resume"),
+        ("offline cut", Some(Cut), "op resume"),
+        ("offline cut, undo", Some(Cut), "undo"),
+        ("failed start", Some(Failed), "op resume"),
+        ("failed start, undo", Some(Failed), "undo"),
+        ("unread", None, "op resume"),
+    ] {
+        let name = case.replace(',', "");
+        let (host, phone, old, id) = stopped_binding(temp.path(), "bind", "unanswered", &name);
         let root = &phone.root;
-        match case {
-            "offline" => write_owners(
-                root,
-                &[(asked(&phone).as_str(), Died), ("epoch-offline", Offline)],
-            ),
-            "unread" => fs::write(phone.state.join("owner.lock"), "{}\n").expect("the journal"),
-            _ => write_owners(root, &[(asked(&phone).as_str(), Died)]),
+        let owner = asked(&phone);
+        let mut owners = vec![(owner.as_str(), Died)];
+        owners.extend(since.map(|run| (LATER, run)));
+        write_owners(root, &owners);
+        if case == "unread" {
+            fs::write(phone.state.join("owner.lock"), "{}\n").expect("the journal");
         }
         host.runtime.running.set(false);
-        let (line, exit) = resume(&host, root, &id);
-        assert_eq!(exit, 1, "{case}: {line}");
+        let (line, exit) = rescue_line(&host, root, command, json!({"op": id}));
+        assert_eq!(exit, u8::from(command != "undo"), "{case}: {line}");
         assert_eq!(line["applied"], false, "{case}: {line}");
         assert_eq!(line["settled_by"], "returned", "{case}: {line}");
         assert_eq!(files(root), old, "{case}");

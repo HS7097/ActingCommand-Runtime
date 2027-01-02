@@ -10,9 +10,9 @@
 //! While the owner the request went to answers, only its terminal settles the operation. Once that
 //! owner is gone nothing can take the request any more ([`SettledBy`]): a later owner's
 //! registration and the file must both be the version before or both the candidate. With no Runtime
-//! the change of a recorded success stays, and so does one another Runtime was started on since; any
-//! other goes back to the file from before. A file that is neither version is another change's: it
-//! stays, and the operation ends superseded.
+//! the change of a recorded success stays, and so does one another Runtime ran on since; any other goes
+//! back to the file from before. A file that is neither version is another change's: it stays, and the
+//! operation ends superseded.
 
 use super::host::Host;
 use super::journal::{self, Journal, Opening, Operation, Previous, StepKind, StepState};
@@ -66,7 +66,8 @@ pub(crate) enum SettledBy {
     Answered,
     /// No Runtime runs and nothing was answered: the files of a removal that was sent stay.
     Kept,
-    /// No Runtime runs, and another was started on the files since the one that was asked: they stay.
+    /// No Runtime runs, and another ran on the files since the one that was asked: they stay. A start
+    /// that failed before it was ready is none.
     LaterStart,
     /// No Runtime runs: the files from before the operation are in place.
     Returned,
@@ -79,12 +80,12 @@ impl SettledBy {
     /// The member's name.
     pub(crate) const MEMBER: &'static str = "settled_by";
     /// The member beside it with the failure of what could not be read: under a later owner the ledger,
-    /// for the request's terminal; with no Runtime the owner journal or the start logs, for a later start.
+    /// for the request's terminal; with no Runtime the owner journal or the start logs, for a later
+    /// Runtime.
     pub(crate) const LOOKUP_FAILED: &'static str = "lookup_failed";
     /// What the answer of a [`Self::LaterStart`] says of itself.
-    pub(crate) const LATER_START_NOTE: &'static str = "another Runtime was started on the file of this \
-        change after the one it was asked of, and none runs now: the file stays, which the next start \
-        reads";
+    pub(crate) const LATER_START_NOTE: &'static str = "another Runtime ran on the file of this change \
+        after the one it was asked of, and none runs now: the file stays, which the next start reads";
     /// What the answer of a [`Self::Superseded`] says of itself.
     pub(crate) const SUPERSEDED_NOTE: &'static str = "a later change replaced the file while this \
         operation was unfinished, and may hold this change as well. That file stands, nothing was moved, \
@@ -1041,8 +1042,8 @@ struct Progress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     settled_by: Option<SettledBy>,
     /// Why a later owner's ledger could not be read for the request's terminal: what that owner uses
-    /// and the file decide without it. Or, with no Runtime, why nothing says whether another was
-    /// started since: then none counts as started.
+    /// and the file decide without it. Or, with no Runtime, why nothing says whether another ran since:
+    /// then none counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lookup_failed: Option<OutcomeEnvelope>,
 }
@@ -1380,20 +1381,20 @@ impl Transaction<'_, '_> {
         Ok(End::Superseded)
     }
 
-    /// Whether another Runtime was started on the file in place since the one the request went to. What
-    /// cannot be read says nothing of one: the failure is noted.
-    fn started_since(&mut self, operation: &Operation<'_>) -> bool {
-        let started = launch::started_since(
+    /// Whether another Runtime ran on the file in place since the one the request went to. What cannot
+    /// be read says nothing of one: the failure is noted.
+    fn ran_since(&mut self, operation: &Operation<'_>) -> bool {
+        let ran = launch::ran_since(
             operation.host(),
             operation.paths(),
             &self.loaded.state_root,
             &epoch_text(self.intent.owner_epoch),
         );
-        self.progress.lookup_failed = started
+        self.progress.lookup_failed = ran
             .as_ref()
             .err()
             .map(|cause| cause.envelope(Detail::Codes));
-        started.unwrap_or(false)
+        ran.unwrap_or(false)
     }
 
     /// Whether the owner the request went to uses another change's file by now. Only asked once the
@@ -1407,9 +1408,10 @@ impl Transaction<'_, '_> {
     }
 
     /// No Runtime runs, so nothing can take the request any more. A recorded success stays with its
-    /// file, and so does a change another Runtime was started on since, whatever was answered: either
-    /// may have been in effect for days. A file of neither version is another change's, and so is the
-    /// one from before beside a recorded success. Anything else goes back; a return that began goes on.
+    /// file, and so does a change another Runtime ran on since, sent or not and whatever was answered:
+    /// either may have been in effect for days. A start on it that failed before it was ready keeps
+    /// nothing: the file may be why. A file of neither version is another change's, and so is the one
+    /// from before beside a recorded success. Anything else goes back; a return that began goes on.
     fn settle_stopped(
         &mut self,
         operation: &mut Operation<'_>,
@@ -1425,7 +1427,7 @@ impl Transaction<'_, '_> {
             if succeeded {
                 return self.end_in_effect(operation, action, SettledBy::Answered);
             }
-            if self.started_since(operation) {
+            if self.ran_since(operation) {
                 return self.end_in_effect(operation, action, SettledBy::LaterStart);
             }
         } else if succeeded && !self.progress.returning {
@@ -1434,8 +1436,8 @@ impl Transaction<'_, '_> {
         self.give_back(operation, action)
     }
 
-    /// Nothing says whether the request was taken, and no Runtime was started on its file since. The
-    /// file from before goes back, never "applied" by its presence alone.
+    /// Nothing says whether the request was taken, and no Runtime ran on its file since. The file from
+    /// before goes back, never "applied" by its presence alone.
     fn give_back(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
         if let Some(face) = action.undo() {
             operation.begin_undo(face.initiator())?;

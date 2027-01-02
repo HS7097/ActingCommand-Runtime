@@ -8,8 +8,8 @@
 //! nothing can take it any more: a later owner's selection and the file must name the same
 //! version. With no Runtime a recorded success stays, and so does a removal that was sent and not
 //! refused, since its Runtime may have dropped the application's pause already, and a change another
-//! Runtime was started on since; any other goes back to the file from before. A configuration that
-//! is neither version is another change's: it stays, and the operation ends superseded.
+//! Runtime ran on since; any other goes back to the file from before. A configuration that is neither
+//! version is another change's: it stays, and the operation ends superseded.
 
 use super::config_swap::{self, ADDED_INPUT, REMOVED_INPUT};
 use super::host::Host;
@@ -634,8 +634,8 @@ struct Progress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     settled_by: Option<SettledBy>,
     /// Why a later owner's ledger could not be read for that terminal: what that owner uses and the
-    /// file decide without it. Or, with no Runtime, why nothing says whether another was started
-    /// since: then none counts as started.
+    /// file decide without it. Or, with no Runtime, why nothing says whether another ran since: then
+    /// none counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lookup_failed: Option<OutcomeEnvelope>,
 }
@@ -1342,27 +1342,28 @@ impl Transaction<'_> {
         Ok(Some(applied))
     }
 
-    /// Whether another Runtime was started on the file in place since the one the operation asked. What
-    /// cannot be read says nothing of one: the failure is noted.
-    fn started_since(&mut self, operation: &Operation<'_>) -> bool {
-        let started = launch::started_since(
+    /// Whether another Runtime ran on the file in place since the one the operation asked. What cannot
+    /// be read says nothing of one: the failure is noted.
+    fn ran_since(&mut self, operation: &Operation<'_>) -> bool {
+        let ran = launch::ran_since(
             operation.host(),
             operation.paths(),
             &self.loaded.state_root,
             &self.guard.owner.epoch,
         );
-        self.progress.lookup_failed = started
+        self.progress.lookup_failed = ran
             .as_ref()
             .err()
             .map(|cause| cause.envelope(Detail::Codes));
-        started.unwrap_or(false)
+        ran.unwrap_or(false)
     }
 
     /// No Runtime runs, so nothing can take the apply any more. A recorded success stays with its
     /// file. So does a removal once it was sent and not refused: a Runtime that takes an application
     /// out drops its pause, and the file from before would bring it back without one. And so does a
-    /// change another Runtime was started on since, whatever was answered: it may have been in effect
-    /// for days. A file of neither version is another change's, and so is the one from before beside a
+    /// change another Runtime ran on since, sent or not and whatever was answered: it may have been in
+    /// effect for days. A start on it that failed before it was ready keeps nothing: the file may be
+    /// why. A file of neither version is another change's, and so is the one from before beside a
     /// change that stays. Anything else goes back; a return that began goes on.
     fn settle_stopped(
         &mut self,
@@ -1387,7 +1388,7 @@ impl Transaction<'_> {
             Version::Before => self.give_back(operation, action),
             Version::Candidate => {
                 let by = match stays {
-                    None if self.started_since(operation) => Some(SettledBy::LaterStart),
+                    None if self.ran_since(operation) => Some(SettledBy::LaterStart),
                     stays => stays,
                 };
                 match by {
@@ -1437,7 +1438,7 @@ impl Transaction<'_> {
         Ok(End::Refused(refusal))
     }
 
-    /// Nothing says whether the apply was taken, and no Runtime was started on its file since. The
+    /// Nothing says whether the apply was taken, and no Runtime ran on its file since. The
     /// file from before goes back, never "applied" by its presence alone. The pause is left to whoever
     /// looks at the application: no Runtime is there to take it back from.
     fn give_back(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {

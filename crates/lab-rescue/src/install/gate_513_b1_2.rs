@@ -2101,8 +2101,9 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
     }
 }
 
-// Goes red when, with no Runtime running, an addition another Runtime was started on since is taken back
-// out of the file, or one only an offline command's epoch follows stays in it. When another change's
+// Goes red when, with no Runtime running, an addition another Runtime was started on since, and was ready,
+// is taken back out of the file, or one that only an offline command's epoch, ended half way or not, or a
+// start that failed before it was ready follows stays in it. When another change's
 // configuration, or the one from before put back by hand beside a recorded success, leaves the operation
 // without a command that ends it, so that no start and no release goes past it, or is moved, or is said
 // not to hold the addition. When an undo that stopped half way before a Runtime was started keeps the
@@ -2110,7 +2111,7 @@ fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
 // not bear out names no way out.
 #[test]
 fn b12_t13_a_hot_only_addition_started_on_since_stays_and_an_overtaken_one_ends() {
-    use OwnerRun::{Died, Offline, Stopped};
+    use OwnerRun::{Cut, Died, Failed, Offline, Stopped};
     const LATER: &str = "epoch-later";
     let temp = TempDir::new().expect("tempdir");
     let resume = |host: &FakeHost, root: &Path, id: &str| {
@@ -2155,18 +2156,19 @@ fn b12_t13_a_hot_only_addition_started_on_since_stays_and_an_overtaken_one_ends(
         }
     }
 
-    let (host, root, old, id) = stopped_add(temp.path(), "unanswered", "offline");
-    write_owners(
-        &root,
-        &[(asked(&host).as_str(), Died), ("epoch-offline", Offline)],
-    );
-    host.runtime.running.set(false);
-    let (line, exit) = resume(&host, &root, &id);
-    assert_eq!(exit, 1, "{line}");
-    assert_eq!(line["settled_by"], "returned", "{line}");
-    assert!(line.get("lookup_failed").is_none(), "{line}");
-    assert_eq!(file_hash(&root), old);
-    assert!(!unfinished(&root));
+    for run in [Offline, Cut, Failed] {
+        let (host, root, old, id) =
+            stopped_add(temp.path(), "unanswered", &format!("since {run:?}"));
+        write_owners(&root, &[(asked(&host).as_str(), Died), (LATER, run)]);
+        host.runtime.running.set(false);
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 1, "{run:?}: {line}");
+        assert_eq!(line["applied"], false, "{run:?}: {line}");
+        assert_eq!(line["settled_by"], "returned", "{run:?}: {line}");
+        assert!(line.get("lookup_failed").is_none(), "{run:?}: {line}");
+        assert_eq!(file_hash(&root), old, "{run:?}");
+        assert!(!unfinished(&root), "{run:?}");
+    }
 
     // Another change's configuration in place, used by whoever answers or with none running: it stays,
     // and the next start takes it.
