@@ -2,8 +2,9 @@
 
 // Workflow #513 (since 0.12.205; contracts/runtime-watchdog.md, "Observation" item 5, U): the
 // installer's changes of a handset's binding and of a hot-only instance outlive the Runtime they
-// asked. With every file in place and only the answer owed, the next tick starts a Runtime on them
-// and names the operation; in every other state of the same journals it stands aside as before.
+// asked. With every file in place and only the answer owed, or a success recorded and only the end
+// owed, the next tick starts a Runtime on them and names the operation; in every other state of the
+// same journals it stands aside as before.
 //
 // Whole `run-once --from-task` ticks over the crashed root of `gate_382_a4` on its fake machine. The
 // journals are the members the watchdog reads, as the Lab's `instance_binding` and `instance_hot`
@@ -11,7 +12,7 @@
 // `swap_t12`, `b12_t12`, `b13b_t22`).
 
 use super::gate_382_a4::{Behaviour, FakeMachine, describe, install_root, tick};
-use super::install_state::unfinished_operation;
+use super::install_state::{awaits_only_its_answer, owes_only_its_end, unfinished_operation};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -96,21 +97,57 @@ fn unfinished(root: &Path, journal: &Value) {
     fs::write(install.join("current.json"), current.to_string()).expect("current.json");
 }
 
+// What the record holds of an apply that succeeded, or was refused: a receipt or the ledger's terminal.
+fn proof(succeeded: bool) -> Value {
+    let rejected = if succeeded {
+        Value::Null
+    } else {
+        json!({"code": "neutral"})
+    };
+    json!({"terminal": {"sequence": 12, "event_id": "neutral"}, "rejected": rejected})
+}
+
 // Goes red when a change whose files are all in place keeps the Runtime down until somebody resumes
-// it, when the start does not say which operation is still to be settled, and when the operation no
-// longer stands in the way of whoever else asks (the manual start, which would stop a Runtime that
-// may still be answering).
+// it, its answer missing or a recorded success whose end was not written; when the start does not say
+// which operation is still to be settled; when the operation no longer stands in the way of whoever
+// else asks; and when the manual start, which would stop a Runtime that may still be answering, is told
+// that one without an answer owes only its end, or is not told so of one with a success.
 #[test]
 fn unsettled_t1_a_change_that_owes_only_its_answer_is_started_beside_and_named() {
     let mut after_an_error = binding(false);
     after_an_error["steps"][1]["evidence"] = lost();
-    for (case, journal) in [
-        ("binding", binding(false)),
-        ("binding whose connection failed", after_an_error),
-        ("group binding", binding(true)),
-        ("addition", hot("instance_add")),
-        ("removal", hot("instance_remove")),
-    ] {
+    let mut cases = vec![
+        ("binding".to_owned(), false, binding(false)),
+        (
+            "binding whose connection failed".to_owned(),
+            false,
+            after_an_error,
+        ),
+        ("group binding".to_owned(), false, binding(true)),
+        ("addition".to_owned(), false, hot("instance_add")),
+        ("removal".to_owned(), false, hot("instance_remove")),
+    ];
+    for group in [false, true] {
+        for member in ["receipt", "ledger"] {
+            let mut journal = binding(group);
+            journal["steps"][1]["evidence"] = lost();
+            journal["steps"][1]["evidence"][member] = proof(true);
+            cases.push((
+                format!("binding, group {group}, a success as {member}"),
+                true,
+                journal,
+            ));
+        }
+    }
+    for input in ["instance_add", "instance_remove"] {
+        let mut journal = hot(input);
+        journal["steps"][0]["evidence"]["apply"]["reply"] = json!({"applied": {}});
+        cases.push((format!("{input}, answered with a success"), true, journal));
+        let mut journal = hot(input);
+        journal["steps"][0]["evidence"]["ledger"] = proof(true);
+        cases.push((format!("{input}, a success in the ledger"), true, journal));
+    }
+    for (case, succeeded, journal) in cases {
         let base = TempDir::new().expect("tempdir");
         let root = install_root(base.path());
         unfinished(&root, &journal);
@@ -146,6 +183,8 @@ fn unsettled_t1_a_change_that_owes_only_its_answer_is_started_beside_and_named()
             Some(Some(OP.to_owned())),
             "{case}: nothing settled it"
         );
+        assert_eq!(owes_only_its_end(&root, OP), succeeded, "{case}");
+        assert_eq!(awaits_only_its_answer(&root, OP), !succeeded, "{case}");
     }
 
     // No such operation: neither the member nor the field.
@@ -158,10 +197,10 @@ fn unsettled_t1_a_change_that_owes_only_its_answer_is_started_beside_and_named()
 }
 
 // Goes red when a start is made on files of which only some are in place, on ones a return or an undo
-// has begun to put back, for an answer that came and was not acted on, or for any other operation.
+// has begun to put back, a recorded success or not, for a refusal that came and was not acted on, or for
+// any other operation.
 #[test]
 fn unsettled_t2_every_state_near_it_stands_aside_as_before() {
-    let answered = json!({"terminal": {"sequence": 12, "event_id": "neutral"}, "rejected": null});
     let mut cases: Vec<(String, Value)> = Vec::new();
     for group in [false, true] {
         let mut add = |name: &str, change: &dyn Fn(&mut Value)| {
@@ -183,10 +222,18 @@ fn unsettled_t2_every_state_near_it_stands_aside_as_before() {
             });
         }
         for member in ["receipt", "ledger"] {
-            add(member, &|j| {
-                j["steps"][1]["evidence"][member] = answered.clone();
+            add(&format!("a refusal as {member}"), &|j| {
+                j["steps"][1]["evidence"][member] = proof(false);
             });
         }
+        add("a receipt and a ledger that disagree", &|j| {
+            j["steps"][1]["evidence"]["receipt"] = proof(true);
+            j["steps"][1]["evidence"]["ledger"] = proof(false);
+        });
+        add("a success, returning", &|j| {
+            j["steps"][1]["evidence"]["receipt"] = proof(true);
+            j["steps"][1]["evidence"]["returning"] = json!(true);
+        });
         add("an evidence of another shape", &|j| {
             j["steps"][1]["evidence"] = json!({"first_error": null});
         });
@@ -211,11 +258,15 @@ fn unsettled_t2_every_state_near_it_stands_aside_as_before() {
             j["steps"][3]["state"] = json!("planned");
             j["steps"][0]["evidence"]["apply"] = Value::Null;
         });
-        add("answered", &|j| {
-            j["steps"][0]["evidence"]["apply"]["reply"] = json!({"applied": {}});
+        add("refused", &|j| {
+            j["steps"][0]["evidence"]["apply"]["reply"] = json!({"denied": {}});
         });
-        add("found in the ledger", &|j| {
-            j["steps"][0]["evidence"]["ledger"] = answered.clone();
+        add("its refusal in the ledger", &|j| {
+            j["steps"][0]["evidence"]["ledger"] = proof(false);
+        });
+        add("answered, returning", &|j| {
+            j["steps"][0]["evidence"]["apply"]["reply"] = json!({"applied": {}});
+            j["steps"][0]["evidence"]["returning"] = json!(true);
         });
         add("returning", &|j| {
             j["steps"][0]["evidence"]["returning"] = json!(true);

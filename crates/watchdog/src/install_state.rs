@@ -169,12 +169,29 @@ fn owes_only_its_release(root: &Path, operation_id: &str) -> bool {
 /// above all. [`unfinished_operation`] names such an operation as before: the manual start, which
 /// would stop a Runtime that may still be answering, and every other reader keep standing aside.
 pub fn awaits_only_its_answer(root: &Path, operation_id: &str) -> bool {
-    let Some(journal) = going_journal(root, operation_id, "config_replace") else {
-        return false;
-    };
-    let Some(steps) = journal.get("steps").and_then(Value::as_array) else {
-        return false;
-    };
+    change_in_place(root, operation_id) == Some(Answered::Not)
+}
+
+/// Since 0.12.205: whether the unfinished operation `operation_id` of `root` is such a change whose
+/// success is recorded, received or found, and which owes only its own end. Nothing is on its way any
+/// more and its files stay, so a tick starts beside it and names it as above, and the manual start
+/// (the Lab's `restart`) does not stand aside for it either.
+pub fn owes_only_its_end(root: &Path, operation_id: &str) -> bool {
+    change_in_place(root, operation_id) == Some(Answered::Done)
+}
+
+/// What the journal of a change whose files are all in place holds of its apply's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answered {
+    Not,
+    Done,
+}
+
+/// The answer recorded of the change [`awaits_only_its_answer`] and [`owes_only_its_end`] read;
+/// `None` for a recorded refusal, a return begun and every other operation or shape.
+fn change_in_place(root: &Path, operation_id: &str) -> Option<Answered> {
+    let journal = going_journal(root, operation_id, "config_replace")?;
+    let steps = journal.get("steps").and_then(Value::as_array)?;
     let shape = steps
         .iter()
         .map(|step| (step["kind"].as_str(), step["state"].as_str()))
@@ -188,17 +205,23 @@ pub fn awaits_only_its_answer(root: &Path, operation_id: &str) -> bool {
             let asked = match *apply {
                 "apply_binding" => input("instance_binding"),
                 "apply_group_binding" => input("instance_group_binding"),
-                _ => return false,
+                _ => return None,
             };
             let evidence = &steps[1]["evidence"];
-            asked.is_object()
-                && (evidence.is_null()
-                    || (evidence["receipt"].is_null()
-                        && evidence["ledger"].is_null()
-                        && evidence["settled_by"].is_null()
-                        && ["returning", "verified", "not_submitted"]
-                            .iter()
-                            .all(|member| evidence[*member] == false)))
+            if !asked.is_object() {
+                return None;
+            }
+            if evidence.is_null() {
+                return Some(Answered::Not);
+            }
+            let going = evidence["settled_by"].is_null()
+                && ["returning", "verified", "not_submitted"]
+                    .iter()
+                    .all(|member| evidence[*member] == false);
+            if !going {
+                return None;
+            }
+            answered(&[&evidence["receipt"], &evidence["ledger"]])
         }
         [
             (Some("guard_instance"), Some("done")),
@@ -207,18 +230,37 @@ pub fn awaits_only_its_answer(root: &Path, operation_id: &str) -> bool {
             (Some("apply_change"), Some("started")),
         ] => {
             let evidence = &steps[0]["evidence"];
-            ["instance_add", "instance_remove"]
+            let going = ["instance_add", "instance_remove"]
                 .iter()
                 .any(|name| input(name)["hot_only"] == true)
                 && evidence["apply"]["request_id"].is_string()
-                && evidence["apply"]["reply"].is_null()
-                && evidence["ledger"].is_null()
                 && evidence["settled_by"].is_null()
                 && evidence["hand_back"].is_null()
-                && evidence["returning"] == false
+                && evidence["returning"] == false;
+            if !going {
+                return None;
+            }
+            let reply = &evidence["apply"]["reply"];
+            if reply.is_null() {
+                return answered(&[&evidence["ledger"]]);
+            }
+            reply["applied"].is_object().then_some(Answered::Done)
         }
-        _ => false,
+        _ => None,
     }
+}
+
+/// What the `proofs` of an apply say together, each null or `{terminal, rejected}` as the installer
+/// writes one; `None` when one is a refusal or of another shape.
+fn answered(proofs: &[&Value]) -> Option<Answered> {
+    let mut found = Answered::Not;
+    for proof in proofs.iter().filter(|proof| !proof.is_null()) {
+        if !proof["terminal"].is_object() || !proof["rejected"].is_null() {
+            return None;
+        }
+        found = Answered::Done;
+    }
+    Some(found)
 }
 
 /// The journal of the operation `operation_id` of `root` (`install\operations\<id>.json`) when it is

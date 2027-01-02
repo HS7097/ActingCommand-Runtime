@@ -444,7 +444,8 @@ struct Tick {
     writer: Option<&'static str>,
     processes: Option<Vec<decide::RuntimeProcess>>,
     /// Since 0.12.205: the installer's unfinished operation a start goes on beside, its files all in
-    /// place and only its answer owed (`install_state::awaits_only_its_answer`).
+    /// place and only its answer or its end owed (`install_state::awaits_only_its_answer`,
+    /// `install_state::owes_only_its_end`).
     unsettled: Option<String>,
     /// Since 0.12.196: how the adb gate stands; `None` while the adb server is on adb's own port, where
     /// there is no gate.
@@ -543,12 +544,14 @@ impl Tick {
         }
         // Row 7a″ (Workflow #421 INST-1): an unfinished installer operation; the OS released its
         // writer lock when the installer ended, so only `install\current.json` tells. Since 0.12.205
-        // one that owes only its Runtime's answer is started beside, and the report names it.
+        // one that owes only its Runtime's answer, or, its success recorded, only its end, is started
+        // beside, and the report names it.
         let root = &self.installation.root;
         match crate::install_state::unfinished_operation(root) {
             None => {}
             Some(Some(operation_id))
-                if crate::install_state::awaits_only_its_answer(root, &operation_id) =>
+                if crate::install_state::awaits_only_its_answer(root, &operation_id)
+                    || crate::install_state::owes_only_its_end(root, &operation_id) =>
             {
                 self.unsettled = Some(operation_id);
             }
