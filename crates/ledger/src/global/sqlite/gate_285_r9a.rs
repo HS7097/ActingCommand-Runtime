@@ -34,11 +34,11 @@ const AT: u64 = SINCE + 50_000;
 
 /// A formal root with `RUNS` whole runs in the window, its writer open.
 struct Root {
-    _directory: TempDir,
     database: Arc<RuntimeDatabase>,
     ledger: GlobalLedger,
     /// The runs, the oldest first, each with the sequence of its start, the record a test takes out.
     runs: Vec<(RunId, u64)>,
+    _directory: TempDir,
 }
 
 const RUNS: usize = 5;
@@ -62,10 +62,10 @@ impl Root {
                 .collect()
         };
         Self {
-            _directory: directory,
             database,
             ledger,
             runs,
+            _directory: directory,
         }
     }
 

@@ -19962,7 +19962,7 @@
       "since": "0.12.206",
       "description": "The LedgerHoldView request: every ledger hold read from the Runtime's facts in memory."
     },
-    "reclaimed_runs": {
+    "query_reclaimed_runs": {
       "owner": "contract",
       "layer": "contract",
       "review": "pending",

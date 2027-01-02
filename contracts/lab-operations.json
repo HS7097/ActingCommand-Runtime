@@ -262,7 +262,7 @@
       "source": ["actinglab lab evidence"],
       "slice": "LAB-1",
       "status": "planned",
-      "notes": "#285 (0.12.206): reclaimed is asked as runs asks it, once the run's records are read, and report export, which reads the evidence too, does not ask it; Workflow #501 L-1 (ledger revision 14): a step an external runner performed carries external {runner, device_access}, as its start recorded it, after page in its whole, referenced and summary rows alike, and after it, when its information probe was on, probe, the probe summary its effect recorded, as recorded (the read takes the run's task.effect_completed records too), or, for the external step the run ended in whose program did not exit on its own and so has no effect, the one the run's failed or cancelled terminal recorded, beside the run's failure; a native step's rows are unchanged, byte for byte"
+      "notes": "#285 (0.12.206): reclaimed is asked as runs asks it, once the run's records are read and whether or not the run ended, and report export, which reads the evidence too, does not ask it; Workflow #501 L-1 (ledger revision 14): a step an external runner performed carries external {runner, device_access}, as its start recorded it, after page in its whole, referenced and summary rows alike, and after it, when its information probe was on, probe, the probe summary its effect recorded, as recorded (the read takes the run's task.effect_completed records too), or, for the external step the run ended in whose program did not exit on its own and so has no effect, the one the run's failed or cancelled terminal recorded, beside the run's failure; a native step's rows are unchanged, byte for byte"
     },
     {
       "name": "material",

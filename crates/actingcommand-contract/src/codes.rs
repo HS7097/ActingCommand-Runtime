@@ -1538,7 +1538,7 @@ crate::outcome_locations! {
         LedgerHoldView => "ledger_hold_view",
         /// Workflow #285 (since 0.12.206; `runtime-client` 58): a `ReclaimedRuns`, the read of what was
         /// reclaimed of some runs' records, as the client's request and the host's handling of it.
-        ReclaimedRuns => "reclaimed_runs",
+        ReclaimedRuns => "query_reclaimed_runs",
         WriteStateDocument => "write_state_document",
         InstanceDiscoveryUnsupported => "instance_discovery_unsupported",
         ApplicationForegroundUnsupported => "application_foreground_unsupported",
