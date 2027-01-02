@@ -218,8 +218,23 @@ scene and the admitted pack, nothing else; the layouts it reads are declared as 
    suppression all count against the one 5 s limit; when it runs out the projection fails with
    `candidate_search_incomplete` (values `stage` `candidate_search_repeated_anchor`, `timeout_ms`
    5000 and `count`, the positions that had passed the threshold and the color check by then:
-   `0` while the maps are summed) and returns no partial set. More matches than
-   `max_instances` after suppression fail with `candidate_projection_budget_exceeded`
+   `0` while the maps are summed) and returns no partial set.
+
+   Since 0.12.206 (`package` revision 60) a layout that declares `instance_suppress_iou_milli`
+   suppresses what that leaves a second time, by the instances' own rectangles: in the same greedy
+   order, a match is left out when `1000 × intersection > instance_suppress_iou_milli × union` of
+   its instance rectangle with that of one already taken, each rectangle placed and scaled as the
+   candidate's `rect` below (integer arithmetic; `0` suppresses any overlap, and an overlap of
+   exactly the value suppresses nothing). So of two matches on one object the one of the higher
+   score stays, in whatever order they were found. A layout without the member has no such step and projects as
+   before, byte for byte. How many matches the step left out is in no projection, hash or record: a
+   list reading's dry run gives it for each viewport
+   ([resource-readings.md](resource-readings.md), "List readings", "Offline"), and the budget
+   failure below names it, `suppressed_instances`. The anchor rectangles a scan settles by are the
+   same instances, so a match the step leaves out cannot keep a list from standing still.
+
+   More matches than `max_instances` after suppression (both, where the layout declares the second)
+   fail with `candidate_projection_budget_exceeded`
    (`candidates`); nothing is truncated. The matches are numbered by `order`: `top_to_bottom`
    by (`y`, `x`), `left_to_right` by (`x`, `y`). Match `k` becomes candidate
    `{layout_id}#{k:02}`, whose `rect` and `click` are the declared `instance_rect` and `click`,
