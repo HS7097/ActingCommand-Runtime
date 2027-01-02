@@ -86,6 +86,10 @@
 // - s6_h29: a refresh or a gesture on a current picture renews the grant once less than half of it
 //   is left; a poll, the view's renewal and a stale gesture do not. Unattended it ends on time, and
 //   another client's lease is neither renewed nor pressed under.
+// - s6_h30: refreshes alone renew the grant for five minutes from the grant, or from the last gesture,
+//   and no longer: the next one still gives its picture, and the grant ends at the deadline it had.
+// - s6_h31: a refresh and a gesture whose renewal the scheduler refuses because the lease is gone: the
+//   control ends, no picture is taken and nothing is pressed.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's. The view's
 // writer thread asks for the stream too, and shows what it read of it a moment later: once the
@@ -132,7 +136,7 @@ use actingcommand_live_view_surface::{
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
 };
-use actingcommand_scheduler::ClaimKind;
+use actingcommand_scheduler::{ClaimKind, SchedulerError};
 use serde_json::{Value, json};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
@@ -4222,5 +4226,119 @@ fn s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time
     assert_refused(&call(Control::TakeOver {}), "live_view_control_busy");
     assert_eq!((end(), renewals()), (theirs, 2));
     assert_eq!(gestures(&managed), [InputAction::Tap { x: 1, y: 1 }]);
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_them_anew() {
+    /// How long refreshes alone renew a grant.
+    const ALONE_MS: u64 = 300_000;
+    /// Between two refreshes: less than half of the grant is left at each.
+    const STEP_MS: u64 = 4_000;
+    /// When the gesture comes, after the second grant.
+    const GESTURE_MS: u64 = 20_000;
+
+    let managed = Managed::start_on(4_697, json!({}), true);
+    let host = &managed.host;
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    let end = || host.active_lease_end_for_test(ALIAS).expect("the lease");
+    let now = || managed.clock.monotonic_ms();
+    // The next refresh of a console that sends them on a timer, with the picture it answers.
+    let refreshed = |control_id: RequestId| {
+        managed.clock.advance(STEP_MS);
+        keep_view(&managed, window.view_id);
+        answer(&call(Control::Refresh { control_id }))
+    };
+    // Refreshes until `until`, each renewing the grant; the last one's picture.
+    let renewed_until = |control_id: RequestId, until: u64| {
+        let mut frame = None;
+        while now() < until {
+            frame = Some(refreshed(control_id));
+            assert_eq!(end(), Some(now() + GRANT_MS), "the refresh at {} ms", now());
+        }
+        frame.expect("a refresh")
+    };
+    // The next one gives its picture and renews nothing: the grant ends at the deadline it has.
+    let runs_out = |control_id: RequestId| {
+        let last = end();
+        refreshed(control_id);
+        assert_eq!(end(), last, "the refresh at {} ms", now());
+        managed.clock.advance(GRANT_MS - STEP_MS);
+        assert_refused(
+            &call(Control::Poll { control_id }),
+            "live_view_control_expired",
+        );
+        // The sweep may be the one that ends the lease.
+        wait_until_or(
+            "the device to be given back",
+            || managed.claims() == (None, vec![]),
+            || format!("{:?}", managed.claims()),
+        );
+    };
+
+    // No gesture at all: five minutes from the grant.
+    let control_id = held(&call(Control::TakeOver {}));
+    let granted = now();
+    renewed_until(control_id, granted + ALONE_MS - STEP_MS);
+    runs_out(control_id);
+    assert_eq!(now(), granted + ALONE_MS + GRANT_MS - STEP_MS);
+
+    // Counted from the next grant, then from the gesture: past five minutes from that grant the
+    // refreshes still renew it, and five minutes from the gesture they no longer do.
+    let control_id = held(&call(Control::TakeOver {}));
+    let gesture_at = now() + GESTURE_MS;
+    let frame = renewed_until(control_id, gesture_at);
+    let input = call(on_frame(frame, Gesture::Tap { x: 1, y: 1 }));
+    assert!(
+        matches!(input.result(), Some(RuntimeResult::InputCommitted { .. })),
+        "{input:?}"
+    );
+    renewed_until(control_id, gesture_at + ALONE_MS - STEP_MS);
+    runs_out(control_id);
+    assert_eq!(gestures(&managed), [InputAction::Tap { x: 1, y: 1 }]);
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h31_a_renewal_that_finds_the_lease_gone_ends_the_control_and_sends_nothing() {
+    let managed = Managed::start_on(4_698, json!({}), true);
+    let host = &managed.host;
+    let window = managed.window(managed.console);
+    let call = |action| managed.command(window.view_id, action);
+    let refusal = host
+        .renewal_refusal_for_test()
+        .expect("the renewal's refusal");
+    let captures = || managed.state.capture_count.load(Ordering::Acquire);
+    for press in [false, true] {
+        let control_id = held(&call(Control::TakeOver {}));
+        let refresh = Control::Refresh { control_id };
+        let gesture = on_frame(answer(&call(refresh)), Gesture::Tap { x: 1, y: 1 });
+        // Less than half of the grant is left and the picture is still current: either act renews.
+        managed.clock.advance(GRANT_MS / 2 + 1);
+        let taken = captures();
+        // The check before the renewal finds the lease; the scheduler, asked to renew it, does not.
+        *refusal.lock().expect("the renewal's refusal") = Some(SchedulerError::LeaseMissing);
+        let refused = call(if press { gesture } else { refresh });
+        assert!(
+            refusal.lock().expect("the renewal's refusal").is_none(),
+            "the renewal was asked for: {refused:?}"
+        );
+        assert_refused(&refused, "live_view_control_lost");
+        assert_eq!(captures(), taken, "no picture was taken: {refused:?}");
+        assert!(
+            of_request(host, refused.request_id())
+                .iter()
+                .all(|record| !matches!(record.payload(), EventPayload::Input(_))),
+            "no press was even intended"
+        );
+        // The window has the device no more, and neither act finds its control again.
+        assert_eq!(managed.claims(), (None, vec![]));
+        for action in [refresh, gesture] {
+            assert_refused(&call(action), "live_view_control_invalid");
+        }
+    }
+    assert!(gestures(&managed).is_empty());
+    assert!(host.fatal_error().expect("health").is_none());
     managed.host.close().expect("close host");
 }

@@ -8695,13 +8695,21 @@ incident = ["live view S6", "#513 emulator renumbered"]
 # With half of the grant left a refresh writes no renewal, with less a poll and the view's renewal
 # write none and a refresh and a gesture one each, of the same lease; a gesture on a used picture
 # none; a lease time after the last act the grant ends; under another client's lease the window is
-# refused, that lease as it was (h29). Before this each of the three fails.
+# refused, that lease as it was (h29). Refreshes alone, one every 4 seconds, renew the grant until
+# five minutes from it; the next one answers its picture and leaves the deadline as it is, and the
+# grant ends there; under the next grant a gesture after 20 seconds starts the five minutes anew, so
+# the refreshes renew it past five minutes from that grant and stop five minutes from the gesture
+# (h30). A refresh and a gesture whose renewal the scheduler refuses, the lease gone, are
+# live_view_control_lost: the control over, the device free, no capture and no input record (h31).
+# Before this h27 to h29 fail; without the bound on refreshes h30 does. h31 covers what was there.
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_controls_the_device_beside_a_battle_that_runs_out_which_goes_on_after_it",
     "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h28_a_window_waits_as_long_as_the_run_ahead_can_keep_the_device_and_sends_nothing_then",
     "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_them_anew",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h31_a_renewal_that_finds_the_lease_gone_ends_the_control_and_sends_nothing",
 ]
 incident = ["#535 window control"]
 

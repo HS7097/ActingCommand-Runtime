@@ -1331,7 +1331,9 @@ hold on every application of the device is then replaced by an instance pause of
   nothing and count anew.
 - **A person at a device window** (since 0.12.205) controls the device beside this pause, which stays
   as it is ([live-view.md](live-view.md), "Window control"). The looks and the end at the deadline
-  wait while the window holds the device, as they wait for any holder, and go on after it.
+  wait while the window holds the device, as they wait for any holder, and go on after it. The looks
+  then go on as after a restart: they press nothing and count anew, so neither a look from before the
+  window ends the pause nor is a battle the person paused resumed.
 - **The applications beside it.** The pause of an application that only stood beside the battle's ends
   with the battle's own: when the battle is seen over and at the deadline, and since 0.12.197 also when
   a person resumes the battle's application or pauses it (one record `realtime_battle_let_go`). A
