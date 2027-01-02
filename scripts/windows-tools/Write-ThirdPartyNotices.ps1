@@ -6,12 +6,15 @@ or the Tools': for each of its programs every crates.io package it is built from
 third-party parts it carries, and the text of each license.
 
 It reads the output of `cargo tree` the Windows build gives it, the package sources cargo fetched
-for the build, the license texts the Rust toolchain installs, and the declaration
+for the build, the standard license texts in distribution/windows/license-texts, and the declaration
 distribution/windows/third-party-notices.json. It downloads nothing and starts no program.
 
 A package whose source holds no license text fails the run, unless the declaration names it in
-`packages_without_text` with the license it declares and the standard text that stands for it. Every
-such package is named before the run fails, not only the first.
+`packages_without_text` with its version, the license it declares, the standard text that stands for
+it, and in `copyright` the copyright line upstream states, word for word, or null when upstream
+states none; `copyright_source` says where that was read. A version the entry does not name fails: its
+line has to be read again. The standard texts are kept without their template's own copyright line, and
+one that still holds it fails. Every problem is named before the run fails, not only the first.
 #>
 [CmdletBinding()]
 param(
@@ -24,15 +27,15 @@ param(
     # <CARGO_HOME>\registry\src.
     [Parameter(Mandatory)][string] $CrateSourceRoot,
 
-    # <sysroot>\share\doc\rust\licenses: one <SPDX id>.txt per license.
-    [Parameter(Mandatory)][string] $StandardTextRoot,
-
     # The line `rustc --version` prints.
     [Parameter(Mandatory)][string] $RustVersion,
 
     [Parameter(Mandatory)][string] $OutputPath,
 
     [string] $RepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')),
+
+    # One <SPDX id>.txt per license.
+    [string] $StandardTextRoot = (Join-Path $RepositoryRoot 'distribution/windows/license-texts'),
 
     [string] $DeclarationPath = (Join-Path $RepositoryRoot 'distribution/windows/third-party-notices.json'),
 
@@ -147,7 +150,8 @@ function Add-Text {
         $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
     }
     catch [Text.DecoderFallbackException] {
-        $text = [Text.Encoding]::Latin1.GetString($bytes)
+        # A file that is not UTF-8 is read as Windows-1252, whose quotation marks Latin-1 lacks.
+        $text = [Text.CodePagesEncodingProvider]::Instance.GetEncoding(1252).GetString($bytes)
     }
     $text = $text.TrimStart([char]0xFEFF).Replace("`r`n", "`n").Replace("`r", "`n")
     $text = [regex]::Replace($text, '[ \t\f]+(?=\n|\z)', '').Trim([char]10)
@@ -174,7 +178,8 @@ function Get-CrateFolder {
     return $null
 }
 
-# Whom a package's manifest names as its authors, without their addresses, and its repository.
+# Whom a package's manifest names as its authors, without their addresses, and its repository, or its
+# home page when it names no repository.
 function Get-ManifestCredit {
     param([Parameter(Mandatory)][string] $Folder)
 
@@ -186,9 +191,12 @@ function Get-ManifestCredit {
         }
     )
     $credit = if ($names.Count -eq 0) { 'its manifest names no author' } else { "its manifest names $($names -join ', ')" }
-    $repository = [regex]::Match($manifest, '(?m)^repository = "([^"]*)"')
-    if ($repository.Success) {
-        $credit += ", $($repository.Groups[1].Value)"
+    foreach ($field in @('repository', 'homepage')) {
+        $address = [regex]::Match($manifest, "(?m)^$field = ""([^""]*)""")
+        if ($address.Success) {
+            $credit += ", $($address.Groups[1].Value)"
+            break
+        }
     }
     return $credit
 }
@@ -200,6 +208,16 @@ if ([string]$declaration['schema_version'] -cne 'actingcommand.third-party-notic
 $definition = $declaration['packages'][$Package]
 if ($null -eq $definition) {
     throw "third_party_notices_failed: the declaration has no package '$Package'"
+}
+$standardTextsSource = [string]$declaration['standard_texts_source']
+if ($standardTextsSource.Length -eq 0) {
+    throw 'third_party_notices_failed: the declaration does not say where the standard texts come from'
+}
+foreach ($file in @(Get-ChildItem -LiteralPath $StandardTextRoot -File)) {
+    $template = [regex]::Match([IO.File]::ReadAllText($file.FullName), '(?im)^.*<(year|owner|copyright holders?)>.*$')
+    if ($template.Success) {
+        $problems.Add("standard text $($file.Name): it holds its template's own copyright line: $($template.Value.Trim())")
+    }
 }
 $toolSources = Get-Content -LiteralPath $ToolSourcesPath -Raw | ConvertFrom-Json -Depth 100 -AsHashtable
 $trees = @(foreach ($path in $TreePath) { Read-Tree -Path $path })
@@ -336,7 +354,7 @@ foreach ($key in $used.Keys) {
         Where-Object { $_.Name -match $noticeFilePattern } | Sort-Object -Property Name)
     $full = @($files | Where-Object { $_.Name -match $licenseFilePattern -and $_.Length -ge $fullTextBytes })
     $references = @(foreach ($file in $files) { "[$(Add-Text -Path $file.FullName)] $($file.Name)" })
-    $credit = $null
+    $credits = @()
     $entry = $withoutText[$crate.Name]
     if ($full.Count -eq 0) {
         if ($null -eq $entry) {
@@ -347,13 +365,35 @@ foreach ($key in $used.Keys) {
             $problems.Add("${key}: packages_without_text says $($entry['license']), the package declares $($crate.License)")
             continue
         }
+        if ([string]$entry['version'] -cne $crate.Version) {
+            $problems.Add("${key}: packages_without_text was read at version '$($entry['version'])'; read upstream's copyright line again at $($crate.Version)")
+            continue
+        }
+        # A null says upstream states no copyright line; an absent member says nobody looked.
+        if (-not $entry.ContainsKey('copyright') -or -not $entry['copyright_source']) {
+            $problems.Add("${key}: packages_without_text does not say which copyright line upstream states, or null for none, and where that was read")
+            continue
+        }
         $standardPath = Join-Path $StandardTextRoot "$($entry['text']).txt"
         if (-not (Test-Path -LiteralPath $standardPath -PathType Leaf)) {
-            $problems.Add("${key}: the Rust toolchain installs no text of $($entry['text'])")
+            $problems.Add("${key}: there is no standard text of $($entry['text'])")
             continue
         }
         $references += "[$(Add-Text -Path $standardPath)] the standard text of $($entry['text'])"
-        $credit = "The published package holds no license text; $(Get-ManifestCredit -Folder $folder)."
+        $credits = @(
+            if ($crate.License -cne [string]$entry['text']) {
+                "Used here under: $($entry['text'])"
+            }
+            if ($entry['copyright']) {
+                "Copyright: $($entry['copyright'])"
+                "    from $($entry['copyright_source'])."
+            }
+            else {
+                'Copyright: upstream states no copyright line.'
+                "    $($entry['copyright_source'])."
+            }
+            "The published package holds no license text; $(Get-ManifestCredit -Folder $folder)."
+        )
         $standing.Add("$key ($($entry['text']))")
     }
     elseif ($null -ne $entry) {
@@ -362,7 +402,7 @@ foreach ($key in $used.Keys) {
     $packageLines.Add("Package: $key")
     $packageLines.Add("    License: $($crate.License)")
     $packageLines.Add("    In: $($used[$key].Programs -join ', ')")
-    if ($credit) {
+    foreach ($credit in $credits) {
         $packageLines.Add("    $credit")
     }
     $packageLines.Add("    Texts: $($references -join ', ')")
@@ -388,6 +428,13 @@ $out.Add('program of this package, the crates.io packages the program is built f
 $out.Add('dependencies, x86_64-pc-windows-msvc), then the other third-party parts, then every package with')
 $out.Add('its license, then the license texts. A number in brackets is the number of a text in the last')
 $out.Add('part; a text that several packages share is printed once.')
+$out.Add('')
+$out.Add('Where a package publishes no license text, and where a part is given a standard one, the text is')
+$out.Add('that of the SPDX license list,')
+$out.Add($standardTextsSource)
+$out.Add('without the line its template keeps for a copyright. The copyright line upstream states, or that')
+$out.Add('it states none, stands at the package or part. The bracketed fields in the appendix of the Apache')
+$out.Add('License are part of that license.')
 foreach ($note in $definition['notes']) {
     $out.Add('')
     $out.Add([string]$note)

@@ -117,6 +117,20 @@ jobs:
           }
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tree_sha=$treeSha"
 
+      # Workflow #441 (since 0.12.205): NOTICE.md says where the images of the documentation come
+      # from. While it does not, a pre-release, a release candidate and a release from v1.0.0 on stop
+      # here, before they build, in a dry run too; every other build gives a warning.
+      - name: Check that the images' origin is stated
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/windows-tools/Assert-ImageOrigin.ps1 `
+            -ReleaseTag "$env:RELEASE_TAG" `
+            -Prerelease "$env:PRERELEASE"
+
       - name: Fetch and verify Android platform-tools
         id: platform_tools
         shell: pwsh
@@ -518,7 +532,8 @@ jobs:
             throw 'vision root materializer tests failed'
           }
           # Workflow #441 (since 0.12.205): the writer and the check of the release packages' license
-          # files, against made-up crates and a made-up package folder; no cargo, no download.
+          # files and the check of the images' origin, against made-up crates, a made-up package
+          # folder and a made-up NOTICE.md; no cargo, no download.
           & ./scripts/windows-tools/Test-ThirdPartyNotices.ps1 `
             -TestRoot (Join-Path $taskRoot 'third-party-notices-tests')
           if (-not $?) {
@@ -529,9 +544,10 @@ jobs:
       # for each of its programs the crates.io packages it is built from, the other third-party parts
       # it carries (distribution/windows/third-party-notices.json) and every license text. The two
       # dependency trees are those of the two cargo runs above, with the same selection of packages,
-      # so the same features; the texts come from the package sources those runs fetched, from this
-      # repository and from the Rust toolchain: nothing is downloaded. A package without a license
-      # text that the declaration does not name fails the step.
+      # so the same features; the texts come from the package sources those runs fetched and from this
+      # repository (distribution/windows/license-texts): nothing is downloaded. A package without a
+      # license text fails the step unless the declaration names it at that version, with the
+      # copyright line upstream states or that it states none.
       - name: Write the release packages' third-party notices
         id: license_notices
         shell: pwsh
@@ -556,10 +572,6 @@ jobs:
             $treePath
           })
           $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
-          $sysroot = (& rustc --print sysroot | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0) {
-            throw "third_party_notices_failed: rustc --print sysroot exited $LASTEXITCODE"
-          }
           $rustVersion = (& rustc --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) {
             throw "third_party_notices_failed: rustc --version exited $LASTEXITCODE"
@@ -569,7 +581,6 @@ jobs:
               -Package $package `
               -TreePath $trees `
               -CrateSourceRoot (Join-Path $cargoHome 'registry\src') `
-              -StandardTextRoot (Join-Path $sysroot 'share\doc\rust\licenses') `
               -RustVersion $rustVersion `
               -OutputPath (Join-Path $outDir "$package\THIRD-PARTY-NOTICES.txt")
           }
@@ -1082,8 +1093,7 @@ jobs:
 
       # Workflow #441 (since 0.12.205): every build, a pull request's as a release's, fails unless each
       # staged package carries LICENSE and THIRD-PARTY-NOTICES.txt, both listed in its manifest, and
-      # the notices name every program of the package. Where the images of the documentation come from
-      # is still to be stated (NOTICE.md); that line alone is a warning, never a failure.
+      # the notices name every program of the package.
       - name: Check the release packages' license files
         shell: pwsh
         env:
@@ -1096,9 +1106,6 @@ jobs:
               throw 'release_licenses_missing: the stage step named no artifact folder'
             }
             & ./scripts/windows-tools/Assert-ReleaseLicenses.ps1 -ArtifactDirectory $dir
-          }
-          if ((Get-Content -LiteralPath 'NOTICE.md' -Raw).Contains('Origin: to be added')) {
-            Write-Host '::warning title=Image origin::NOTICE.md does not state yet where the program icon and the diagrams come from'
           }
 
       - name: Watchdog smoke

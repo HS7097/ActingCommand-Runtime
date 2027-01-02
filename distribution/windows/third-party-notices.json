@@ -1,6 +1,7 @@
 {
   "schema_version": "actingcommand.third-party-notices.v1",
   "source": "https://github.com/HS7097/ActingCommand-Runtime",
+  "standard_texts_source": "https://github.com/spdx/license-list-data/tree/v3.29.0/text",
   "packages": {
     "runtime": {
       "title": "Runtime",
@@ -13,7 +14,7 @@
       "title": "Tools",
       "notes": [
         "The Android SDK Platform-Tools in the folder platform-tools keep the notices Google ships with them: platform-tools/NOTICE.txt.",
-        "acib-third-party-notices.md, beside this file, also states the provenance of a module of idevice, which acib.exe is built from."
+        "idevice, which acib.exe is built from, declares the license MIT. Its module src/services/core_device/mod.rs, built into acib.exe, begins with the lines '// Jackson Coxson' and '// Ported from pymobiledevice3'; pymobiledevice3 (https://github.com/doronz88/pymobiledevice3) declares the license GPL-3.0-or-later. acib-third-party-notices.md, beside this file, says where each statement was read."
       ],
       "programs": [
         { "file": "actinglab.exe", "package": "actingcommand-actinglab" },
@@ -34,9 +35,9 @@
       "built_from": null,
       "rust_version": true,
       "license": "MIT OR Apache-2.0",
-      "copyright": ["The Rust Project Developers (see https://thanks.rust-lang.org)"],
+      "copyright": ["Copyright (c) The Rust Project Contributors"],
       "source": "https://github.com/rust-lang/rust",
-      "note": "The compiler links it into every program. The packages the library itself brings in are named, with their licenses, in the file COPYRIGHT-library.html of that Rust release.",
+      "note": "The compiler links it into every program. The copyright line is that of LICENSE-MIT in its repository, read at 1.98.0. The packages the library itself brings in are named, with their licenses, in the file COPYRIGHT-library.html of that Rust release.",
       "texts": [{ "standard": "MIT" }, { "standard": "Apache-2.0" }]
     },
     {
@@ -69,15 +70,85 @@
     }
   ],
   "packages_without_text": [
-    { "name": "idevice", "license": "MIT", "text": "MIT" },
-    { "name": "ns-keyed-archive", "license": "MIT OR Apache-2.0", "text": "Apache-2.0" },
-    { "name": "openh264", "license": "BSD-2-Clause", "text": "BSD-2-Clause" },
-    { "name": "openh264-sys2", "license": "BSD-2-Clause", "text": "BSD-2-Clause" },
-    { "name": "plist-macro", "license": "MIT", "text": "MIT" },
-    { "name": "profiling", "license": "MIT OR Apache-2.0", "text": "Apache-2.0" },
-    { "name": "profiling-procmacros", "license": "MIT OR Apache-2.0", "text": "Apache-2.0" },
-    { "name": "realfft", "license": "MIT", "text": "MIT" },
-    { "name": "simd_helpers", "license": "MIT", "text": "MIT" },
-    { "name": "zune-inflate", "license": "MIT OR Apache-2.0 OR Zlib", "text": "Apache-2.0" }
+    {
+      "name": "idevice",
+      "version": "0.1.68",
+      "license": "MIT",
+      "text": "MIT",
+      "copyright": "Copyright 2026 Jackson Coxson",
+      "copyright_source": "LICENSE.txt of https://github.com/jkcoxson/idevice at the tag v0.1.68, the commit the package was published from"
+    },
+    {
+      "name": "ns-keyed-archive",
+      "version": "0.1.5",
+      "license": "MIT OR Apache-2.0",
+      "text": "Apache-2.0",
+      "copyright": null,
+      "copyright_source": "https://github.com/jkcoxson/ns_keyed_archive holds no license file at commit f8cec65e865cb48301d33b2244bec45a2f3d2bc2, which the package was published from"
+    },
+    {
+      "name": "openh264",
+      "version": "0.9.8",
+      "license": "BSD-2-Clause",
+      "text": "BSD-2-Clause",
+      "copyright": null,
+      "copyright_source": "https://github.com/ralfbiedert/openh264-rs holds no license file for the wrapper at commit 34a1c088b9d5196d86e0743596fe1338ed3a3f4d, which the package was published from; its README.md says: Wrapper code is [BSD-2](https://opensource.org/licenses/BSD-2-Clause), Ralf Biedert"
+    },
+    {
+      "name": "openh264-sys2",
+      "version": "0.9.8",
+      "license": "BSD-2-Clause",
+      "text": "BSD-2-Clause",
+      "copyright": null,
+      "copyright_source": "https://github.com/ralfbiedert/openh264-rs holds no license file for the wrapper at commit 34a1c088b9d5196d86e0743596fe1338ed3a3f4d, which the package was published from; its README.md says: Wrapper code is [BSD-2](https://opensource.org/licenses/BSD-2-Clause), Ralf Biedert. The OpenH264 source the package bundles has its own entry above"
+    },
+    {
+      "name": "plist-macro",
+      "version": "0.1.6",
+      "license": "MIT",
+      "text": "MIT",
+      "copyright": null,
+      "copyright_source": "https://github.com/jkcoxson/plist_macro holds no license file at commit d1d48559ddc8e9bd263f36180bbe1d4f2a3d55e5, which the package was published from; its README.md says only MIT"
+    },
+    {
+      "name": "profiling",
+      "version": "1.0.18",
+      "license": "MIT OR Apache-2.0",
+      "text": "Apache-2.0",
+      "copyright": "Copyright (c) 2020 Philip Degarmo and other contributors",
+      "copyright_source": "LICENSE-MIT of https://github.com/aclysma/profiling at commit 8271551172eb6fa4cba47369aedd93790c623df9, which the package was published from"
+    },
+    {
+      "name": "profiling-procmacros",
+      "version": "1.0.18",
+      "license": "MIT OR Apache-2.0",
+      "text": "Apache-2.0",
+      "copyright": "Copyright (c) 2020 Philip Degarmo and other contributors",
+      "copyright_source": "LICENSE-MIT of https://github.com/aclysma/profiling at commit 8271551172eb6fa4cba47369aedd93790c623df9, which the package was published from"
+    },
+    {
+      "name": "realfft",
+      "version": "3.5.0",
+      "license": "MIT",
+      "text": "MIT",
+      "copyright": "Copyright (c) 2020 Henrik Enquist and RealFFT contributors",
+      "copyright_source": "LICENSE of https://github.com/HEnquist/realfft at the tag v3.5.1, the first version with a license file; 3.5.0 itself states no copyright line"
+    },
+    {
+      "name": "simd_helpers",
+      "version": "0.1.0",
+      "license": "MIT",
+      "text": "MIT",
+      "copyright": "Copyright (c) 2019 Luca Barbato",
+      "copyright_source": "LICENSE of https://github.com/lu-zero/simd_helpers at commit 5ef414be0dc782df1de66beed71f8db25742cb8e (version 0.1.1), which says that it applies to version 0.1.0 too and gives this line for it; 0.1.0 itself states no copyright line"
+    },
+    {
+      "name": "zune-inflate",
+      "version": "0.2.54",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "text": "Apache-2.0",
+      "copyright": "Copyright (c) 2022 zune-image developers",
+      "copyright_source": "LICENSE.md of https://github.com/etemesi254/zune-image at commit 69502ce83fdfecdd0beefd677e2abb3781b29d98, which the package was published from"
+    }
   ]
 }

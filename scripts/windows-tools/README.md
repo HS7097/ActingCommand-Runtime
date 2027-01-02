@@ -37,14 +37,21 @@ MuMu/Nemu, model, provider, or Runtime binaries.
 Since 0.12.205 (Workflow #441) each of the two also carries `LICENSE` and a
 `THIRD-PARTY-NOTICES.txt` of its own; the downloader takes an artifact with both or with
 neither. `Write-ThirdPartyNotices.ps1` writes the notices in the build, from two `cargo tree`
-outputs, the package sources cargo fetched, the Rust toolchain's license texts and the
-declaration `distribution/windows/third-party-notices.json`. It fails, naming every case at
-once, when a package holds no license text and the declaration's `packages_without_text` does
-not name it with its license. So a new program in an artifact needs a row under `programs`, and a
-new dependency without a license file one under `packages_without_text`, with the SPDX id of the
-license whose standard text stands for it. `Assert-ReleaseLicenses.ps1` checks each staged
-artifact for the two files and for the name of every program; `Test-ThirdPartyNotices.ps1`
-checks both scripts against made-up crates.
+outputs, the package sources cargo fetched, the standard license texts in
+`distribution/windows/license-texts` and the declaration
+`distribution/windows/third-party-notices.json`. It fails, naming every case at once, when a
+package holds no license text and the declaration's `packages_without_text` does not name it
+with its version and license. So a new program in an artifact needs a row under `programs`, and a
+new dependency without a license file, or a new version of one, needs its row under
+`packages_without_text`: the SPDX id of the license whose standard text stands for it (`text`),
+the copyright line upstream states, copied word for word, or `null` when it states none
+(`copyright`), and where that was read (`copyright_source`). A standard text is kept without the
+line its template holds for a copyright (`<year>`), and fails the build with it.
+`Assert-ReleaseLicenses.ps1` checks each staged artifact for the two files and for the name of
+every program. `Assert-ImageOrigin.ps1` reads the `Origin:` line of `NOTICE.md`, "Images and fonts
+of the documentation": while the origin is not stated, a pre-release, a release candidate and a
+release from v1.0.0 on fail before they build, and any other build gives a warning.
+`Test-ThirdPartyNotices.ps1` checks the three scripts against made-up crates and files.
 
 Before it compiles anything, the build fetches
 `https://dl.google.com/android/repository/platform-tools_r37.0.1-win.zip` (the only

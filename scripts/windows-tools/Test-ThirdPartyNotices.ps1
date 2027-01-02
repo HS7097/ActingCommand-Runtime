@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 <#
-Workflow #441: Write-ThirdPartyNotices.ps1 and Assert-ReleaseLicenses.ps1 against made-up crates, a
-made-up declaration and a made-up package folder. No cargo, no download, no program is started.
+Workflow #441: Write-ThirdPartyNotices.ps1, Assert-ReleaseLicenses.ps1 and Assert-ImageOrigin.ps1
+against made-up crates, a made-up declaration, a made-up package folder and a made-up NOTICE.md. No
+cargo, no download, no program is started.
 #>
 [CmdletBinding()]
 param(
@@ -15,6 +16,7 @@ $ErrorActionPreference = 'Stop'
 
 $writer = Join-Path $PSScriptRoot 'Write-ThirdPartyNotices.ps1'
 $checker = Join-Path $PSScriptRoot 'Assert-ReleaseLicenses.ps1'
+$imageChecker = Join-Path $PSScriptRoot 'Assert-ImageOrigin.ps1'
 $root = [IO.Path]::GetFullPath($TestRoot)
 if (Test-Path -LiteralPath $root) {
     throw 'TestRoot must not already exist'
@@ -61,6 +63,7 @@ function New-Declaration {
     return @{
         schema_version = 'actingcommand.third-party-notices.v1'
         source = 'https://example.invalid/source'
+        standard_texts_source = 'https://example.invalid/standard-texts'
         packages = @{
             runtime = @{
                 title = 'Runtime'
@@ -93,7 +96,12 @@ function New-Declaration {
                 note = 'Compiled from source.'; texts = @(@{ crate_file = 'upstream/LICENSE' })
             }
         )
-        packages_without_text = @(@{ name = 'crate-bare'; license = 'MIT'; text = 'MIT' })
+        packages_without_text = @(
+            @{
+                name = 'crate-bare'; version = '0.3.0+spec-1.0'; license = 'MIT'; text = 'MIT'
+                copyright = 'Copyright (c) 2001 First Author'; copyright_source = 'LICENSE of https://example.invalid/bare'
+            }
+        )
     }
 }
 
@@ -101,14 +109,15 @@ function Invoke-Writer {
     param(
         [Parameter(Mandatory)][string] $Package,
         [Parameter(Mandatory)][hashtable] $Declaration,
-        [string[]] $Trees = @('workspace.tree.txt', 'bridge.tree.txt')
+        [string[]] $Trees = @('workspace.tree.txt', 'bridge.tree.txt'),
+        [string] $StandardTexts = 'standard'
     )
     Write-Fixture -Path 'declaration.json' -Text ($Declaration | ConvertTo-Json -Depth 10)
     $output = Join-Path $root "$Package/THIRD-PARTY-NOTICES.txt"
     & $writer -Package $Package `
         -TreePath @($Trees | ForEach-Object { Join-Path $root $_ }) `
         -CrateSourceRoot (Join-Path $root 'registry') `
-        -StandardTextRoot (Join-Path $root 'standard') `
+        -StandardTextRoot (Join-Path $root $StandardTexts) `
         -RustVersion 'rustc 9.9.9 (fixture)' `
         -RepositoryRoot (Join-Path $root 'repository') `
         -DeclarationPath (Join-Path $root 'declaration.json') `
@@ -158,6 +167,7 @@ Write-Fixture -Path 'registry/index/crate-macro-2.0.0/COPYRIGHT' -Text 'See the 
 Write-Fixture -Path 'registry/index/crate-bare-0.3.0+spec-1.0/Cargo.toml' -Text "[package]`nname = `"crate-bare`"`nauthors = [`n    `"First Author <first@example.invalid>`",`n    `"Second Author`",`n]`nrepository = `"https://example.invalid/bare`"`n"
 Write-Fixture -Path 'registry/index/crate-bare-0.3.0+spec-1.0/LICENSE' -Text 'MIT'
 Write-Fixture -Path 'standard/MIT.txt' -Text ('Standard MIT text. ' * 40)
+Write-Fixture -Path 'template/MIT.txt' -Text ("MIT License`n`nCopyright (c) <year> <copyright holders>`n`n" + ('Standard MIT text. ' * 40))
 Write-Fixture -Path 'repository/texts/adapted.txt' -Text ('Adapted license text. ' * 40)
 Write-Fixture -Path 'sources.json' -Text '{"components":{"pinned-tool-1.2.3":{"version":"1.2.3","license":{"id":"Apache-2.0"}}}}'
 
@@ -176,7 +186,17 @@ Write-Host 'PASS notices-program-packages'
 $bare = Get-Entry -Notices $tools -Heading 'Package: crate-bare 0.3.0+spec-1.0'
 Assert-True -Condition ($bare.Contains('its manifest names First Author, Second Author, https://example.invalid/bare.') -and $bare.Contains('the standard text of MIT') -and $bare.Contains('] LICENSE,')) -Message "crate-bare is not credited: $bare"
 Assert-True -Condition (-not $tools.Contains('first@example.invalid')) -Message 'the notices carry an address'
+Assert-True -Condition $tools.Contains("`nhttps://example.invalid/standard-texts`n") -Message 'the notices do not say where the standard texts come from'
 Write-Host 'PASS notices-standard-text'
+
+# 2b. Beside it stands the copyright line upstream states with where it was read, or that there is none.
+Assert-True -Condition $bare.Contains("    Copyright: Copyright (c) 2001 First Author`n        from LICENSE of https://example.invalid/bare.`n") -Message "crate-bare lacks its copyright line: $bare"
+$declaration = New-Declaration
+$declaration.packages_without_text[0].copyright = $null
+$declaration.packages_without_text[0].copyright_source = 'https://example.invalid/bare holds no license file'
+$unstated = Get-Entry -Notices (Invoke-Writer -Package 'tools' -Declaration $declaration) -Heading 'Package: crate-bare 0.3.0+spec-1.0'
+Assert-True -Condition $unstated.Contains("    Copyright: upstream states no copyright line.`n        https://example.invalid/bare holds no license file.`n") -Message "crate-bare is given a copyright line: $unstated"
+Write-Host 'PASS notices-copyright-line'
 
 # 3. The other parts: their version, the programs that carry them, and their texts.
 $pinned = Get-Entry -Notices $tools -Heading 'Component: pinned tool'
@@ -206,7 +226,20 @@ Assert-Fails -Case 'package-with-another-license' -Expected 'packages_without_te
     $declaration.packages_without_text[0].license = 'Zlib'
     Invoke-Writer -Package 'tools' -Declaration $declaration
 }
-Assert-Fails -Case 'component-without-text' -Expected 'component pinned tool: its license text is missing: texts/none.txt' -Action {
+Assert-Fails -Case 'package-read-at-another-version' -Expected "packages_without_text was read at version '0.2.0'" -Action {
+    $declaration = New-Declaration
+    $declaration.packages_without_text[0].version = '0.2.0'
+    Invoke-Writer -Package 'tools' -Declaration $declaration
+}
+Assert-Fails -Case 'package-without-its-copyright-line' -Expected 'does not say which copyright line upstream states' -Action {
+    $declaration = New-Declaration
+    $declaration.packages_without_text[0].Remove('copyright')
+    Invoke-Writer -Package 'tools' -Declaration $declaration
+}
+Assert-Fails -Case 'standard-text-with-the-template-line' -Expected "its template's own copyright line: Copyright (c) <year> <copyright holders>" -Action {
+    Invoke-Writer -Package 'tools' -Declaration (New-Declaration) -StandardTexts 'template'
+}
+Assert-Fails -Case 'component-without-text'-Expected 'component pinned tool: its license text is missing: texts/none.txt' -Action {
     $declaration = New-Declaration
     $declaration.components[1].texts[0].repository = 'texts/none.txt'
     Invoke-Writer -Package 'tools' -Declaration $declaration
@@ -255,6 +288,32 @@ Assert-Fails -Case 'staged-program-not-named' -Expected 'does not name delta.exe
 }
 Assert-Fails -Case 'staged-with-a-machine-path' -Expected 'names a path of this machine' -Action {
     & $checker -ArtifactDirectory (New-StagedPackage -Name 'staged-path' -Notices "$tools`nC:/build-machine/home/file`n") -LicensePath $license -MachineRoot $machine
+}
+
+# 7. Where the images come from. A line of another section does not state it.
+$imagesHeading = "# NOTICE.md`n`n## Images and fonts of the documentation`n`nThe images.`n`n"
+$nextSection = "## Another section`n`nOrigin: elsewhere.`n"
+Write-Fixture -Path 'images/open.md' -Text ($imagesHeading + "Origin: to be added. The owner states it.`n`n" + $nextSection)
+Write-Fixture -Path 'images/absent.md' -Text ($imagesHeading + $nextSection)
+Write-Fixture -Path 'images/stated.md' -Text ($imagesHeading + "Origin: drawn for this project.`n`n" + $nextSection)
+foreach ($build in @(
+        @{ Name = 'pre-release'; Tag = 'v0.12.205'; Prerelease = 'true' },
+        @{ Name = 'release-candidate'; Tag = 'v0.13.0-rc.1'; Prerelease = 'false' },
+        @{ Name = 'release-from-1.0.0'; Tag = 'v1.0.0'; Prerelease = 'false' }
+    )) {
+    foreach ($state in @('open', 'absent')) {
+        Assert-Fails -Case "images-$state-$($build.Name)" -Expected 'image_origin_missing' -Action {
+            & $imageChecker -ReleaseTag $build.Tag -Prerelease $build.Prerelease -NoticePath (Join-Path $root "images/$state.md")
+        }
+    }
+    & $imageChecker -ReleaseTag $build.Tag -Prerelease $build.Prerelease -NoticePath (Join-Path $root 'images/stated.md')
+    Write-Host "PASS images-stated-$($build.Name)"
+}
+foreach ($build in @(@{ Name = 'no-release'; Tag = ''; Prerelease = '' }, @{ Name = 'release-before-1.0.0'; Tag = 'v0.12.205'; Prerelease = 'false' })) {
+    # The warning is caught here: it is made up, and GitHub would show it as the build's own.
+    $said = @(& $imageChecker -ReleaseTag $build.Tag -Prerelease $build.Prerelease -NoticePath (Join-Path $root 'images/open.md') 6>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-True -Condition ($said.StartsWith('::warning title=Image origin::', [StringComparison]::Ordinal)) -Message "the open origin gives no warning in $($build.Name)"
+    Write-Host "PASS images-open-$($build.Name)"
 }
 
 Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
