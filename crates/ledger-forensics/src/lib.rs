@@ -12,7 +12,7 @@ use actingcommand_contract::outcome::{Code, Location, Outcome};
 use actingcommand_contract::{
     ActionId, ArtifactKind, ArtifactRedactionState, DiagnosticCode, EFFECTIVE_CONFIGURATION_SCHEMA,
     EffectiveConfigurationFacts, EffectiveConfigurationRecord, EventQuery, EventType, FrameId,
-    MAX_EFFECTIVE_CONFIGURATION_BYTES, ProjectedArtifactReference, RunId, TaskId,
+    MAX_EFFECTIVE_CONFIGURATION_BYTES, ProjectedArtifactReference, RequestId, RunId, TaskId,
 };
 pub use actingcommand_contract::{MAX_SIGNATURE_PAGE_ROWS, SignaturePageRequest};
 use actingcommand_ledger::{
@@ -24,6 +24,7 @@ use actingcommand_ledger::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -1006,6 +1007,7 @@ fn task_evidence_report(
     // Workflow #392 DA-3 fix 2: the run's geometry record that names its map is looked up in the
     // whole snapshot, backwards from the effect intent, not only in this page.
     let display_maps = input_pairing::RunDisplayMaps::new(snapshot.events(), page.after_sequence);
+    let presses = press_requests(snapshot.events());
     let mut inputs = Vec::new();
     let mut steps = Vec::new();
     let mut gaps = std::collections::BTreeSet::new();
@@ -1082,7 +1084,7 @@ fn task_evidence_report(
                         && candidate.links().action_id().copied() == physical
                 })
                 .collect::<Vec<_>>();
-            let after_capture = task_evidence_relation(
+            let mut after_capture = task_evidence_relation(
                 event,
                 after_candidates.clone(),
                 limited,
@@ -1097,13 +1099,21 @@ fn task_evidence_report(
                         })
                 },
             );
+            if after_candidates.is_empty()
+                && let Some(told) = physical.and_then(|action| told_without_picture(events, action))
+            {
+                after_capture = TaskEvidenceRelation {
+                    state: "not_produced",
+                    source_sequences: vec![told.sequence()],
+                };
+            }
             let after = if after_capture.state == "linked" {
                 after_candidates[0].links().frame_id().copied()
             } else {
                 None
             };
-            let before_frame = task_frame_evidence(events, event, before, limited, true);
-            let after_frame = task_frame_evidence(events, event, after, limited, false);
+            let before_frame = task_frame_evidence(events, event, before, limited, true, &presses);
+            let after_frame = task_frame_evidence(events, event, after, limited, false, &presses);
             if provenance.is_none() {
                 gaps.insert("provenance_not_recorded");
             }
@@ -1230,12 +1240,83 @@ fn task_evidence_relation(
     }
 }
 
+/// Since 0.12.206: the requests of the inputs no run sent, over the whole snapshot and not only the
+/// page being judged: a picture of a press can be stored under the request of an earlier press.
+fn press_requests(events: &[PersistedEvent]) -> BTreeSet<RequestId> {
+    events
+        .iter()
+        .filter(|event| {
+            event.event_type() == EventType::InputIntent && event.links().run_id().is_none()
+        })
+        .filter_map(|event| event.links().request_id().copied())
+        .collect()
+}
+
+/// Since 0.12.206: whether `record` is of a picture stored for a press on a window's video, as far as
+/// `input` is concerned: written under a press's own request (`presses`) and no run's, while the
+/// lease of `input` held its instance. Such a picture is stored behind the press it is for, and once
+/// for every press on its frame: neither its place after the intent nor the other press's request is
+/// against it. A capture an input's own request took before the input relates as it did.
+fn stored_for_a_press(
+    presses: &BTreeSet<RequestId>,
+    input: &PersistedEvent,
+    record: &PersistedEvent,
+) -> bool {
+    let (input, record) = (input.links(), record.links());
+    input.run_id().is_none()
+        && record.run_id().is_none()
+        && input.lease_id().is_some()
+        && input.lease_id() == record.lease_id()
+        && input.instance_id().is_some()
+        && input.instance_id() == record.instance_id()
+        && record
+            .request_id()
+            .is_some_and(|request| presses.contains(request))
+}
+
+/// Since 0.12.206: the record by which the press `action` on a window's video says that no picture of
+/// the screen after it was taken, known by the value that says why.
+fn told_without_picture(events: &[PersistedEvent], action: ActionId) -> Option<&PersistedEvent> {
+    events.iter().find(|event| {
+        event.links().action_id() == Some(&action)
+            && event
+                .payload()
+                .outcome()
+                .is_some_and(|outcome| outcome.value("live_view_picture_absence").is_some())
+    })
+}
+
+/// Since 0.12.206: the relation to the picture `candidates` are the records of, all of them stored
+/// for a press: to its one `stored` record, whatever failed before it (a later press on the same
+/// frame stores it again), else `failed`. A `limited` page cannot say that no later press did.
+fn press_picture_relation(
+    candidates: &[&PersistedEvent],
+    stored: EventType,
+    limited: bool,
+) -> TaskEvidenceRelation {
+    let kept = candidates
+        .iter()
+        .filter(|candidate| candidate.event_type() == stored)
+        .collect::<Vec<_>>();
+    let (state, sources) = match kept.len() {
+        0 if limited => ("outside_window_or_missing", candidates.iter().collect()),
+        0 => ("failed", candidates.iter().collect()),
+        1 => ("linked", kept),
+        _ => ("ambiguous", kept),
+    };
+    TaskEvidenceRelation {
+        state,
+        source_sequences: sources.iter().map(|event| event.sequence()).collect(),
+    }
+}
+
 fn task_frame_evidence(
     events: &[PersistedEvent],
     input: &PersistedEvent,
     frame_id: Option<FrameId>,
     limited: bool,
     before: bool,
+    presses: &BTreeSet<RequestId>,
 ) -> TaskFrameEvidence {
     use actingcommand_contract::{CapturePayload, EventPayload};
     let Some(frame) = frame_id else {
@@ -1261,17 +1342,30 @@ fn task_frame_evidence(
                 )
         })
         .collect::<Vec<_>>();
-    let mut capture =
-        task_evidence_relation(input, capture_candidates.clone(), limited, true, |event| {
-            if before {
-                event.sequence() < input.sequence()
-            } else {
-                event.sequence() > input.sequence()
-            }
-        });
-    if capture.state == "linked" && capture_candidates[0].event_type() == EventType::CaptureFailed {
-        capture.state = "failed";
-    }
+    let pressed = |candidates: &[&PersistedEvent]| {
+        !candidates.is_empty()
+            && candidates
+                .iter()
+                .all(|record| stored_for_a_press(presses, input, record))
+    };
+    let capture = if pressed(&capture_candidates) {
+        press_picture_relation(&capture_candidates, EventType::CaptureCompleted, limited)
+    } else {
+        let mut capture =
+            task_evidence_relation(input, capture_candidates.clone(), limited, true, |event| {
+                if before {
+                    event.sequence() < input.sequence()
+                } else {
+                    event.sequence() > input.sequence()
+                }
+            });
+        if capture.state == "linked"
+            && capture_candidates[0].event_type() == EventType::CaptureFailed
+        {
+            capture.state = "failed";
+        }
+        capture
+    };
     let png_candidates = events
         .iter()
         .filter(|event| {
@@ -1283,26 +1377,30 @@ fn task_frame_evidence(
                 })
         })
         .collect::<Vec<_>>();
-    let mut png = task_evidence_relation(input, png_candidates.clone(), limited, true, |event| {
-        (if before {
-            event.sequence() < input.sequence()
-        } else {
-            event.sequence() > input.sequence()
-        }) && event
-            .artifacts()
-            .iter()
-            .filter(|artifact| {
-                artifact.kind() == ArtifactKind::CaptureFrame
-                    && artifact.producer() == ArtifactProducer::CaptureStore
-            })
-            .count()
-            == 1
-            && event.artifacts().iter().all(|artifact| {
-                artifact.frame_id() == Some(&frame)
-                    && artifact.run_id() == input.links().run_id()
-                    && artifact.correlation_id() == input.links().correlation_id()
-            })
-    });
+    let mut png = if pressed(&png_candidates) {
+        press_picture_relation(&png_candidates, EventType::ArtifactVerified, limited)
+    } else {
+        task_evidence_relation(input, png_candidates.clone(), limited, true, |event| {
+            (if before {
+                event.sequence() < input.sequence()
+            } else {
+                event.sequence() > input.sequence()
+            }) && event
+                .artifacts()
+                .iter()
+                .filter(|artifact| {
+                    artifact.kind() == ArtifactKind::CaptureFrame
+                        && artifact.producer() == ArtifactProducer::CaptureStore
+                })
+                .count()
+                == 1
+                && event.artifacts().iter().all(|artifact| {
+                    artifact.frame_id() == Some(&frame)
+                        && artifact.run_id() == input.links().run_id()
+                        && artifact.correlation_id() == input.links().correlation_id()
+                })
+        })
+    };
     if capture.state == "failed" && png_candidates.is_empty() {
         png.state = "not_produced";
     }

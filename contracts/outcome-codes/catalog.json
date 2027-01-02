@@ -3358,6 +3358,10 @@
       "type": "vocab:live_view_phone_state",
       "description": "What of an iPhone kept its window from opening or its controller's action from being carried out, on live_view_phone_unready; ios_front_problem and acib_problem beside it say why a look gave no answer (contracts/live-view.md \"An iPhone's window\", since 0.12.205)."
     },
+    "live_view_picture_absence": {
+      "type": "vocab:live_view_picture_absence",
+      "description": "Why a press on a window's live video has no stored picture of the screen after it, on live_view_press_after_absent (since 0.12.206)."
+    },
     "live_view_probe_step": {
       "type": "vocab:live_view_probe_step",
       "description": "The step at which the Lab's live-view probe could not map or read the surface of the view it opened, on lab_live_view_surface_unreadable, with os_error beside it when a system call refused (the console's live view, the Lab's probe, contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183)."
@@ -13692,6 +13696,31 @@
         },
         "unread": {
           "description": "The look gave no answer: ios_front_problem says why where the Runtime knows, with acib's own word in acib_problem. Nothing is known of the phone then, so a control stays and the next refresh looks again."
+        }
+      }
+    },
+    "live_view_picture_absence": {
+      "description": "Why a press on a window's live video has no stored picture: the value live_view_picture_absence of live_view_press_after_absent, about the picture after the press. The picture before a press has busy and capacity in common with it. None of these words says anything against the press: it was made, and its own records tell how it ended.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewPictureAbsence"
+      },
+      "tokens": {
+        "busy": {
+          "description": "As many pictures as may wait to be stored were waiting, the one being stored among them, so this one was let go. Presses came faster than the pictures before them could be written."
+        },
+        "capacity": {
+          "description": "The disk's capacity gate takes no new material, so no file was written. The linked cause is the gate's refusal."
+        },
+        "unchanged": {
+          "description": "The video showed no picture newer than the one at the press by the time the picture after it was due. The screen did not change, or the video hangs: the two look alike here."
+        },
+        "stream_ended": {
+          "description": "The video ended, or its window did, before the picture after the press was due, so there was nothing left to take it from."
+        },
+        "store_failed": {
+          "description": "The picture was taken but could not be stored, or the Runtime was already stopping when it was to be taken. The linked cause names what failed, and so does the capture.failed record of the same request and action where writing it had begun."
         }
       }
     },
