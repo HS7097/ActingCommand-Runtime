@@ -22,14 +22,15 @@ use super::clock_slot_report::ledger_events;
 use super::gate_372k2::{slot_sources, slot_task};
 use super::*;
 use crate::SuspendedReadBudget;
+use crate::codes::{HostCode, HostLocation};
 use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    AuditInput, CONFIG_SUBSYSTEMS_FACT_KEY, EventAction, EventDraft, EventLinksDraft, EventOrigin,
-    EventPayloadDraft, FactValue, PerformanceContext, PolicyControlStateRecord,
-    PolicyDispatchEventData, PolicyExecutionEventData, PolicyFailureRecord,
-    PolicyJournalDispatchRecord, PolicyPayloadDraft, PolicyReasonRecord, RuntimeFactRecord,
-    RuntimeFactScope, RuntimePayloadDraft, TaskPayloadDraft,
+    AuditInput, CONFIG_SUBSYSTEMS_FACT_KEY, DiagnosticCode, DiagnosticDetailDraft, EventAction,
+    EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft, FactValue, PerformanceContext,
+    PolicyControlStateRecord, PolicyDispatchEventData, PolicyExecutionEventData,
+    PolicyFailureRecord, PolicyJournalDispatchRecord, PolicyPayloadDraft, PolicyReasonRecord,
+    RuntimeFactRecord, RuntimeFactScope, RuntimePayloadDraft, TaskPayloadDraft,
 };
 use actingcommand_ledger::{
     LedgerMaintenance, LedgerReadClock, Sha256SecretFingerprinter, ThreadStatementRecorder,
@@ -80,6 +81,14 @@ fn policy_origin() -> EventOrigin {
         EventSource::Scheduler,
         OriginModule::Policy,
         EventActor::Scheduler,
+    )
+}
+
+fn runtime_origin() -> EventOrigin {
+    EventOrigin::new(
+        EventSource::Runtime,
+        OriginModule::Runtime,
+        EventActor::Runtime,
     )
 }
 
@@ -278,32 +287,27 @@ impl Appender {
         )
     }
 
-    /// One scheduled run that entered, started a step and ended: its dispatch intent, its rows, its
-    /// terminal and the policy's record of `run.outcome`. The dispatch as a value record names it,
-    /// once the run is settled as `failures` failed runs in a row: the report reads the intent and
-    /// bounds the execution by the completion, here the execution record itself, and never reads the
-    /// admission, for which the run's first row stands.
-    pub(super) fn run(&self, run: FixtureRun<'_>, failures: u64) -> PolicyJournalDispatchRecord {
-        let FixtureRun {
-            at_unix_ms,
-            task_id,
-            instance_id,
-            decision_id,
-            outcome,
-        } = run;
-        let links = EventLinksDraft::default()
+    /// The links of one scheduled run.
+    pub(super) fn run_links(&self) -> EventLinksDraft {
+        EventLinksDraft::default()
             .with_instance_id(self.issuer.mint_instance_id().expect("instance id"))
             .with_request_id(self.issuer.mint_request_id().expect("request id"))
             .with_correlation_id(self.issuer.mint_correlation_id().expect("correlation id"))
             .with_task_id(self.issuer.mint_task_id().expect("task id"))
-            .with_run_id(self.issuer.mint_run_id().expect("run id"));
-        let runtime = EventOrigin::new(
-            EventSource::Runtime,
-            OriginModule::Runtime,
-            EventActor::Runtime,
-        );
+            .with_run_id(self.issuer.mint_run_id().expect("run id"))
+    }
+
+    /// The dispatch intent of `decision_id`, a run of the pair (`task_id`, `instance_id`) with the
+    /// links `links`; its sequence.
+    pub(super) fn intent(
+        &self,
+        at_unix_ms: u64,
+        links: &EventLinksDraft,
+        (task_id, instance_id): (&str, &str),
+        decision_id: &str,
+    ) -> u64 {
         let placeholder = |digit: char| format!("sha256:{}", digit.to_string().repeat(64));
-        let intent_sequence = self.append(
+        self.append(
             at_unix_ms,
             policy_origin(),
             links
@@ -328,8 +332,65 @@ impl Appender {
                 AuditInput::new(),
             )
             .into(),
+        )
+    }
+
+    /// The record of a start that refused to settle the run with the links `links`
+    /// (`policy_settlement_dispatch_unsettled`); its sequence.
+    pub(super) fn refusal(&self, at_unix_ms: u64, links: &EventLinksDraft) -> u64 {
+        const AT: HostLocation = HostLocation::HoldUnsettledDispatches;
+        self.append(
+            at_unix_ms,
+            runtime_origin(),
+            links.clone(),
+            RuntimePayloadDraft::failed(
+                DiagnosticCode::RuntimeDiagnostic,
+                EffectDisposition::NotPerformed,
+                Outcome::new(HostCode::PolicySettlementDispatchUnsettled),
+                DiagnosticDetailDraft::new("fixture", AT, "runtime_host", AT.as_str()),
+                AuditInput::new(),
+            )
+            .into(),
+        )
+    }
+
+    /// The policy's record of `run`, whose links are `links`, 100 ms after the run began; its
+    /// sequence.
+    pub(super) fn execution(&self, links: &EventLinksDraft, run: FixtureRun<'_>) -> u64 {
+        let observed_at_unix_ms = run.at_unix_ms + 100;
+        self.append(
+            observed_at_unix_ms,
+            policy_origin(),
+            links.clone(),
+            PolicyPayloadDraft::execution_recorded(
+                PolicyExecutionEventData {
+                    decision_id: run.decision_id.to_owned(),
+                    task_id: run.task_id.to_owned(),
+                    instance_id: run.instance_id.to_owned(),
+                    observed_at_unix_ms,
+                    outcome: run.outcome,
+                },
+                AuditInput::new(),
+            )
+            .into(),
+        )
+    }
+
+    /// One scheduled run that entered, started a step and ended: its dispatch intent, its rows, its
+    /// terminal and the policy's record of `run.outcome`. The dispatch as a value record names it,
+    /// once the run is settled as `failures` failed runs in a row: the report reads the intent and
+    /// bounds the execution by the completion, here the execution record itself, and never reads the
+    /// admission, for which the run's first row stands.
+    pub(super) fn run(&self, run: FixtureRun<'_>, failures: u64) -> PolicyJournalDispatchRecord {
+        let at_unix_ms = run.at_unix_ms;
+        let links = self.run_links();
+        let intent_sequence = self.intent(
+            at_unix_ms,
+            &links,
+            (run.task_id, run.instance_id),
+            run.decision_id,
         );
-        let failure = match &outcome {
+        let failure = match &run.outcome {
             PolicyExecutionOutcome::Failed { failure } => Some(failure.outcome.clone()),
             PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
                 None
@@ -373,28 +434,13 @@ impl Appender {
         for (offset, fact) in (1..).zip(facts) {
             let sequence = self.append(
                 at_unix_ms + offset * 10,
-                runtime.clone(),
+                runtime_origin(),
                 links.clone(),
                 TaskPayloadDraft::semantic(fact, AuditInput::new()).into(),
             );
             first_row.get_or_insert(sequence);
         }
-        let execution = self.append(
-            at_unix_ms + 100,
-            policy_origin(),
-            links,
-            PolicyPayloadDraft::execution_recorded(
-                PolicyExecutionEventData {
-                    decision_id: decision_id.to_owned(),
-                    task_id: task_id.to_owned(),
-                    instance_id: instance_id.to_owned(),
-                    observed_at_unix_ms: at_unix_ms + 100,
-                    outcome,
-                },
-                AuditInput::new(),
-            )
-            .into(),
-        );
+        let execution = self.execution(&links, run);
         PolicyJournalDispatchRecord {
             intent_sequence,
             admitted_sequence: first_row,

@@ -8,10 +8,10 @@
 //!
 //! - **The opening** ([`LedgerReportReader::open`]) pins one head: the format and the views, the
 //!   keyed meta row (head, head hash, `ready` marker), the stored rows ending at the head, the head
-//!   row and the row of the latest time, each authenticated, the rows of the index table
-//!   (`ledger_index`) the report names and the run index's extent. The contiguity of the history is
-//!   not read (`COUNT` walks every row; the background re-check and `ledger-maintenance verify
-//!   --full` prove it), nor any other row.
+//!   row and the row of the latest time, each authenticated, and the rows of the index table
+//!   (`ledger_index`) the report names. The contiguity of the history is not read (`COUNT` walks
+//!   every row; the background re-check and `ledger-maintenance verify --full` prove it), nor any
+//!   other row.
 //! - **Each further read** is one short read transaction, at the pinned head whatever the writer
 //!   committed since (the history's tables are only ever appended to): a page of one record type in
 //!   one order, the records at given sequences, a run's own records, or a policy task's dispatches
@@ -100,15 +100,16 @@ pub enum LedgerReportLink {
     Frame(FrameId),
 }
 
-/// The dispatch intents of a policy task the run index names
-/// ([`LedgerReportReader::task_dispatches`]).
+/// The newest dispatch intents of a policy task below a bound, as a run index that reaches the bound
+/// names them ([`LedgerReportReader::task_dispatches`]): no other dispatch of the task lies between
+/// the bound and the last of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerTaskDispatches {
     /// Their sequences, newest first.
     pub sequences: Vec<u64>,
-    /// Whether no other dispatch of the task can lie between them or, when fewer were read than
-    /// asked for, before them: false when the run index does not hold the ledger's rows from its
-    /// first record on through the asked bound, or when the deadline passed.
+    /// Whether the task has no dispatch before them when fewer were read than asked for: false when
+    /// the run index does not hold the ledger's rows from its first record on, so that an earlier
+    /// one may be missing.
     pub whole: bool,
 }
 
@@ -118,7 +119,6 @@ struct Opened {
     head_time_unix_ms: Option<u64>,
     latest_time_unix_ms: Option<u64>,
     index: Vec<(LedgerIndexRole, StoredIndexRow)>,
-    runs: Option<(u64, u64)>,
 }
 
 /// A report's reader of one SQLite root at one head (see the module's documentation). It writes
@@ -367,32 +367,35 @@ impl LedgerReportReader {
     /// The newest `limit` dispatch intents of the policy task `task_id` (on any instance) with a
     /// sequence below `before`, by the run index, inside its extent alone. A row of the index only
     /// names a record: the caller reads the record ([`Self::at`]).
+    ///
+    /// `None`: they were not read. The deadline passed first, or the index ends before `before`: it
+    /// may lag the ledger (a batch that could not write its rows, a gap the background fill has not
+    /// closed, `run_facts`), and a dispatch it lacks there would be newer than every one it holds,
+    /// so none of those is the newest. The extent is read in the transaction of the rows, so an
+    /// index the fill has reset since the opening is not taken for a whole one.
     pub fn task_dispatches(
         &self,
         task_id: &str,
         before: u64,
         limit: usize,
-    ) -> GlobalLedgerResult<LedgerTaskDispatches> {
-        let Some((from, through)) = self.opened.runs else {
-            return Ok(LedgerTaskDispatches {
-                sequences: Vec::new(),
-                whole: false,
-            });
-        };
-        let values = [
-            SqlValue::Text(task_id.to_owned()),
-            SqlValue::Integer(encode(from)),
-            SqlValue::Integer(encode(before.min(through.saturating_add(1)))),
-            SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
-        ];
-        let rows = self.bounded(|connection, budget| {
+    ) -> GlobalLedgerResult<Option<LedgerTaskDispatches>> {
+        let read = self.bounded(|connection, budget| {
+            let Some((from, _)) = run_facts::read_coverage(connection)?
+                .filter(|(_, through)| through.saturating_add(1) >= before)
+            else {
+                return Ok(None);
+            };
+            let values = [
+                SqlValue::Text(task_id.to_owned()),
+                SqlValue::Integer(encode(from)),
+                SqlValue::Integer(encode(before)),
+                SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+            ];
             read_rows_bound(connection, TASK_DISPATCHES, &values, budget, &mut 0, false)
+                .map(|rows| Some((from, rows)))
         })?;
-        let Some(rows) = rows else {
-            return Ok(LedgerTaskDispatches {
-                sequences: Vec::new(),
-                whole: false,
-            });
+        let Some((from, rows)) = read.flatten() else {
+            return Ok(None);
         };
         let sequences = rows
             .into_iter()
@@ -404,8 +407,8 @@ impl LedgerReportReader {
                 )),
             })
             .collect::<GlobalLedgerResult<Vec<_>>>()?;
-        let whole = through.saturating_add(1) >= before && (from <= 1 || sequences.len() >= limit);
-        Ok(LedgerTaskDispatches { sequences, whole })
+        let whole = from <= 1 || sequences.len() >= limit;
+        Ok(Some(LedgerTaskDispatches { sequences, whole }))
     }
 
     /// The records a statement selects, in ledger order; `None`: the deadline passed first.
@@ -517,7 +520,6 @@ fn open_at_head(
         head_time_unix_ms,
         latest_time_unix_ms,
         index: rows,
-        runs: run_facts::read_coverage(connection)?,
     })
 }
 

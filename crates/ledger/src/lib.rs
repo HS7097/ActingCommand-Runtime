@@ -82,7 +82,8 @@ pub use open_delay::LedgerOpenDelayGate;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use synthetic::{
     ProcessMemory, SyntheticInstance, SyntheticInversion, SyntheticLedgerReport,
-    SyntheticLedgerSpec, SyntheticMix, process_age_ms, process_memory, write_synthetic_ledger,
+    SyntheticLedgerSpec, SyntheticMix, SyntheticScheduleSpec, process_age_ms, process_memory,
+    write_synthetic_ledger, write_synthetic_schedule,
 };
 
 const ID_SCHEMA_VERSION: &str = "actingcommand.id.v0.1";

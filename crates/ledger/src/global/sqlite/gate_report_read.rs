@@ -7,11 +7,16 @@
 // - (b) the deadline is looked at inside a statement: wherever it passes, the next look stops the
 //   read, the pages read before it are kept and the read says it is not whole; an opening it stops
 //   answers no reader;
-// - (c) four times the history behind the same policy records costs the same reads no more than
-//   half as many SQLite steps again, and the same rows;
+// - (c) four times the history costs the reads of a report no more than half as many SQLite steps
+//   again, and the same rows: four times the earlier runs of the same 288 pairs (their dispatch
+//   intents, admissions, terminals, execution records, value records and planning signals), and four
+//   times the capture records after them;
 // - (d) a reader stays at the head it pinned, whatever the writer commits after;
 // - (e) a policy task's dispatches come from the run index, newest first, and a reader is told when
-//   the index does not hold the whole history.
+//   the index does not hold the whole history;
+// - (f) an index that ends before the asked bound answers no dispatch at all: one it lacks would be
+//   newer than every one it holds; and the index is judged as it is when its rows are read, not as
+//   it was at the opening.
 //
 // Real formal SQLite roots. The deadline is the fake read clock's (`LedgerReadClock`), which passes
 // after a number of looks; the work is counted in SQLite steps and rows. No sleep, no wall clock.
@@ -21,8 +26,9 @@ use super::super::plan_check::check_plan;
 use super::*;
 use crate::{
     LedgerReadClock, LedgerReadCounter, SyntheticInstance, SyntheticLedgerSpec,
-    write_synthetic_ledger,
+    SyntheticScheduleSpec, write_synthetic_ledger, write_synthetic_schedule,
 };
+use std::cmp::Reverse;
 use tempfile::TempDir;
 
 /// The step SQLite adds when it sorts rows for an ORDER BY.
@@ -33,9 +39,19 @@ const RUNS: usize = 10;
 const PAGE_ROWS: usize = 4;
 /// The steps between two looks at the deadline: far fewer than one page's statement takes.
 const CHECK_VM_STEPS: u32 = 5;
-/// The histories of (c): the records written behind the same runs.
-const SHORT_HISTORY: u64 = 3_000;
-const LONG_HISTORY: u64 = 12_000;
+/// The pairs of (c): each of the tasks on each instance.
+const SCHEDULE_INSTANCES: u64 = 32;
+const SCHEDULE_TASKS: u64 = 9;
+const SCHEDULE_PAIRS: usize = (SCHEDULE_INSTANCES * SCHEDULE_TASKS) as usize;
+const SCHEDULE_TASK: &str = "synthetic-task-00";
+/// The histories of (c): the rounds of the pairs' runs before their latest one, and the capture
+/// records after it.
+const SHORT_HISTORY: (u64, u64) = (2, 1_000);
+const LONG_HISTORY: (u64, u64) = (8, 4_000);
+const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+/// The pages and the look back of `actingd suspended`.
+const REPORT_PAGE_ROWS: usize = 256;
+const REPORT_LOOK_BACK_ROWS: usize = 64;
 
 /// A root with [`RUNS`] runs of one policy task, its writer closed: the sequences of their dispatch
 /// intents, newest first.
@@ -210,18 +226,46 @@ fn report_read_b_a_deadline_inside_a_statement_keeps_the_pages_before_it() {
     }
 }
 
-/// The reads a report makes of the runs of a root with `history` synthetic records behind them: the
-/// SQLite steps, and the sequences of the event rows read.
-fn reads_behind(history: u64) -> (u64, usize) {
-    let (_dir, database, intents) = root_with_runs();
+/// What the reads of a report cost on one root of (c), and the records of the scheduler it holds, by
+/// type.
+struct ReportReads {
+    steps: u64,
+    records: usize,
+    scheduled: BTreeMap<String, u64>,
+}
+
+/// The reads a report makes of a root whose pairs ran `earlier_rounds` times before their latest run
+/// and whose ledger goes on with `later_records` capture records: the pairs' value records, the
+/// planning signals back to the latest start, one task's dispatches with their records and one run's
+/// own records.
+fn reads_of((earlier_rounds, later_records): (u64, u64)) -> ReportReads {
+    let dir = tempfile::tempdir().expect("state root");
+    let (database, ledger) = formal_root(dir.path());
+    ledger.close().expect("close the writer");
+    let instance = |index: u64| SyntheticInstance {
+        alias: format!("fixture-instance-{index:02}"),
+        instance_id: serde_json::from_str(&format!("\"instance_{index:032x}\""))
+            .expect("a fixture instance id"),
+    };
+    let scheduled = write_synthetic_schedule(
+        &database,
+        &SyntheticScheduleSpec {
+            instances: (1..=SCHEDULE_INSTANCES).map(instance).collect(),
+            tasks: SCHEDULE_TASKS,
+            rounds: earlier_rounds + 1,
+            started_at_unix_ms: AT_MS,
+            round_interval_ms: WEEK_MS,
+        },
+    )
+    .expect("the scheduled runs");
     let mut spec = SyntheticLedgerSpec::new(
-        history,
+        later_records,
         vec![SyntheticInstance {
             alias: "fixture-instance-c".to_owned(),
             instance_id: serde_json::from_str(INSTANCE_ID).expect("a fixture instance id"),
         }],
     );
-    spec.first_timestamp_unix_ms = AT_MS + 1_000;
+    spec.first_timestamp_unix_ms = AT_MS + 60_000;
     let head = write_synthetic_ledger(&database, &spec)
         .expect("the synthetic history")
         .head_sequence;
@@ -240,47 +284,88 @@ fn reads_behind(history: u64) -> (u64, usize) {
     .expect("the opening")
     .expect("a deadline that never passes");
     assert_eq!(reader.head_sequence(), head);
-    let mut walked = Vec::new();
-    reader
-        .walk(&intents_walk(), &mut |page| {
-            walked.extend(page);
-            true
-        })
-        .expect("the walk");
+    let started = reader
+        .index_records(LedgerIndexRole::Lifecycle, "last_start")
+        .expect("the latest start")
+        .rows[0]
+        .event
+        .sequence();
+    // The value records are the latest round's alone, more than one chunk of them (`at`).
+    let pairs = reader
+        .index_records(LedgerIndexRole::State, "decision_memory/")
+        .expect("the pairs' value records");
     assert_eq!(
-        walked
-            .iter()
-            .map(PersistedEvent::sequence)
-            .collect::<Vec<_>>(),
-        intents
+        (pairs.rows.len(), pairs.end),
+        (SCHEDULE_PAIRS, LedgerReportEnd::Whole)
+    );
+    assert!(
+        pairs.rows.iter().all(|row| row.event.sequence() > started)
+            && pairs
+                .rows
+                .is_sorted_by_key(|row| Reverse(row.event.sequence())),
+        "the newest of each pair, newest first"
+    );
+    // The signals, page by page back to the first page that holds none since the start.
+    let mut since_the_start = 0;
+    let end = reader
+        .walk(
+            &LedgerReportWalk {
+                event_type: EventType::PolicyPlanningSignalObserved,
+                after: 0,
+                through: head,
+                order: LedgerReportOrder::NewestFirst,
+                page_rows: REPORT_PAGE_ROWS,
+            },
+            &mut |page| {
+                let of_the_start = page
+                    .iter()
+                    .filter(|event| event.sequence() > started)
+                    .count();
+                since_the_start += of_the_start;
+                of_the_start > 0
+            },
+        )
+        .expect("the signals");
+    assert_eq!(
+        (since_the_start, end),
+        (SCHEDULE_PAIRS, LedgerReportEnd::Whole)
     );
     let dispatches = reader
-        .task_dispatches(POLICY_TASK, head + 1, RUNS)
-        .expect("the task's dispatches");
-    assert_eq!(dispatches.sequences, intents);
+        .task_dispatches(SCHEDULE_TASK, head + 1, REPORT_LOOK_BACK_ROWS)
+        .expect("the task's dispatches")
+        .expect("the index reaches the head");
     assert_eq!(
-        reader
-            .at(&dispatches.sequences)
-            .expect("the records")
-            .rows
-            .len(),
-        RUNS
+        (dispatches.sequences.len(), dispatches.whole),
+        (REPORT_LOOK_BACK_ROWS, true)
     );
-    let run_id = *walked[0].links().run_id().expect("the newest run");
-    let run = LedgerReportLink::Run(run_id);
+    let records = reader.at(&dispatches.sequences).expect("the records").rows;
+    assert_eq!(records.len(), REPORT_LOOK_BACK_ROWS);
+    let newest = records
+        .iter()
+        .max_by_key(|event| event.sequence())
+        .expect("the newest dispatch");
+    let run_id = *newest.links().run_id().expect("its run");
     let terminal = reader
-        .linked_records(run, &[EventType::TaskCompleted], (intents[0], head))
+        .linked_records(
+            LedgerReportLink::Run(run_id),
+            &[EventType::TaskCompleted, EventType::TaskFailed],
+            (newest.sequence(), head),
+        )
         .expect("the run's records")
         .expect("read whole");
     assert_eq!(terminal.len(), 1, "{terminal:?}");
-    assert_eq!(
+    assert!(
         reader
-            .newest_run_record(run_id, EventType::TaskCompleted, (0, head))
-            .expect("the run's newest terminal")
-            .expect("read whole"),
-        terminal.first().cloned()
+            .newest_run_record(run_id, EventType::PolicyExecutionRecorded, (0, head))
+            .expect("the run's execution record")
+            .expect("read whole")
+            .is_some_and(|execution| execution.sequence() > terminal[0].sequence())
     );
-    let read = (counter.vm_steps(), counter.sequences_read().events.len());
+    let read = ReportReads {
+        steps: counter.vm_steps(),
+        records: counter.sequences_read().events.len(),
+        scheduled: scheduled.record_types,
+    };
     drop(counter);
     drop(clock);
     read
@@ -288,12 +373,29 @@ fn reads_behind(history: u64) -> (u64, usize) {
 
 #[test]
 fn report_read_c_the_steps_do_not_follow_the_history() {
-    let (short_steps, short_rows) = reads_behind(SHORT_HISTORY);
-    let (long_steps, long_rows) = reads_behind(LONG_HISTORY);
-    assert_eq!(long_rows, short_rows, "the same records are read");
+    let short = reads_of(SHORT_HISTORY);
+    let long = reads_of(LONG_HISTORY);
+    // What a read by type alone would read grows with the pairs' earlier runs.
+    for scanned in [
+        "policy.dispatch_intent",
+        "policy.dispatch_admitted",
+        "policy.execution_recorded",
+        "policy.control_state_recorded",
+        "policy.planning_signal_observed",
+        "task.failed",
+    ] {
+        assert_eq!(
+            long.scheduled[scanned],
+            short.scheduled[scanned] * (LONG_HISTORY.0 + 1) / (SHORT_HISTORY.0 + 1),
+            "setup: {scanned}"
+        );
+    }
+    assert_eq!(long.records, short.records, "the same records are read");
     assert!(
-        long_steps * 2 <= short_steps * 3,
-        "four times the history: {long_steps} steps against {short_steps}"
+        long.steps * 2 <= short.steps * 3,
+        "four times the history: {} steps against {}",
+        long.steps,
+        short.steps
     );
 }
 
@@ -333,19 +435,19 @@ fn report_read_e_a_tasks_dispatches_come_from_the_run_index_and_say_what_it_lack
         whole
             .task_dispatches(POLICY_TASK, intents[0], 3)
             .expect("the dispatches before the newest"),
-        LedgerTaskDispatches {
+        Some(LedgerTaskDispatches {
             sequences: intents[1..4].to_vec(),
             whole: true,
-        }
+        })
     );
     assert_eq!(
         whole
             .task_dispatches("neutral.other", intents[0], 3)
             .expect("another task's"),
-        LedgerTaskDispatches {
+        Some(LedgerTaskDispatches {
             sequences: Vec::new(),
             whole: true,
-        },
+        }),
         "the index holds the whole history, so there is none"
     );
 
@@ -363,16 +465,75 @@ fn report_read_e_a_tasks_dispatches_come_from_the_run_index_and_say_what_it_lack
         partial
             .task_dispatches(POLICY_TASK, intents[0], RUNS)
             .expect("the dispatches the index holds"),
-        LedgerTaskDispatches {
+        Some(LedgerTaskDispatches {
             sequences: intents[1..6].to_vec(),
             whole: false,
-        }
+        })
     );
     assert!(
         partial
             .task_dispatches(POLICY_TASK, intents[0], 2)
             .expect("two of them")
-            .whole
+            .is_some_and(|dispatches| dispatches.whole)
+    );
+    drop(clock);
+}
+
+#[test]
+fn report_read_f_an_index_that_ends_before_the_bound_answers_no_dispatch() {
+    let (_dir, database, intents) = root_with_runs();
+    let reader = reader(&database, CHECK_VM_STEPS);
+    let clock = LedgerReadClock::arm(u64::MAX);
+    // The index ends between two dispatches: it holds the third newest and not the second.
+    doctor(
+        &database,
+        &format!(
+            "UPDATE ledger_run_facts_extent SET through_sequence={}",
+            encode(intents[2])
+        ),
+    );
+    assert_eq!(
+        reader
+            .task_dispatches(POLICY_TASK, intents[0], 3)
+            .expect("the dispatches before the newest"),
+        None,
+        "the second newest is missing, so the third is not told in its place"
+    );
+    assert_eq!(
+        reader
+            .task_dispatches(POLICY_TASK, intents[2] + 2, 3)
+            .expect("one record past its end"),
+        None
+    );
+    assert_eq!(
+        reader
+            .task_dispatches(POLICY_TASK, intents[2] + 1, 3)
+            .expect("the dispatches through its end"),
+        Some(LedgerTaskDispatches {
+            sequences: intents[2..5].to_vec(),
+            whole: true,
+        })
+    );
+
+    // The fill resets an index the scrub found wrong, while the reader is open: every row goes.
+    doctor(
+        &database,
+        &format!(
+            "DELETE FROM ledger_run_facts;
+            UPDATE ledger_run_facts_extent SET from_sequence={},through_sequence={}",
+            encode(reader.head_sequence() + 1),
+            encode(reader.head_sequence())
+        ),
+    );
+    assert_eq!(
+        reader
+            .task_dispatches(POLICY_TASK, intents[0], 3)
+            .expect("the dispatches of an empty index"),
+        Some(LedgerTaskDispatches {
+            sequences: Vec::new(),
+            whole: false,
+        }),
+        "no dispatch is read, and that is not that there is none"
     );
     drop(clock);
 }

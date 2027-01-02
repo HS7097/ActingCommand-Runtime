@@ -738,22 +738,25 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
                 &checks,
                 LiftCheckTime::ONE_READ,
             );
-            // The ledger's own tables first; the packages and the frames, which take longest, last.
+            // Which pairs are paused first: the planning signals of two days or more may be many, and
+            // a deadline they use up leaves `suspended` and `lifted` read. What the shown runs tell
+            // and their frames, which take longest, and the suspended packages last.
             let controls = reads.controls()?;
             let pairs = reads.pairs(&controls)?;
-            let signals = reads.signals(listed_signal)?;
-            let clock_slots = clock_slots(&reads, &signals, compiled)?;
-            let remedies = remedies(&reads, &signals);
-            let held = held(&reads, &signals);
-            let reruns = reruns(&reads, &controls)?;
-            let break_ins = break_ins(&reads, &controls, break_in_settings);
-            let judged = Judge {
+            let judge = Judge {
                 reads: &reads,
                 view: &view,
                 procedure_refs: &procedure_refs,
                 artifact_root: state_root,
-            }
-            .pairs(&pairs, &mut warnings)?;
+            };
+            let paused = judge.pauses(&pairs)?;
+            let reruns = reruns(&reads, &controls)?;
+            let break_ins = break_ins(&reads, &controls, break_in_settings);
+            let signals = reads.signals(listed_signal)?;
+            let clock_slots = clock_slots(&reads, &signals, compiled)?;
+            let remedies = remedies(&reads, &signals);
+            let held = held(&reads, &signals);
+            let judged = judge.tables(paused, &mut warnings)?;
             let packs = packs(&reads, &signals, &view, &procedure_refs)?;
             complete = !reads.left_out();
             Tables {
@@ -778,21 +781,47 @@ fn report(inputs: &ReportInputs<'_>) -> Result<Value, SuspensionReportError> {
     Ok(Value::Object(report))
 }
 
-/// What became of one pair in the report.
-enum Judged {
-    Suspended(Value),
+/// The failure a pair's latest execution is.
+struct Failed<'p> {
+    read: &'p PairLatest,
+    failure: &'p PolicyFailureRecord,
+    code: CodeStr,
+    /// Its failure identity, when it reads back.
+    identity: Option<FailureIdentity>,
+    /// What it is shown as when its run has no terminal.
+    base: String,
+}
+
+/// What one pair is by its pause alone.
+enum Judged<'p> {
+    /// Its failure paused it and nothing lifted that: the members of its row known from the pause.
+    Suspended {
+        failed: Failed<'p>,
+        procedure_ref: Option<&'p String>,
+        paused: Value,
+        package: Value,
+    },
     Lifted(Value),
-    Repeating(Value),
+    /// It is not paused and its failure does not accumulate: the report lists it when it repeats.
+    MayRepeat(Failed<'p>),
     /// The report does not list it.
     Unlisted,
     /// It is paused, and what would say whether it is lifted was not read.
-    PauseUnread,
-    /// Its failure does not accumulate, and the run before it was not read.
-    RepeatUnread,
+    Unread,
+}
+
+/// The pairs judged by their pauses, in the order they were read, which is newest first, each with
+/// its warnings so far.
+struct JudgedPairs<'p> {
+    rows: Vec<(&'p Pair, Judged<'p>, Vec<String>)>,
+    /// Whether every paused pair was told from every other.
+    pauses_read: bool,
+    /// Whether every pair that may repeat is among them.
+    repeats_read: bool,
 }
 
 /// The pairs' three tables.
-struct JudgedPairs {
+struct PairTables {
     suspended: Table,
     lifted: Table,
     repeating: Table,
@@ -807,55 +836,80 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    /// The pairs judged, in the order they were read, which is newest first; each table is in the
-    /// order of its pairs, and so are the warnings of the pairs, which are added to `warnings`.
-    fn pairs(
+    /// Each pair by its pause: whether it is paused and whether that is lifted, which is all
+    /// `suspended` and `lifted` need to be read.
+    fn pauses<'p>(&'p self, pairs: &'p Pairs) -> Result<JudgedPairs<'p>, SuspensionReportError> {
+        let mut judged = JudgedPairs {
+            rows: Vec::with_capacity(pairs.rows.len()),
+            pauses_read: pairs.whole,
+            repeats_read: pairs.repeats_whole,
+        };
+        for pair in &pairs.rows {
+            let mut warnings = Vec::new();
+            match self.pause(pair, &mut warnings)? {
+                Judged::Unread => judged.pauses_read = false,
+                by_its_pause => judged.rows.push((&pair.pair, by_its_pause, warnings)),
+            }
+        }
+        Ok(judged)
+    }
+
+    /// The tables of the pairs `judged`, with what their runs tell and whether a pair repeats; each
+    /// table is in the order of its pairs, and so are the warnings of the pairs, which are added to
+    /// `warnings`.
+    fn tables(
         &self,
-        pairs: &Pairs,
+        judged: JudgedPairs<'_>,
         warnings: &mut Vec<String>,
-    ) -> Result<JudgedPairs, SuspensionReportError> {
+    ) -> Result<PairTables, SuspensionReportError> {
         let (mut suspended, mut lifted, mut repeating) =
             (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
-        let (mut pauses_read, mut repeats_read) = (pairs.whole, pairs.whole);
+        let mut repeats_read = judged.repeats_read;
         let mut warned = BTreeMap::<&Pair, Vec<String>>::new();
-        for pair in &pairs.rows {
-            let mut of_pair = Vec::new();
-            match self.pair(pair, &mut of_pair)? {
-                Judged::Suspended(row) => {
-                    suspended.insert(&pair.pair, row);
+        for (pair, by_its_pause, mut of_pair) in judged.rows {
+            match by_its_pause {
+                Judged::Suspended {
+                    failed,
+                    procedure_ref,
+                    paused,
+                    package,
+                } => {
+                    let row =
+                        self.suspended(&failed, (procedure_ref, paused, package), &mut of_pair)?;
+                    suspended.insert(pair, row);
                 }
                 Judged::Lifted(row) => {
-                    lifted.insert(&pair.pair, row);
+                    lifted.insert(pair, row);
                 }
-                Judged::Repeating(row) => {
-                    repeating.insert(&pair.pair, row);
-                }
-                Judged::Unlisted => {}
-                Judged::PauseUnread => {
-                    pauses_read = false;
-                    continue;
-                }
-                Judged::RepeatUnread => {
-                    repeats_read = false;
-                    continue;
-                }
+                Judged::MayRepeat(failed) => match self.repeating(&failed)? {
+                    Found::Read(row) => {
+                        repeating.insert(pair, row);
+                    }
+                    Found::Absent => {}
+                    Found::Unread => {
+                        repeats_read = false;
+                        continue;
+                    }
+                },
+                Judged::Unlisted | Judged::Unread => {}
             }
-            warned.insert(&pair.pair, of_pair);
+            warned.insert(pair, of_pair);
         }
         warnings.extend(warned.into_values().flatten());
-        Ok(JudgedPairs {
-            suspended: Table::new(suspended.into_values().collect(), pauses_read),
-            lifted: Table::new(lifted.into_values().collect(), pauses_read),
+        Ok(PairTables {
+            suspended: Table::new(suspended.into_values().collect(), judged.pauses_read),
+            lifted: Table::new(lifted.into_values().collect(), judged.pauses_read),
             repeating: Table::new(repeating.into_values().collect(), repeats_read),
         })
     }
 
-    /// One pair by its latest execution; its warnings are added to `warnings`.
-    fn pair(
-        &self,
-        read: &PairLatest,
+    /// One pair by its latest execution and, where that paused it, by its pause; its warnings are
+    /// added to `warnings`.
+    fn pause<'p>(
+        &'p self,
+        read: &'p PairLatest,
         warnings: &mut Vec<String>,
-    ) -> Result<Judged, SuspensionReportError> {
+    ) -> Result<Judged<'p>, SuspensionReportError> {
         let PairLatest {
             pair: (task_id, instance_id),
             latest,
@@ -882,166 +936,222 @@ impl Judge<'_> {
         let base = identity
             .as_ref()
             .map_or_else(|| recorded.clone(), |identity| identity.base.clone());
+        let failed = Failed {
+            read,
+            failure,
+            code: failure_code,
+            identity,
+            base,
+        };
         // Workflow #490 FR-1 (`contracts/policy-suspension.md`, "Lifting (R19)"): a pair of the
         // fact refresh is never held by a pause, so its paused failure is judged as any other
         // failure: never `suspended` nor `lifted`, `repeating` when it repeats.
-        if failure.disposition == PolicyFailureDisposition::PausedTask
-            && task_id != FACT_REFRESH_TASK_ID
+        if failure.disposition != PolicyFailureDisposition::PausedTask
+            || task_id == FACT_REFRESH_TASK_ID
         {
-            let procedure_ref = self.procedure_refs.get(task_id);
-            if procedure_ref.is_none() {
-                warnings.push(format!("task_not_in_catalog:{pair}"));
-            }
-            // A pause lifted by hand: a lift recorded for this pause, by the pair and its paused
-            // dispatch, as the running daemon reads it (`policy_control::pause_released_signal_id`),
-            // whenever it was recorded; its word when its outcome reads it back.
-            let released = crate::policy_control::pause_released_signal_id(
-                task_id,
-                instance_id,
-                &latest.decision_id,
-            );
-            let manual = match self.reads.signal(&released)? {
-                Found::Read(signal) => Some(
-                    signal
-                        .outcome
-                        .value("lift_reason")
-                        .cloned()
-                        .and_then(|word| serde_json::from_value::<TaskPauseLiftReason>(word).ok()),
-                ),
-                Found::Absent => None,
-                Found::Unread => return Ok(Judged::PauseUnread),
-            };
-            // Workflow #336 PKG-S3: what the pause recorded, from its failure identity alone.
-            let paused_packages = PausedPackages::of_identity(failure.failure_identity.as_deref());
-            let package = package_json(self.view, procedure_ref, &paused_packages)
-                .map_err(|_| lift_failed())?;
-            let paused = json!({
-                "execution_sequence": latest.sequence,
-                "observed_at_unix_ms": latest.observed_at_unix_ms,
-                "decision_id": latest.decision_id,
-                "run_id": latest.run_id.as_ref().map(identifier_text),
+            let may_repeat = failed
+                .identity
+                .as_ref()
+                .is_some_and(|identity| !identity.accumulates());
+            return Ok(if may_repeat {
+                Judged::MayRepeat(failed)
+            } else {
+                Judged::Unlisted
             });
-            // Workflow #361 M6: the first interrupted settlement in a row is lifted by the
-            // restart that recorded it, whatever the configuration (review P5).
-            let lift = if crate::policy_control::interruption_lifted_by_restart(
-                &failure_code,
-                failure.consecutive_same_error,
-            ) {
-                Some(("restart".to_owned(), "active"))
-            } else if manual.is_some() {
-                // The running daemon lifts it at its next check of the pair, as a lift the daemon
-                // wrote itself; no package is measured.
-                Some((MANUAL_LIFT.to_owned(), "next_evaluation"))
-            } else if let Some(procedure_ref) = procedure_ref {
-                let verdict = self
-                    .view
-                    .lifted(procedure_ref, &latest.decision_id, &paused_packages)
-                    .map_err(|_| lift_failed())?;
-                if !verdict.unmeasured.is_empty() {
-                    // A measurement the deadline ended tells nothing of the pause.
-                    if verdict.lifted.is_none() && self.reads.deadline_passed() {
-                        return Ok(Judged::PauseUnread);
-                    }
-                    warnings.push(format!("lift_check_hash_unmeasured:{pair}"));
-                }
-                // A package changed in place lifts the pause at the running daemon's next check
-                // of the pair, without a restart.
-                verdict.lifted.map(|lift| (lift.label(), "next_evaluation"))
-            } else {
-                None
-            };
-            if let Some((lifted_by, effective)) = lift {
-                let mut row = json!({
-                    "task_id": task_id,
-                    "instance_id": instance_id,
-                    "lifted_by": lifted_by,
-                    "effective": effective,
-                    "paused": paused,
-                    "package": package,
-                });
-                // A pause lifted by hand carries the word of why, when its record reads back.
-                if let Some(Some(reason)) = manual {
-                    row["lift_reason"] = serde_json::to_value(reason).map_err(|_| lift_failed())?;
-                }
-                return Ok(Judged::Lifted(row));
-            }
-            let told = self.run_tells(latest, &failure_code, &base, identity.is_some())?;
-            // The failed execution this suspension repeats, when it counted more than one.
-            let previous = if failure.consecutive_same_error > 1 {
-                match self.reads.before(read)? {
-                    Found::Read(previous)
-                        if matches!(previous.outcome, PolicyExecutionOutcome::Failed { .. }) =>
-                    {
-                        Found::Read(previous)
-                    }
-                    Found::Read(_) | Found::Absent => Found::Absent,
-                    Found::Unread => Found::Unread,
-                }
-            } else {
-                Found::Absent
-            };
-            let (frames, verdict) = frames(self.reads, self.artifact_root, &previous, latest)?;
-            if verdict == Some("different")
-                && identity.as_ref().is_some_and(FailureIdentity::accumulates)
-            {
-                warnings.push(format!("comparison_disagrees_with_record:{pair}"));
-            }
-            let previous_json = match &previous {
-                Found::Read(previous) => json!({
-                    "execution_sequence": previous.sequence,
-                    "disposition": execution_disposition(&previous.outcome),
-                    "run_id": previous.run_id.as_ref().map(identifier_text),
-                }),
-                Found::Absent | Found::Unread => Value::Null,
-            };
-            return Ok(Judged::Suspended(json!({
-                "task_id": task_id,
-                "instance_id": instance_id,
-                "procedure_ref": procedure_ref,
-                "failure": failure.outcome,
-                "failure_identity": failure.failure_identity,
-                "run_failure": told.run_failure,
-                "consecutive_same_error": failure.consecutive_same_error,
-                "effective_class": wire(&failure.effective_class),
-                // Workflow #469 H2 (register §1.398): why the settlement paused the pair, by the
-                // function the live pause takes it from, on the same execution record.
-                "pause_cause": crate::policy_control::pause_cause(failure)
-                    .map(crate::codes::PauseCause::as_str),
-                "severity": told.severity,
-                "paused": paused,
-                "previous": previous_json,
-                "step": told.step,
-                "detail": told.detail,
-                "package": package,
-                "frames": frames,
-                "lifts_when": LIFTS_WHEN,
-                "takeover": format!("actinglab run start {instance_id} <package>"),
-            })));
         }
-        // Repeating: a failure that does not accumulate, after a failure with its prefix.
-        let Some(identity) = identity.filter(|identity| !identity.accumulates()) else {
-            return Ok(Judged::Unlisted);
+        let procedure_ref = self.procedure_refs.get(task_id);
+        if procedure_ref.is_none() {
+            warnings.push(format!("task_not_in_catalog:{pair}"));
+        }
+        // A pause lifted by hand: a lift recorded for this pause, by the pair and its paused
+        // dispatch, as the running daemon reads it (`policy_control::pause_released_signal_id`),
+        // whenever it was recorded; its word when its outcome reads it back.
+        let released = crate::policy_control::pause_released_signal_id(
+            task_id,
+            instance_id,
+            &latest.decision_id,
+        );
+        let manual = match self.reads.signal(&released)? {
+            Found::Read(signal) => Some(
+                signal
+                    .outcome
+                    .value("lift_reason")
+                    .cloned()
+                    .and_then(|word| serde_json::from_value::<TaskPauseLiftReason>(word).ok()),
+            ),
+            Found::Absent => None,
+            Found::Unread => return Ok(Judged::Unread),
         };
+        // Workflow #336 PKG-S3: what the pause recorded, from its failure identity alone.
+        let paused_packages = PausedPackages::of_identity(failure.failure_identity.as_deref());
+        let package =
+            package_json(self.view, procedure_ref, &paused_packages).map_err(|_| lift_failed())?;
+        let paused = json!({
+            "execution_sequence": latest.sequence,
+            "observed_at_unix_ms": latest.observed_at_unix_ms,
+            "decision_id": latest.decision_id,
+            "run_id": latest.run_id.as_ref().map(identifier_text),
+        });
+        // Workflow #361 M6: the first interrupted settlement in a row is lifted by the
+        // restart that recorded it, whatever the configuration (review P5).
+        let lift = if crate::policy_control::interruption_lifted_by_restart(
+            &failed.code,
+            failure.consecutive_same_error,
+        ) {
+            Some(("restart".to_owned(), "active"))
+        } else if manual.is_some() {
+            // The running daemon lifts it at its next check of the pair, as a lift the daemon
+            // wrote itself; no package is measured.
+            Some((MANUAL_LIFT.to_owned(), "next_evaluation"))
+        } else if let Some(procedure_ref) = procedure_ref {
+            let verdict = self
+                .view
+                .lifted(procedure_ref, &latest.decision_id, &paused_packages)
+                .map_err(|_| lift_failed())?;
+            if !verdict.unmeasured.is_empty() {
+                // A measurement the deadline ended tells nothing of the pause.
+                if verdict.lifted.is_none() && self.reads.deadline_passed() {
+                    return Ok(Judged::Unread);
+                }
+                warnings.push(format!("lift_check_hash_unmeasured:{pair}"));
+            }
+            // A package changed in place lifts the pause at the running daemon's next check
+            // of the pair, without a restart.
+            verdict.lifted.map(|lift| (lift.label(), "next_evaluation"))
+        } else {
+            None
+        };
+        let Some((lifted_by, effective)) = lift else {
+            return Ok(Judged::Suspended {
+                failed,
+                procedure_ref,
+                paused,
+                package,
+            });
+        };
+        let mut row = json!({
+            "task_id": task_id,
+            "instance_id": instance_id,
+            "lifted_by": lifted_by,
+            "effective": effective,
+            "paused": paused,
+            "package": package,
+        });
+        // A pause lifted by hand carries the word of why, when its record reads back.
+        if let Some(Some(reason)) = manual {
+            row["lift_reason"] = serde_json::to_value(reason).map_err(|_| lift_failed())?;
+        }
+        Ok(Judged::Lifted(row))
+    }
+
+    /// The row of a suspended pair: its failure, the members known from its pause
+    /// (`procedure_ref`, `paused` and `package`), what its run tells, the failed execution the
+    /// suspension repeats and the two error frames; its warning is added to `warnings`.
+    fn suspended(
+        &self,
+        failed: &Failed<'_>,
+        (procedure_ref, paused, package): (Option<&String>, Value, Value),
+        warnings: &mut Vec<String>,
+    ) -> Result<Value, SuspensionReportError> {
+        let Failed {
+            read,
+            failure,
+            code,
+            ..
+        } = failed;
+        let (task_id, instance_id) = &read.pair;
+        let latest = &read.latest;
+        let told = self.run_tells(latest, code, &failed.base, failed.identity.is_some())?;
+        // The failed execution this suspension repeats, when it counted more than one.
+        let previous = if failure.consecutive_same_error > 1 {
+            match self.reads.before(read)? {
+                Found::Read(previous)
+                    if matches!(previous.outcome, PolicyExecutionOutcome::Failed { .. }) =>
+                {
+                    Found::Read(previous)
+                }
+                Found::Read(_) | Found::Absent => Found::Absent,
+                Found::Unread => Found::Unread,
+            }
+        } else {
+            Found::Absent
+        };
+        let (frames, verdict) = frames(self.reads, self.artifact_root, &previous, latest)?;
+        if verdict == Some("different")
+            && failed
+                .identity
+                .as_ref()
+                .is_some_and(FailureIdentity::accumulates)
+        {
+            warnings.push(format!(
+                "comparison_disagrees_with_record:{task_id}/{instance_id}"
+            ));
+        }
+        let previous_json = match &previous {
+            Found::Read(previous) => json!({
+                "execution_sequence": previous.sequence,
+                "disposition": execution_disposition(&previous.outcome),
+                "run_id": previous.run_id.as_ref().map(identifier_text),
+            }),
+            Found::Absent | Found::Unread => Value::Null,
+        };
+        Ok(json!({
+            "task_id": task_id,
+            "instance_id": instance_id,
+            "procedure_ref": procedure_ref,
+            "failure": failure.outcome,
+            "failure_identity": failure.failure_identity,
+            "run_failure": told.run_failure,
+            "consecutive_same_error": failure.consecutive_same_error,
+            "effective_class": wire(&failure.effective_class),
+            // Workflow #469 H2 (register §1.398): why the settlement paused the pair, by the
+            // function the live pause takes it from, on the same execution record.
+            "pause_cause": crate::policy_control::pause_cause(failure)
+                .map(crate::codes::PauseCause::as_str),
+            "severity": told.severity,
+            "paused": paused,
+            "previous": previous_json,
+            "step": told.step,
+            "detail": told.detail,
+            "package": package,
+            "frames": frames,
+            "lifts_when": LIFTS_WHEN,
+            "takeover": format!("actinglab run start {instance_id} <package>"),
+        }))
+    }
+
+    /// The row of a pair whose failure does not accumulate, when the failure before it has its
+    /// prefix; `Absent` when it does not repeat.
+    fn repeating(&self, failed: &Failed<'_>) -> Result<Found<Value>, SuspensionReportError> {
+        let Failed {
+            read,
+            failure,
+            code,
+            ..
+        } = failed;
+        let (task_id, instance_id) = &read.pair;
+        let latest = &read.latest;
         let previous = match self.reads.before(read)? {
             Found::Read(previous) => previous,
-            Found::Absent => return Ok(Judged::Unlisted),
-            Found::Unread => return Ok(Judged::RepeatUnread),
+            Found::Absent => return Ok(Found::Absent),
+            Found::Unread => return Ok(Found::Unread),
         };
+        let prefix = failed.identity.as_ref().map(FailureIdentity::prefix);
         let repeats = match &previous.outcome {
             PolicyExecutionOutcome::Failed { failure } => failure
                 .failure_identity
                 .as_deref()
                 .and_then(FailureIdentity::parse)
-                .is_some_and(|previous| previous.prefix() == identity.prefix()),
+                .is_some_and(|previous| Some(previous.prefix()) == prefix),
             PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
                 false
             }
         };
         if !repeats {
-            return Ok(Judged::Unlisted);
+            return Ok(Found::Absent);
         }
-        let told = self.run_tells(latest, &failure_code, &base, true)?;
-        Ok(Judged::Repeating(json!({
+        let told = self.run_tells(latest, code, &failed.base, true)?;
+        Ok(Found::Read(json!({
             "task_id": task_id,
             "instance_id": instance_id,
             "failure": failure.outcome,

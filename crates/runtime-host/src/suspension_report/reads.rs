@@ -8,9 +8,9 @@
 //!   (`decision_memory/<instance>/<task>` of `ledger_index`, `contracts/ledger-observer.md`): its
 //!   owed rerun, its break-in and the sequences of its latest dispatches. The latest execution is
 //!   read at those sequences and by its run's link index; the one before it, which the report shows
-//!   only for a failure that repeats, by the run index. Executions recorded after the latest value
-//!   record (a crash between the two, or a ledger without value records) are read by their type, as
-//!   a start applies them.
+//!   only for a failure that repeats, by the run index, which may lag the ledger and then tells
+//!   nothing. Executions recorded after the latest value record (a crash between the two, or a
+//!   ledger without value records) are read by their type, as a start applies them.
 //! - **The planning signals** of the range the report says (`signals_since`): since the latest daemon
 //!   start, and the 48 h before the ledger's latest event, newest first.
 //! - **A single signal** of any age (a pause lifted by hand, what became of an owed rerun) by its id
@@ -136,10 +136,12 @@ pub(super) struct PairLatest {
     before: Before,
 }
 
-/// The pairs whose latest execution was read, and whether that is every pair.
+/// The pairs whose latest execution was read, whether that is every pair, and whether it is every
+/// pair but for some that are not paused and may repeat (`repeats_whole` false).
 pub(super) struct Pairs {
     pub(super) rows: Vec<PairLatest>,
     pub(super) whole: bool,
+    pub(super) repeats_whole: bool,
 }
 
 /// The `goal_missed` planning signals of the report's range that it lists, in ledger order, and
@@ -165,6 +167,8 @@ pub(super) struct Reads<'a> {
     start: Option<(u64, u64)>,
     /// Whether anything the report shows was left unread.
     left_out: Cell<bool>,
+    /// Whether the latest execution of a pair that is not paused was left unread ([`Pairs`]).
+    repeat_left_out: Cell<bool>,
 }
 
 type Read<T> = Result<T, SuspensionReportError>;
@@ -210,6 +214,7 @@ impl<'a> Reads<'a> {
             state_root,
             start,
             left_out: Cell::new(false),
+            repeat_left_out: Cell::new(false),
         }))
     }
 
@@ -309,6 +314,7 @@ impl<'a> Reads<'a> {
             return Ok(Pairs {
                 rows: Vec::new(),
                 whole: false,
+                repeats_whole: false,
             });
         };
         let named = controls
@@ -354,6 +360,7 @@ impl<'a> Reads<'a> {
         Ok(Pairs {
             rows: unrecorded,
             whole,
+            repeats_whole: whole && !self.repeat_left_out.get(),
         })
     }
 
@@ -526,18 +533,23 @@ impl<'a> Reads<'a> {
         if let Some(recorded) = recorded {
             return Ok(found(recorded, None));
         }
-        // No dispatch named counts. The count of failures in a row through the completed one says
-        // whether a failure lies before it: zero, and the pair's latest is a success or none.
+        // No dispatch named counts: the latest that does is before the completed one.
         let Some(newest) = named
             .iter()
             .find(|dispatch| dispatch.completed_sequence.is_some())
-            .filter(|dispatch| dispatch.failures != Some(0))
         else {
             return Ok(Found::Absent);
         };
         Ok(match self.look_back(pair, newest.intent_sequence)? {
             Found::Read(latest) => found(latest, None),
             Found::Absent => Found::Absent,
+            // No failed run in a row ends at the completed dispatch: what lies before it is a
+            // success, a run a maintenance page ended, which is not counted and pauses nothing, or
+            // none. So the pair is not paused, whatever was not read; whether it repeats is not told.
+            Found::Unread if newest.failures == Some(0) => {
+                self.repeat_left_out.set(true);
+                Found::Absent
+            }
             Found::Unread => Found::Unread,
         })
     }
@@ -600,15 +612,20 @@ impl<'a> Reads<'a> {
     }
 
     /// The latest execution of `pair` that counts among the dispatches before the one whose intent
-    /// is at `before`: its task's dispatches by the run index, newest first.
+    /// is at `before`: its task's dispatches by the run index, newest first. An index that lags the
+    /// ledger and ends before `before` tells none of them (`Unread`): the pair's latest may be one
+    /// it lacks, and an earlier one in its place could show a pause as lifted that is not.
     fn look_back(&self, pair: &Pair, before: u64) -> Read<Found<Execution>> {
         let (task_id, instance_id) = pair;
         let mut before = before;
         for _ in 0..LOOK_BACK_PAGES {
-            let dispatches = self
+            let Some(dispatches) = self
                 .ledger
                 .task_dispatches(task_id, before, LOOK_BACK_ROWS)
-                .map_err(|error| self.unavailable(&error))?;
+                .map_err(|error| self.unavailable(&error))?
+            else {
+                return Ok(Found::Unread);
+            };
             let read = self
                 .ledger
                 .at(&dispatches.sequences)
@@ -821,15 +838,15 @@ fn latest_dispatches(state: &PolicyControlStateRecord) -> Vec<PolicyJournalDispa
     dispatches
 }
 
-/// Whether a failure may lie before `latest`, which ends `failures` failed runs of its pair in a row
-/// (`None`: not known). A run a maintenance page ended is not counted in them, so it says nothing
-/// of the one before it.
+/// Whether a failure the report would show may lie before `latest`, which ends `failures` failed
+/// runs of its pair in a row (`None`: not known). A run a maintenance page ended that its settlement
+/// settled by a condition is not counted in them, so before a run of that same end the count says
+/// nothing; before any other failure such a run is none it repeats.
 fn earlier_failure(latest: &Execution, failures: Option<u64>) -> bool {
     match &latest.outcome {
         PolicyExecutionOutcome::Failed { failure } => {
             failures.is_none_or(|failures| failures > 1)
-                || (failure.condition.is_some()
-                    && crate::policy_control::maintenance_end(&failure.outcome))
+                || crate::policy_control::maintenance_end(&failure.outcome)
         }
         PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => false,
     }

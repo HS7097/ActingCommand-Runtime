@@ -9,23 +9,36 @@
 //   now give, and a game root broken since changes nothing of it and adds no warning.
 // - b: without that generation the rules are composed now, and the report says so and why: there is
 //   none, it is no composition, or the ledger does not name it.
-// - c: the pairs and the last two days' activity are what the report's work follows: the same
-//   policy records with four times the history after them cost it no more than half as many SQLite
-//   steps again, and the same rows.
+// - c: the pairs and the last two days' activity are what the report's work follows: with four times
+//   the earlier runs of the same 288 pairs (every record of them a read by type alone would scan) and
+//   four times the capture records after them it costs no more than half as many SQLite steps again,
+//   and reads the same rows.
 // - d: whatever look the deadline passes at, in the middle of a statement too, a table that is a
 //   list is the whole report's list; one that was not read whole is `null`, never an empty list, and
 //   named in `unread`, and its rows that were read stay, as the whole report has them
-//   (`read_in_part`).
+//   (`read_in_part`). Which pairs are paused is read before the planning signals: where `suspended`
+//   was not read, no table of the signals was, and a deadline passes between the two.
 // - e: a pair that ran for the last time long before the range of the planning signals is listed by
 //   its latest counting run, found through its value record, with the run before it, found through
 //   the run index; the planning signals reach back to the latest daemon start and 48 h, and the
 //   report says so (`signals_since`).
+// - f: a run index that lags the ledger and ends between two dispatches of a pair tells nothing of
+//   the pair: `suspended` and `lifted` are `null` and named, where the dispatch the index still holds
+//   would have shown the pair as lifted while it is paused. A pair no failure in a row of which ends
+//   at its latest completed dispatch is not paused whatever the index lacks: then only `repeating` is.
+// - g: the rows of the report are those of a read of every dispatch intent and every execution record
+//   of the ledger, as the report read them until 0.12.205, row by row: for every history of three runs
+//   over a success, a pause, a failure that does not accumulate, a maintenance end, a stop and a late
+//   settlement, and for every history of two with an interrupted settlement too, whose last execution
+//   was recorded after the latest value record.
 //
 // Closed state roots an offline writer extends (`gate_rl1c_fix2::Appender`), and RL-1c's
 // composer-mode host (`gate_rl1c::Scene`). Work is counted in SQLite steps, rows and packages read;
 // a deadline is the fake read clock's. No sleep, no wall clock.
 
+use super::clock_slot_report::ledger_events;
 use super::gate_386_sr3::REFUSED_ID;
+use super::gate_468_s4b::{rewrite_run_index, stored};
 use super::gate_rl1b::{GAME_A, SERVER_A, bundle, schedule_a, write_json};
 use super::gate_rl1c::Scene;
 use super::gate_rl1c_fix2::{
@@ -34,17 +47,24 @@ use super::gate_rl1c_fix2::{
 use super::gate_rl1c_follow::spread;
 use super::*;
 use crate::SuspendedReadBudget;
+use crate::codes::{HostCode, MaintenanceCode};
+use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage, identifier_text};
 use crate::host::DECLARATIONS_READ_FOR_TEST;
 use crate::pack_admission::PackAdmissionHold;
-use actingcommand_contract::FactValue;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{
+    EventLinksDraft, FactValue, PolicyConditionSettlement, PolicyFailureRecord,
+    PolicyJournalDispatchRecord, RuntimePayload, scheduled_failure_code_str,
+};
 use actingcommand_ledger::{
-    LedgerReadClock, SyntheticInstance, SyntheticLedgerSpec, ThreadStatementRecorder,
-    write_synthetic_ledger,
+    LedgerReadClock, SyntheticInstance, SyntheticLedgerSpec, SyntheticScheduleSpec,
+    ThreadStatementRecorder, write_synthetic_ledger, write_synthetic_schedule,
 };
 use actingcommand_policy::PolicyCode;
 use actingcommand_runtime_database::{DatabaseLocation, RuntimeDatabase};
 use serde_json::{Value, json};
+use std::ops::Range;
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The head of the fixtures with a history.
@@ -250,61 +270,63 @@ fn diag_s2_b_without_a_generation_in_use_the_rules_are_composed_now_and_the_repo
     assert_eq!(warnings(&report).first(), warning.as_ref(), "{report:#}");
 }
 
-/// The pairs of the large shape: [`SHAPE_TASKS`] tasks on each of [`SHAPE_INSTANCES`] instances,
-/// every third pair paused and the others settled as successes.
-const SHAPE_INSTANCES: usize = 12;
-const SHAPE_TASKS: usize = 5;
-const SHORT_HISTORY: u64 = 3_000;
-const LONG_HISTORY: u64 = 12_000;
+/// The pairs of the large shape: [`SHAPE_TASKS`] tasks on each of [`SHAPE_INSTANCES`] instances, more
+/// than one statement or one page takes of them (256). Every third pair fails and is paused in each
+/// round (`SyntheticScheduleSpec`).
+const SHAPE_INSTANCES: u64 = 32;
+const SHAPE_TASKS: u64 = 9;
+const SHAPE_PAIRS: u64 = SHAPE_INSTANCES * SHAPE_TASKS;
+/// The histories: the rounds of the pairs' runs before their latest one, and the capture records
+/// after it. Even the short one holds more old records than the last page of a walk or of a look
+/// back takes, so that both reports read the same rows.
+const SHORT_HISTORY: (u64, u64) = (2, 1_000);
+const LONG_HISTORY: (u64, u64) = (8, 4_000);
 
-/// The SQLite steps and rows of a report on a root with the large shape's pairs and `history`
-/// synthetic records after them, and how many pairs it lists as suspended.
-fn work_behind(history: u64) -> (u64, u64, usize) {
+/// The SQLite steps and rows of a report on a root of the large shape whose pairs ran
+/// `earlier_rounds` times before their latest run and whose ledger goes on with `later_records`
+/// capture records.
+fn work_behind((earlier_rounds, later_records): (u64, u64)) -> (u64, u64) {
     let root = TempDir::new().expect("the state root");
     super::lean_scale::formal_root(root.path());
-    let appender = Appender::open(&root);
-    let mut at_unix_ms = NOW_UNIX_MS - 2 * HOUR_MS;
-    appender.started(at_unix_ms);
-    let mut paused_pairs = 0;
-    for instance in 0..SHAPE_INSTANCES {
-        let instance_id = format!("fixture-shape-{instance:02}");
-        for task in 0..SHAPE_TASKS {
-            at_unix_ms += 1_000;
-            let task_id = format!("fixture.diag-s2.shape-{task}");
-            let fails = (instance + task).is_multiple_of(3);
-            let (outcome, failures) = if fails {
-                paused_pairs += 1;
-                (paused(at_unix_ms, 1), 1)
-            } else {
-                (PolicyExecutionOutcome::Succeeded { runtime_ms: 1_000 }, 0)
-            };
-            let dispatch = appender.run(
-                FixtureRun {
-                    at_unix_ms,
-                    task_id: &task_id,
-                    instance_id: &instance_id,
-                    decision_id: &format!("decision.diag-s2.shape-{instance:02}-{task}"),
-                    outcome,
-                },
-                failures,
-            );
-            appender.control(
-                at_unix_ms + 200,
-                (task_id.as_str(), instance_id.as_str()),
-                vec![dispatch],
-            );
-        }
+    let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
+    let instance = |index: u64| SyntheticInstance {
+        alias: format!("fixture-shape-{index:02}"),
+        instance_id: serde_json::from_str(&format!("\"instance_{index:032x}\""))
+            .expect("a fixture instance id"),
+    };
+    let scheduled = write_synthetic_schedule(
+        &database,
+        &SyntheticScheduleSpec {
+            instances: (1..=SHAPE_INSTANCES).map(instance).collect(),
+            tasks: SHAPE_TASKS,
+            rounds: earlier_rounds + 1,
+            started_at_unix_ms: NOW_UNIX_MS - 2 * HOUR_MS,
+            round_interval_ms: 7 * 24 * HOUR_MS,
+        },
+    )
+    .expect("the scheduled runs");
+    // What a report that read a type whole would read, which the report read until 0.12.205.
+    for scanned in [
+        "policy.dispatch_intent",
+        "policy.dispatch_admitted",
+        "policy.execution_recorded",
+        "policy.control_state_recorded",
+        "policy.planning_signal_observed",
+    ] {
+        assert_eq!(
+            scheduled.record_types[scanned],
+            SHAPE_PAIRS * (earlier_rounds + 1),
+            "setup: {scanned}"
+        );
     }
-    appender.close();
     let mut spec = SyntheticLedgerSpec::new(
-        history,
+        later_records,
         vec![SyntheticInstance {
             alias: "fixture-synthetic".to_owned(),
             instance_id: super::lean_scale::scale_instance_id(),
         }],
     );
     spec.first_timestamp_unix_ms = NOW_UNIX_MS;
-    let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
     write_synthetic_ledger(&database, &spec).expect("the synthetic history");
     drop(database);
 
@@ -313,24 +335,31 @@ fn work_behind(history: u64) -> (u64, u64, usize) {
     let statements = recorder.take();
     drop(recorder);
     assert_eq!(report["unread"], json!([]), "{report:#}");
-    let listed = report["suspended"]
+    let suspended = report["suspended"]
         .as_array()
-        .unwrap_or_else(|| panic!("the suspended pairs: {report:#}"))
-        .len();
-    assert_eq!(listed, paused_pairs, "{report:#}");
+        .unwrap_or_else(|| panic!("the suspended pairs: {report:#}"));
+    assert_eq!(suspended.len() as u64, SHAPE_PAIRS / 3);
+    for pair in suspended {
+        assert!(
+            pair["previous"]["execution_sequence"].is_u64(),
+            "the failed run before it, by the run index: {pair:#}"
+        );
+    }
+    assert_eq!(
+        report["clock_slots_total"],
+        json!(SHAPE_PAIRS),
+        "the signals of the latest round, and none before it"
+    );
     (
         statements.iter().map(|run| run.vm_steps).sum(),
         statements.iter().map(|run| run.rows).sum(),
-        listed,
     )
 }
 
 #[test]
 fn diag_s2_c_the_reports_work_follows_its_pairs_and_not_the_ledgers_length() {
-    let (short_steps, short_rows, listed) = work_behind(SHORT_HISTORY);
-    let (long_steps, long_rows, still_listed) = work_behind(LONG_HISTORY);
-    assert!(listed > 0, "setup: pairs to list");
-    assert_eq!(still_listed, listed);
+    let (short_steps, short_rows) = work_behind(SHORT_HISTORY);
+    let (long_steps, long_rows) = work_behind(LONG_HISTORY);
     assert_eq!(long_rows, short_rows, "the same rows are read");
     assert!(
         long_steps * 2 <= short_steps * 3,
@@ -441,14 +470,26 @@ fn diag_s2_d_a_deadline_leaves_an_unread_table_null_and_named_and_keeps_the_rows
         "{complete:#}"
     );
     let looks = looks_of_whole_report(&root);
-    let (mut kept_in_part, mut read_and_unread) = (0, 0);
+    let (mut kept_in_part, mut read_and_unread, mut paused_without_signals) = (0, 0, 0);
     for ahead in 0..looks {
         let report = report_at(&root, ahead);
         assert_unread_is_named(&report, &complete, ahead);
         kept_in_part += u64::from(report.get("read_in_part").is_some());
         let unread = report["unread"].as_array().map_or(0, Vec::len);
         read_and_unread += u64::from(unread > 0 && unread < TABLES.len());
+        // The signals are read once every pair's pause is judged.
+        let signals_read = !report["remedies"].is_null();
+        let pauses_read = report["suspended"].is_array() && report["lifted"].is_array();
+        assert!(
+            pauses_read || !signals_read,
+            "{ahead}: the signals were read before the pauses: {report:#}"
+        );
+        paused_without_signals += u64::from(pauses_read && !signals_read);
     }
+    assert!(
+        paused_without_signals > 0,
+        "a deadline the signals use up leaves the pauses read ({looks} looks)"
+    );
     assert!(
         kept_in_part > 0,
         "a deadline passed in the middle of a table ({looks} looks)"
@@ -622,4 +663,665 @@ fn diag_s2_e_an_old_pair_is_found_by_the_indexes_and_old_signals_are_not_read() 
         ["signal:remedy:stopped:one-day"],
         "{report:#}"
     );
+}
+
+/// How a scheduled run ended, as the policy records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    Succeeded,
+    /// It failed and paused its pair.
+    Paused,
+    /// It failed with an error that does not accumulate.
+    NotAccumulating,
+    /// A maintenance page ended it and a condition settled it: no failure in a row.
+    Maintenance,
+    /// A person stopped it: it does not count for its pair.
+    Stopped,
+    /// An earlier start refused to settle it and a later one settled it as interrupted: it does not
+    /// count for its pair either.
+    Late,
+    /// The next start settled it as interrupted: the first in a row is lifted by that start.
+    Interrupted,
+}
+
+/// The ends of (g): a history of two runs is made of all of them, one of three of those before the
+/// last.
+static ENDS: [End; 7] = [
+    End::Succeeded,
+    End::Paused,
+    End::NotAccumulating,
+    End::Maintenance,
+    End::Stopped,
+    End::Late,
+    End::Interrupted,
+];
+
+/// The failures of a pair as its settlements leave them: those in a row, which the value record
+/// keeps (`policy_host::failures_through`), and those of its latest error, which the execution
+/// record keeps.
+#[derive(Debug, Clone, Copy, Default)]
+struct Failures {
+    in_a_row: u64,
+    of_one_error: Option<(End, u16)>,
+}
+
+impl Failures {
+    /// Settles a run that ended as `end`: the count its own execution record keeps.
+    fn settle(&mut self, end: End) -> u16 {
+        let before = self.of_one_error;
+        let count = match before {
+            Some((same, count)) if same == end => count + 1,
+            _ => 1,
+        };
+        match end {
+            End::Succeeded => *self = Self::default(),
+            End::Paused | End::NotAccumulating | End::Interrupted => {
+                self.in_a_row += 1;
+                self.of_one_error = Some((end, count));
+            }
+            End::Maintenance => return before.map_or(0, |(_, count)| count),
+            End::Stopped | End::Late => {}
+        }
+        count
+    }
+}
+
+/// The policy's record of the run `decision_id` that ended as `end`, the `count`th of its error in a
+/// row.
+fn outcome_of(end: End, count: u16, at_unix_ms: u64, decision_id: &str) -> PolicyExecutionOutcome {
+    let not_accumulating = |base: &str| {
+        FailureIdentity {
+            base: base.to_owned(),
+            key: "0".repeat(12),
+            main: IdentityPackage {
+                id_hash: "0a1b2c3d".to_owned(),
+                hash: "0123456789ab".to_owned(),
+            },
+            layers: Vec::new(),
+            frame: IdentityFrame::unique(decision_id),
+        }
+        .encode()
+    };
+    let PolicyExecutionOutcome::Failed { mut failure } = paused(at_unix_ms, count) else {
+        panic!("a paused run failed");
+    };
+    match end {
+        End::Succeeded => return PolicyExecutionOutcome::Succeeded { runtime_ms: 1_000 },
+        End::Stopped => {
+            return PolicyExecutionOutcome::Stopped {
+                outcome: Outcome::new(RuntimeErrorCode::ContainedTaskCancelled),
+                runtime_ms: 1_000,
+            };
+        }
+        End::Paused => {}
+        End::NotAccumulating | End::Maintenance => {
+            failure.original_class = PolicyFailureClass::Recoverable;
+            failure.effective_class = PolicyFailureClass::Recoverable;
+            failure.disposition = PolicyFailureDisposition::Continue;
+            failure.failure_identity = Some(not_accumulating("page_confirmation_failed"));
+        }
+        End::Late | End::Interrupted => {
+            failure.outcome = Outcome::new(SharedCode::PolicySettlementInterrupted);
+            failure.failure_identity = None;
+        }
+    }
+    if end == End::Maintenance {
+        failure.outcome = Outcome::new(MaintenanceCode::RunEnded);
+        failure.failure_identity = Some(not_accumulating("contained_task_maintenance"));
+        failure.condition = Some(PolicyConditionSettlement {
+            refunded: true,
+            count: 1,
+            expires_at_unix_ms: at_unix_ms + HOUR_MS,
+        });
+    }
+    PolicyExecutionOutcome::Failed { failure }
+}
+
+#[test]
+fn diag_s2_f_a_lagging_run_index_tells_nothing_of_a_pair_and_never_shows_it_lifted() {
+    // Three runs of one pair: interrupted, which the start lifted; then failed, which paused it; then
+    // settled late, which does not count. The value record names the third alone, so the second is
+    // found by the run index.
+    let root = TempDir::new().expect("the state root");
+    super::lean_scale::formal_root(root.path());
+    let appender = Appender::open(&root);
+    let pair = (REPEATED, POLICY_INSTANCE_ALIAS);
+    let at = |minute: u64| NOW_UNIX_MS - HOUR_MS + minute * 60_000;
+    let run = |minute: u64, decision_id, end, failures| {
+        appender.run(
+            FixtureRun {
+                at_unix_ms: at(minute),
+                task_id: pair.0,
+                instance_id: pair.1,
+                decision_id,
+                outcome: outcome_of(end, 1, at(minute), decision_id),
+            },
+            failures,
+        )
+    };
+    let lifted = run(0, "decision.diag-s2.lifted", End::Interrupted, 1);
+    let holds = run(1, "decision.diag-s2.holds", End::Paused, 2);
+    let late_links = appender.run_links();
+    let late = "decision.diag-s2.late";
+    let intent_sequence = appender.intent(at(2), &late_links, pair, late);
+    let refused = appender.refusal(at(2), &late_links);
+    let execution = appender.execution(
+        &late_links,
+        FixtureRun {
+            at_unix_ms: at(2),
+            task_id: pair.0,
+            instance_id: pair.1,
+            decision_id: late,
+            outcome: outcome_of(End::Late, 1, at(2), late),
+        },
+    );
+    appender.control(
+        at(3),
+        pair,
+        vec![PolicyJournalDispatchRecord {
+            intent_sequence,
+            admitted_sequence: Some(refused),
+            completed_sequence: Some(execution),
+            failures: Some(2),
+        }],
+    );
+    appender.close();
+
+    let report = report_within(&root, whole());
+    assert_eq!(report["unread"], json!([]), "{report:#}");
+    assert_eq!(report["lifted"], json!([]), "{report:#}");
+    assert_eq!(
+        report["suspended"][0]["paused"]["decision_id"],
+        json!("decision.diag-s2.holds"),
+        "{report:#}"
+    );
+
+    // The index ends between the first two dispatches: it holds the lifted one alone.
+    assert!(lifted.intent_sequence < holds.intent_sequence);
+    end_run_index_at(&root, holds.intent_sequence - 1);
+    let report = report_within(&root, whole());
+    for table in ["suspended", "lifted", "repeating"] {
+        assert_eq!(report.get(table), Some(&Value::Null), "{table}: {report:#}");
+    }
+    assert_eq!(
+        report["unread"],
+        json!(["suspended", "lifted", "repeating"]),
+        "{report:#}"
+    );
+    assert!(
+        report.get("read_in_part").is_none(),
+        "no row of the pair in its place: {report:#}"
+    );
+    assert_eq!(
+        warnings(&report).last().map(String::as_str),
+        Some("ledger_read_incomplete"),
+        "{report:#}"
+    );
+
+    // A pair whose only run was stopped: no failure in a row, so it is not paused, whatever the
+    // index lacks.
+    let root = TempDir::new().expect("the state root");
+    super::lean_scale::formal_root(root.path());
+    let appender = Appender::open(&root);
+    for second in [2, 1] {
+        appender.started(NOW_UNIX_MS - second * 1_000);
+    }
+    let stopped = appender.run(
+        FixtureRun {
+            at_unix_ms: NOW_UNIX_MS,
+            task_id: pair.0,
+            instance_id: pair.1,
+            decision_id: "decision.diag-s2.stopped",
+            outcome: outcome_of(End::Stopped, 1, NOW_UNIX_MS, "decision.diag-s2.stopped"),
+        },
+        0,
+    );
+    appender.control(NOW_UNIX_MS + 1_000, pair, vec![stopped]);
+    appender.close();
+    end_run_index_at(&root, stopped.intent_sequence - 2);
+    let report = report_within(&root, whole());
+    assert_eq!(report["unread"], json!(["repeating"]), "{report:#}");
+    assert_eq!(report["suspended"], json!([]), "{report:#}");
+    assert_eq!(report["lifted"], json!([]), "{report:#}");
+}
+
+/// Leaves the run index of the closed `root` as batches that could not write their rows after
+/// `through` leave it.
+fn end_run_index_at(root: &TempDir, through: u64) {
+    rewrite_run_index(
+        root,
+        &[
+            format!(
+                "UPDATE ledger_run_facts_extent SET through_sequence={} WHERE singleton=1",
+                stored(through)
+            ),
+            format!(
+                "DELETE FROM ledger_run_facts WHERE sequence>{}",
+                stored(through)
+            ),
+        ],
+    );
+}
+
+/// A pair of (g) with the ends of its runs in admission order.
+struct MixedPair {
+    task_id: String,
+    instance_id: String,
+    ends: Vec<End>,
+    failures: Failures,
+    /// Its completed dispatches as the journal keeps them.
+    completed: Vec<(End, PolicyJournalDispatchRecord)>,
+}
+
+/// A run of (g) whose dispatch intent is written and whose execution is not.
+struct Admitted {
+    pair: usize,
+    end: End,
+    at_unix_ms: u64,
+    decision_id: String,
+    links: EventLinksDraft,
+    intent_sequence: u64,
+}
+
+/// The ledger of (g) while it is written. Nothing but the records the pairs' tables are read from:
+/// dispatch intents, refusals, execution records and value records.
+struct Mix {
+    appender: Appender,
+    pairs: Vec<MixedPair>,
+    at_unix_ms: u64,
+}
+
+impl Mix {
+    /// Adds the pairs of `histories`, spread over the tasks `<task>-0` to `<task>-2`; their places.
+    fn add(&mut self, task: &str, histories: Vec<Vec<End>>) -> Range<usize> {
+        let first = self.pairs.len();
+        self.pairs.extend(
+            histories
+                .into_iter()
+                .enumerate()
+                .map(|(index, ends)| MixedPair {
+                    task_id: format!("fixture.diag-s2.{task}-{}", index % 3),
+                    instance_id: format!("fixture-mix-{:02}", index / 3),
+                    ends,
+                    failures: Failures::default(),
+                    completed: Vec::new(),
+                }),
+        );
+        first..self.pairs.len()
+    }
+
+    /// Writes the dispatch intent of one run of the pair at `pair`, which will end as `end`.
+    fn admit(&mut self, pair: usize, end: End) -> Admitted {
+        self.at_unix_ms += 1_000;
+        let at_unix_ms = self.at_unix_ms;
+        let decision_id = format!("decision.diag-s2.mix-{at_unix_ms}");
+        let links = self.appender.run_links();
+        let of = &self.pairs[pair];
+        let intent_sequence = self.appender.intent(
+            at_unix_ms,
+            &links,
+            (of.task_id.as_str(), of.instance_id.as_str()),
+            &decision_id,
+        );
+        Admitted {
+            pair,
+            end,
+            at_unix_ms,
+            decision_id,
+            links,
+            intent_sequence,
+        }
+    }
+
+    /// Writes the dispatch intents of the run `round` of each of `pairs`.
+    fn admit_round(&mut self, pairs: Range<usize>, round: usize) -> Vec<Admitted> {
+        pairs
+            .map(|pair| {
+                let end = self.pairs[pair].ends[round];
+                self.admit(pair, end)
+            })
+            .collect()
+    }
+
+    /// Writes the execution record of `run`, after the refusal of a late settlement.
+    fn settle(&mut self, run: Admitted) {
+        let pair = &mut self.pairs[run.pair];
+        let count = pair.failures.settle(run.end);
+        if run.end == End::Late {
+            self.appender.refusal(run.at_unix_ms, &run.links);
+        }
+        let execution = self.appender.execution(
+            &run.links,
+            FixtureRun {
+                at_unix_ms: run.at_unix_ms,
+                task_id: &pair.task_id,
+                instance_id: &pair.instance_id,
+                decision_id: &run.decision_id,
+                outcome: outcome_of(run.end, count, run.at_unix_ms, &run.decision_id),
+            },
+        );
+        pair.completed.push((
+            run.end,
+            PolicyJournalDispatchRecord {
+                completed_sequence: Some(execution),
+                failures: Some(pair.failures.in_a_row),
+                ..open_dispatch(run.intent_sequence)
+            },
+        ));
+    }
+
+    /// Writes the value record of the pair at `pair` with the dispatches the journal names
+    /// (`policy_host::journal_records_of`): the `open` one, the latest completed one in admission
+    /// order and, behind a stopped one, the latest that settled.
+    fn record(&self, pair: usize, open: Option<u64>) {
+        let pair = &self.pairs[pair];
+        let mut completed = pair.completed.clone();
+        completed.sort_by_key(|(_, dispatch)| dispatch.intent_sequence);
+        let settled = completed.iter().rfind(|(end, _)| *end != End::Stopped);
+        let mut named = match completed.last() {
+            Some((End::Stopped, latest)) => settled
+                .map(|(_, dispatch)| *dispatch)
+                .into_iter()
+                .chain([*latest])
+                .collect::<Vec<_>>(),
+            latest => latest.map(|(_, dispatch)| *dispatch).into_iter().collect(),
+        };
+        named.extend(open.map(open_dispatch));
+        self.appender.control(
+            self.at_unix_ms,
+            (pair.task_id.as_str(), pair.instance_id.as_str()),
+            named,
+        );
+    }
+}
+
+/// The dispatch whose intent is at `intent_sequence` as a value record names it while it is open. The
+/// report never reads the admission, for which the record after the intent stands.
+fn open_dispatch(intent_sequence: u64) -> PolicyJournalDispatchRecord {
+    PolicyJournalDispatchRecord {
+        intent_sequence,
+        admitted_sequence: Some(intent_sequence + 1),
+        completed_sequence: None,
+        failures: None,
+    }
+}
+
+/// The closed root of (g): see the head of this file.
+fn mixed_root() -> TempDir {
+    let root = TempDir::new().expect("the state root");
+    super::lean_scale::formal_root(root.path());
+    let mut mix = Mix {
+        appender: Appender::open(&root),
+        pairs: Vec::new(),
+        at_unix_ms: NOW_UNIX_MS - 2 * HOUR_MS,
+    };
+    let of_three = ENDS[..6]
+        .iter()
+        .flat_map(|first| {
+            ENDS[..6].iter().flat_map(move |second| {
+                ENDS[..6]
+                    .iter()
+                    .map(move |third| vec![*first, *second, *third])
+            })
+        })
+        .collect::<Vec<_>>();
+    let of_two = || {
+        ENDS.iter()
+            .flat_map(|first| ENDS.iter().map(move |second| vec![*first, *second]))
+            .collect::<Vec<_>>()
+    };
+    // The runs of three rounds: a pair's own earlier run lies more than one page of a look back
+    // behind it (64 dispatches of its task). A late settlement is written after every later run.
+    let threes = mix.add("three", of_three);
+    let mut late = Vec::new();
+    for round in 0..3 {
+        let admitted = mix.admit_round(threes.clone(), round);
+        for run in admitted {
+            if run.end == End::Late {
+                late.push(run);
+            } else {
+                mix.settle(run);
+            }
+        }
+    }
+    for run in late {
+        mix.settle(run);
+    }
+    // Every other pair has a dispatch of its own still open, without an execution.
+    for pair in threes {
+        let open = pair
+            .is_multiple_of(2)
+            .then(|| mix.admit(pair, End::Succeeded).intent_sequence);
+        mix.record(pair, open);
+    }
+    // The last run's execution is recorded after the latest value record: its dispatch open in the
+    // pair's value record, or admitted after it too.
+    let mut after_the_records = Vec::new();
+    for (task, named) in [("open", true), ("later", false)] {
+        let pairs = mix.add(task, of_two());
+        for run in mix.admit_round(pairs.clone(), 0) {
+            mix.settle(run);
+        }
+        let last = if named {
+            mix.admit_round(pairs.clone(), 1)
+        } else {
+            Vec::new()
+        };
+        for (place, pair) in pairs.clone().enumerate() {
+            mix.record(pair, last.get(place).map(|run| run.intent_sequence));
+        }
+        after_the_records.push((pairs, last));
+    }
+    for (pairs, last) in after_the_records {
+        let last = if last.is_empty() {
+            mix.admit_round(pairs, 1)
+        } else {
+            last
+        };
+        for run in last {
+            mix.settle(run);
+        }
+    }
+    mix.appender.close();
+    root
+}
+
+/// One execution of a pair that counts for it, as a read of the whole ledger finds it.
+struct Counted {
+    intent_sequence: u64,
+    sequence: u64,
+    run_id: String,
+    decision_id: String,
+    observed_at_unix_ms: u64,
+    outcome: PolicyExecutionOutcome,
+}
+
+/// Each pair's executions that count, in admission order, by every dispatch intent and every
+/// execution record of the ledger, as the report read them until 0.12.205.
+fn counted_by_a_full_read(events: &[PersistedEvent]) -> BTreeMap<(String, String), Vec<Counted>> {
+    let mut intents = BTreeMap::new();
+    let mut refused = BTreeSet::new();
+    let mut pairs = BTreeMap::<(String, String), Vec<Counted>>::new();
+    for event in events {
+        let run_id = event.links().run_id().map(identifier_text);
+        match event.payload() {
+            EventPayload::Policy(PolicyPayload::DispatchIntent(payload)) => {
+                intents.insert(payload.decision_id().to_owned(), event.sequence());
+            }
+            EventPayload::Runtime(RuntimePayload::Failed(record))
+                if record
+                    .outcome()
+                    .is(HostCode::PolicySettlementDispatchUnsettled) =>
+            {
+                refused.insert(run_id.expect("a refusal names its run"));
+            }
+            EventPayload::Policy(PolicyPayload::ExecutionRecorded(payload)) => {
+                let run_id = run_id.expect("an execution names its run");
+                let outcome = payload.policy_result().clone();
+                let late = crate::policy_host::settled_as_interrupted(&outcome)
+                    && refused.contains(&run_id);
+                if late || matches!(outcome, PolicyExecutionOutcome::Stopped { .. }) {
+                    continue;
+                }
+                pairs
+                    .entry((
+                        payload.task_id().to_owned(),
+                        payload.instance_id().to_owned(),
+                    ))
+                    .or_default()
+                    .push(Counted {
+                        intent_sequence: intents[payload.decision_id()],
+                        sequence: event.sequence(),
+                        run_id,
+                        decision_id: payload.decision_id().to_owned(),
+                        observed_at_unix_ms: payload.observed_at_unix_ms(),
+                        outcome,
+                    });
+            }
+            _ => {}
+        }
+    }
+    for executions in pairs.values_mut() {
+        executions.sort_by_key(|execution| (execution.intent_sequence, execution.sequence));
+    }
+    pairs
+}
+
+fn identity_prefix(failure: &PolicyFailureRecord) -> Option<String> {
+    let identity = failure.failure_identity.as_deref()?;
+    FailureIdentity::parse(identity).map(|identity| identity.prefix())
+}
+
+/// The rows of `suspended`, `lifted` and `repeating` a full read gives, each with the members that
+/// depend on which executions were read ([`READ_MEMBERS`]).
+fn rows_of_a_full_read(events: &[PersistedEvent]) -> [Vec<Value>; 3] {
+    let (mut suspended, mut lifted, mut repeating) = (Vec::new(), Vec::new(), Vec::new());
+    for ((task_id, instance_id), executions) in counted_by_a_full_read(events) {
+        let (latest, before) = executions.split_last().expect("a pair's executions");
+        let PolicyExecutionOutcome::Failed { failure } = &latest.outcome else {
+            continue;
+        };
+        let previous = before.last().and_then(|previous| match &previous.outcome {
+            PolicyExecutionOutcome::Failed { failure } => Some((previous, failure)),
+            PolicyExecutionOutcome::Succeeded { .. } | PolicyExecutionOutcome::Stopped { .. } => {
+                None
+            }
+        });
+        let paused = json!({
+            "execution_sequence": latest.sequence,
+            "observed_at_unix_ms": latest.observed_at_unix_ms,
+            "decision_id": latest.decision_id,
+            "run_id": latest.run_id,
+        });
+        if failure.disposition == PolicyFailureDisposition::PausedTask {
+            if crate::policy_control::interruption_lifted_by_restart(
+                &scheduled_failure_code_str(&failure.outcome),
+                failure.consecutive_same_error,
+            ) {
+                lifted.push(json!({
+                    "task_id": task_id,
+                    "instance_id": instance_id,
+                    "lifted_by": "restart",
+                    "paused": paused,
+                }));
+                continue;
+            }
+            let repeated = previous.filter(|_| failure.consecutive_same_error > 1).map(
+                |(previous, failure)| {
+                    json!({
+                        "execution_sequence": previous.sequence,
+                        "disposition": failure.disposition,
+                        "run_id": previous.run_id,
+                    })
+                },
+            );
+            suspended.push(json!({
+                "task_id": task_id,
+                "instance_id": instance_id,
+                "failure": failure.outcome,
+                "failure_identity": failure.failure_identity,
+                "consecutive_same_error": failure.consecutive_same_error,
+                "paused": paused,
+                "previous": repeated,
+            }));
+            continue;
+        }
+        let Some((previous, _)) =
+            previous.filter(|(_, previous)| identity_prefix(previous) == identity_prefix(failure))
+        else {
+            continue;
+        };
+        repeating.push(json!({
+            "task_id": task_id,
+            "instance_id": instance_id,
+            "failure": failure.outcome,
+            "failure_identity": failure.failure_identity,
+            "latest": { "execution_sequence": latest.sequence, "run_id": latest.run_id },
+            "previous": { "execution_sequence": previous.sequence, "run_id": previous.run_id },
+        }));
+    }
+    [suspended, lifted, repeating]
+}
+
+/// The tables of (g) with the members of their rows that depend on which executions were read.
+const READ_MEMBERS: [(&str, &[&str]); 3] = [
+    (
+        "suspended",
+        &[
+            "task_id",
+            "instance_id",
+            "failure",
+            "failure_identity",
+            "consecutive_same_error",
+            "paused",
+            "previous",
+        ],
+    ),
+    ("lifted", &["task_id", "instance_id", "lifted_by", "paused"]),
+    (
+        "repeating",
+        &[
+            "task_id",
+            "instance_id",
+            "failure",
+            "failure_identity",
+            "latest",
+            "previous",
+        ],
+    ),
+];
+
+#[test]
+fn diag_s2_g_the_report_lists_the_rows_a_read_of_every_execution_gives() {
+    let root = mixed_root();
+    let report = report_within(&root, whole());
+    assert_eq!(report["unread"], json!([]), "{:#}", report["warnings"]);
+    assert!(
+        warnings(&report).contains(&"daemon_start_unknown".to_owned())
+            && report["daemon_started_at_unix_ms"].is_null()
+            && report["signals_since"]["daemon_start_sequence"].is_null(),
+        "no start is recorded, and the report says so: {:#}",
+        report["signals_since"]
+    );
+    let expected = rows_of_a_full_read(&ledger_events(&root));
+    for ((table, members), expected) in READ_MEMBERS.into_iter().zip(expected) {
+        let rows = report[table]
+            .as_array()
+            .unwrap_or_else(|| panic!("{table} is a list"))
+            .iter()
+            .map(|row| {
+                Value::Object(
+                    members
+                        .iter()
+                        .map(|member| ((*member).to_owned(), row[*member].clone()))
+                        .collect(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(!expected.is_empty(), "setup: {table} has rows");
+        for (row, expected) in rows.iter().zip(&expected) {
+            assert_eq!(row, expected, "{table}: {row:#}\nagainst {expected:#}");
+        }
+        assert_eq!(rows.len(), expected.len(), "{table}");
+    }
 }
