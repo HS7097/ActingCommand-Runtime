@@ -1234,8 +1234,18 @@ actingcommand_contract::outcome_vocabulary! {
         ControlWaiting => "control_waiting",
         /// The device is held, and the Runtime offers no tap on it.
         TapNotOffered => "tap_not_offered",
-        /// The view's surface did not show the frame the Runtime's refresh answered.
+        /// The view's surface did not show the frame the Runtime's refresh answered or, of a tap on
+        /// the live video (since 0.12.206), no whole frame.
         FrameNotShown => "frame_not_shown",
+        /// Of a point on the live video (since 0.12.206, as the two below): the caller did not say of
+        /// how large a picture it is a pixel. The device was not asked for.
+        PictureNotGiven => "picture_not_given",
+        /// The window's picture has another size than the one the caller says the point is a pixel of:
+        /// before the device was asked for, or, turned since, on the frame the tap was to name.
+        PictureDiffers => "picture_differs",
+        /// The window's frame does not say which part of the device's screen it shows, so a plan of the
+        /// taps cannot tell where they would land. The device was not asked for.
+        PictureNotPlaced => "picture_not_placed",
     }
 }
 

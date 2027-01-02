@@ -3396,11 +3396,11 @@
     },
     "image_width": {
       "type": "integer",
-      "description": "The width of a live view's frame in its own pixels, on live_view_press_mapped (since 0.12.206)."
+      "description": "The width of a live view's frame in its own pixels, on live_view_press_mapped and, for a point that was not given for a picture of that size, on lab_live_view_tap_not_sent (since 0.12.206)."
     },
     "image_height": {
       "type": "integer",
-      "description": "The height of a live view's frame in its own pixels, on live_view_press_mapped (since 0.12.206)."
+      "description": "The height of a live view's frame in its own pixels, on live_view_press_mapped and, for a point that was not given for a picture of that size, on lab_live_view_tap_not_sent (since 0.12.206)."
     },
     "video_width": {
       "type": "integer",
@@ -13881,7 +13881,7 @@
       },
       "tokens": {
         "not_live": {
-          "description": "The window shows no live video now: it is paused, its stream ended, or no frame came yet."
+          "description": "The window shows no live video now: it is paused, its stream ended, or no frame came yet. One that is paused because the host is too busy does not say this: its control is over, with live_view_control_unavailable."
         },
         "geometry_unknown": {
           "description": "The Runtime does not know where the frame's pixels are on the device: the video does not say what part of the screen it shows, or that screen is not the one the input backend reads now."
@@ -13951,15 +13951,15 @@
       }
     },
     "live_view_tap_stop": {
-      "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing: the value live_view_tap_stop of lab_live_view_tap_not_sent (since 0.12.205). Nothing was pressed under any of these words. A refusal of the Runtime, a point outside the picture among them, keeps the Runtime's own code.",
-      "review": "settled",
+      "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing: the value live_view_tap_stop of lab_live_view_tap_not_sent (since 0.12.205). Nothing was pressed under any of these words but by the taps that the answer lists, which with on_video (since 0.12.206) can have come before. A refusal of the Runtime, a point outside the picture among them, keeps the Runtime's own code.",
+      "review": "pending",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
         "enum": "LiveViewTapStop"
       },
       "tokens": {
         "window_not_live": {
-          "description": "The window the row opened ended, or its surface did not show live video within the 20 seconds the row waits for it. The row asks for the device only after that, so it asked for nothing. The answer's video says what the window showed last, with its pause or end word."
+          "description": "The window the row opened ended, or its surface did not show live video within the time the row waits for it, 20 seconds or, with on_video, live_seconds. The row asks for the device only after that, so it asked for nothing. The answer's video says what the window showed last, with its pause or end word."
         },
         "control_waiting": {
           "description": "The Runtime accepted the takeover, but the device was still with somebody else when the row's wait_seconds were over. The row neither shortens the other's work nor waits on."
@@ -13968,7 +13968,16 @@
           "description": "The window holds the device, and the capabilities the Runtime answered with the hold do not include a tap. No Runtime so far answers so: one without a usable pair of capture and input refuses the takeover with live_view_control_unsupported, which the row passes on."
         },
         "frame_not_shown": {
-          "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it."
+          "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it. With on_video no refresh is asked for: the surface showed no whole frame, within live_seconds before the device is asked for or in many tries just before a tap, so no frame was known to tap on."
+        },
+        "picture_not_given": {
+          "description": "With on_video: a point was given without picture, the size of the picture it is a pixel of. Many pixels of the device's screen are pixels of the window's smaller picture too, at another place, so the row does not guess which are meant. It asked for nothing of the device; image_width and image_height are the size of the window's picture."
+        },
+        "picture_differs": {
+          "description": "With on_video: the window's picture has another size than the one the point was given with. The row finds that before it asks for the device, or, where the picture was turned after that, on the frame the tap was to name, and then hands the device back without a tap. image_width and image_height are the size of the window's picture."
+        },
+        "picture_not_placed": {
+          "description": "With on_video and plan: the window's frame does not say which part of the device's screen it shows, or says what cannot be true of a picture of its size, so where a tap would land cannot be told. The Runtime refuses a press on such a frame too. The row asked for nothing of the device."
         }
       }
     },

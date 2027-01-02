@@ -72,7 +72,7 @@ column means. 219 codes.
 | `job_capacity_exhausted` | error | none | 0.12.0 | active | settled | written | The MCP service had no free capacity for the requested job or child worker. |
 | `job_start_failed` | error | none | 0.12.0 | active | settled | written | The MCP service could not create a thread for a job or for retiring a child. |
 | `lab_live_view_surface_unreadable` | error | none | 0.12.183 | active | settled | written | The Runtime opened a live view for alias, but the Lab probe could not open or read its shared surface. |
-| `lab_live_view_tap_not_sent` | error | none | 0.12.205 | active | settled | written | The Lab row live-view control opened a device window of alias and sent the Runtime no tap, although the Runtime refused nothing; live_view_tap_stop says why. |
+| `lab_live_view_tap_not_sent` | error | none | 0.12.205 | active | pending | written | The Lab row live-view control opened a device window of alias and sent the Runtime no tap, or with on_video (since 0.12.206) none after those its taps lists,… |
 | `lab_operation_completed` | success | none | 0.12.47 | active | settled | written | The Lab command completed on a path that reports the common operation success outcome. |
 | `lab_process_failed` | error | none | 0.12.0 | active | settled | written | The Lab child could not be used to complete the call or supply a valid answer. |
 | `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | The caller did not obtain the Lab child's answer within the allowed wait. |

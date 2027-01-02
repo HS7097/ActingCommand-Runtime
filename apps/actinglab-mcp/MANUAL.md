@@ -543,6 +543,27 @@ naming this file.
   `unknown` both mean that the tap may have been pressed. Whenever `taps_sent` is 1 and `press.state`
   is not `denied`, whatever the call's own outcome, never call again before you have read its records
   (`ac_events` with `request` the `press.request_id`): a second call is a second tap.
+- `on_video` true (since 0.12.206) has `ac_live_view_control` tap on the window's live video, as a
+  console does. **That every tap is `completed` does not prove that it landed right**: on a screen where a
+  tap does nothing the pictures show no finger. Use a screen that keeps a mark of a tap, as a drawing page
+  does, and look for the mark in the picture after it. The answer has for each of `taps` what it was made
+  on and where the Runtime took it (`made_on`: the device's pixel, the sizes, `video_lag_ms`,
+  `frame_age_ms`) with the pictures `before` and `after` it, whose `ref` `ac_material` shows;
+  `made_on.on_pictures` is the tapped pixel on them.
+  - `x` and `y` are then **the window's picture's pixels**, not the device's, and `picture` gives that
+    picture's size (`576x1280`). Without it, or with another size than the picture has, nothing is asked
+    of the device, and the failure says the size there is: read the point anew on that picture, do not only
+    add the size. `plan` true, with the same arguments, only answers where each tap would land on the
+    device and taps nothing: call that first.
+  - `corners` true, in place of the point, taps the four corners (`inset_percent` inside, 10 by default)
+    and the centre: **five taps**, for a screen where each does no harm. `pause_ms`, `live_seconds` and
+    `records_seconds` are its times. The first tap that is not made is the last one, and a refusal says
+    which part it was in that tap's `outcome`.
+  - Cancelling the call does not stop it: the taps that are left are still sent, all five of them if need
+    be. Where somebody has to be able to stop it, run the row on the command line, where Ctrl+C does.
+  - The corners often take longer than the call budget. What comes back then is a handle (section 4) and
+    not the result, and the taps go on: follow it with `ac_run_show`. Never call again because no result
+    came, for that is five more taps.
 
 ## 7 What is listed and what is refused
 

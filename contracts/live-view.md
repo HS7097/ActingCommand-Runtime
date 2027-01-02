@@ -261,10 +261,14 @@ Undo the window's zoom and padding first. For image size `w × h` and captured s
 the Runtime samples `(floor(x * W / w), floor(y * H / h))` for each point. It rejects points
 outside the picture and does not flip an already oriented image again.
 
-Keep only one control operation in flight. After input, check the original terminal outcome
-before requesting another picture. A committed receipt identifies the action; it does not
-by itself establish the physical effect. On a timeout, disconnect, mismatched receipt or
-unknown effect, lock input and reconcile the original action. Never resend a gesture.
+Keep only one control operation in flight. Until an `input` is answered send nothing at all on the
+connection, a renewal of the window included: just before the gesture the Runtime looks whether the
+client is still there, and the bytes of any other request hide that. The gesture is then not made
+(`live_view_control_invalid`) and the control is over. So renew first, then send the gesture.
+After input, check the original terminal outcome before requesting another picture. A committed
+receipt identifies the action; it does not by itself establish the physical effect. On a timeout,
+disconnect, mismatched receipt or unknown effect, lock input and reconcile the original action.
+Never resend a gesture.
 Before first contact the Runtime checks the original connection and whether the actual
 gesture plan fits the remaining control and window time. A confirmed ACIPB refusal during
 the initial input handshake or before Down executes is recorded as `not_performed`.
@@ -305,9 +309,17 @@ changes nothing of the control.
 
 **Which kind.** Send `take_over_video` only to a Runtime that advertises revision 57, since an earlier
 one ends the connection at an action it does not know, and only in a window whose open answered
-`source: stream`. An iPhone's window, a device whose touch is neither MuMu's `nemu_ipc` nor an Android
-handset's `acipb`, and an application on a display of its own are refused; use `take_over` for them.
-How the device's pictures are captured does not matter here.
+`source: stream`. Three are refused:
+
+- an iPhone's window: use `take_over`;
+- an application on a display of its own (`live_view_control_other_display`): `take_over` can be tried;
+- a device whose touch is neither MuMu's `nemu_ipc` nor an Android handset's `acipb`
+  (`live_view_control_unsupported`). `take_over` is no way round: it needs the same touch and refuses
+  with the same code. Try it once at most, then say that this device can be watched and not controlled.
+
+How the device's pictures are captured does not matter here. It does to `take_over`, which takes only
+a device whose pictures come by the same backend as its touch, `acipb` on a handset: where they do not,
+it is `live_view_control_unsupported` there too, and no way out of a video that does not come back.
 
 | Action and members | Successful answer and additional members |
 |---|---|
@@ -325,6 +337,30 @@ open or does not answer fails it with its own code; the device is given back eit
 status stays `live` all the time; whether it has the device says `held`, never `following_work`. A
 `poll` leaves the video as it is.
 
+- *Only once the window is `live`*, as for the other kind. The Runtime does not look: it can answer
+  `held` for a window that shows no video, and then no press is made there until it does.
+- *A handset whose capture stays broken* can be taken over on the video at first, since no picture is
+  taken of it, and not for ever. About a minute after it was handed back and left alone
+  (`scheduling.unavailable_probe.first_interval_ms`; not under a pause) the Runtime checks it again,
+  capture and touch. While that check does not pass, both kinds of takeover are
+  `live_view_control_unavailable`.
+
+**While it waits**, ask with `poll` and the same `control_id`.
+
+- *How often* is the console's choice: the Runtime has no least interval and no limit. But each `poll`
+  leaves three records of its own request in the ledger, the client's command, `command.received` and
+  `command.validated` (or `command.rejected`), so every few seconds is enough. Renew the window before
+  each one: a window that ran out meanwhile has lost its place.
+- *The device does not wait for the `poll`.* Once the run ahead is over it is the window's, no other work
+  gets it, and the hold runs from then, not from the `held` that a later `poll` answers: who asks every
+  five seconds has up to five seconds less of it.
+- *How long at most.* The end is the later of two: a minute from the takeover
+  (`scheduler.maximum_queue_timeout_ms`, which no file sets), and the end of the lease of the run that
+  has the device plus `host_claims.run_end_grace_ms` (two minutes by default). The second moves as that
+  run renews its lease or another one queued before follows it, whether anybody polls or not ("The two
+  deadlines", above), so there is no number that bounds it all: go by `expires_at_unix_ms` of the last
+  answer. At that time the wait ends by itself, and the next `poll` is `live_view_control_expired`.
+
 **These calls can take long.** `take_over_video`, the `poll` that finds the grant and a `press` can take
 tens of seconds when the touch has to be opened ([input-receipt-wait.md](input-receipt-wait.md)), and the
 same connection renews no window meanwhile. With little of the window's lease left, renew first, then
@@ -333,12 +369,26 @@ send.
 **A press.** Take one only while the window's status is `live`: while the video is gone, take none at
 all. As the finger goes down, remember the frame on the surface: `frame_seq`, `geometry_seq`,
 `image_width`, `image_height` and the point in its pixels. Send one `press` once it is lifted;
-`duration_ms` of a hold or a drag is how long it really took, 60 000 at most. The end of a drag counts
-in the same frame; take one that left the picture to its edge, or the whole press is
-`live_view_control_point_outside`. `back` is not supported. The Runtime plays the gesture then, from
-its beginning: it does not follow the finger. Send the next press once this one is answered. Two
-presses on one frame are both made. Never send again what was not answered.
+`duration_ms` of a hold or a drag is how long it really took ("How long", below, says what is too long).
+The end of a drag counts in the same frame; take one that left the picture to its edge, or the whole
+press is `live_view_control_point_outside`. `back` is not supported. The Runtime plays the gesture then,
+from its beginning: it does not follow the finger. Two presses on one frame are both made. Never send
+again what was not answered.
 
+- *One at a time.* Send nothing on the connection until a press is answered, a renewal of the window or a
+  second press least of all. The Runtime reads one request after the other, and just before the finger it
+  looks whether the client is still there. Bytes of another request that came by then hide that: **the
+  press under way is not made (`live_view_control_invalid`) and the control is over.** A request that
+  comes after that look waits in the connection and is judged when its turn comes, a press by how old its
+  frame is then. `RuntimeClient` sends the second only once the first is answered; still, drop a press
+  that comes meanwhile instead of keeping it, for its frame grows old.
+- *Which gesture.* The Runtime does not tell a tap from a hold or a drag: it plays the one the client
+  names, so where the line between them is, is the client's. `tap {x, y}` takes no time and lasts as long
+  as the device's touch makes one (50 ms on a handset, the instance's own setting on an emulator).
+  `long_tap` holds one point for `duration_ms`. `swipe` goes straight and evenly from the first point to
+  the second in `duration_ms`, whatever way the finger took. `duration_ms` is 1 at least. No distance is
+  too short: a `swipe` whose two points are one is played as a touch that does not move. Every point has
+  to be inside the picture.
 - *Where it lands.* The Runtime takes each point to the device's pixel the frame's was sampled from,
   through the scale of the surface and the part of the screen the video leaves out.
 - *Too old.* The Runtime compares the frame with what the stream says now, just before the finger comes
@@ -356,8 +406,18 @@ presses on one frame are both made. Never send again what was not answered.
   (on a phone; half a turn looks the same in the video) or another display presses nothing, and the next
   press goes by the new one. Nor is a frame pressed on once the video has a picture of another geometry.
   A press on the turned picture itself is made, the first one too: the Runtime reads the screen again and
-  finds the one the person sees.
-- *How long.* A phone's touch cannot hold for 9 s or longer, and a gesture on an emulator has to end
+  finds the one the person sees. What it compares then is the width and the height. So a phone that was
+  turned to its side and after that by half a turn, with no press in between, takes the first press
+  without the refusal a half turn brings alone; its point is taken to the device the way the screen is
+  turned by then.
+- *How long.* The request takes up to 60 000 ms, which no gesture reaches. There are two bounds.
+  **The time that is left:** every gesture has to be shorter than what is left of the window's lease
+  (30 s at most, when it was just renewed) and of the hold. One that is not is
+  `live_view_control_unavailable`, **and the window still has the device**, although the same code
+  otherwise says that it was given back: `poll` to know which. Renew the window before a long gesture.
+  (Where the time runs out only on the way to the finger it is `live_view_control_lost`, and the control
+  is over.)
+  **The touch:** a phone's cannot hold for 9 s or longer, and a gesture on an emulator has to end
   within the time of its input command less what the lift needs, `command_timeout_ms` less
   `shutdown_timeout_ms` of the instance, 11 s by default. Longer ones are
   `live_view_control_gesture_too_long` before anything is written; a phone's drag has no such bound.
@@ -368,8 +428,14 @@ presses on one frame are both made. Never send again what was not answered.
   While the session is there, nobody asks again whether it is the same device. A phone's capture that such
   a failure leaves failed is nothing to this control; an emulator has one backend for capture and touch,
   and where that failed its check the device is given back (`live_view_control_unavailable`).
+- *A host too busy to show video* (`paused` `host_busy`) ends the control, of either kind, as a fence or a
+  loan of the device does: the device goes back at once, whether anything is pressed or not, and the next
+  request is `live_view_control_unavailable`. Only a video that is gone for another reason leaves the
+  window the device (`live_view_control_video_unusable`).
 - *Renewal.* A press renews the grant as a gesture on a current picture does. One the Runtime refuses for
-  what it knows beforehand does not; one refused only just before the finger has renewed it already.
+  what it knows beforehand does not, with one exception: a gesture longer than the time that is left was
+  counted as a person's act before that was found, so it has renewed the grant, and presence counts anew
+  from it. One refused only just before the finger has renewed it already.
 
 **Somebody is there.** `presence` renews the grant as a press does, once less than half of it is left, but
 only for `live_view.control.presence_alone_ms` (five minutes by default; 0: never) from `held` or the
@@ -411,9 +477,15 @@ was made all the same, and nothing has to stop for it.
   application is refused or fails within 30 seconds after them. A gesture that takes longer than that
   before it fails leaves its first picture to the day.
 
-**Refusals.** The codes above keep their meaning. New with this kind of control are five, and two of the
-old ones have more to them. After each of these at a press the window still has the device; a takeover that
-is refused with one of them was not granted it:
+**Refusals.** The codes above keep their meaning. New with this kind of control are five, and three of the
+old ones have more to them. After each of these at a press the window still has the device, but for the one
+that says otherwise; a takeover that is refused with one of them was not granted it.
+
+The numbers beside a code (`elapsed_ms`, `limit_ms`, `required_ms`) are in a receipt of full detail alone.
+A request whose source is `ui` gets codes and words by default, without them
+([runtime-interface.md](runtime-interface.md)): to show them ask with `detail: full`, as
+`RuntimeClientConfig::with_detail` does for a whole session. The three words that say which part
+(`live_view_geometry_part`, `live_view_late_cause`, `live_view_video_problem`) are there either way.
 
 | Code | Meaning | What the console does |
 |---|---|---|
@@ -422,12 +494,13 @@ is refused with one of them was not granted it:
 | `live_view_control_video_late`, `live_view_late_cause` `behind` | the video is behind the device by `elapsed_ms` | says so; the person waits for it |
 | the same, `superseded` | the screen had changed before the press, or the video was gone since the frame came | the person looks and presses again |
 | the same, `gesture` | the screen changed under a gesture of `elapsed_ms`, longer than `limit_ms` | the person holds for less |
-| `live_view_control_video_unusable`, `live_view_video_problem` `not_live` or `geometry_unknown` | there is no video now, or none whose place on the screen is known | waits for `live` and a new frame; if none comes, `release` and `take_over` |
+| `live_view_control_video_unusable`, `live_view_video_problem` `not_live` or `geometry_unknown` | there is no video now, or none whose place on the screen is known | waits for `live` and a new frame; if none comes, `release` and `take_over`, which needs captures by the same backend as the touch ("Which kind", above) |
 | `live_view_control_gesture_too_long` | the device's touch cannot make it, whatever the screen does; `required_ms` is not below `limit_ms` | says how long it may be |
+| `live_view_control_unavailable` at a press | **one of two:** the gesture is longer than the time that is left of the window or the hold, and the window still has the device; or the device was given back | asks with `poll`: `held` is the first, so renews the window and says that the hold was too long; refused is the second, so the control is over |
 | `live_view_control_busy` at a press | another work is at the device, or closed its session just then | the person can press again |
-| `live_view_control_other_display` | the application's touches land on another display | at the takeover, `take_over` instead; at a press, `release` first |
-| `live_view_control_unsupported` at the takeover | no such control of this device: its touch does not read the screen it presses on | `take_over` instead |
-| the same at a press | the gesture is `back`, or the device's touch is another one by now and cannot make it so | for `back`, does not offer it; else `release`, then `take_over` |
+| `live_view_control_other_display` | the application's touches land on another display | at the takeover, tries `take_over`; at a press, `release` first |
+| `live_view_control_unsupported` at the takeover | no such control of this device: its touch does not read the screen it presses on | of an iPhone, `take_over` instead; of any other, says that it can only be watched: `take_over` refuses it too |
+| the same at a press | the gesture is `back`, or the device's touch is another one by now and cannot make it so | for `back`, does not offer it; else `release`, and as above |
 
 A gesture that was refused is never sent again by the console: the person decides anew.
 
@@ -437,7 +510,9 @@ checks each press anew.
 
 **What the Runtime cannot tell the console.** A video that hangs looks like a screen that stands still.
 If three presses in a row are made and no new frame is drawn within two seconds of each, say that the
-video may hang and offer to hand back and take over again. And a phone that slept and woke can make every
+video may hang, and offer to close the window and open it again, or to `release` and `take_over`, which
+goes by pictures. Handing back and taking over on the video again changes nothing: neither touches the
+video, so the window goes on with the one that hangs. And a phone that slept and woke can make every
 picture seem late for a while (the time it slept): presses are refused `superseded` or `behind` until the
 picture has stood still for `video_quiet_ms`, or for as long as `video_lag_window_ms`. Closing the window
 and opening it again ends that at once only where this window alone had the video open. While another
@@ -676,8 +751,10 @@ showing a frame adds no record and gives no authority to act on it.
   UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
   the `lab` entry takes them too. Since 0.12.205 the Lab's debugging row `live-view control`
   (`ac_live_view_control`) opens, renews and closes a device window and sends the instructions of
-  "Window control" above, one tap at its caller's point
-  ([lab-two-entries.md](lab-two-entries.md) §9.3, "A probe of a window's control"). Since 0.12.183
+  "Window control" above, one tap at its caller's point, and since 0.12.206 with `--on-video` those of
+  "Control on the live video", at one point or at the corners and the centre, with what each tap was made
+  on and its pictures in the answer ([lab-two-entries.md](lab-two-entries.md) §9.3, "A probe of a
+  window's control"). Since 0.12.183
   `live-view probe` (`ac_live_view_probe`) sends all four: it opens a view of a device, reads
   its surface for some seconds without copying a picture, renews it each third of its lease and
   closes it, answering numbers and words only ([lab-two-entries.md](lab-two-entries.md) §9.3, "A
