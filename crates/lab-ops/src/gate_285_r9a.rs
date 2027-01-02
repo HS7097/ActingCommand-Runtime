@@ -76,7 +76,7 @@ fn declaring(max: u64) -> String {
 
 /// What is read of `runs` behind the program root `root` of a Runtime that runs `script`, and the runs
 /// of each `ReclaimedRuns` it received.
-fn read_on(
+pub(crate) fn read_on(
     script: Vec<ScriptedConnection>,
     runs: &[RunId],
     root: Result<PathBuf, Outcome>,

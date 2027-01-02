@@ -108,6 +108,19 @@
 //!   window.
 //! - `rpt2_a_parameter_of_the_other_view_is_refused_by_name`: through the row, each parameter the
 //!   view asked for does not take, and the id absent or no id, before the Runtime is reached.
+//!
+//! Workflow #285 (since 0.12.206; `contracts/problem-report.md`, section 2): what is said of a run by what
+//! the Runtime says was reclaimed of its records, and three new tests, each of a whole run and of one that
+//! ended without a step:
+//! - `said_a_run_asked_about_and_told_nothing_is_written_as_it_always_was`: its section is, byte for byte,
+//!   the one the lines pinned above make, and every entry is that of the same run under an id that is not
+//!   asked about.
+//! - `said_a_class_only_chosen_so_far_is_called_chosen_and_nothing_reclaimed`: a class that is `marked` and
+//!   has lost no record has a line that says so, and the rest of the section and its data are as without
+//!   it; once it has lost some it is called reclaimed.
+//! - `said_a_run_whose_question_fails_is_not_known_and_never_none_recorded`: with the whole request
+//!   refused by the Runtime, the section says with the code that it is not known, in each place that
+//!   would say that none was recorded, and every part carries the code.
 
 use crate::code_lookup::{self, Answer, Query};
 use crate::codes::{
@@ -119,12 +132,13 @@ use crate::core_reads::READ_HERE;
 use crate::devices::{self, AdbRun, Bind};
 use crate::events::{CursorBinding, EventPages};
 use crate::front::Connection;
+use crate::gate_285_r9a::read_on;
 use crate::material_export::MAX_EXPORT_BYTES;
 use crate::report::{
     self, DisplayFacts, Errors, ErrorsAsked, Exported, Geometry, Installed, Instance, Listed, Mask,
     Missed, PageVerdict, Recognition, Request, RunRow, Source, TargetVerdict, View, Which, Window,
 };
-use crate::run_evidence::{Evidence, StepDetail, StepEvidence};
+use crate::run_evidence::{self, Evidence, StepDetail, StepEvidence};
 use crate::table::{
     Entry, MAX_HELP_BYTES, Operation, OperationModule, Param, ParamForm, ParamType, RuntimeNeed,
     operation_table,
@@ -133,11 +147,14 @@ use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_contract::{
     AuditInput, DeviceBoundVia, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
     EventPayloadDraft, EventQuery, EventSeverity, EventSource, IdentifierIssuer, InstanceId,
-    LedgerView, OriginModule, ProjectedEvent, ProjectionPayload, ProjectionProfile, RunId,
-    RunReclaimed, RuntimeEventQueryPage, RuntimeEventQueryPageRequest, RuntimeOperationKind,
-    RuntimePayloadDraft, SanitizationError, SecretField, SecretFingerprinter, Sha256Fingerprint,
+    LedgerView, OriginModule, ProjectedEvent, ProjectionPayload, ProjectionProfile, ReclaimState,
+    ReclaimedClass, ReclaimedRecords, RunId, RunReclaimed, RuntimeErrorCode,
+    RuntimeErrorProjection, RuntimeEventQueryPage, RuntimeEventQueryPageRequest,
+    RuntimeOperationKind, RuntimePayloadDraft, RuntimeReceiptState, SanitizationError, SecretField,
+    SecretFingerprinter, Sha256Fingerprint,
 };
 use actingcommand_runtime_client::RuntimeClientError;
+use actingcommand_runtime_client::test_support::{ScriptedAnswer, ScriptedConnection};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -283,7 +300,8 @@ impl FakeRun {
 /// The made-up Runtime: its instances, its failed and unfinished runs, the runs that ended
 /// normally, each instance's errors view (its rows, oldest first), its materials (by reference;
 /// those known only by a size larger than any bound the report reads with), the instance whose
-/// run listing stops before its end, and every read it was asked for.
+/// run listing stops before its end, what was reclaimed of any run it is asked about (Workflow #285),
+/// and every read it was asked for.
 struct Fake {
     instances: Vec<&'static str>,
     runs: Vec<FakeRun>,
@@ -292,6 +310,7 @@ struct Fake {
     materials: BTreeMap<&'static str, Vec<u8>>,
     sizes: BTreeMap<&'static str, u64>,
     cut_listing: Option<&'static str>,
+    said: Option<RunReclaimed>,
     reads: RefCell<Vec<String>>,
 }
 
@@ -442,10 +461,9 @@ impl Source for Fake {
             .collect())
     }
 
-    /// Nothing was reclaimed of any run.
     fn reclaimed(&self, run_id: RunId) -> Option<RunReclaimed> {
         self.note(format!("reclaimed {run_id:?}"));
-        None
+        self.said.clone()
     }
 
     fn material(&self, reference: &str, limit: u64) -> Result<Vec<u8>, Missed> {
@@ -706,7 +724,7 @@ fn error_row(number: u64) -> Value {
 /// threshold and an OCR target in its failing step) and before it a run that ended normally; on
 /// `beta` the older failed run B (frames of the package's size); 250 error rows on `alpha`, 3 on
 /// `beta`. Frames of `frame_size` bytes; with `pad`, a record of that many bytes in each failing
-/// step's stream.
+/// step's stream. Nothing was reclaimed of any run.
 fn fake(frame_size: usize, pad: usize) -> Fake {
     let a = FakeRun {
         row: row(
@@ -829,6 +847,7 @@ fn fake(frame_size: usize, pad: usize) -> Fake {
         materials,
         sizes: BTreeMap::new(),
         cut_listing: None,
+        said: None,
         reads: RefCell::new(Vec::new()),
     }
 }
@@ -3568,4 +3587,259 @@ fn rpt2_a_parameter_of_the_other_view_is_refused_by_name() {
         );
     }
     assert!(!inside.exists());
+}
+
+// ---- Workflow #285: what was reclaimed of a run
+
+/// [`fake`], its run A with an id the report asks about, and `said` of it.
+fn said_fake(said: Option<RunReclaimed>) -> Fake {
+    let mut source = fake(64, 0);
+    source.runs[0].row.run_id = Some(RUN.to_owned());
+    source.said = said;
+    source
+}
+
+/// [`said_fake`], its run A ended without a step: nothing was recognized, no display observed, and its
+/// diagnostic stream names no target.
+fn said_stepless_fake(said: Option<RunReclaimed>) -> Fake {
+    let mut source = said_fake(said);
+    let run = &mut source.runs[0];
+    run.steps.clear();
+    run.geometry.clear();
+    run.recognitions.clear();
+    let ended = record(
+        1,
+        None,
+        "terminal",
+        json!({"result": "failed", "executed_steps": 0}),
+    );
+    source.materials.insert(A_STREAM, framed(&[ended]));
+    source
+}
+
+/// The entries of the report of run A of `source`.
+fn said_entries(source: &Fake) -> Vec<(String, Vec<u8>)> {
+    let folder = TempDir::new().expect("a temporary folder");
+    let exported = export_from(
+        source,
+        &asked_run(folder.path(), "req-a", true, default_bound()),
+        &versions(),
+    );
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+    archive_entries(&exported.path)
+}
+
+/// The run's section of the page of `entries`, whole.
+fn said_section(entries: &[(String, Vec<u8>)]) -> String {
+    let page = text(entries, "report/SUMMARY.md");
+    let from = page.find("## Run 1 ").expect("the run's section");
+    let to = page
+        .find("## Not in this report yet")
+        .expect("the section after it");
+    page[from..to].to_owned()
+}
+
+/// The first lines of run A's section, as they always were.
+fn said_heading() -> String {
+    let code = ending();
+    let code = code.as_str();
+    format!(
+        "## Run 1 / 运行 1: {RUN} (req-a)\n\n\
+         - Ended / 结束: failed, `{code}`: {}\n\
+         - Package / 包: neutral.collect\n",
+        description_of(code)
+    )
+}
+
+/// The rest of run A's section, as it always was: the lines
+/// `rpt1_summary_names_the_failing_step_its_scores_and_the_display` pins, and the tables' heads.
+fn said_rest() -> String {
+    format!(
+        "- Step / 步骤: 1 (started on page `menu`; the run started on page `start`)\n\
+         - Last page recognised / 最后识别的页: `menu`\n\
+         - Display / 显示: device 1920×1080, package 1280×720, scale 3/2, recognition on the \
+         reduced frame\n\
+         - Targets / 目标 (from the diagnostic stream / 来自诊断流)\n\n\
+         | target | kind | matched | last | best | threshold | margin | frames | read |\n\
+         |---|---|---|---|---|---|---|---|---|\n\
+         | confirm_button | template | no | 0.620 | 0.740 | 0.850 | -0.230 | 2 |  |\n\
+         | title_text | ocr | no |  |  |  |  | 1 | `Welcome back` (0.93) |\n\n\
+         | page | matched | evaluated | best (milli) | first failed target |\n\
+         |---|---|---|---|---|\n\
+         | confirm_dialog | no | 1 |  | confirm_button |\n\n\
+         - Frames / 截图: runs/{RUN}/frames/41-decided.png, \
+         runs/{RUN}/frames/47-step-last.png, runs/{RUN}/frames/52-run-last.png\n\n"
+    )
+}
+
+/// The rest of the section of run A without a step, as it always was.
+fn said_stepless_rest() -> String {
+    format!(
+        "- Step / 步骤: none recorded (the run ended before its first step, or its steps could not \
+         be read)\n\
+         - Last page recognised / 最后识别的页: `menu`\n\
+         - Display / 显示: no geometry observation recorded\n\
+         - Targets / 目标 (none recorded / 没有记录)\n\n\
+         - Frames / 截图: runs/{RUN}/frames/52-run-last.png\n\n"
+    )
+}
+
+/// What is said of a run of which `records` of the class `class` were taken out, in the state `state`.
+fn said_records(class: ReclaimedClass, state: ReclaimState, records: u64) -> ReclaimedRecords {
+    ReclaimedRecords {
+        class,
+        state,
+        records,
+        at_unix_ms: NOW,
+    }
+}
+
+#[test]
+fn said_a_run_asked_about_and_told_nothing_is_written_as_it_always_was() {
+    for (source, rest) in [
+        (said_fake(None), said_rest()),
+        (said_stepless_fake(None), said_stepless_rest()),
+    ] {
+        let mut unasked = source.runs[0].clone();
+        unasked.row.run_id = Some("run-a".to_owned());
+        let asked = said_entries(&source);
+        let questions = |source: &Fake| {
+            source
+                .reads()
+                .iter()
+                .filter(|read| read.starts_with("reclaimed "))
+                .count()
+        };
+        assert_eq!(questions(&source), 1, "{:?}", source.reads());
+        assert_eq!(said_section(&asked), said_heading() + &rest);
+
+        // The same run under an id that is none of the Runtime's is not asked about: the report of
+        // it is the one that was written before there was anything to ask. The manifest has the
+        // digests of the others.
+        let source = Fake {
+            runs: vec![unasked],
+            ..source
+        };
+        let before = said_entries(&source);
+        assert_eq!(questions(&source), 1, "not asked again");
+        assert_eq!(asked.len(), before.len());
+        for ((name, bytes), (name_before, bytes_before)) in asked.iter().zip(&before) {
+            let as_before = |text: &str| text.replace(RUN, "run-a");
+            assert_eq!(as_before(name), *name_before);
+            if name != "report/manifest.json" {
+                assert_eq!(
+                    as_before(&String::from_utf8_lossy(bytes)),
+                    String::from_utf8_lossy(bytes_before),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn said_a_class_only_chosen_so_far_is_called_chosen_and_nothing_reclaimed() {
+    let chosen = RunReclaimed {
+        classes: vec![
+            said_records(ReclaimedClass::Steps, ReclaimState::Marked, 0),
+            said_records(ReclaimedClass::Observations, ReclaimState::Marked, 0),
+        ],
+        unread_code: None,
+    };
+    let lines = "- To be reclaimed / 待回收: its step records are chosen because their look-back is \
+                 over, and none of them has been taken out of the ledger yet (2026-11-15 00:00:00Z) / \
+                 逐步经过的记录到期，已选中待回收，还没有收走任何一条（2026-11-15 00:00:00Z）\n\
+                 - To be reclaimed / 待回收: its frame and sample records are chosen because their \
+                 look-back is over, and none of them has been taken out of the ledger yet (2026-11-15 \
+                 00:00:00Z) / \
+                 逐帧识别和采样的记录到期，已选中待回收，还没有收走任何一条（2026-11-15 00:00:00Z）\n";
+    for (source, rest, started_on) in [
+        (said_fake(Some(chosen.clone())), said_rest(), json!("start")),
+        (
+            said_stepless_fake(Some(chosen.clone())),
+            said_stepless_rest(),
+            Value::Null,
+        ),
+    ] {
+        let entries = said_entries(&source);
+        assert_eq!(said_section(&entries), said_heading() + lines + &rest);
+        let run = document(&entries, "report/summary.json")["runs"][0].clone();
+        assert_eq!(run["run_started_on_page"], started_on, "{run}");
+        assert_eq!(run["reclaimed"], json!(chosen), "{run}");
+    }
+
+    // Marked again after an earlier round: what is missing may have gone with that one.
+    let again = RunReclaimed {
+        classes: vec![said_records(ReclaimedClass::Steps, ReclaimState::Marked, 3)],
+        unread_code: None,
+    };
+    let section = said_section(&said_entries(&said_stepless_fake(Some(again))));
+    for line in [
+        "- Reclaimed / 已回收: 3 of its step records were taken out of the ledger because their \
+         look-back is over (more are being taken out, 2026-11-15 00:00:00Z) / \
+         逐步经过的记录到期，已从账本收走 3 条（还在收，2026-11-15 00:00:00Z）\n",
+        "- Step / 步骤: reclaimed: none found, ",
+    ] {
+        assert!(section.contains(line), "{line}\n{section}");
+    }
+}
+
+#[test]
+fn said_a_run_whose_question_fails_is_not_known_and_never_none_recorded() {
+    // What the Lab makes of a Runtime that refuses the whole request.
+    let run = run_evidence::parse_run_id(RUN).expect("a run id");
+    let refusal = RuntimeErrorProjection::new(RuntimeErrorCode::RuntimeUnavailable, false)
+        .receipt_outcome(None, None);
+    let code = refusal.code().clone();
+    let refusing = ScriptedConnection::new().request(move |request| {
+        ScriptedAnswer::failed(request, RuntimeReceiptState::Failed, refusal)
+    });
+    let no_root = Err(Outcome::new(ActingctlCode::InstallRootUnresolved));
+    let (read, asked) = read_on(vec![refusing], &[run], no_root);
+    assert_eq!(asked, [vec![run]]);
+    let said = read.of(Some(run)).cloned();
+    assert_eq!(said, Some(RunReclaimed::unread(code.clone())));
+
+    let code = code.as_str();
+    let line = format!(
+        "- Reclaimed / 已回收: not known of every kind of its records: what the ledger says of it was \
+         not read (`{code}`) / 说不清是不是每一类记录都还在：账本里这一项没读出来（`{code}`）\n"
+    );
+    let entries = said_entries(&said_stepless_fake(said.clone()));
+    let expected = said_heading()
+        + &line
+        + "- Step / 步骤: not known: none found, and whether its steps were reclaimed was not read / \
+           说不清：没有找到步骤，是不是已被回收也没读出来\n\
+           - Last page recognised / 最后识别的页: `menu`\n\
+           - Display / 显示: not known: no geometry observation of this run was found, and whether it \
+           was reclaimed was not read / 说不清：没有找到这次运行的画面尺寸记录，是不是已被回收也没读出来\n\
+           - Targets / 目标 (not known: none found, and whether they were reclaimed was not read / \
+           说不清：没有找到，是不是已被回收也没读出来)\n\n"
+        + &format!("- Frames / 截图: runs/{RUN}/frames/52-run-last.png\n\n");
+    assert_eq!(said_section(&entries), expected);
+    let unread = json!({"classes": [], "unread_code": code});
+    let data = document(&entries, "report/summary.json");
+    assert_eq!(data["runs"][0]["reclaimed"], unread, "{data}");
+    for part in ["run.json", "steps.json", "scores.json", "geometry.json"] {
+        let part = document(&entries, &format!("report/runs/{RUN}/{part}"));
+        assert_eq!(part["reclaimed"], unread, "{part}");
+    }
+
+    // Of a run whose steps are there the step is named, and of the first one found it is not said that
+    // the run started there.
+    let entries = said_entries(&said_fake(said));
+    let section = said_section(&entries);
+    for line in [
+        line.as_str(),
+        "- Step / 步骤: 1 (started on page `menu`; the first of its steps still found started on page \
+         `start` / 还找得到的第一步从 `start` 页开始)\n",
+    ] {
+        assert!(section.contains(line), "{line}\n{section}");
+    }
+    let data = document(&entries, "report/summary.json");
+    assert_eq!(
+        data["runs"][0]["run_started_on_page"],
+        Value::Null,
+        "{data}"
+    );
 }

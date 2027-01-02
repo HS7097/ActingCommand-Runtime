@@ -17,14 +17,18 @@
 //   run started on.
 // - A step whose own recognition is gone, with an earlier step's left, gets no target: not in `run
 //   evidence` and not in the report, which then has no target of its failing step to show.
+// On a second root, of two runs: a run's first step, which has none before it, whose own recognition is
+// gone and for which one of another page is left, gets no target either, in both; the step that starts the
+// application, whose own recognized no page, keeps it while a later one is gone.
+// And a Runtime that stops still answers what was reclaimed, as it does its other reads of the ledger.
 //
 // Real formal roots, fixed record times, no sleep. The records are taken out and the rows written by
 // `gate_285_r9a`'s helpers.
 
 use super::gate_285_r9a::{AT, MEMBER, PAGE, of_class, row_line, stepped, take_out};
-use super::gate_468_s5::{connect_lab, open_records, start};
+use super::gate_468_s5::{Records, Run, connect_lab, open_records, start};
 use super::*;
-use actingcommand_contract::RequestId;
+use actingcommand_contract::{RecognizedTarget, RecognizedTargetRole, RequestId};
 use actingcommand_lab_ops::report::{self, Installed, Mask, Request, RuntimeSource, View};
 use actingcommand_runtime_client::RuntimeClient;
 use serde_json::{Value, json};
@@ -289,5 +293,196 @@ fn said_what_is_gone_of_a_run_is_called_reclaimed_or_not_known_and_never_none_re
 
     assert!(host.fatal_error().expect("runtime health").is_none());
     drop(client);
+    host.close().expect("close the Runtime host");
+}
+
+/// Another page than [`PAGE`], which a run's entry saw before its first step.
+const ENTRY: &str = "neutral/entry";
+/// The page a step starts from before any page was recognized.
+const UNRECOGNIZED: &str = "<unrecognized>";
+
+/// A recognition of `run` that matched `page`, or none, with one target named after what it matched: the
+/// record's sequence.
+fn recognized(records: &mut Records, run: &Run, page: Option<&str>) -> u64 {
+    let candidate = page.unwrap_or(PAGE);
+    records
+        .fact(
+            run,
+            TaskSemanticFact::RecognitionCompleted {
+                candidate_pages: vec![candidate.to_owned()],
+                matched_page: page.map(str::to_owned),
+                frame_width: 1_280,
+                frame_height: 720,
+                targets: vec![RecognizedTarget {
+                    target_id: candidate.to_owned(),
+                    role: RecognizedTargetRole::Required,
+                    passed: page.is_some(),
+                    region: None,
+                }],
+                candidate_scores: None,
+            },
+        )
+        .sequence()
+}
+
+/// Step `step_index` of `run` from `from_page`, finished on [`PAGE`] after what `inside` records while it
+/// runs, whose sequence it gives back.
+fn step(
+    records: &mut Records,
+    run: &Run,
+    (step_index, from_page): (u32, &str),
+    inside: impl FnOnce(&mut Records) -> u64,
+) -> u64 {
+    let operation_label = format!("neutral.step.{step_index}");
+    records.fact(
+        run,
+        TaskSemanticFact::StepStarted {
+            step_index,
+            operation_label: operation_label.clone(),
+            from_page: from_page.to_owned(),
+            phase: None,
+            external: None,
+        },
+    );
+    let arrived = inside(records);
+    records.fact(
+        run,
+        TaskSemanticFact::StepFinished {
+            step_index,
+            operation_label,
+            page_label: PAGE.to_owned(),
+            phase: None,
+        },
+    );
+    arrived
+}
+
+#[test]
+fn said_a_first_step_is_given_no_recognition_of_another_page_for_its_own() {
+    let root = TempDir::new().expect("the state root");
+    let (mut records, database) = open_records(&root);
+    let instance = records.instance();
+
+    // Its entry recognized another page, then the page its one step starts from.
+    let entered = records.run(instance);
+    records.by_hand(&entered);
+    records.admitted(&entered);
+    recognized(&mut records, &entered, Some(ENTRY));
+    let own = recognized(&mut records, &entered, Some(PAGE));
+    step(&mut records, &entered, (0, PAGE), |_| 0);
+    records.ended(&entered, TaskOutcome::Success);
+
+    // Its entry recognized no page, so its first step starts the application, and a second one goes on
+    // from the page the first arrived on.
+    let launched = records.run(instance);
+    records.by_hand(&launched);
+    records.admitted(&launched);
+    recognized(&mut records, &launched, None);
+    let arrived = step(&mut records, &launched, (0, UNRECOGNIZED), |records| {
+        recognized(records, &launched, Some(PAGE))
+    });
+    step(&mut records, &launched, (1, PAGE), |_| 0);
+    records.ended(&launched, TaskOutcome::Success);
+
+    records.ledger.close().expect("close the fixture's writer");
+    drop(database);
+    let runs = [entered.request, launched.request];
+    let evidence = |client: &RuntimeClient| {
+        runs.map(|run| row_line(client, &root, "run evidence", &json!(run)))
+    };
+    let target = |page: &str, matched: bool| json!([{"target": page, "matched": matched}]);
+
+    let host = start(&root, |config| config);
+    let client = connect_lab(&root);
+    let before = evidence(&client);
+    drop(client);
+    host.close().expect("close the Runtime host");
+    let [first, second] = &before;
+    assert_eq!(first["steps"][0]["targets"], target(PAGE, true), "{first}");
+    assert_eq!(
+        second["steps"][0]["targets"],
+        target(PAGE, false),
+        "{second}"
+    );
+    assert_eq!(
+        second["steps"][1]["targets"],
+        target(PAGE, true),
+        "{second}"
+    );
+
+    let run_id = |answer: &Value| answer["run_id"].as_str().expect("a run id").to_owned();
+    take_out(
+        &root,
+        &[own, arrived],
+        &[
+            (run_id(first).as_str(), "observations", "partial", 1),
+            (run_id(second).as_str(), "observations", "partial", 1),
+        ],
+    );
+    let host = start(&root, |config| config);
+    let client = connect_lab(&root);
+    let after = evidence(&client);
+    let said = json!({"classes": [of_class("observations", "partial", 1)]});
+    let mut expected = before.clone();
+    // The entry's other page is left, and is not the first step's; the unmatched one still is.
+    expected[0]["steps"][0]["targets"] = json!([]);
+    expected[1]["steps"][1]["targets"] = json!([]);
+    for answer in &mut expected {
+        answer[MEMBER] = said.clone();
+    }
+    assert_eq!(after, expected);
+
+    // Nor are the other page's in the report of the run.
+    let report = Report::of(&client, entered.request);
+    report.says(&["- Targets / 目标 (reclaimed: none found, "]);
+    report.carries(&said);
+    let scores = report.document("scores.json");
+    assert_eq!(scores["step"], json!(0), "{scores}");
+    assert_eq!(scores["recognition"], Value::Null, "{scores}");
+
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    drop(client);
+    host.close().expect("close the Runtime host");
+}
+
+#[test]
+fn said_a_runtime_that_stops_still_answers_what_was_reclaimed() {
+    let root = TempDir::new().expect("the state root");
+    let host = start(&root, |config| config);
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let connection = ConnectionId::new(285).expect("connection");
+    let ask = |operation: RuntimeOperation| {
+        host.process_request_for_test(&runtime_request(&ids, operation), connection)
+            .expect("a receipt")
+    };
+    // Each ask waits for work in flight itself, so a few are enough once the start's own work ends.
+    let target = host.runtime_info().shutdown_target();
+    let accepted = (0..16).any(|_| {
+        ask(RuntimeOperation::RequestShutdown { target }).state() == RuntimeReceiptState::Admitted
+    });
+    assert!(accepted, "the shutdown is accepted");
+    assert!(host.is_shutdown_requested().expect("stopping"));
+
+    // A request that is none of the reads a stopping Runtime answers.
+    let refused = ask(RuntimeOperation::LedgerHoldView);
+    assert_eq!(
+        refused.error_projection().expect("a refusal").code,
+        RuntimeErrorCode::RuntimeUnavailable,
+        "{refused:?}"
+    );
+    let run = *ids.mint_run_id().expect("a run id").transport();
+    let answered = ask(RuntimeOperation::ReclaimedRuns { runs: vec![run] });
+    assert_eq!(
+        answered.state(),
+        RuntimeReceiptState::Completed,
+        "{answered:?}"
+    );
+    assert!(
+        matches!(
+            answered.result(),
+            Some(RuntimeResult::ReclaimedRunsRead { view }) if view.runs.is_empty()
+        ),
+        "{answered:?}"
+    );
     host.close().expect("close the Runtime host");
 }
