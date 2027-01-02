@@ -8,6 +8,7 @@
 // The test-only replay is the start's reducer over every event, as the start ran it before LN-2.
 // The rows: the synthetic ledger of LN-1, fixtures with input boundaries, and a doctored row.
 
+use super::gate_285_r3::{ONE, published, scopes};
 use super::*;
 use crate::fact_store::{FactStoreView, InstanceFactStore, TAGGED_STATE_PREFIXES};
 use actingcommand_contract::{
@@ -21,7 +22,7 @@ use actingcommand_ledger::{
 };
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, RuntimeDatabase};
 
-const BASE_MS: u64 = 1_750_000_000_000;
+pub(super) const BASE_MS: u64 = 1_750_000_000_000;
 
 fn load_and_replay(
     ledger: &GlobalLedger,
@@ -103,7 +104,7 @@ fn ln2_a_the_tagged_load_equals_the_replay_on_the_synthetic_ledger() {
 // A ledger with a State store and a live fact store that follows it as the host's does: the
 // fixture appends records and persists only the pending invalidations a scenario names.
 pub(super) struct Fixture {
-    _root: TempDir,
+    root: TempDir,
     pub(super) database: Arc<RuntimeDatabase>,
     pub(super) state: Arc<RuntimeStateStore>,
     pub(super) ledger: GlobalLedger,
@@ -131,6 +132,11 @@ impl Fixture {
     pub(super) fn formal() -> Self {
         let root = TempDir::new().expect("the state root");
         super::lean_scale::formal_root(root.path());
+        Self::on(root)
+    }
+
+    // One over the formal root `root`, which whoever wrote to it last has closed.
+    pub(super) fn on(root: TempDir) -> Self {
         let database = Arc::new(
             RuntimeStateStore::open_database(root.path(), super::lean_scale::SALT)
                 .expect("the State database"),
@@ -153,7 +159,7 @@ impl Fixture {
             Arc::new(RuntimeStateStore::from_database(Arc::clone(&database)).expect("state store"));
         let live = InstanceFactStore::recover(&ledger, Arc::clone(&state)).expect("the live store");
         Self {
-            _root: root,
+            root,
             database,
             state,
             ledger,
@@ -162,6 +168,12 @@ impl Fixture {
             fingerprinter: Sha256SecretFingerprinter::new(b"ln2-fixture-specification-salt")
                 .expect("salt"),
         }
+    }
+
+    // Closes the ledger and everything else that holds the root, and gives the root back.
+    pub(super) fn closed(self) -> TempDir {
+        self.ledger.close().expect("close the ledger");
+        self.root
     }
 
     pub(super) fn instance(&self) -> IssuedInstanceId {
@@ -560,6 +572,178 @@ fn ln2_b_the_tagged_load_equals_the_replay_with_input_boundaries() {
             "{loaded:?}"
         );
     }
+    fixture.ledger.close().expect("close");
+}
+
+// Workflow #285 (`contracts/ledger-observer.md` §11.5 step 2): a reading published after what ended the
+// one before it and before that one's `fact.invalidated`, which is then the key's last record. The load
+// equals the replay and has the reading: in each of the three scopes, and of a publication of two keys
+// whose other key's row names it. One that has ended in turn is not active: its `fact.invalidated` was
+// written before that of the older one, whose snapshot sorts after its own, or was not written yet. An
+// adjustment's `fact.invalidated`, which other keys' readings can precede, hides nothing.
+#[test]
+fn ln2_d_a_reading_whose_forerunners_end_was_written_after_it_is_loaded() {
+    for mut fixture in [Fixture::new(), Fixture::formal()] {
+        let one = (ONE, fixture.instance());
+        let step = || vec![EventType::TaskStepFinished];
+        for (scope, from_ms) in scopes().into_iter().zip([0_u64, 100, 200]) {
+            for (at_ms, snapshot, listed) in [(20, "alpha-1", step()), (50, "alpha-2", Vec::new())]
+            {
+                let at_ms = from_ms + at_ms;
+                let keys = ["env.alpha"];
+                let scope = scope.clone();
+                fixture.publish_in(scope, at_ms, &keys, snapshot, at_ms - 10, listed, &[one.1]);
+                if snapshot == "alpha-1" {
+                    fixture.step_finished(at_ms + 20, one.1);
+                }
+            }
+            fixture.persist_pending(from_ms + 60, &["env.alpha"]);
+        }
+
+        published(&fixture, 320, one, &["env.beta"], "beta", step());
+        fixture.step_finished(340, one.1);
+        let pair = ["env.beta", "env.gamma"];
+        published(&fixture, 350, one, &pair, "pair", Vec::new());
+        fixture.persist_pending(360, &["env.beta"]);
+
+        let base = published(&fixture, 420, one, &["resource.delta"], "delta", Vec::new());
+        let adjusted = fixture.step_finished(440, one.1).sequence();
+        published(&fixture, 450, one, &["env.other"], "other", Vec::new());
+        fixture.invalidate_adjusted(460, ONE, "resource.delta", base, adjusted);
+
+        let takeover = || vec![EventType::RuntimeTakeover];
+        published(&fixture, 520, one, &["env.ended"], "ended-b", step());
+        fixture.step_finished(540, one.1);
+        published(&fixture, 550, one, &["env.ended"], "ended-a", takeover());
+        fixture.takeover(560);
+        fixture.persist_pending(570, &["env.ended"]);
+
+        published(&fixture, 620, one, &["env.pending"], "pending-a", step());
+        fixture.step_finished(640, one.1);
+        published(
+            &fixture,
+            650,
+            one,
+            &["env.pending"],
+            "pending-b",
+            takeover(),
+        );
+        fixture.persist_pending(660, &["env.pending"]);
+        let trigger = fixture.takeover(680).sequence();
+
+        let (loaded, replayed) = load_and_replay(&fixture.ledger, &fixture.state);
+        assert_eq!(loaded, replayed);
+
+        // The scenarios left what they set out to leave.
+        let active = loaded
+            .active
+            .iter()
+            .map(|active| {
+                (
+                    active.record.key.as_str(),
+                    active.record.source_snapshot_id.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            active,
+            [
+                ("env.alpha", "alpha-2"),
+                ("env.beta", "pair"),
+                ("env.gamma", "pair"),
+                ("env.other", "other"),
+                ("env.alpha", "alpha-2"),
+                ("env.alpha", "alpha-2"),
+            ]
+        );
+        let ended = loaded
+            .tombstones
+            .iter()
+            .map(|((_, key), (data, _))| (key.as_str(), data.source_snapshot_id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ended,
+            [
+                ("env.ended", "ended-b"),
+                ("env.pending", "pending-b"),
+                ("resource.delta", "delta"),
+            ],
+            "the last one written, or known, of each key without a reading"
+        );
+        let pending = loaded
+            .pending
+            .iter()
+            .map(|(data, _, trigger)| (data.source_snapshot_id.as_str(), *trigger))
+            .collect::<Vec<_>>();
+        assert_eq!(pending, [("pending-b", trigger)]);
+        fixture.ledger.close().expect("close");
+    }
+}
+
+// The store as a start loads it, and the sequences of the records the load read, as
+// `ledger_observer.start_read_log_path` tells them. What a fixture reads is kept from this call on, so
+// it is asked once of each.
+pub(super) fn loaded_reading(fixture: &Fixture) -> (FactStoreView, BTreeSet<u64>) {
+    fixture.database.keep_read_rows();
+    let loaded = InstanceFactStore::recover(&fixture.ledger, Arc::clone(&fixture.state))
+        .expect("the tagged load")
+        .view_for_test();
+    let rows = fixture
+        .database
+        .read_rows()
+        .expect("the rows read are kept");
+    let read = (1_u64..)
+        .zip(
+            rows.iter()
+                .flat_map(|byte| (0..8).map(move |bit| byte & (1 << bit) != 0)),
+        )
+        .filter_map(|(sequence, read)| read.then_some(sequence))
+        .collect();
+    (loaded, read)
+}
+
+// A start says of every publication it looks at that it read it (`contracts/ledger-observer.md` §15,
+// `start_read_log_path`): of the newer reading it finds before a `fact.invalidated`, and of the one it
+// finds to be another key's, which has a later one since. Before an adjustment's `fact.invalidated` it
+// looks at none, and the last publication there, another key's too, is not read.
+#[test]
+fn ln2_e_a_start_counts_each_publication_it_looks_at_and_looks_at_none_before_an_adjustments_end() {
+    let mut fixture = Fixture::formal();
+    let one = (ONE, fixture.instance());
+    let listed = || vec![EventType::TaskStepFinished];
+    let keys = ["resource.alpha"];
+    let base = published(&fixture, 20, one, &keys, "alpha", Vec::new());
+    let adjusted = fixture.step_finished(40, one.1).sequence();
+    let passed_over = published(&fixture, 50, one, &["env.beta"], "beta-1", Vec::new());
+    fixture.invalidate_adjusted(60, ONE, keys[0], base, adjusted);
+
+    published(&fixture, 70, one, &["env.gamma"], "gamma", listed());
+    fixture.step_finished(80, one.1);
+    let looked_at = published(&fixture, 90, one, &["env.delta"], "delta-1", Vec::new());
+    fixture.persist_pending(100, &["env.gamma"]);
+    published(&fixture, 110, one, &["env.delta"], "delta-2", Vec::new());
+
+    published(&fixture, 120, one, &["env.beta"], "beta-2", listed());
+    fixture.step_finished(140, one.1);
+    let needed = published(&fixture, 150, one, &["env.beta"], "beta-3", Vec::new());
+    fixture.persist_pending(160, &["env.beta"]);
+
+    let (loaded, read) = loaded_reading(&fixture);
+    let active = loaded
+        .active
+        .iter()
+        .map(|active| active.record.source_snapshot_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(active, ["beta-3", "delta-2"]);
+    assert!(read.contains(&needed), "the reading the start found");
+    assert!(
+        read.contains(&looked_at),
+        "the one it found to be another key's"
+    );
+    assert!(
+        !read.contains(&passed_over),
+        "the one before an adjustment's `fact.invalidated`"
+    );
     fixture.ledger.close().expect("close");
 }
 

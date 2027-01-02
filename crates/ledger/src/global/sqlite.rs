@@ -2018,6 +2018,15 @@ impl DurableStorage for SqliteStorage {
         Some(tagged::state_index_rows(&self.database, prefixes))
     }
 
+    fn overtaken_publication(
+        &self,
+        key: &str,
+        invalidated_at: u64,
+        ended: &actingcommand_contract::FactInvalidationEventData,
+    ) -> GlobalLedgerResult<Option<u64>> {
+        tagged::overtaken_publication(&self.database, key, invalidated_at, ended)
+    }
+
     fn history_page(
         &self,
         selection: &HistorySelection<'_>,

@@ -393,7 +393,8 @@ enum HeaderBeat {
 
 /// The members of one frame the probe counts: its number, its picture's size and the device's,
 /// and the application whose session took it. Its geometry's number and the capture's id tell the
-/// frame a refresh answered ([`control`]).
+/// frame a refresh answered ([`control`]), and where it lies on the screen where a tap on it would land
+/// ([`control::video`]).
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 struct FrameSeen {
@@ -404,7 +405,20 @@ struct FrameSeen {
     height: u32,
     device_width: u32,
     device_height: u32,
+    /// `None` where the frame does not say it.
+    placed: Option<Placed>,
     session_alias: Option<String>,
+}
+
+/// Where the picture a frame was made from, of its `device_width` and `device_height`, lies on the
+/// device's screen, as the frame says it.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    /// The screen's width and height, the way it was turned then.
+    screen: (u32, u32),
+    /// The screen's column and row that picture's first ones show.
+    from: (u32, u32),
 }
 
 /// One read of the latest frame's members: whole, none written yet, or not read this beat.
@@ -767,12 +781,14 @@ fn encoded(answer: &impl Serialize) -> Result<Map<String, Value>, Failure> {
 /// only): mapped read-only, its header and its latest frame's members read under their seqlocks.
 #[cfg(windows)]
 mod surface {
-    use super::{FrameBeat, FrameSeen, HeaderBeat, HeaderSeen, Shown, Unreadable};
+    use super::{FrameBeat, FrameSeen, HeaderBeat, HeaderSeen, Placed, Shown, Unreadable};
     use crate::codes::LiveViewProbeStep;
-    use actingcommand_contract::{LiveViewEnd, LiveViewPause, LiveViewState};
+    use actingcommand_contract::{
+        CaptureFrameTransform, LiveViewEnd, LiveViewPause, LiveViewState,
+    };
     use actingcommand_live_view_surface::{
-        EndWord, HeaderRead, MetaRead, PauseWord, SurfaceError, SurfaceName, SurfaceReader,
-        SystemCall, ViewState,
+        EndWord, FrameMeta, HeaderRead, MetaRead, PauseWord, SurfaceError, SurfaceName,
+        SurfaceReader, SystemCall, ViewState,
     };
     use std::fmt::Debug;
 
@@ -818,6 +834,7 @@ mod surface {
                         height: read.meta.image.height(),
                         device_width: read.meta.device.width(),
                         device_height: read.meta.device.height(),
+                        placed: placed(&read.meta),
                         session_alias: read.meta.session_alias,
                     }))
                 }
@@ -826,6 +843,26 @@ mod surface {
                 Err(error) => Err(read_failed(LiveViewProbeStep::Frame, error)),
             }
         }
+    }
+
+    /// Where the frame of `meta` lies on the device's screen: it shows the whole of it, or the part it
+    /// names, as a stream does that leaves some of the screen out. `None` where it says neither, or what
+    /// is not true of a picture of its size; on such a frame the Runtime presses nothing either.
+    fn placed(meta: &FrameMeta) -> Option<Placed> {
+        let geometry = meta.geometry?;
+        let size = (meta.device.width(), meta.device.height());
+        let screen = (
+            geometry.logical_display.width(),
+            geometry.logical_display.height(),
+        );
+        let from = match geometry.transform? {
+            CaptureFrameTransform::Identity if screen == size => (0, 0),
+            CaptureFrameTransform::Crop(region) if (region.width, region.height) == size => {
+                (region.x, region.y)
+            }
+            _ => return None,
+        };
+        Some(Placed { screen, from })
     }
 
     /// A read the surface crate refused at `step`.

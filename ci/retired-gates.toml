@@ -5224,3 +5224,11 @@ test = "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c4
 ruling = "Control on a window's live video (contracts/component-interfaces.md, actingd-config revision 86: twelve more keys of live_view.control)"
 reason = "Renamed: the keys are sixteen now."
 covered_by = "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds, in the same exec.toml row."
+
+# The facts without some records, by each key's last publication and last invalidation (#285, 0.12.206).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_i_the_place_of_its_trigger_tells_whether_a_snapshot_ended_before_the_active_reading"
+ruling = "Workflow #285 (contracts/ledger-observer.md §11.12, facts_before_sequence: each key's last fact.published and its last fact.invalidated are always there)"
+reason = "Renamed: the trigger's place is no longer asked, for the last reading of a key is never gone. Its first key had lost that one, which no reclaiming may take, and has a later reading now."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_i_the_end_of_another_snapshot_leaves_the_last_reading_of_the_key and ::r3_l_a_new_reading_stays_when_nothing_tells_where_the_trigger_of_the_old_one_lay, in the same host.toml row."

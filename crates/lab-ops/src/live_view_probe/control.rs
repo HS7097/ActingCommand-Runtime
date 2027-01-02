@@ -39,6 +39,12 @@
 //!   `window_for` and the longest lease, `RenewLiveView` each third of that lease while it waits and
 //!   once before each refresh, which may open a backend, the `LiveViewControl`s and the
 //!   `CloseLiveView`. Each control instruction and the tap are recorded as a console's are.
+//!
+//! Since 0.12.206 `--on-video` acts on the window's live video instead ([`video`]), which shares the
+//! window, the wait for its video, the takeover's wait and the hand-back with this. Without it every
+//! request and the answer are what they were.
+
+pub mod video;
 
 use super::surface::Surface;
 use super::{
@@ -50,9 +56,10 @@ use crate::codes::{ActingctlCode, LiveViewTapStop};
 use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    ActionId, FrameId, LiveViewControlAction as Action, LiveViewControlAnswer as Answer,
-    LiveViewEnd, LiveViewGesture, LiveViewPause, LiveViewRequest, LiveViewState,
-    MAX_LIVE_VIEW_TTL_MS, RequestId, RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
+    ActionId, FrameId, LiveViewClosed, LiveViewControlAction as Action,
+    LiveViewControlAnswer as Answer, LiveViewEnd, LiveViewGesture, LiveViewOpened, LiveViewPause,
+    LiveViewRequest, LiveViewState, MAX_LIVE_VIEW_TTL_MS, RequestId, RuntimeReceipt,
+    RuntimeReceiptState, RuntimeResult,
 };
 use actingcommand_runtime_client::{ClientCode, RuntimeClient, RuntimeClientError};
 use serde::Serialize;
@@ -113,15 +120,7 @@ pub fn control(
     asked: Asked,
     clock: &dyn ProbeClock,
 ) -> Result<Map<String, Value>, Failure> {
-    let (alias, instance) = resolved(client, selector)?;
-    let request = LiveViewRequest {
-        ttl_ms: MAX_LIVE_VIEW_TTL_MS,
-        window_for: Some(instance),
-        ..LiveViewRequest::default()
-    };
-    let opened = client
-        .open_live_view(&alias, request)
-        .map_err(|error| Failure::runtime(&error))?;
+    let (alias, opened) = opened(client, selector)?;
     let mut report = Report::new(&alias, opened.view_id, asked);
     let window = Window {
         client,
@@ -134,20 +133,7 @@ pub fn control(
     // Whatever came of the steps, the window is closed: that is the hand-back.
     let closed = client.close_device_window(opened.view_id);
     report.handed_back = closed.is_ok();
-    match &closed {
-        Ok(closed) => {
-            report.closed = Some(Counts {
-                frames_delivered: closed.frames_delivered,
-                frames_dropped: closed.frames_dropped,
-            });
-        }
-        Err(error) => {
-            report.close_failed = Some(cli_line::outcome_value(
-                &error.outcome(),
-                cli_line::detail().unwrap_or(Detail::Full),
-            ));
-        }
-    }
+    (report.closed, report.close_failed) = closing(&closed);
     let answer = encoded(&report);
     match (stopped, closed) {
         (Ok(()), Ok(_)) => answer,
@@ -162,6 +148,40 @@ pub fn control(
     }
 }
 
+/// The application `selector` names, after one `Status` read, and a device window of it, opened with
+/// the longest lease.
+fn opened(client: &RuntimeClient, selector: &str) -> Result<(String, LiveViewOpened), Failure> {
+    let (alias, instance) = resolved(client, selector)?;
+    let request = LiveViewRequest {
+        ttl_ms: MAX_LIVE_VIEW_TTL_MS,
+        window_for: Some(instance),
+        ..LiveViewRequest::default()
+    };
+    let opened = client
+        .open_live_view(&alias, request)
+        .map_err(|error| Failure::runtime(&error))?;
+    Ok((alias, opened))
+}
+
+/// What the close of a window, the hand-back, answered: its counts, or the outcome it failed with.
+fn closing(closed: &Result<LiveViewClosed, RuntimeClientError>) -> (Option<Counts>, Option<Value>) {
+    match closed {
+        Ok(closed) => {
+            let counts = Counts {
+                frames_delivered: closed.frames_delivered,
+                frames_dropped: closed.frames_dropped,
+            };
+            (Some(counts), None)
+        }
+        Err(error) => (None, Some(shown_outcome(&error.outcome()))),
+    }
+}
+
+/// An outcome as a member of the answer.
+fn shown_outcome(outcome: &Outcome) -> Value {
+    cli_line::outcome_value(outcome, cli_line::detail().unwrap_or(Detail::Full))
+}
+
 /// The window the row opened: its connection, the application named, the view and its surface.
 struct Window<'a> {
     client: &'a RuntimeClient,
@@ -171,26 +191,43 @@ struct Window<'a> {
     clock: &'a dyn ProbeClock,
 }
 
+/// A takeover that holds the device: its id, and until when, in the Runtime's Unix time.
+struct Held {
+    control_id: RequestId,
+    expires_at_unix_ms: u64,
+}
+
 impl Window<'_> {
     /// The steps between the open and the close, each one's end in `report`. The surface is mapped
     /// first: without it no refreshed frame can be known, so the device is not asked for either.
     fn tap_once(&self, asked: Asked, report: &mut Report) -> Result<(), Failure> {
         let surface =
             Surface::open(self.surface).map_err(|failed| unreadable(self.alias, failed))?;
-        self.wait_live(&surface, &mut report.video)?;
-        let control_id = self.take_over(asked.wait_seconds, &mut report.takeover)?;
+        self.wait_live(&surface, LIVE_WITHIN_MS, &mut report.video)?;
+        let control_id = self
+            .take_over(
+                Action::TakeOver {},
+                asked.wait_seconds,
+                &mut report.takeover,
+            )?
+            .control_id;
         let frame = self.refresh(control_id, &surface, &mut report.refreshes)?;
         report.frame = Some(frame);
         self.tap(control_id, asked, frame, report)
     }
 
-    /// Reads the surface's header until it shows the window `live`, for [`LIVE_WITHIN_MS`] at most,
-    /// the window renewed meanwhile; what it showed last in `seen`. By then the Runtime is done with
-    /// the check of the emulator it opens a window's video with (the module's description). Nothing is
+    /// Reads the surface's header until it shows the window `live`, for `within_ms` at most, the
+    /// window renewed meanwhile; what it showed last in `seen`. By then the Runtime is done with the
+    /// check of the emulator it opens a window's video with (the module's description). Nothing is
     /// asked of the device here.
-    fn wait_live(&self, surface: &Surface, seen: &mut Option<Video>) -> Result<(), Failure> {
+    fn wait_live(
+        &self,
+        surface: &Surface,
+        within_ms: u64,
+        seen: &mut Option<Video>,
+    ) -> Result<(), Failure> {
         let began = self.clock.now_ms();
-        let deadline = began.saturating_add(LIVE_WITHIN_MS);
+        let deadline = began.saturating_add(within_ms);
         let mut renew_at = began.saturating_add(RENEW_EVERY_MS);
         loop {
             let read = surface
@@ -218,13 +255,18 @@ impl Window<'_> {
         }
     }
 
-    /// Asks for the device once and polls that takeover until it is held, the Runtime refuses it or
-    /// `wait_seconds` are over; its id.
-    fn take_over(&self, wait_seconds: u64, seen: &mut Takeover) -> Result<RequestId, Failure> {
+    /// Asks for the device once, by `first`, a takeover of one of the two kinds, and polls that
+    /// takeover until it is held, the Runtime refuses it or `wait_seconds` are over.
+    fn take_over(
+        &self,
+        first: Action,
+        wait_seconds: u64,
+        seen: &mut Takeover,
+    ) -> Result<Held, Failure> {
         let began = self.clock.now_ms();
         let deadline = began.saturating_add(wait_seconds.saturating_mul(MS_PER_SECOND));
         let mut renew_at = began.saturating_add(RENEW_EVERY_MS);
-        let mut action = Action::TakeOver {};
+        let mut action = first;
         loop {
             let answered = self.command(action);
             let now = self.clock.now_ms();
@@ -232,13 +274,17 @@ impl Window<'_> {
             let control_id = match answered {
                 Ok(Some(Answer::Held {
                     control_id,
+                    expires_at_unix_ms,
                     capabilities,
                     ..
                 })) => {
                     seen.state = TakeoverState::Held;
                     seen.control_id = Some(control_id);
                     return if capabilities.tap {
-                        Ok(control_id)
+                        Ok(Held {
+                            control_id,
+                            expires_at_unix_ms,
+                        })
                     } else {
                         Err(self.not_sent(LiveViewTapStop::TapNotOffered))
                     };
@@ -404,6 +450,18 @@ impl Window<'_> {
             LiveViewTapStop::FrameNotShown => {
                 "the surface did not show the frame the refresh answered; nothing was tapped"
             }
+            LiveViewTapStop::PictureNotGiven => {
+                "the point was given without the size of the picture it is a pixel of; nothing was \
+                 tapped"
+            }
+            LiveViewTapStop::PictureDiffers => {
+                "the point was given for a picture of another size than the window's; nothing was \
+                 tapped"
+            }
+            LiveViewTapStop::PictureNotPlaced => {
+                "the window's frame does not say which part of the device's screen it shows, so where \
+                 a tap would land is not known; nothing was tapped"
+            }
         };
         Failure {
             outcome: Outcome::new(ActingctlCode::LabLiveViewTapNotSent)
@@ -509,12 +567,7 @@ impl Report {
                 y: asked.y,
             },
             video: None,
-            takeover: Takeover {
-                state: TakeoverState::NotAsked,
-                control_id: None,
-                waited_ms: 0,
-                polls: 0,
-            },
+            takeover: Takeover::not_asked(),
             refreshes: 0,
             frame: None,
             press: None,
@@ -558,6 +611,17 @@ struct Takeover {
     /// From the takeover's request to its last answer, by the row's clock.
     waited_ms: u64,
     polls: u64,
+}
+
+impl Takeover {
+    const fn not_asked() -> Self {
+        Self {
+            state: TakeoverState::NotAsked,
+            control_id: None,
+            waited_ms: 0,
+            polls: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -612,6 +676,33 @@ impl Press {
         image: Point,
         device: Option<Point>,
     ) -> Self {
+        let ended = Ended::of(sent);
+        Self {
+            state: ended.state,
+            image,
+            device,
+            request_id: ended.request_id,
+            action_id: sent
+                .as_ref()
+                .ok()
+                .and_then(|receipt| match receipt.result() {
+                    Some(RuntimeResult::InputCommitted { action_id }) => Some(*action_id),
+                    _ => None,
+                }),
+            terminal_sequence: ended.terminal_sequence,
+        }
+    }
+}
+
+/// How a tap ended, as its receipt says it or the want of one.
+struct Ended {
+    state: PressState,
+    request_id: Option<RequestId>,
+    terminal_sequence: Option<u64>,
+}
+
+impl Ended {
+    fn of(sent: &Result<RuntimeReceipt, RuntimeClientError>) -> Self {
         let receipt = match sent {
             Ok(receipt) => Some(receipt),
             Err(error) => error.received_receipt(),
@@ -630,13 +721,7 @@ impl Press {
                 Some(_) => PressState::Failed,
                 None => PressState::Unknown,
             },
-            image,
-            device,
             request_id: receipt.map(RuntimeReceipt::request_id).or(unanswered),
-            action_id: receipt.and_then(|receipt| match receipt.result() {
-                Some(RuntimeResult::InputCommitted { action_id }) => Some(*action_id),
-                _ => None,
-            }),
             terminal_sequence: receipt
                 .and_then(RuntimeReceipt::terminal)
                 .map(|terminal| terminal.sequence),

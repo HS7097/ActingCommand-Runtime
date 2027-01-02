@@ -2745,9 +2745,10 @@ impl GlobalLedger {
 
     /// Workflow #285 R3 (since 0.12.206; `contracts/ledger-observer.md` §11.12): from which position on
     /// the facts can be told in a ledger that may be without some of its records. Of the fact records
-    /// through it only the latest of each key is sure to be there, and every one after it is. 0 when
-    /// none of them was reclaimed; `None` for a ledger that has every record: one of format 2, and a
-    /// candidate's, which alone has no connection of its own. As [`Self::sequence_at`] otherwise.
+    /// through it each key's last `fact.published` and its last `fact.invalidated` are always there,
+    /// and every one after it is. 0 when none of them was reclaimed; `None` for a ledger that has every
+    /// record: one of format 2, and a candidate's, which alone has no connection of its own. As
+    /// [`Self::sequence_at`] otherwise.
     pub fn facts_kept_from(&self) -> GlobalLedgerResult<Option<u64>> {
         self.frame_query_database
             .as_deref()
@@ -3574,8 +3575,10 @@ impl GlobalLedger {
     /// Workflow #422 LN-2 (`contracts/ledger-observer.md` §11.5 steps 1–3): the tagged keys whose
     /// `state` row key starts with one of `prefixes`, each with its latest record, read by the
     /// index row's sequence and checked against the row; a row that disagrees with its record is
-    /// the fatal `ledger_tag_index_mismatch`. The read is index rows plus as many point reads,
-    /// whatever the ledger's length.
+    /// the fatal `ledger_tag_index_mismatch`. The read is index rows plus as many point reads, and a few
+    /// more for a fact whose latest record is a `fact.invalidated`, whatever the ledger's length.
+    /// Workflow #285: of such a fact it also has the newer reading that record stands after, if there is
+    /// one ([`LedgerTaggedState::overtaken`]).
     pub fn tagged_state(&self, prefixes: &[&str]) -> GlobalLedgerResult<LedgerTaggedState> {
         let (response, receiver) = mpsc::sync_channel(1);
         let sender = self.sender.as_ref().ok_or_else(|| {
