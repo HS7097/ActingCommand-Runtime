@@ -25,8 +25,9 @@ pub const LEDGER_RECLAIM_PLAN_SCHEMA: &str = "actingcommand.ledger-reclaim-plan.
 /// 2: the place a look-back ends at steps back behind a stretch of a clock that was reset, and the
 /// holds are the ones the Runtime keeps. 3: of a fact's key the latest publication stays and the latest
 /// invalidation, not the later of the two alone. 4: what a start looks at beside the latest record of a
-/// fact stays ([`LedgerReclaimRule::LookedAtByStart`]).
-pub(super) const RULE_VERSION: u32 = 4;
+/// fact stays ([`LedgerReclaimRule::LookedAtByStart`]). 5: what the open of a start reads before the start
+/// line to tell the owners stays ([`LedgerReclaimRule::ReadBackByStart`]).
+pub(super) const RULE_VERSION: u32 = 5;
 /// The longest `plan.json` that is read: its parts are the event types, the rules and the holds.
 const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 const PLAN_FILE: &str = "plan.json";
@@ -120,6 +121,11 @@ pub enum LedgerReclaimRule {
     /// is the publication in which the start looks for a newer reading of that fact. One for each such
     /// fact at most, and mostly a replaced one of another key.
     LookedAtByStart,
+    /// The open of the next start reads it on its way back to where the owner epochs it needs begin: that
+    /// read goes in chunks that double, past the start line by about as much as the longest of those
+    /// epochs, and every record of a type that can name an owner is read there. What it says is not
+    /// used. Of the types that may go this is `perf.summary` alone.
+    ReadBackByStart,
     /// A hold covers it or a record of its run.
     Held,
     /// The only trace of a run that was cut before it was admitted.
@@ -142,6 +148,7 @@ impl LedgerReclaimRule {
             Self::LastNamed => "失败时最后一帧和每次启动的第一条",
             Self::Fact => "每个键最后一次发布、最后一次作废和点名文件的",
             Self::LookedAtByStart => "启动时会看一眼的发布",
+            Self::ReadBackByStart => "启动时往回找会读到的性能记录",
             Self::Held => "特意标的",
             Self::FirstEntry => "没准入就断的任务",
         }

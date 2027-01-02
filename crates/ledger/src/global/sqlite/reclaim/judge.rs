@@ -27,8 +27,8 @@ use super::{
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::StoredEventRecord;
-use crate::global::history::{DEFAULT_HISTORY_PAGE_ROWS, HistorySelection};
-use crate::global::retention::first_record_to_settle;
+use crate::global::history::{DEFAULT_HISTORY_PAGE_ROWS, HistorySelection, MAX_HISTORY_PAGE_ROWS};
+use crate::global::retention::{OwnersAhead, owners_ahead, read_for_owners};
 use crate::global::storage::UniqueJsonValue;
 use crate::global::{
     GlobalLedgerError, GlobalLedgerResult, LedgerIndexRole, instance_fact_state_key,
@@ -42,6 +42,10 @@ use actingcommand_runtime_database::{RuntimeDatabase, digest};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row, params_from_iter};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// The most rows a page of the next start's history reads may have, whatever its
+/// `ledger_observer.history_page_rows` is then: what the plan keeps holds for every setting.
+const ANY_PAGE_ROWS: u64 = MAX_HISTORY_PAGE_ROWS as u64;
 
 /// Each run's first and last record, from the run's link index alone.
 const RUN_SPANS: &str = "SELECT run_id,MIN(sequence),MAX(sequence) FROM ledger_links INDEXED BY ledger_links_run WHERE run_id>'' GROUP BY run_id";
@@ -517,7 +521,8 @@ pub(super) fn judge(
     };
     let expiries = Expiries::of(&ledger, inputs.cutoffs)?;
     let starts = starts(&ledger)?;
-    let start_line = start_line(database, &ledger, &inputs.starts, &starts)?;
+    let owners = next_owners(database, &ledger, &starts, ANY_PAGE_ROWS)?;
+    let start_line = start_line(&ledger, &inputs.starts, owners.first_to_settle);
     let mut named = Named::before(head, expiries.steps)?;
     let mut runs = runs(&ledger, inputs, &starts, &mut named)?;
     watch.enter(LedgerReclaimPass::Named);
@@ -527,6 +532,7 @@ pub(super) fn judge(
     let judged = Judge {
         expiries,
         start_line: start_line.sequence,
+        owners_read_from: owners.read_from,
         holds: &inputs.holds,
         runs: &runs,
         named: &named,
@@ -595,21 +601,23 @@ pub(super) fn start_line_of(
         head,
         watch,
     };
-    start_line(database, &ledger, known, &starts(&ledger)?)
+    let owners = next_owners(database, &ledger, &starts(&ledger)?, ANY_PAGE_ROWS)?;
+    Ok(start_line(&ledger, known, owners.first_to_settle))
 }
 
-/// The start line, and what it is the least of.
-fn start_line(
+/// What the next start needs of the owner records, whose history reads have pages of up to `page_rows`
+/// rows.
+fn next_owners(
     database: &RuntimeDatabase,
     ledger: &Ledger<'_>,
-    known: &LedgerReclaimStarts,
     starts: &[(u64, u64)],
-) -> GlobalLedgerResult<LedgerReclaimStartLine> {
+    page_rows: u64,
+) -> GlobalLedgerResult<OwnersAhead> {
     let sequences = starts
         .iter()
         .map(|(sequence, _)| *sequence)
         .collect::<Vec<_>>();
-    let owner_epochs = first_record_to_settle(&sequences, ledger.head, |event_type, range| {
+    owners_ahead(&sequences, ledger.head, page_rows, |event_type, range| {
         ledger.watch.go_on()?;
         let query = EventQuery {
             event_type: Some(event_type),
@@ -625,7 +633,34 @@ fn start_line(
         .into_iter()
         .map(report_read::restored)
         .collect()
-    })?;
+    })
+}
+
+/// Tests: from where on the open of a start whose history reads have pages of `page_rows` rows reads the
+/// owner records of the closed `database`, as [`LedgerReclaimRule::ReadBackByStart`] has it.
+#[cfg(test)]
+pub(in crate::global) fn owners_read_from_for_test(
+    database: &RuntimeDatabase,
+    page_rows: u64,
+) -> GlobalLedgerResult<u64> {
+    let connection = database.connection(PLAN.location())?;
+    let (head, _) = authenticated_head(database, &connection)?;
+    let watch = Watch::new(|_| false);
+    let ledger = Ledger {
+        connection: &connection,
+        head,
+        watch: &watch,
+    };
+    let owners = next_owners(database, &ledger, &starts(&ledger)?, page_rows)?;
+    Ok(owners.read_from)
+}
+
+/// The start line, and what it is the least of.
+fn start_line(
+    ledger: &Ledger<'_>,
+    known: &LedgerReclaimStarts,
+    owner_epochs: Option<u64>,
+) -> LedgerReclaimStartLine {
     // As the frame cleaner asks it: an extent that cannot be read covers nothing.
     let frame_index_whole = matches!(
         frame_refs::read_extent(ledger.connection),
@@ -650,7 +685,7 @@ fn start_line(
         planning_checkpoint,
         fact_snapshot,
     ] = named;
-    Ok(LedgerReclaimStartLine {
+    LedgerReclaimStartLine {
         sequence,
         owner_epochs,
         contained_settlement,
@@ -658,7 +693,7 @@ fn start_line(
         fact_snapshot,
         frame_index_whole,
         dump_waits,
-    })
+    }
 }
 
 /// The first pass: the runs, from the indexes, the link rows and the run index. It also takes what the
@@ -1081,6 +1116,8 @@ struct Record<'a> {
     class: LedgerReclaimClass,
     /// A published or invalidated fact.
     fact: bool,
+    /// Of a type the open of a start reads to tell the owners.
+    for_owners: bool,
     /// At Warning or above; none for a severity this build does not know.
     warning: Option<bool>,
     of_the_lab: bool,
@@ -1107,6 +1144,8 @@ struct Unfinished<'a> {
 struct Judge<'a> {
     expiries: Expiries,
     start_line: u64,
+    /// From where on the next start's open reads the records that tell the owners.
+    owners_read_from: u64,
     holds: &'a [LedgerReclaimHold],
     runs: &'a Runs,
     named: &'a Named,
@@ -1128,6 +1167,7 @@ struct Judged {
 struct Kind {
     class: LedgerReclaimClass,
     fact: bool,
+    for_owners: bool,
     /// Its link rows tell what a run began and how it ended. A missing one would hide that from the
     /// first pass, and other records of the run would go because of it.
     tells_of_runs: bool,
@@ -1146,6 +1186,7 @@ impl Kind {
                 event_type,
                 Some(EventType::FactPublished | EventType::FactInvalidated)
             ),
+            for_owners: event_type.is_some_and(read_for_owners),
             tells_of_runs: class == LedgerReclaimClass::NeverReclaimed
                 || event_type == Some(EventType::TaskStepStarted),
             total: Default::default(),
@@ -1223,6 +1264,8 @@ impl Judge<'_> {
             Rule::Fact
         } else if named.looked_at.has(sequence) {
             Rule::LookedAtByStart
+        } else if record.for_owners && sequence >= self.owners_read_from {
+            Rule::ReadBackByStart
         } else if of_run(|run| run.held) || self.holds(record) {
             Rule::Held
         } else if named.first_entries.has(sequence) {
@@ -1285,6 +1328,7 @@ impl Judge<'_> {
                 sequence,
                 class: kind.class,
                 fact: kind.fact,
+                for_owners: kind.for_owners,
                 warning: known
                     .iter()
                     .find_map(|(known, warning)| (known == severity).then_some(*warning)),

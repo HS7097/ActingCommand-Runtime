@@ -165,24 +165,40 @@ fn closed_across_gap(
         .collect()
 }
 
-/// Workflow #285 R1: the starts whose owner records [`first_record_to_settle`] reads at first. The next
-/// start closes what the latest owner left and the subjects that one may have begun on; the owner
-/// before it had subjects of its own; and the first owner of the stretch is never seen whole.
+/// Workflow #285 R1: the starts whose owner records [`owners_ahead`] reads at first. The next start
+/// closes what the latest owner left and the subjects that one may have begun on; the owner before it
+/// had subjects of its own; and the first owner of the stretch is never seen whole.
 const STARTS_READ_AT_FIRST: usize = 4;
 
-/// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): the first
-/// record of the owner epochs the next start still settles: of the owners this ledger's writer keeps
-/// (`retained_owners`) and of those a writer that has written nothing yet closes
-/// (`prior_epoch_owners`). `starts` are the sequences of the starts in ledger order; `page` gives the
-/// next records of a type in `after < sequence <= through`, in ledger order, none once there is no
-/// more. It reads the owner records of the latest starts, and of twice as many until each of those
-/// owners is placed as the open places it (`RetentionIndex::placed`); of the whole history at last,
-/// which tells everything. `None`: no record names an owner.
-pub(in crate::global) fn first_record_to_settle(
+/// Workflow #285 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): what the next start
+/// needs of the owner records, as [`owners_ahead`] finds it without a writer.
+pub(in crate::global) struct OwnersAhead {
+    /// The first record of the owner epochs it still settles: of the owners this ledger's writer keeps
+    /// (`retained_owners`) and of those a writer that has written nothing yet closes
+    /// (`prior_epoch_owners`). `None`: no record names an owner.
+    pub(in crate::global) first_to_settle: Option<u64>,
+    /// Its open reads no owner record before this one, and may read each from here on
+    /// ([`open_reads_from`]).
+    pub(in crate::global) read_from: u64,
+}
+
+/// Workflow #285: whether the open reads the records of `event_type` as owner records (`OWNER_TYPES`).
+pub(in crate::global) fn read_for_owners(event_type: EventType) -> bool {
+    OWNER_TYPES.contains(&event_type)
+}
+
+/// Workflow #285: [`OwnersAhead`]. `starts` are the sequences of the starts in ledger order; no page of
+/// the open's history reads has more than `page_rows` rows; `page` gives the next records of a type in
+/// `after < sequence <= through`, in ledger order, none once there is no more. It reads the owner
+/// records of the latest starts, and of twice as many until each of the owners to settle is placed as
+/// the open places it (`RetentionIndex::placed`) and the owner record each block of the open's read ends
+/// at is among them; of the whole history at last, which tells everything.
+pub(in crate::global) fn owners_ahead(
     starts: &[u64],
     head: u64,
+    page_rows: u64,
     mut page: impl FnMut(EventType, (u64, u64)) -> GlobalLedgerResult<Vec<PersistedEvent>>,
-) -> GlobalLedgerResult<Option<u64>> {
+) -> GlobalLedgerResult<OwnersAhead> {
     let issuer = actingcommand_contract::IdentifierIssuer::new()
         .map_err(|_| invalid(LedgerCode::PriorEpochIdentifierFailed.code()))?;
     let next_writer = *issuer
@@ -214,20 +230,102 @@ pub(in crate::global) fn first_record_to_settle(
         let index = RetentionIndex::owners_of(&records, starts);
         let mut owners = index.retained_owners();
         owners.extend(index.prior_epoch_owners(next_writer));
-        if after > 0
-            && !owners
+        let whole = after == 0;
+        let placed = whole
+            || owners
                 .iter()
-                .all(|owner| index.names(*owner) && index.placed(*owner, &records, starts))
-        {
+                .all(|owner| index.names(*owner) && index.placed(*owner, &records, starts));
+        let read_from = open_reads_from(&records, whole, starts, page_rows);
+        let (true, Some(read_from)) = (placed, read_from) else {
             reach = reach.saturating_mul(2);
             continue;
-        }
-        return Ok(owners
-            .iter()
-            .flat_map(|owner| index.owner_ranges(*owner, head))
-            .map(|(first, _)| first)
-            .min());
+        };
+        return Ok(OwnersAhead {
+            first_to_settle: owners
+                .iter()
+                .flat_map(|owner| index.owner_ranges(*owner, head))
+                .map(|(first, _)| first)
+                .min(),
+            read_from,
+        });
     }
+}
+
+/// Workflow #285 (`contracts/ledger-maintenance.md`, rule `read_back_by_start`): from where on the next
+/// open reads the owner records. It follows [`EventStore::owner_records`] step by step: the records
+/// after the start before the latest one, then block after block back from there for as long as that read
+/// goes on, each with the chunks [`EventStore::owner_block`] takes ([`block_read_from`]); 1 where it
+/// reads back to the history's start or every owner record of it. The two are one definition in two
+/// places, since the one is the open of every start and the other must not write. Whoever changes where
+/// that read begins, what it goes on or ends by or how it takes its chunks changes this function, and
+/// `reclaim::plan::RULE_VERSION` goes up with it; `gate_ln7c_o` (`compared`) holds them to each other.
+///
+/// `records` are the owner records after some start, or those of the `whole` history, in ledger order.
+/// `None`: they begin too late to tell.
+fn open_reads_from(
+    records: &[PersistedEvent],
+    whole: bool,
+    starts: &[u64],
+    page_rows: u64,
+) -> Option<u64> {
+    let Some(after) = starts.len().checked_sub(2).map(|index| starts[index]) else {
+        return Some(1);
+    };
+    let mut from = after.saturating_add(1);
+    let mut read_from = from;
+    let mut end = records.partition_point(|event| event.sequence() < from);
+    let mut owner = records.get(end).and_then(recorded_owner);
+    while let Some(current) = owner {
+        let Some(at) = records[..end]
+            .iter()
+            .rposition(|event| recorded_owner(event) != Some(current))
+        else {
+            // The block begins with the history, and the read of it ends there.
+            return whole.then_some(1);
+        };
+        let before = &records[at];
+        read_from = read_from.min(block_read_from(from, before.sequence(), page_rows));
+        let suffix = &records[at + 1..];
+        let index = RetentionIndex::owners_of(&records[at..], starts);
+        let retained = index.retained_owners();
+        let ended = recorded_owner(before);
+        let further = retained
+            .iter()
+            .filter(|kept| !index.names(**kept))
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if ended.is_some_and(|ended| retained.contains(&ended))
+            || !further.is_empty() && further.is_subset(&closed_across_gap(suffix, current, starts))
+        {
+            from = before.sequence().saturating_add(1);
+            end = at + 1;
+            owner = ended;
+            continue;
+        }
+        if retained
+            .iter()
+            .all(|kept| index.placed(*kept, suffix, starts))
+        {
+            return Some(read_from);
+        }
+        break;
+    }
+    // It names no owner or cannot place one: the open reads every owner record.
+    Some(1)
+}
+
+/// The first sequence [`EventStore::owner_block`] can have read of the block that ends right before
+/// `from`, when the owner record at `before` ends the read of it. Its chunks begin with a page's rows
+/// and double, and the last one goes on past `before`. All but the last together do not reach it: they
+/// are `from - before - 1` sequences at most, and the last one is as long as they are and one page more.
+/// So none begins more than twice that and one page before `from`. This is so for any page of up to
+/// `page_rows` rows, and is given for all of them: the start may run under another
+/// `ledger_observer.history_page_rows` than the plan was made under, and fewer rows do not always read
+/// less far back.
+fn block_read_from(from: u64, before: u64, page_rows: u64) -> u64 {
+    let short_of_it = from.saturating_sub(before).saturating_sub(1);
+    from.saturating_sub(short_of_it.saturating_mul(2).saturating_add(page_rows))
+        .max(1)
 }
 
 impl<B: DurableStorage> EventStore<B> {
@@ -237,6 +335,9 @@ impl<B: DurableStorage> EventStore<B> {
     /// `starts` are the sequences of the starts (`runtime.started`, `runtime.takeover`) in ledger
     /// order. The bounded read stops at `deadline`; the read of every owner record does not, and
     /// says to `report` how it goes.
+    ///
+    /// Workflow #285: a reclaim keeps what this read and its blocks read, by [`open_reads_from`],
+    /// which goes the same way and changes with them.
     pub(super) fn owner_records(
         &self,
         starts: &[u64],
@@ -347,7 +448,8 @@ impl<B: DurableStorage> EventStore<B> {
     /// The block of `owner` that ends right before `from`, read back a chunk at a time, each a
     /// forward read of the type index: the first chunk the `ledger_observer.history_page_rows`
     /// sequences before `from`, each next chunk twice as many. The block ends at the first owner
-    /// record of another owner, or at the history's start.
+    /// record of another owner, or at the history's start. How far before that record the last chunk
+    /// begins at most is [`block_read_from`]'s to say, for a reclaim.
     fn owner_block(
         &self,
         owner: OwnerEpoch,
