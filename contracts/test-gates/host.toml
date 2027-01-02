@@ -8230,6 +8230,18 @@ tests = [
 ]
 incident = ["#522"]
 
+# Workflow #522, since 0.12.205 (contracts/display-adapter.md section 15, "A first frame that gives no factor"; contracts/device-binding.md, "A portrait frame at the entry"): a dispatched run whose first frame gives its calibrated instance no factor (the marks hidden, as a home page left alone hides its buttons) fails at its entry as on a page no package knows, caused by the refusal, and nothing counts against its rule; the ladder's return-home package measures on its own first frame and only then presses; where that gives none either its run keeps the refusal's code and the climb goes on at once to the application's restart, whose wait measures; a climb no frame of which gives a factor ends exhausted, each run saying why, with no press and no factor stored; a run whose first frame gives one runs as before; and an upright first frame on an Android handset is no page known.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_the_return_home_package_measures_what_the_run_could_not",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_the_startup_package_measures_after_the_restart_where_the_way_home_could_not",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_an_exhausted_climb_says_why_at_every_run_and_presses_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_a_run_whose_first_frame_gives_a_factor_runs_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_an_upright_first_frame_on_an_android_handset_is_no_page_known",
+]
+incident = ["#522"]
+
 # The rotation of an observed frame (since 0.12.198; runtime-client 45; contracts/runtime-interface.md, "The rule a frame is judged under"; contracts/display-adapter.md sections 11 and 15): on a calibrated instance with a stored row a client that observed a frame and names it in DisplayRuleView (frame_id, no rotation) is answered as one that states the rotation the frame recorded, which frame_rotation says, although the display turned since; a frame that recorded another rotation, or none, is calibration_missing as when that is stated; an identity never answered and another size are answered as with the rotation unstated, without frame_rotation; no input record, the fact as it was. The host holds the latest 64 frames of each instance by identity and size, none of another instance or of a removed one, and no rotation of a frame that is a part of its display or turned from it. Adapted: every DisplayRuleView gate_392_rev22 sends says frame_id none, asserting what it did
 [[gate]]
 coverage = "Y"

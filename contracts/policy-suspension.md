@@ -390,7 +390,10 @@ with, the excluded ones included: `contained_task_page_unknown`,
 `contained_task_guard_refused`. Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset a run's first
 frame of the other orientation than its package's ends the run as `contained_task_page_unknown`
 ([device-binding.md](device-binding.md), "A portrait frame at the entry"), so at its entry it is
-one of these. A run the start's reconciliation settles from its terminal (its
+one of these. Workflow #522 (0.12.205): so does the first frame of a dispatched run that gives its
+calibrated instance no factor ([display-adapter.md](display-adapter.md) section 15, "A first frame
+that gives no factor"), with the run's entry check recorded as one that matched no page. A run the
+start's reconciliation settles from its terminal (its
 settlement was interrupted) has no failure identity and settles as before. *A known gap, not
 fixed in this slice* (fix round 6, ruling 6): a failure at the entry that a reconciliation settles
 (the process died between the run's terminal state and its settlement, or the online settlement
