@@ -11,8 +11,11 @@ use super::point_read::{RECORD_OF_EVENT, first_value, sequence};
 use super::{RowReader, SqlValue, decode, encode, sequence_discontinuity, sql_error, views};
 use crate::codes::LedgerLocation;
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
-use actingcommand_contract::{EventPayload, EventType, FactInvalidationEventData, FactPayload};
+use actingcommand_contract::{
+    EventPayload, EventType, FactInvalidationEventData, FactPayload, is_adjustment_invalidation,
+};
 use actingcommand_runtime_database::RuntimeDatabase;
+use rusqlite::Connection;
 
 /// The last record of a type between two sequences, by the type index alone.
 pub(super) const LAST_BETWEEN: &str = "SELECT sequence FROM ledger_events INDEXED BY ledger_view_index_type_v1 WHERE event_type=?1 AND sequence>?2 AND sequence<?3 ORDER BY sequence DESC LIMIT 1";
@@ -48,15 +51,47 @@ pub(super) fn state_index_rows(
     Ok(rows)
 }
 
-/// The sequence of the newer reading of the fact `key` that its latest record hides, `ended` at
-/// `invalidated_at` (`DurableStorage::overtaken_publication`).
+/// The `fact.published` a start looks at beside `ended`, the `fact.invalidated` at `invalidated_at` that
+/// is the latest record of its key, to see whether it holds a newer reading of that key; `None` where it
+/// looks at none.
 ///
 /// Every publication first writes each `fact.invalidated` that is due, so at most one lies between what
 /// ended the older reading and `ended`, and the newer reading can only be in that one: the last
 /// `fact.published` between the two. Mostly there is none, and no record is read. Where what ended the
 /// older reading was reclaimed, the last one before `ended` is looked at: one that is gone itself was no
-/// key's last, and so not this key's either. What ends by an adjustment is not asked about: of other
-/// keys any number can lie there.
+/// key's last, and so not this key's either.
+///
+/// Before an adjustment's `fact.invalidated` no newer reading of its key can stand, so none is looked
+/// for, whatever other keys' publications lie there: the host writes it in one hold of its fact write
+/// gate, which every publication takes, and only while the reading it ends is the key's newest. One of a
+/// `task.step_finished` that the reading lists looks the same, and there is none before it either: the
+/// host writes the step and then this record in one hold of the gate, and after a stop between the two it
+/// writes it before it publishes anything.
+///
+/// A reclaim keeps exactly this record (`LedgerReclaimRule::LookedAtByStart`), which mostly is an old one
+/// of another key, so that a start reads nothing that is gone. Both ask here and nowhere else: whoever
+/// changes what is looked at changes that rule, and `reclaim::plan::RULE_VERSION` goes up with it.
+pub(super) fn publication_looked_at(
+    connection: &Connection,
+    invalidated_at: u64,
+    ended: &FactInvalidationEventData,
+) -> GlobalLedgerResult<Option<u64>> {
+    if is_adjustment_invalidation(ended) {
+        return Ok(None);
+    }
+    let trigger = [SqlValue::Text(views::key(ended.invalidated_by_event_id)?)];
+    let trigger = sequence(first_value(connection, RECORD_OF_EVENT, &trigger)?)?.unwrap_or(0);
+    let between = [
+        SqlValue::Text(views::key(EventType::FactPublished)?),
+        SqlValue::Integer(encode(trigger)),
+        SqlValue::Integer(encode(invalidated_at)),
+    ];
+    sequence(first_value(connection, LAST_BETWEEN, &between)?)
+}
+
+/// The sequence of the newer reading of the fact `key` that its latest record hides, `ended` at
+/// `invalidated_at` (`DurableStorage::overtaken_publication`): that of the publication a start looks at
+/// there ([`publication_looked_at`]), when it is one of this key under another snapshot.
 pub(super) fn overtaken_publication(
     database: &RuntimeDatabase,
     key: &str,
@@ -64,14 +99,7 @@ pub(super) fn overtaken_publication(
     ended: &FactInvalidationEventData,
 ) -> GlobalLedgerResult<Option<u64>> {
     let connection = database.connection(LedgerLocation::LedgerIndexRows.location())?;
-    let trigger = [SqlValue::Text(views::key(ended.invalidated_by_event_id)?)];
-    let trigger = sequence(first_value(&connection, RECORD_OF_EVENT, &trigger)?)?.unwrap_or(0);
-    let between = [
-        SqlValue::Text(views::key(EventType::FactPublished)?),
-        SqlValue::Integer(encode(trigger)),
-        SqlValue::Integer(encode(invalidated_at)),
-    ];
-    let Some(published) = sequence(first_value(&connection, LAST_BETWEEN, &between)?)? else {
+    let Some(published) = publication_looked_at(&connection, invalidated_at, ended)? else {
         return Ok(None);
     };
     let mut reader = RowReader::new(database, &connection, None);

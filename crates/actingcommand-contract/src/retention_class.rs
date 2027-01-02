@@ -34,7 +34,9 @@
 //!   its last invalidation, without which a start is refused (the later of the two alone can be the
 //!   invalidation of an older reading, written after the reading that holds); and a `fact.published`
 //!   for as long as a frame or file it names is stored: the frame cleaner keeps the frame of a resource
-//!   reading longer than an ordinary one because of it.
+//!   reading longer than an ordinary one because of it. Beside a key whose latest record is the
+//!   invalidation a trigger led to, also the one publication a start looks at there, mostly another
+//!   key's: the start loads the same without it, but it reads it.
 //! - `runtime.fact_snapshot`: the newest complete set; a start rebuilds the fact table from it.
 //! - `fact.invalidated`, and any other record an entry of the State projection names
 //!   (`projection_entries`): the entry is checked against the record it was written from.

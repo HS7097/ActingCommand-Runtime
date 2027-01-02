@@ -974,7 +974,8 @@ CREATE TABLE ledger_index (
    adjustment's `fact.invalidated` (every one of an instance's `resource.*` or `inventory.*` key by a
    `task.step_finished` passes for one) none is looked for: it is written when the run ends, so other
    keys' publications often lie after the step it names, but none of its own key, for it is written only
-   while the reading it ends is the key's newest;
+   while the reading it ends is the key's newest. What is looked at here a reclaim keeps, by this same
+   definition ([ledger-maintenance.md](ledger-maintenance.md), rule `looked_at_by_start`);
 3. check each: record key = row key and record hash = `value_sha256`; otherwise
    `ledger_tag_index_mismatch` (fatal: an invariant of persisted state is broken and would recur
    at every start);

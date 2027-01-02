@@ -22,6 +22,8 @@
 // - Of R4: the marks of the Runtime hold a run, or a stretch by its records or by its time, and a plan
 //   is read back as it was written; old times after a gap as long as the look-back have outlived none;
 //   a run whose every press without an end was made is kept too, and counted apart.
+// - K12, of rule version 4: the one publication a start looks at beside a fact's latest record stays, and
+//   is exactly what the load of a start reads there. A plan by the rules before is refused.
 //
 // Real formal SQLite roots. Their records are neutral ones written at their sequences
 // (`SyntheticAppender`); the columns the plan reads are then set by hand, since it authenticates only
@@ -29,7 +31,7 @@
 
 use super::super::encode;
 use super::super::plan_check::check_plan;
-use super::judge::STATEMENTS;
+use super::judge::{Bits, STATEMENTS};
 use super::*;
 use crate::PersistedEvent;
 use crate::global::{
@@ -38,8 +40,8 @@ use crate::global::{
 };
 use actingcommand_contract::{
     AuditInput, CapacityPurpose, CapacityState, CapacityThresholds, CapacityVolumeSample,
-    CommandPayloadDraft, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
-    EventPayloadDraft, EventSeverity, EventSource, EventType, FactContent,
+    CommandPayloadDraft, EventAction, EventActor, EventDraft, EventId, EventLinksDraft,
+    EventOrigin, EventPayloadDraft, EventSeverity, EventSource, EventType, FactContent,
     FactInvalidationEventData, FactPayloadDraft, FactRecord, FactScope, FactValue,
     IdentifierIssuer, InstanceId, OriginModule, OwnerEpoch, PerformanceCapacitySample,
     PerformanceContext, PerformancePayloadDraft, PerformanceSummaryEventData,
@@ -329,7 +331,21 @@ impl Book {
         self.push(AT_MS, runtime(), payload.into())
     }
 
+    /// The end of the reading of `key` by a record the ledger has not.
     fn invalidated(&mut self, key: &str) -> u64 {
+        let trigger = *self.ids.mint_event_id().expect("event id").transport();
+        self.ended_by(key, trigger, EventType::TaskCompleted)
+    }
+
+    /// The same by the record at `trigger`, which is said to be of type `kind`: a step's end makes it an
+    /// adjustment's.
+    fn ended(&mut self, key: &str, trigger: u64, kind: EventType) -> u64 {
+        let at = usize::try_from(trigger - self.first).expect("a small ledger");
+        let trigger = *self.events[at].event_id();
+        self.ended_by(key, trigger, kind)
+    }
+
+    fn ended_by(&mut self, key: &str, trigger: EventId, kind: EventType) -> u64 {
         let invalidation = FactInvalidationEventData {
             scope: FactScope::Instance {
                 instance_id: "fixture-instance-a".to_owned(),
@@ -337,8 +353,8 @@ impl Book {
             key: format!("resource.{key}"),
             source_snapshot_id: "fixture-snapshot".to_owned(),
             invalidated_at_unix_ms: AT_MS,
-            invalidated_by_event_id: *self.ids.mint_event_id().expect("event id").transport(),
-            invalidated_by_event_type: EventType::TaskCompleted,
+            invalidated_by_event_id: trigger,
+            invalidated_by_event_type: kind,
         };
         let payload = FactPayloadDraft::invalidated(invalidation, AuditInput::new());
         self.push(AT_MS, runtime(), payload.into())
@@ -1063,6 +1079,195 @@ fn r4_k9_of_several_of_each_kind_the_last_publication_and_the_last_invalidation_
             of_set[1],
             of_set[3],
         ],
+    );
+}
+
+/// A ledger of facts as they are written, whose index rows are the writer's own, and what becomes of each
+/// of its fact records, in the ledger's order.
+struct EndedFacts {
+    fixture: Fixture,
+    /// The publications a start looks at, each between a trigger or the ledger's beginning and the end of
+    /// another key that no later record of that key follows.
+    looked_at: [u64; 2],
+    /// The latest record of each key.
+    by_index: [u64; 6],
+    /// Besides, each key's last publication and last end.
+    facts: [u64; 5],
+    goes: [u64; 5],
+}
+
+/// Five keys end, and beside each end another key is published, which is published again later: without
+/// the rule each of those but the last would go.
+fn ended_facts() -> EndedFacts {
+    const BESIDE: &str = "fixture_beside";
+    let mut book = Book::new();
+    // The trigger is there: of two publications after it the last is looked at, and none before it.
+    let triggered = book.published("fixture_triggered");
+    let trigger = book.neutral(AT_MS);
+    let passed_over = book.published(BESIDE);
+    let after_trigger = book.published(BESIDE);
+    let triggered_end = book.ended("fixture_triggered", trigger, EventType::TaskCompleted);
+    // There is none after it.
+    let quiet = book.published("fixture_quiet");
+    let before_trigger = book.published(BESIDE);
+    let trigger = book.neutral(AT_MS);
+    let quiet_end = book.ended("fixture_quiet", trigger, EventType::TaskCompleted);
+    // The trigger is gone: the last one before the end is looked at.
+    let lost = book.published("fixture_lost");
+    let without_trigger = book.published(BESIDE);
+    let lost_end = book.invalidated("fixture_lost");
+    // An adjustment: none is looked at, also where one lies after its step.
+    let adjusted = book.published("fixture_adjusted");
+    let step = book.neutral(AT_MS);
+    let beside_adjustment = book.published(BESIDE);
+    let adjusted_end = book.ended("fixture_adjusted", step, EventType::TaskStepFinished);
+    // A later reading of the key itself: its end is no latest record, and no start reads it.
+    let replaced = book.published("fixture_replaced");
+    let trigger = book.neutral(AT_MS);
+    let beside_replaced = book.published(BESIDE);
+    let replaced_end = book.ended("fixture_replaced", trigger, EventType::TaskCompleted);
+    let again = book.published("fixture_replaced");
+    let last = book.published(BESIDE);
+    let line = book.starts_again();
+    book.append();
+    EndedFacts {
+        fixture: book.closed(line),
+        looked_at: [after_trigger, without_trigger],
+        by_index: [
+            triggered_end,
+            quiet_end,
+            lost_end,
+            adjusted_end,
+            again,
+            last,
+        ],
+        facts: [triggered, quiet, lost, adjusted, replaced_end],
+        goes: [
+            passed_over,
+            before_trigger,
+            beside_adjustment,
+            replaced,
+            beside_replaced,
+        ],
+    }
+}
+
+#[test]
+fn r4_k12_the_publication_a_start_looks_at_beside_the_end_of_a_fact_stays() {
+    let ended = ended_facts();
+    let fixture = &ended.fixture;
+    let plan = fixture.plan();
+    assert_eq!(
+        kept(&plan),
+        BTreeMap::from([
+            (LedgerReclaimRule::NamedByIndex, 6),
+            (LedgerReclaimRule::Fact, 5),
+            (LedgerReclaimRule::LookedAtByStart, 2),
+        ]),
+        "{plan:?}"
+    );
+    assert!(plan.unjudged.is_empty(), "{plan:?}");
+    for sequence in ended
+        .looked_at
+        .iter()
+        .chain(&ended.by_index)
+        .chain(&ended.facts)
+    {
+        assert!(!plan.removes(*sequence), "{sequence} stays: {plan:?}");
+    }
+    let gone = (1..=plan.head_sequence)
+        .filter(|sequence| plan.removes(*sequence))
+        .collect::<Vec<_>>();
+    assert_eq!(gone, ended.goes, "{plan:?}");
+
+    let out = tempfile::tempdir().expect("an empty folder");
+    plan.write(out.path()).expect("the three files");
+    let page = std::fs::read_to_string(out.path().join("plan.md")).expect("the owner's page");
+    assert!(page.contains("启动时会看一眼的发布 2"), "{page}");
+
+    // By the rules before this one the two would go: a plan of theirs is carried out no more.
+    assert_eq!(plan.rule_version, 4);
+    let before = tempfile::tempdir().expect("an empty folder");
+    LedgerReclaimPlan {
+        rule_version: 3,
+        ..plan
+    }
+    .write(before.path())
+    .expect("a plan by the rules before");
+    let refused = LedgerReclaimPlan::read(before.path()).expect_err("other rules");
+    assert_eq!(
+        refused
+            .outcome_values()
+            .and_then(|outcome| outcome.value("field")),
+        Some(&serde_json::json!("/plan/rule_version"))
+    );
+
+    // An end that does not decode hides which one a start looks at there.
+    fixture
+        .database
+        .connection(DatabaseLocation::OpenExistingDatabase.location())
+        .expect("the shared connection")
+        .execute_batch(&format!(
+            "UPDATE ledger_events SET canonical_record=X'00' WHERE sequence={}",
+            encode(ended.by_index[0])
+        ))
+        .expect("damage the end of a fact");
+    let refused = super::plan(&fixture.database, &fixture.inputs, |_| false)
+        .expect_err("nothing tells what a start looks at");
+    assert_eq!(
+        (refused.code(), refused.operation()),
+        ("invalid_sqlite_value", "ledger_reclaim_plan"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn r4_k12_what_the_load_of_a_start_reads_beside_the_latest_records_is_what_the_rule_keeps() {
+    let ended = ended_facts();
+    let fixture = &ended.fixture;
+    let plan = fixture.plan();
+    let limits = MaintenanceLimits::default();
+    let ledger = LedgerMaintenance::acquire(
+        fixture.root.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("the maintenance owner")
+    .open_writer(Arc::clone(&fixture.database), OWNER.into())
+    .expect("the ledger's writer");
+    // What is read from here on is kept, as `ledger_observer.start_read_log_path` has it.
+    fixture.database.keep_read_rows();
+    let loaded = ledger
+        .tagged_state(&["instance_facts/"])
+        .expect("what a start loads of the facts");
+    let read = Bits(
+        fixture
+            .database
+            .read_rows()
+            .expect("the rows read are kept"),
+    );
+    ledger.close().expect("close the writer");
+
+    let latest = loaded
+        .records
+        .iter()
+        .map(|record| record.event.sequence())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(latest, BTreeSet::from(ended.by_index));
+    let looked_at = read
+        .each()
+        .filter(|sequence| !latest.contains(sequence))
+        .collect::<Vec<_>>();
+    assert_eq!(looked_at, ended.looked_at, "{plan:?}");
+    assert!(
+        read.each().all(|sequence| !plan.removes(sequence)),
+        "nothing it reads goes: {plan:?}"
+    );
+    assert_eq!(
+        kept(&plan).get(&LedgerReclaimRule::LookedAtByStart),
+        Some(&(looked_at.len() as u64)),
+        "and the rule keeps nothing else: {plan:?}"
     );
 }
 

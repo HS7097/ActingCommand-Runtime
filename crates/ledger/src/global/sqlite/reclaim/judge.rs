@@ -13,7 +13,7 @@
 use super::super::{
     SqlValue, authenticated_head, decode, encode, failure, frame_refs, read_history_rows,
     refuse_unsupported_format, report_read, rows_end_at, run_facts, sql_error, stored_record_hash,
-    time_start, views,
+    tagged::publication_looked_at, time_start, views,
 };
 use super::plan::{
     LedgerReclaimAmount, LedgerReclaimBits, LedgerReclaimClass, LedgerReclaimKept,
@@ -60,6 +60,9 @@ const STORED_RECORDS: &str = "SELECT sequence,canonical_record FROM ledger_event
 const TERMINAL_FACTS: &str = "SELECT sequence,kind,code FROM ledger_run_facts WHERE sequence>=?1 AND sequence<=?2 ORDER BY sequence";
 /// Every row of the index table: a few thousand.
 const INDEX_NAMES: &str = "SELECT role,sequence FROM ledger_index";
+/// The bytes of the record at a sequence, when it is of a type.
+const RECORD_OF_TYPE: &str =
+    "SELECT canonical_record FROM ledger_events NOT INDEXED WHERE sequence=?1 AND event_type=?2";
 const RUN_OF: &str = "SELECT run_id FROM ledger_links WHERE sequence=?1";
 const INSTANCE_OF_RUN: &str = "SELECT instance_id FROM ledger_links INDEXED BY ledger_links_run WHERE run_id=?1 AND instance_id IS NOT NULL ORDER BY sequence LIMIT 1";
 const ARTIFACT_RECORDS: &str = "SELECT a.sequence,a.run_id,l.run_id,a.frame_id FROM ledger_artifacts a INDEXED BY ledger_artifacts_artifact LEFT JOIN ledger_links l ON l.sequence=a.sequence WHERE a.artifact_id=?1";
@@ -79,13 +82,14 @@ pub(super) const WALK: &str = "SELECT e.sequence,e.event_type,e.severity,e.origi
 
 /// Tests: every statement of the plan, for the plan check; [`INDEX_NAMES`] reads its table whole.
 #[cfg(test)]
-pub(super) const STATEMENTS: [&str; 14] = [
+pub(super) const STATEMENTS: [&str; 15] = [
     RUN_SPANS,
     RUN_RECORDS,
     STEP_EFFECTS,
     TIMED_RECORDS,
     STORED_RECORDS,
     TERMINAL_FACTS,
+    RECORD_OF_TYPE,
     RUN_OF,
     INSTANCE_OF_RUN,
     ARTIFACT_RECORDS,
@@ -343,11 +347,15 @@ struct Named {
     by_kept_frame: Bits,
     last_named: Bits,
     facts: Bits,
+    /// What a start looks at beside the latest record of a fact.
+    looked_at: Bits,
     first_entries: Bits,
     /// A fact or a performance summary whose payload does not decode.
     unreadable: Bits,
     /// The last record before the steps' cutoff.
     fact_watermark: u64,
+    /// The latest record of each tagged key, as the index table names it for the next start.
+    latest_of_keys: Vec<u64>,
 }
 
 impl Named {
@@ -360,9 +368,11 @@ impl Named {
             by_kept_frame: Bits::through(head)?,
             last_named: Bits::through(head)?,
             facts: Bits::through(head)?,
+            looked_at: Bits::through(head)?,
             first_entries: Bits::through(head)?,
             unreadable: Bits::through(head)?,
             fact_watermark: steps.before_sequence.saturating_sub(1),
+            latest_of_keys: Vec::new(),
         })
     }
 }
@@ -512,6 +522,7 @@ pub(super) fn judge(
     let mut runs = runs(&ledger, inputs, &starts, &mut named)?;
     watch.enter(LedgerReclaimPass::Named);
     name_records(&ledger, inputs, start_line.sequence, &mut runs, &mut named)?;
+    name_looked_at(&ledger, &mut named)?;
     watch.enter(LedgerReclaimPass::Records);
     let judged = Judge {
         expiries,
@@ -721,8 +732,11 @@ fn runs(
     ledger.each(INDEX_NAMES, &[], |row| {
         let sequence = ordered(row, 1)?;
         named.by_index.set(sequence);
-        if text(row, 0)? == Some(LedgerIndexRole::Open.column()) {
+        let role = text(row, 0)?;
+        if role == Some(LedgerIndexRole::Open.column()) {
             open.push(sequence);
+        } else if role == Some(LedgerIndexRole::State.column()) {
+            named.latest_of_keys.push(sequence);
         }
         Ok(())
     })?;
@@ -968,6 +982,35 @@ fn name_records(
     )
 }
 
+/// What the next start looks at beside the latest record of a fact: of each key whose latest record, as
+/// the index table names it, is a `fact.invalidated`, the one publication the start's own load asks for
+/// there ([`publication_looked_at`], which both ask), or none. That one is mostly an old one of another
+/// key; without it the start would load the same, but it reads it, and what a start reads stays.
+///
+/// A latest record that does not decode hides which one that is. A start stops at such a record, and the
+/// plan is refused.
+fn name_looked_at(ledger: &Ledger<'_>, named: &mut Named) -> GlobalLedgerResult<()> {
+    let invalidated = SqlValue::Text(views::key(EventType::FactInvalidated)?);
+    for sequence in std::mem::take(&mut named.latest_of_keys) {
+        ledger.watch.go_on()?;
+        let values = [SqlValue::Integer(encode(sequence)), invalidated.clone()];
+        ledger.each(RECORD_OF_TYPE, &values, |row| {
+            let Some(EventPayload::Fact(FactPayload::Invalidated(ended))) = payload(row, 0)? else {
+                return Err(
+                    unreadable().with_detail(format!("record {sequence} is not a fact's end"))
+                );
+            };
+            if let Some(published) =
+                publication_looked_at(ledger.connection, sequence, ended.invalidation())?
+            {
+                named.looked_at.set(published);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// The keys a fact record sets or drops, as the index table writes them.
 fn fact_keys(payload: &EventPayload) -> Vec<String> {
     match payload {
@@ -1178,6 +1221,8 @@ impl Judge<'_> {
             Rule::LastNamed
         } else if record.fact && (sequence > named.fact_watermark || named.facts.has(sequence)) {
             Rule::Fact
+        } else if named.looked_at.has(sequence) {
+            Rule::LookedAtByStart
         } else if of_run(|run| run.held) || self.holds(record) {
             Rule::Held
         } else if named.first_entries.has(sequence) {
