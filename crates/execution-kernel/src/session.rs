@@ -296,7 +296,8 @@ pub struct ExecutionInputOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputScreenRead {
     pub screen: InputScreenState,
-    /// None when the session held its input backend already.
+    /// Empty when the session held its input backend already and the backend opened nothing again
+    /// for the read (an ACIPB touch past its session's idle limit does).
     pub backend_open_observations: Vec<actingcommand_device::BackendOpenObservation>,
 }
 
@@ -1939,6 +1940,33 @@ fn close_retained_after_failure(
                     DeviceCloseAuthority::LocalOnly,
                 ));
             }
+            // Since 0.12.206: a window's press on a named screen too. Nothing was pressed, and the
+            // close stays with the owner of the work that failed; the catch-all below would close
+            // the backends here, a Nemu one without the authority its disconnect needs.
+            Ok(SessionCommand::Input {
+                check: InputChecks::Screen(check, _),
+                step,
+                response,
+                ..
+            }) => {
+                // As before every answer to an input: its caller ends the step on it.
+                drop(check);
+                drop(step);
+                if response.send(Err(closing_screen_session())).is_ok() {
+                    continue;
+                }
+                return Err(close_after_failure(
+                    backends.take(),
+                    ExecutionKernelError::merge(
+                        primary,
+                        ExecutionKernelError::fatal(
+                            ExecutionKernelCode::ExecutionSessionResponseLost.code(),
+                        ),
+                    ),
+                    order,
+                    DeviceCloseAuthority::LocalOnly,
+                ));
+            }
             Ok(SessionCommand::Close {
                 authority,
                 input_check,
@@ -2072,6 +2100,18 @@ pub(crate) fn missing_screen_session() -> ExecutionKernelError {
     let stopped = DeviceError::transient("the session whose screen was read is closed")
         .with_input_unsupported();
     ExecutionKernelError::device(ExecutionKernelCode::ExecutionSessionClosed.code(), &stopped)
+}
+
+/// Since 0.12.206: the session whose screen a window's press was named on waits for its owner's
+/// close after a failure; nothing was pressed, and that close is its owner's alone.
+fn closing_screen_session() -> ExecutionKernelError {
+    let stopped =
+        DeviceError::transient("the session whose screen was read waits for its owner's close")
+            .with_input_unsupported();
+    ExecutionKernelError::device(
+        ExecutionKernelCode::ExecutionSessionClosePending.code(),
+        &stopped,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

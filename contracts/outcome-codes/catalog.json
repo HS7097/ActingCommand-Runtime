@@ -8948,6 +8948,7 @@
     },
     "acipb_problem": {
       "description": "Why an Android handset's touch open, input or frame through ACIPB failed or was refused, the one cause beside the code it lands on (Workflow #515 ACIPB-WIRE, contracts/device-binding.md, The ACIPB backends): writer_busy on device_in_use (never a code that climbs the ladder), input_unavailable on device_asleep, not_in_front, bound_other_package and bound_other_user on application_not_foreground, frame_stale and layout_changed on capture_frame_stale, frame_missing on input_acipb_frame_required and point_outside, plan_unusable, key_unsupported and text_unsupported on input_acipb_unsupported (fix round 1: both of no ladder class, refused before anything is sent), every other on the operation's own code (input_backend_open_failed, input_backend_operation_failed, a capture's own, capture_frame_invalid for a frame). Each is a word of the Runtime's own; no text the phone answered is kept. Since Workflow #515 FREE-TOUCH (0.12.175) the touch binds nothing: not_in_front, bind_refused, bound_other_package and bound_other_user are no longer given.",
+      "review": "pending",
       "tokens": {
         "policy_quarantined": {
           "description": "The open's self-check read the policy quarantined (FAILED_QUARANTINED)."
@@ -9001,7 +9002,7 @@
           "description": "The bind answered the package under another Android user than the instance's android_user_id; nothing was pressed. No longer given since Workflow #515 FREE-TOUCH (0.12.175): the touch binds nothing."
         },
         "frame_stale": {
-          "description": "The width, height or rotation of the screen the session answered (its capabilities since Workflow #515 FREE-TOUCH, a bind's before) is not the frame's the input rests on; nothing was pressed."
+          "description": "The width, height or rotation of the screen the session answered (its capabilities since Workflow #515 FREE-TOUCH, a bind's before) is not the frame's the input rests on; nothing was pressed. Since 0.12.206 also for a window's press that rests on no frame: the screen's display, size or rotation is not the one the press was for."
         },
         "layout_changed": {
           "description": "The screen's layout or its touch device changed at the press (a binding's generation too before Workflow #515 FREE-TOUCH); nothing was pressed."

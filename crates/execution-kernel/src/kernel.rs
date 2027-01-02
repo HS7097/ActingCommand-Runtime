@@ -34,6 +34,15 @@ struct KernelState {
     instance_closes: BTreeMap<InstanceId, ExecutionKernelResult<ExecutionResourceCloseOutcome>>,
 }
 
+impl KernelState {
+    /// The session `reference` names, while it is the registered one of its instance.
+    fn registered(&self, reference: &CaptureGeometrySessionRef) -> Option<&Arc<ExecutionSession>> {
+        self.sessions.get(&reference.instance_id).filter(|session| {
+            !self.closed && Weak::ptr_eq(&reference.session, &Arc::downgrade(session))
+        })
+    }
+}
+
 /// Resident daemon authority for production execution backend sessions.
 pub struct ExecutionKernel {
     provider: Arc<dyn ExecutionBackendProvider>,
@@ -277,7 +286,9 @@ impl ExecutionKernel {
     /// ([`ExecutionFailureContext::input_screen_change`](crate::ExecutionFailureContext)). Only
     /// the session whose screen was read (`reader`) is pressed through: when it is gone nothing is
     /// pressed and no other is opened, since the emulator under the instance may be another by
-    /// then; its caller confirms the target and reads the screen again.
+    /// then; its caller confirms the target and reads the screen again. One that waits for its
+    /// owner's close is not pressed through either, and that close stays its owner's
+    /// (`execution_session_close_pending`); [`Self::screen_session_usable`] tells both before.
     pub fn input_on_screen<G>(
         &self,
         reader: &CaptureGeometrySessionRef,
@@ -295,6 +306,22 @@ impl ExecutionKernel {
             .map_err(|error| error.with_instance_id(reader.instance_id))
     }
 
+    /// Since 0.12.206: whether the session that read the screen (`reader`) can still be pressed
+    /// through by [`Self::input_on_screen`]: it is the registered one of its instance, and it does
+    /// not wait for its owner's close after a failure (another work's capture, for one). Read from
+    /// memory: no session is opened, asked or closed. When it cannot, its caller confirms the
+    /// target and reads the screen again; an instance that has some session
+    /// ([`Self::has_owned_resources`]) may have another one by then.
+    pub fn screen_session_usable(
+        &self,
+        reader: &CaptureGeometrySessionRef,
+    ) -> ExecutionKernelResult<bool> {
+        Ok(self
+            .lock_state()?
+            .registered(reader)
+            .is_some_and(|session| !session.needs_close()))
+    }
+
     /// The session `reference` names, while it is the registered one of the instance `step` was
     /// admitted for.
     fn exact_session(
@@ -302,15 +329,10 @@ impl ExecutionKernel {
         reference: &CaptureGeometrySessionRef,
         step: &FencedWrite,
     ) -> ExecutionKernelResult<Option<Arc<ExecutionSession>>> {
-        let state = self.lock_state()?;
-        Ok(state
-            .sessions
-            .get(&reference.instance_id)
-            .filter(|session| {
-                !state.closed
-                    && step.token().instance_id() == reference.instance_id
-                    && Weak::ptr_eq(&reference.session, &Arc::downgrade(session))
-            })
+        Ok(self
+            .lock_state()?
+            .registered(reference)
+            .filter(|_| step.token().instance_id() == reference.instance_id)
             .cloned())
     }
 

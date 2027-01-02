@@ -222,7 +222,8 @@ A handset turned by half a turn keeps its size, so its rotation alone tells; Nem
 handset whose screen changed after it was read refuses the press itself (`layout_changed`): that
 presses nothing and keeps the session too, with no screen read to tell. The
 screen can be read alone too: that opens the touch and takes no frame, and only the session that
-read it is pressed through. Every other input and every other touch refuses before anything is
+read it is pressed through; one that waits for its owner's close after a failure presses nothing
+and is left to that close (`execution_session_close_pending`). Every other input and every other touch refuses before anything is
 sent. No request uses it yet, and the press on a frame is unchanged.
 
 ## The ACIPB backends (Workflow #515 ACIPB-WIRE)

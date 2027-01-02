@@ -560,3 +560,107 @@ fn screen_press_k6_a_failed_read_leaves_the_session_to_its_owners_close() {
     assert_eq!(bench.script().closed, 1);
     bench.kernel.close().expect("the kernel closes");
 }
+
+// Whether the session that read the screen can still be pressed through is told from memory, nothing
+// opened or asked for it. A refused press leaves it so. Another work's failed capture does not: the
+// session is there and holds its input, yet waits for its owner's close. Nor is it once that close
+// went through, when another session is there, or when the kernel is closed.
+#[test]
+fn screen_press_k7_whether_the_reader_can_still_be_pressed_through_is_told() {
+    let bench = Bench::new();
+    let usable = |reader: &CaptureGeometrySessionRef| {
+        bench
+            .kernel
+            .screen_session_usable(reader)
+            .expect("the sessions")
+    };
+    let (_, reader) = bench.read().expect("the screen");
+    assert!(usable(&reader));
+    bench.script().screen = InputScreenState { height: 320, ..ON };
+    bench
+        .press(&reader, TAP, &Arc::new(Window::default()))
+        .expect_err("another screen");
+    assert!(usable(&reader), "a refused press keeps it");
+
+    bench
+        .kernel
+        .capture_retained(ALIAS)
+        .expect_err("another work's capture fails");
+    assert!(
+        bench
+            .kernel
+            .has_owned_resources(bench.instance)
+            .expect("the sessions")
+    );
+    assert!(!usable(&reader), "it waits for its owner's close");
+    bench
+        .kernel
+        .close_instance(bench.instance, DeviceCloseAuthority::LocalOnly)
+        .expect("the owner's close");
+    assert!(!usable(&reader), "it is gone");
+
+    let (_, next) = bench.read().expect("the screen of the next session");
+    assert!(usable(&next));
+    assert!(!usable(&reader), "another session is there");
+    assert_eq!(
+        bench.script().opened,
+        [
+            BackendOpenEntry::Input,
+            BackendOpenEntry::Capture,
+            BackendOpenEntry::Input,
+        ],
+        "the question opened nothing"
+    );
+    bench.kernel.close().expect("the kernel closes");
+    assert!(!usable(&next), "the kernel is closed");
+}
+
+// A press that meets its session waiting for its owner's close is refused and presses nothing, the
+// window not asked and the step given back before the answer. No backend is closed for it, however
+// often it comes: the owner's close finds the input there and closes it, once.
+#[test]
+fn screen_press_k8_a_press_on_a_session_waiting_for_its_close_leaves_the_close_to_its_owner() {
+    let bench = Bench::new();
+    let (_, reader) = bench.read().expect("the screen");
+    bench.script().read_fails = true;
+    bench.read().map(|_| ()).expect_err("another read fails");
+
+    let window = Arc::new(Window::default());
+    let step = step_witness(bench.instance);
+    for _ in 0..2 {
+        let error = bench
+            .kernel
+            .input_on_screen(
+                &reader,
+                bench.kernel.prepare_input(TAP).expect("the plan"),
+                SCREEN,
+                Arc::clone(&window) as Arc<dyn InputOperationCheck>,
+                Arc::clone(&step),
+                (),
+            )
+            .expect_err("its owner closes it");
+        assert_eq!(
+            error.code().as_str(),
+            ExecutionKernelCode::ExecutionSessionClosePending.as_str()
+        );
+        assert!(error.input_refused_holding_nothing());
+        assert_eq!(error.failure_context().input_screen_change(), None);
+        assert_eq!(error.instance_id(), Some(bench.instance));
+        assert_eq!(Arc::strong_count(&step), 1, "the step is the caller's");
+    }
+    assert!(window.0.lock().expect("plans").is_empty());
+    assert!(bench.script().pressed.is_empty());
+    assert_eq!(bench.script().closed, 0, "the input is left to its owner");
+    assert!(
+        bench
+            .kernel
+            .session_needs_close(bench.instance)
+            .expect("the sessions")
+    );
+    bench
+        .kernel
+        .close_instance(bench.instance, DeviceCloseAuthority::LocalOnly)
+        .expect("the owner's close");
+    assert_eq!(bench.script().closed, 1);
+    bench.kernel.close().expect("the kernel closes");
+}
