@@ -126,6 +126,9 @@ use actingcommand_scheduler::ClaimKind;
 use serde_json::{Value, json};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+// Since 0.12.205: the Lab's probe of a window's control on this gate's phone (s6_l1, s6_l2).
+mod lab_control;
+
 /// The configured `retry_ms`, shorter than a view's longest lease.
 const RETRY_MS: u64 = 10_000;
 /// The shortest `retry_ms`, for many tries within one lease.

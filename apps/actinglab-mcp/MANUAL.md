@@ -480,6 +480,17 @@ naming this file.
   map, most often because it runs in another logon session than the Runtime, is
   `lab_live_view_surface_unreadable` with `live_view_probe_step` and `os_error`; the view is closed
   then, as after every failure once it was opened.
+- `window` true (since 0.12.205) opens a device window instead, as a console opens one apart: it asks
+  the device for a video stream, so give `seconds` 10 or more; `states` shows `paused` until the
+  first picture came.
+- `ac_live_view_control` (since 0.12.205) does once what a person does in such a window: it takes
+  control of the device, refreshes the picture, taps the one point you give (`x` and `y`, the
+  device's pixels, as `ac_frame` shows them) and hands the device back. **It presses the device**:
+  look first, and give a point where a tap does nothing. It never takes the device from work that
+  has it: it waits `wait_seconds` at most (0 to 60, default 10) and then fails with nothing tapped.
+  Read `taps_sent`, `press.state` and `handed_back`. `press.state` `unknown` means the tap may have
+  been pressed: never call again before you have read its records (`ac_events` with `request` the
+  `press.request_id`).
 
 ## 7 What is listed and what is refused
 

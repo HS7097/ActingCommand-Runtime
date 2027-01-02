@@ -56,8 +56,8 @@ same. Opening a window neither pauses work nor gives control of the device.
   has not elapsed. A window does not extend that deadline and never closes a session's stream.
 
 Send `window_for` only to a Runtime whose manifest includes revision 47. An earlier one rejects
-the unknown member by closing the connection. An ordinary preview, including the Lab probe,
-omits the member and keeps its previous wire bytes and behaviour. The tap, original tier and
+the unknown member by closing the connection. An ordinary preview, including the Lab probe without
+`--window`, omits the member and keeps its previous wire bytes and behaviour. The tap, original tier and
 configured stream rules below describe ordinary previews.
 
 ## Window control (`runtime-client` 48)
@@ -400,7 +400,11 @@ showing a frame adds no record and gives no authority to act on it.
 - All four are general reads ([runtime-interface.md](runtime-interface.md), "New request kinds"); an
   open that opened is recorded since S5, the other three record nothing of their own. They are on the
   UI list ([lab-two-entries.md](lab-two-entries.md) §3) and
-  the `lab` entry takes them too. Since 0.12.183 the Lab's debugging row `live-view probe`
+  the `lab` entry takes them too. Since 0.12.205 the Lab's debugging row `live-view control`
+  (`ac_live_view_control`) opens, renews and closes a device window and sends the instructions of
+  "Window control" above, one tap at its caller's point
+  ([lab-two-entries.md](lab-two-entries.md) §9.3, "A probe of a window's control"). Since 0.12.183
+  `live-view probe`
   (`ac_live_view_probe`) sends all four, and no other row does: it opens a view of a device, reads
   its surface for some seconds without copying a picture, renews it each third of its lease and
   closes it, answering numbers and words only ([lab-two-entries.md](lab-two-entries.md) §9.3, "A

@@ -1520,6 +1520,8 @@ incident = ["#515 FOCUS-READ"]
 # Revision 48: LiveViewControl is a recorded UI instruction with a closed set of actions and
 # gestures (c1); nonzero view and sequences, coordinate and duration bounds (c2); capabilities,
 # answer identity and the committed input's terminal must match the request (c3).
+# Since 0.12.205 the Lab's row live-view control sends all but the status too, and it alone
+# LiveViewControl, which no row sent before (l1).
 [[gate]]
 coverage = "Y"
 tests = [

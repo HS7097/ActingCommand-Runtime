@@ -3488,6 +3488,23 @@
       "description": "The Runtime opened a live view for alias, but the Lab probe could not open or read its shared surface. Lab attempted to close the view.",
       "common_causes": "The platform may not support the mapping, or its name, layout, header or frame metadata could not be read as required.",
       "handling": "Check live_view_probe_step, any os_error and the separate close result. Confirm the view ended and check platform, session and build compatibility before probing again."
+    },
+    "lab_live_view_tap_not_sent": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "actingctl",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "live_view_tap_stop": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Lab row live-view control opened a device window of alias and sent the Runtime no tap, although the Runtime refused nothing; live_view_tap_stop says why. Nothing was pressed. The row then closed the window, which cancels a takeover that still waits and returns a device that was held; the answer's handed_back says whether the Runtime confirmed that.",
+      "common_causes": "control_waiting: a run or another holder kept the device longer than the row's wait_seconds. tap_not_offered: the capture and input backends of the device give no tap a window may use. frame_not_shown: the view's surface held another frame than the one the refresh answered, or could not be read whole in time.",
+      "handling": "Nothing was pressed, so the call may be made again. For control_waiting look at what holds the device (status, schedule) and call again once it is free, or with a longer wait_seconds; the row never takes the device from a run. For tap_not_offered check the instance's capture and input backends. For frame_not_shown call again once; if it comes back, a console's window of the device shows the wrong picture too: report it and operate nothing through a window. If handed_back is false, read the status before anything else is sent to the device."
     }
   },
   "locations": {
