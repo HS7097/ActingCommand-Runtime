@@ -9295,4 +9295,4 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h9_nothing_is_new_while_the_tools_answers_agree",
     "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_goes_by_adbs_last_answer_for_a_status_that_contradicts_itself",
 ]
-incident = ["01-01 two emulators that came up after the vendor tool's launch time-out stood without work"]
+incident = ["01-01 an emulator that came up after the vendor tool's launch time-out stood without work"]
