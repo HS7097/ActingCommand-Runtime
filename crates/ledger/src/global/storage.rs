@@ -276,8 +276,9 @@ pub(super) trait DurableStorage: Send + 'static {
     fn run_starts(&self, range: (u64, u64)) -> GlobalLedgerResult<Vec<super::LedgerRunStart>>;
 
     /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5 step 1): the `ledger_index` rows
-    /// of `role` whose key starts with one of `prefixes`, each with the hash of the ledger row its
-    /// sequence names; `None` for a store that keeps no index.
+    /// of `role` whose key starts with one of `prefixes`, read from that table alone: the hash of the
+    /// ledger row each names is not looked up ([`Self::record_hash`]). `None` for a store that keeps no
+    /// index.
     fn index_rows(
         &self,
         _role: super::index_read::LedgerIndexRole,
@@ -286,12 +287,21 @@ pub(super) trait DurableStorage: Send + 'static {
         None
     }
 
+    /// Workflow #422 LN-4 (§11.5 step 3): the stored hash of the ledger row at `sequence`; `None`
+    /// when there is none. Asked of the rows of [`Self::index_rows`] alone, so never of a store that
+    /// keeps no index.
+    fn record_hash(&self, _sequence: u64) -> GlobalLedgerResult<Option<String>> {
+        Ok(None)
+    }
+
     /// Workflow #422 LN-2 (`contracts/ledger-observer.md` §11.5): the index table's `state` rows
     /// whose key starts with one of `prefixes`, each with the stored hash of the record its
-    /// sequence names; `None` for a store that keeps no index.
+    /// sequence names; `None` for a store that keeps no index. `each_row` is called after each row
+    /// that was read: on a cold disk this looks up as many ledger rows as it returns.
     fn state_index_rows(
         &self,
         _prefixes: &[String],
+        _each_row: &dyn Fn(),
     ) -> Option<GlobalLedgerResult<Vec<super::tagged::StateIndexRow>>> {
         None
     }

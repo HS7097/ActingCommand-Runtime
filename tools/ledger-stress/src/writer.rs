@@ -18,7 +18,7 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{FactScalar, IdentifierIssuer};
 use actingcommand_ledger::{
     GlobalLedger, LedgerCapturePolicy, LedgerFailurePlan, LedgerFailureSink, LedgerMaintenance,
-    LedgerOpenTiming, LedgerOwnerReadLine, LedgerScrubClock, LedgerScrubPolicy,
+    LedgerOpenTiming, LedgerOwnerReadLine, LedgerReadOverrun, LedgerScrubClock, LedgerScrubPolicy,
     LedgerScrubProgressPolicy, LedgerScrubStop, LedgerTableCheckLimits, LedgerWalPolicy,
     LedgerWritePolicy, WatermarkRatios,
 };
@@ -292,11 +292,19 @@ fn failure_plan(
     .with_clock(Arc::clone(&parts.scrub_clock) as Arc<dyn LedgerScrubClock>);
     let epoch = *IdentifierIssuer::new()?.mint_owner_epoch()?.transport();
     let said = Arc::clone(&parts.said);
+    let said_late = Arc::clone(&parts.said);
     Ok(
         LedgerFailurePlan::new(policy, copy.root(), None, epoch, now_unix_ms)
             .with_sink(Arc::clone(&parts.said) as Arc<dyn LedgerFailureSink>)
             .with_owner_read_report(Arc::new(move |read: &LedgerOwnerReadLine| {
                 said.say(None, format!("ledger_open {}", read.line()));
+            }))
+            .with_read_overrun_report(Arc::new(move |overrun: &LedgerReadOverrun| {
+                let (read_ms, budget_ms) = (overrun.elapsed_ms, overrun.budget_ms);
+                said_late.say(
+                    None,
+                    format!("tagged_state going_on read_ms={read_ms} read_budget_ms={budget_ms}"),
+                );
             }))
             .with_read_budget(Duration::from_millis(section.read_budget_ms))
             .with_close_timeout(Duration::from_millis(section.close_timeout_ms))

@@ -65,7 +65,8 @@ pub(crate) fn last_start_sequence(ledger: &GlobalLedger) -> RuntimeHostResult<Op
 }
 
 /// [`GlobalLedger::index_records`] with the host's error: the ledger's own code and operation,
-/// relayed fatal (an index row that disagrees with its record is `ledger_tag_index_mismatch`).
+/// relayed fatal (an index row that disagrees with its record is `ledger_tag_index_mismatch`). Since
+/// 0.12.206 no number of rows and no slow disk ends it at the ledger's read budget.
 pub(crate) fn index_records(
     ledger: &GlobalLedger,
     role: LedgerIndexRole,

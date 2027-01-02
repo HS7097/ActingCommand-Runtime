@@ -20,9 +20,13 @@ use rusqlite::Connection;
 /// The last record of a type between two sequences, by the type index alone.
 pub(super) const LAST_BETWEEN: &str = "SELECT sequence FROM ledger_events INDEXED BY ledger_view_index_type_v1 WHERE event_type=?1 AND sequence>?2 AND sequence<?3 ORDER BY sequence DESC LIMIT 1";
 
+/// The `state` rows under `prefixes` (`DurableStorage::state_index_rows`). The statement has no order to
+/// sort its rows by, so SQLite looks up each row's record as that row is asked for, and `each_row` is
+/// called in step with that.
 pub(super) fn state_index_rows(
     database: &RuntimeDatabase,
     prefixes: &[String],
+    each_row: &dyn Fn(),
 ) -> GlobalLedgerResult<Vec<StateIndexRow>> {
     let operation = LedgerLocation::LedgerIndexRows.location();
     let connection = database.connection(operation)?;
@@ -46,6 +50,7 @@ pub(super) fn state_index_rows(
             .map_err(|error| sql_error(error, operation))?;
         for row in selected {
             rows.push(row.map_err(|error| sql_error(error, operation))?);
+            each_row();
         }
     }
     Ok(rows)

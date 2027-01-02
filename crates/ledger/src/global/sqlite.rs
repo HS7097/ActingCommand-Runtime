@@ -1827,8 +1827,9 @@ fn upsert_index_row(
 }
 
 /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5 step 1): the index rows of `role`
-/// whose key starts with one of `prefixes`, each with the record hash of the ledger row its
-/// sequence names (none when no ledger row has that sequence).
+/// whose key starts with one of `prefixes`, from the index table alone. Since 0.12.206 the hash of the
+/// ledger row each names is not looked up here (`DurableStorage::record_hash`): that is one look into
+/// the far larger table for each row, and this statement is a single step of the writer.
 fn read_index_rows(
     database: &RuntimeDatabase,
     role: super::index_read::LedgerIndexRole,
@@ -1838,7 +1839,7 @@ fn read_index_rows(
     let connection = database.connection(operation)?;
     let mut statement = connection
         .prepare(
-            "SELECT i.sequence,i.key,i.event_id,i.value_sha256,e.record_sha256 FROM ledger_index i LEFT JOIN ledger_events e ON e.sequence=i.sequence WHERE i.role=?1 AND substr(i.key,1,length(?2))=?2 ORDER BY i.sequence,i.key",
+            "SELECT sequence,key,event_id,value_sha256 FROM ledger_index WHERE role=?1 AND substr(key,1,length(?2))=?2 ORDER BY sequence,key",
         )
         .map_err(|error| sql_error(error, operation))?;
     let mut rows = Vec::new();
@@ -1855,7 +1856,7 @@ fn read_index_rows(
                         key: row.get::<_, String>(1)?,
                         event_id: row.get::<_, String>(2)?,
                         value_sha256: row.get::<_, String>(3)?,
-                        record_sha256: row.get::<_, Option<String>>(4)?,
+                        record_sha256: None,
                     })
                 },
             )
@@ -1982,6 +1983,13 @@ impl DurableStorage for SqliteStorage {
         Some(read_index_rows(&self.database, role, prefixes))
     }
 
+    fn record_hash(&self, sequence: u64) -> GlobalLedgerResult<Option<String>> {
+        let connection = self
+            .database
+            .connection(LedgerLocation::LedgerIndexRows.location())?;
+        find_record_hash(&connection, sequence, None, &mut 0)
+    }
+
     fn head(&self) -> u64 {
         self.head
     }
@@ -2014,8 +2022,9 @@ impl DurableStorage for SqliteStorage {
     fn state_index_rows(
         &self,
         prefixes: &[String],
+        each_row: &dyn Fn(),
     ) -> Option<GlobalLedgerResult<Vec<super::tagged::StateIndexRow>>> {
-        Some(tagged::state_index_rows(&self.database, prefixes))
+        Some(tagged::state_index_rows(&self.database, prefixes, each_row))
     }
 
     fn overtaken_publication(

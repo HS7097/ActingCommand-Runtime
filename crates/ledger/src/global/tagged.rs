@@ -50,18 +50,29 @@ pub struct LedgerTaggedState {
     /// `records` has, is the `fact.invalidated` of an older reading and stands after it. Whether that
     /// newer reading has ended meanwhile, by a `fact.invalidated` between the two, is not said here.
     pub overtaken: Vec<LedgerTaggedRecord>,
-    /// Since 0.12.206: how long the read took, when it is the one no budget stops
+    /// Since 0.12.206: how long the whole read took, when it is the one no budget stops
     /// (`GlobalLedger::tagged_state`) and took the read budget or longer.
     pub overrun: Option<LedgerReadOverrun>,
 }
 
 impl<B: DurableStorage> EventStore<B> {
+    /// Since 0.12.206: one step of a read that no look at the clock ends is done. The probe that looks
+    /// for a stuck writer hears it (§9.1); so does, once, who wants to know that the read is past its
+    /// budget ([`ReadWork::went_on`]).
+    pub(super) fn read_went_on(&self, work: &ReadWork) {
+        if let Some(progress) = &self.write_failure {
+            progress.moved();
+        }
+        work.went_on();
+    }
+
     /// The tagged state under `prefixes`: index rows plus as many point reads of the store, and a few
     /// more for a fact whose latest record is a `fact.invalidated`, whatever the ledger's length. Each
     /// row counts on `work`; a spent budget answers `ledger_read_budget_exceeded` (#411 A51). Each row is
-    /// a step of its own for the probe that looks for a stuck writer (§9.1): a start's load has no
-    /// budget that ends it, and is late, not stuck, while its rows go on. A store that keeps no index
-    /// (the test-only segment store) cannot answer.
+    /// two steps for the probe that looks for a stuck writer (§9.1), one as the statement lists it with
+    /// its record's hash and one as its record is read: a start's load has no budget that ends it, and
+    /// is late, not stuck, while its rows go on. A store that keeps no index (the test-only segment
+    /// store) cannot answer.
     pub(super) fn tagged_state(
         &self,
         prefixes: &[String],
@@ -69,12 +80,15 @@ impl<B: DurableStorage> EventStore<B> {
     ) -> GlobalLedgerResult<LedgerTaggedState> {
         let operation = LedgerLocation::LedgerIndexRows.location();
         let through_sequence = self.latest_sequence();
-        let rows = self.backend.state_index_rows(prefixes).unwrap_or_else(|| {
-            Err(GlobalLedgerError::fatal(
-                LedgerCode::LedgerJointTransactionUnsupported.code(),
-                operation,
-            ))
-        })?;
+        let rows = self
+            .backend
+            .state_index_rows(prefixes, &|| self.read_went_on(work))
+            .unwrap_or_else(|| {
+                Err(GlobalLedgerError::fatal(
+                    LedgerCode::LedgerJointTransactionUnsupported.code(),
+                    operation,
+                ))
+            })?;
         let all = EventQuery::default();
         let selection = HistorySelection::of(&all);
         let mut records = Vec::with_capacity(rows.len());
@@ -83,9 +97,7 @@ impl<B: DurableStorage> EventStore<B> {
             if !work.visit() {
                 return Err(ReadWork::exceeded(operation));
             }
-            if let Some(progress) = &self.write_failure {
-                progress.moved();
-            }
+            self.read_went_on(work);
             // LN-5 (LEAN-L §3.3): a point read of the store by the row's sequence, through the
             // sequence key, the record authenticated on its own; no other record is read. A
             // sequence past the head or without a record names no record.
@@ -147,7 +159,7 @@ impl<B: DurableStorage> EventStore<B> {
             through_sequence,
             records,
             overtaken,
-            overrun: None,
+            overrun: work.overrun(),
         })
     }
 }
