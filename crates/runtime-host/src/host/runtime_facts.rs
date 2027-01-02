@@ -202,6 +202,44 @@ impl RuntimeHost {
             .get(scope, key)
             .cloned())
     }
+
+    /// Since 0.12.205: the record of `key` in `scope` dropped through the host's one writer
+    /// ([`HostShared::invalidate_runtime_fact`]).
+    pub(crate) fn invalidate_runtime_fact_for_test(
+        &self,
+        scope: &RuntimeFactScope,
+        key: &str,
+        reason: RuntimeFactInvalidationReason,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(crate::codes::test_spellings::TestLocation::RecordRuntimeFactForTest)?
+            .invalidate_runtime_fact(scope, key, reason)
+            .map(|_| ())
+    }
+
+    /// Since 0.12.205: the records a start would rebuild from the ledger as it is committed now, were
+    /// this Runtime's process gone ([`recover_runtime_fact_store`], without a takeover), and the
+    /// records this Runtime holds, in that order. Both are read under the fact write gate, so no
+    /// change lies between them.
+    pub(crate) fn runtime_facts_rebuilt_and_held_for_test(
+        &self,
+    ) -> RuntimeHostResult<(Vec<RuntimeFactRecord>, Vec<RuntimeFactRecord>)> {
+        let read = crate::codes::test_spellings::TestLocation::ReadRuntimeFactForTest;
+        let shared = self.shared_ref(read)?;
+        let _gate = lock(&shared.fact_write_gate, read)?;
+        let (rebuilt, _) = recover_runtime_fact_store(
+            &shared.ledger,
+            &shared.events,
+            shared.owner_epoch,
+            false,
+            0,
+            shared.ledger.history_page_events(),
+        )?;
+        let held = lock(&shared.runtime_facts, read)?;
+        Ok((
+            rebuilt.records().cloned().collect(),
+            held.records().cloned().collect(),
+        ))
+    }
 }
 
 /// `passed` when the open's `status`, its `connection` and the entry's own check
@@ -1603,7 +1641,7 @@ impl HostShared {
                 return Ok(false);
             }
             // #411 A51 (R3): a position the writer did not answer in time is no ledger failure:
-            // the store stays dirty and the next tick seals it.
+            // the store stays dirty and the next periodic seal writes it.
             let ledger_position = self.ledger.latest_sequence().map_err(|error| {
                 ledger_read_error(&error, HostLocation::ReadRuntimeFactPosition)
             })?;

@@ -69,18 +69,17 @@ use actingcommand_contract::{
     PolicyExecutionOutcome, PolicyFailureClass, PolicyPayload, PolicyPayloadDraft,
     PolicyPlanningSignalEventData, ProjectDecisionPageRequest, ProjectInterfaceRequest,
     ProjectedArtifactReference, ProjectionPayload, ProposalClass, ProposalPromotion,
-    RUNTIME_FACT_SNAPSHOT_INTERVAL_MS, RUNTIME_INFO_FILE, ReadonlyObservation,
-    RecognitionPayloadDraft, RecognitionVerdict, ReleasePayload, ReleasePayloadDraft,
-    ReleaseTransitionKind, RequestId, ResourceAuthoringEvent, ResourceAuthoringPayloadDraft,
-    ResourceAuthoringPhase, ResourceQuiescence, RetentionClass, RunId, RuntimeCaptureBackend,
-    RuntimeConfigManifest, RuntimeContractError, RuntimeControlPlaneStatus, RuntimeDebugEvent,
-    RuntimeDebugOperation, RuntimeDebugPhase, RuntimeErrorCode, RuntimeErrorProjection,
-    RuntimeEventBatch, RuntimeEventQueryPageRequest, RuntimeEvidenceExportRequest,
-    RuntimeEvidenceExportSummary, RuntimeEvidenceScreenshotCounts, RuntimeFactInvalidation,
-    RuntimeFactInvalidationReason, RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot,
-    RuntimeForwardProjectionRequest, RuntimeInfo, RuntimeInstanceStatus, RuntimeLifecyclePhase,
-    RuntimeMaintenanceQuery, RuntimeMonitorPolicy, RuntimeOperation, RuntimePayload,
-    RuntimePayloadDraft, RuntimePlanningDocument, RuntimePlanningDocumentKind,
+    RUNTIME_INFO_FILE, ReadonlyObservation, RecognitionPayloadDraft, RecognitionVerdict,
+    ReleasePayload, ReleasePayloadDraft, ReleaseTransitionKind, RequestId, ResourceAuthoringEvent,
+    ResourceAuthoringPayloadDraft, ResourceAuthoringPhase, ResourceQuiescence, RetentionClass,
+    RunId, RuntimeCaptureBackend, RuntimeConfigManifest, RuntimeContractError,
+    RuntimeControlPlaneStatus, RuntimeDebugEvent, RuntimeDebugOperation, RuntimeDebugPhase,
+    RuntimeErrorCode, RuntimeErrorProjection, RuntimeEventBatch, RuntimeEventQueryPageRequest,
+    RuntimeEvidenceExportRequest, RuntimeEvidenceExportSummary, RuntimeEvidenceScreenshotCounts,
+    RuntimeFactInvalidation, RuntimeFactInvalidationReason, RuntimeFactRecord, RuntimeFactScope,
+    RuntimeFactSnapshot, RuntimeForwardProjectionRequest, RuntimeInfo, RuntimeInstanceStatus,
+    RuntimeLifecyclePhase, RuntimeMaintenanceQuery, RuntimeMonitorPolicy, RuntimeOperation,
+    RuntimePayload, RuntimePayloadDraft, RuntimePlanningDocument, RuntimePlanningDocumentKind,
     RuntimePolicyInputIdentity, RuntimeReceipt, RuntimeReceiptState, RuntimeReleaseSet,
     RuntimeRequest, RuntimeResult, RuntimeStrategicPlanResult, RuntimeSubscriptionRequest,
     SchedulerPayloadDraft, SchedulingDisposition, SchedulingEffectEvidence,
@@ -481,6 +480,9 @@ use lifecycle::{
 };
 use monitor_control::monitor_probe_loop;
 use observation::CompletedReadonlyObservation;
+// Since 0.12.205, tests: what the performance loop hands from tick to tick for the seal of its facts.
+#[cfg(test)]
+pub(crate) use performance::RuntimeFactSealPace;
 use performance::{CapacityUse, performance_monitor_loop, performance_probe_loop};
 use planning::planning_request_failure;
 use policy_dispatch::{SchedulingPauseTable, TrustedPolicyDispatchStore};
@@ -3631,7 +3633,8 @@ impl RuntimeHost {
     }
 
     /// Workflow #382 H-5 G15 (seam I5): seals the runtime facts into a snapshot set now, as the
-    /// performance loop does once a minute; whether the store had changed.
+    /// performance loop does once per `ledger_observer.fact_snapshot_interval_ms`; whether the store
+    /// had changed.
     #[cfg(test)]
     pub(crate) fn append_runtime_fact_snapshot_for_test(&self) -> RuntimeHostResult<bool> {
         self.shared_ref(

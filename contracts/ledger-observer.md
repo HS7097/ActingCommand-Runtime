@@ -214,7 +214,7 @@ ledger without the host.
 | `cli.command` | W1 writes it offline (action `owner.unlock`, payload `OwnerUnlock`) |
 | `ledger.recovered` | W2 writes it offline |
 | `ledger.dump_imported`, `ledger.gap_recorded`, `ledger.health_observed` | the ledger's own records (§9.4, §10, §14) |
-| `runtime.fact_snapshot` | sealed by the ledger itself (probe T2) |
+| `runtime.fact_snapshot` | the periodic image of the Runtime's own store, sealed by the host; its seal by the ledger itself (probe T2) is not built |
 | `runtime.failed` | the sealed dump's last record is the ledger's own (§9.2); the type is refused as a whole |
 | `artifact.eviction_intent`, `artifact.eviction_outcome` | retention and material eviction run inside the ledger (`global.rs:2030-2084`) |
 
@@ -1457,7 +1457,7 @@ gate and probe counters.
 | # | Probes | Reads | Period |
 |---|---|---|---|
 | T1 | stores and ledger agree (sampled) | both stores' current values (a bounded copy under the gate) against the index mirror, only revisions already committed | `probe_interval_ms` (60 s), `probe_sample_keys` |
-| T2 | the ledger seals a snapshot itself | the same copy; only when a revision changed; record `runtime.fact_snapshot` (origin: the ledger) | with T1 |
+| T2 | the ledger seals a snapshot itself (not built: the host seals it every `fact_snapshot_interval_ms`, §15; [runtime-fact-store.md](runtime-fact-store.md), "Periodic snapshot") | the same copy; only when a revision changed; record `runtime.fact_snapshot` (origin: the ledger) | with T1 |
 | T3 | watermark and spill | memory bytes and records, tier, dump segment size | `health_probe_interval_ms` (1 s) |
 | T4 | flush lag | age of the oldest unflushed record | with T3 |
 | T5 | retries | flush thread counters | with T3 |
@@ -1554,6 +1554,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `scrub_progress_interval_ms` | 600 000 | ms | how often at most the scrub records how far its pass is, which is what the next open may read twice (0.12.196 below); `60000..=86400000` | SCRUB-1227, 0.12.196 |
 | `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.196 below); never before a day after a whole-file check fell due; `1..=365` | SCRUB-1227, 0.12.196 |
 | `scrub_whole_file_check_wal_limit_bytes` | 16 GiB | integer | the write-ahead log's limit while the whole-file check reads a table: above it the check gives that table's read snapshot back, and `wal_over_limit_ms` watches it in place of `wal_limit_bytes`, below which it may not lie (0.12.200 below); `16777216..=68719476736` | SCRUB-1228, 0.12.200 |
+| `fact_snapshot_interval_ms` | 600 000 | ms | the least time between two writes of the Runtime's whole fact store (`runtime.fact_snapshot`) by the host, while it changes; each change is a record of its own at once, so a longer one writes less and, when the process crashed, leaves the next start more single records to replay and loses none (after a power loss as [runtime-fact-store.md](runtime-fact-store.md), "Periodic snapshot", says; until then a constant 60 000); the first write of a start is due after a minute, whatever the interval; `60000..=3600000`, settable, read at each performance tick | #285 S1, 0.12.205 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 

@@ -24,7 +24,8 @@
 //! the scrub's whole-file check, how often the write-ahead log is copied back in the background,
 //! its limit, and how long it may stay over it (all read when the ledger opens). `actingd-config`
 //! revision 78 (0.12.200) adds the limit that log has while the whole-file check reads a table (read
-//! when the ledger opens).
+//! when the ledger opens). `actingd-config` revision 80 (0.12.205) adds how often at most the whole
+//! store of the Runtime's facts is written into the ledger (settable, read at every performance tick).
 //!
 //! The section is read whole and checked whole (M387 §5.3): the tiers rise strictly within
 //! `(0, 1]`, the hysteresis lies within `(0, 1)` so each release line is below its activation
@@ -155,6 +156,19 @@ pub const FRAME_QUERY_STEPS_PER_SECOND: &str = "ledger_observer.frame_query_step
 /// #422 LN-7c Q (final-query §1.2): the live frames of one statement L of the frame cleaner, read
 /// when the Runtime starts.
 pub const FRAME_QUERY_CHUNK_FRAMES: &str = "ledger_observer.frame_query_chunk_frames";
+/// Since 0.12.205: the least time between two writes of the Runtime's whole fact store into the
+/// ledger (`runtime.fact_snapshot`), in milliseconds (600 000 by default; until then a constant
+/// 60 000). Each change is a record of its own the moment it is made; the whole store only shortens
+/// what a start replays, so a longer time writes less and leaves a start more single records to read.
+/// Settable: the host reads it at every performance tick.
+pub const FACT_SNAPSHOT_INTERVAL_MS: &str = "ledger_observer.fact_snapshot_interval_ms";
+
+/// Since 0.12.205: the whole fact store is written at most once a minute, as often as before the key,
+/// and at least once an hour while it changes, which bounds what a start replays.
+const FACT_SNAPSHOT_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 60_000,
+    max: 3_600_000,
+};
 
 /// #422 LN-7c Q: the frame queries' pace lies within 1 000 and 100 000 000 steps a second.
 const FRAME_QUERY_STEPS_PER_SECOND_RANGE: KeyRange = KeyRange::Integer {
@@ -383,6 +397,11 @@ pub struct LedgerObserverFile {
     // file that does not name it keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scrub_whole_file_check_wal_limit_bytes: Option<Value>,
+    // Interface anchor `actingd-config` revision 80 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.205 refuses a file that names it, because the section denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fact_snapshot_interval_ms: Option<Value>,
 }
 
 /// The `buffer` member: the capture queue's tiers.
@@ -757,6 +776,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "SCRUB-1228",
         since: "0.12.200",
     },
+    // Since 0.12.205: read at every performance tick, where the host decides whether the store of its
+    // facts is due.
+    KeyRow {
+        name: KeyName::Exact(FACT_SNAPSHOT_INTERVAL_MS),
+        file_path: FilePath::Key,
+        value_type: ValueType::DurationMs,
+        range: FACT_SNAPSHOT_INTERVAL_RANGE,
+        default: DefaultSource::File,
+        settable: WHEN_USED,
+        reader: "#285 S1",
+        since: "0.12.205",
+    },
 ];
 
 /// A milliseconds key read when the ledger opens, with the release that added its row.
@@ -852,6 +883,8 @@ pub struct LedgerObserverConfig {
     /// Since 0.12.200: the write-ahead log's limit while the scrub's whole-file check reads a table,
     /// never below `wal_limit_bytes`.
     pub scrub_whole_file_check_wal_limit_bytes: u64,
+    /// Since 0.12.205: the least time between two writes of the Runtime's whole fact store.
+    pub fact_snapshot_interval_ms: u64,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -1042,6 +1075,7 @@ impl LedgerObserverConfig {
             scrub_progress_interval_ms: reader.duration(SCRUB_PROGRESS_INTERVAL_MS)?,
             scrub_overdue_days: reader.count(SCRUB_OVERDUE_DAYS)?,
             scrub_whole_file_check_wal_limit_bytes,
+            fact_snapshot_interval_ms: reader.duration(FACT_SNAPSHOT_INTERVAL_MS)?,
         })
     }
 }

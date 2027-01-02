@@ -2708,6 +2708,19 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# The periodic seal of the Runtime's fact store, the configuration and the host (#285, slice 1; since 0.12.205; actingd-config 80; contracts/runtime-fact-store.md, "Periodic snapshot" and "Startup replay"): `ledger_observer.fact_snapshot_interval_ms` (600 000, 60000..=3600000) is read from the defaults file, by a file written before the key too, and from explicit values; it is settable, and a value outside its range is refused in the file and as an instruction, which leaves the value in effect (c1). On a host whose performance loop is held, its seal taken tick by tick: the first set of a start comes at the tick that ends its first minute and at none before it, a store changed after it is sealed at the tick that ends ten more and at none before it, and no set comes without a change before it, however many intervals pass (h1); a file's two minutes, one minute and one hour set while the Runtime runs, and the file's again once cleared are each in force from the next tick on (h2); one tick before the second seal, after more changes than one page of the recovery's read (records replaced, dropped and recorded again), what a start would rebuild from the committed ledger is record for record what the Runtime holds, as before the first seal and right after it, and the next start reads from the last set on and holds the same records, with no seal by the close or the start (h3); after three runs of two minutes each, with a change at every tick, the start after the third replays no more changes than the start after the first (h4); a seal whose read of the ledger's position the writer, held in a read, does not answer in time is skipped and stops nothing, the store is sealed at the tick that ends the minute after it and at none before it, and from then on by the interval again (h5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::ledger_observer_tests::fact_snapshot_c1_the_interval_is_ten_minutes_unless_set_and_is_refused_out_of_range",
+    "actingcommand-runtime-host::lib::tests::gate_285_s1::fact_snapshot_h1_a_changed_store_is_sealed_after_ten_minutes_and_an_unchanged_one_is_not",
+    "actingcommand-runtime-host::lib::tests::gate_285_s1::fact_snapshot_h2_the_files_interval_and_one_set_while_running_are_in_force",
+    "actingcommand-runtime-host::lib::tests::gate_285_s1::fact_snapshot_h3_a_start_between_two_seals_rebuilds_the_store_as_it_was",
+    "actingcommand-runtime-host::lib::tests::gate_285_s1::fact_snapshot_h4_starts_after_runs_shorter_than_an_interval_replay_no_more_each_time",
+    "actingcommand-runtime-host::lib::tests::gate_285_s1::fact_snapshot_h5_a_seal_the_writer_does_not_answer_is_tried_again_a_minute_later",
+]
+incident = ["#285"]
+
 # LN-VERIFY (#422; brief rd-1031/brief-ln-verify.md tests 2 to 5; register §1.241; since 0.12.36): on a real closed root whose tail (ledger_observer.open_verify_tail_records from the manifest) is shorter than its history, through RuntimeHost::maintain_ledger: ledger-maintenance verify without flags refuses a damaged keyed meta row, head record, head row and tail record with the code, operation and category --full gives, and a gap in the sequences older than the tail as sequence_discontinuity, a failure of the read with its ledger_open_measured note link; it passes a damaged old record, which --full and --frame-query refuse (ledger_record_mismatch), and a damaged page no statement of it reads, which --full refuses (state_database_corrupt); on a sound root it answers verified-sqlite-bounded, changes no file but the owner journal and reports the ledger --full reports (verified-sqlite); --full with another operation is maintenance_arguments_invalid before the root is touched
 [[gate]]
 coverage = "Y"
