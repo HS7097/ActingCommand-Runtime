@@ -923,7 +923,11 @@ fn probe_p6_parameters_out_of_range_are_refused_before_the_runtime_and_the_tool_
 #[test]
 fn probe_p7_the_probes_code_names_no_file_no_image_and_no_pixel() {
     let source = include_str!("live_view_probe.rs");
-    let control = include_str!("live_view_probe/control.rs");
+    let control = [
+        include_str!("live_view_probe/control.rs"),
+        include_str!("live_view_probe/control/video.rs"),
+    ]
+    .concat();
     for forbidden in [
         "std::fs",
         "fs::",

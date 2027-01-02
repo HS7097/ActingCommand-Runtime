@@ -23,7 +23,8 @@
 //! screen read anew replaces the known one whole, its size and its rotation, and one that could only
 //! be told to be another is read again. A press on a frame that shows a screen of another size than the
 //! known one, as the device says it is now, is made: the person saw it turned. Half a turn no frame
-//! shows, so the press that finds it is refused.
+//! shows, so the press that finds it is refused, but for one that came on top of a turn to the side
+//! which the window shows: the sizes alone are compared then, and the press goes by the screen as it is.
 
 use super::live_control::{Control, completed, control_refusal};
 use super::live_input::{LiveBasis, LiveInput, gesture_fits};

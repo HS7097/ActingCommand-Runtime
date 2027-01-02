@@ -27663,7 +27663,7 @@
       "status": "active",
       "since": "0.12.203",
       "description": "The window and its control request do not identify the same live binding on this connection, or the request is none of the kind of control the window has.",
-      "common_causes": "The view is an ordinary preview, the connection or target changed, the window ended or the control id is not current. Since 0.12.206 also an action of the other kind of control: refresh or input under take_over_video, press or presence under take_over; that one leaves the control as it is.",
+      "common_causes": "The view is an ordinary preview, the connection or target changed, the window ended or the control id is not current. Since 0.12.206 also an action of the other kind of control: refresh or input under take_over_video, press or presence under take_over; that one leaves the control as it is. Or another request came on the connection while a gesture was on its way to the finger, before its answer: the gesture was not made, and the control is over.",
       "handling": "Disable input. Check the fixed target and the window on its original connection. Never carry a control id across a reconnect or a change of target. A poll tells whether the window still holds the device."
     },
     "live_view_control_busy": {
@@ -27699,12 +27699,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
-      "description": "The host cannot serve this window control operation under current device or surface conditions.",
-      "common_causes": "The group is fenced, lent or otherwise unavailable, cleanup is incomplete or the window could not publish a control frame.",
-      "handling": "Check the receipt and view status. Leave existing holds in place and keep input disabled until the device and window are available and control is confirmed."
+      "description": "The host cannot serve this window control operation under current device or surface conditions. As a rule the window has not got the device, or has it no more; only a gesture longer than the time that is left of the window or the hold is refused with this code while the window keeps the device.",
+      "common_causes": "The group is fenced, lent or otherwise unavailable, the host is too busy to show video, a handset's last full check did not pass, cleanup is incomplete or the window could not publish a control frame. Or the gesture takes as long as the window's lease or the hold has left, or longer: nothing was pressed then.",
+      "handling": "After a refused gesture poll the control: held means that it was too long, so renew the window and make it shorter; a refused poll means that the control is over. Otherwise check the receipt and view status, leave existing holds in place and keep input disabled until the device and window are available and control is confirmed."
     },
     "live_view_control_expired": {
       "category": "error",
@@ -27739,11 +27739,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
       "description": "The scheduler no longer grants this window exclusive control of the device group.",
-      "common_causes": "The grant was preempted or revoked, or the scheduler no longer recognizes the window's private holder.",
+      "common_causes": "The grant was preempted or revoked, or the scheduler no longer recognizes the window's private holder. Or a gesture was on its way, and just before the finger came down no more time was left of the window's lease or of the hold than the gesture takes, as where the touch had to be opened first: nothing was pressed, and the Runtime ended the control.",
       "handling": "Disable input and discard the old frame. Check the device and the last action's terminal record before a new takeover. Do not replay an uncertain input."
     },
     "live_view_control_frame_stale": {
@@ -27784,7 +27784,7 @@
       "since": "0.12.203",
       "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there. Since 0.12.206 also, for a control on a window's live video: the device's touch does not read the screen it presses on, so the Runtime cannot tell where a press would land.",
       "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities. On the live video, the touch is neither nemu_ipc nor an Android handset's acipb, as in an iPhone's window, or it was changed to such a one under the control; how the pictures are captured does not matter there.",
-      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route. After a refused take_over_video try take_over, which works on single pictures; after a refused press release the control first."
+      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route. After a refused take_over_video take_over helps an iPhone's window alone, since any other device needs the same touch for it and is refused again: say that such a device can be watched and not controlled. After a refused press that was no back release the control."
     },
     "live_view_control_point_outside": {
       "category": "error",
@@ -27868,8 +27868,8 @@
       "status": "active",
       "since": "0.12.206",
       "description": "A press on a window's live video found no video to press on; live_view_video_problem says what is missing. Nothing was pressed, and the window keeps the device.",
-      "common_causes": "The video's stream ended or is being opened again, the host is too busy to show video, or the device's resolution was changed while the window was open.",
-      "handling": "Wait until the window's status is live and a new frame came. If it does not come back, release the control and take the device over with take_over, which works on single pictures."
+      "common_causes": "The video's stream ended or is being opened again, or the device's resolution was changed while the window was open. A host too busy to show video is none of them: the device is given back then, and the answer is live_view_control_unavailable.",
+      "handling": "Wait until the window's status is live and a new frame came. If it does not come back, release the control and try take_over, which works on single pictures where the device's pictures come by the same backend as its touch; where they do not, it refuses with live_view_control_unsupported, and only the video can bring the window back."
     },
     "live_view_control_other_display": {
       "category": "error",
@@ -27889,7 +27889,7 @@
       "since": "0.12.206",
       "description": "The application's touches land on another display than the device's main one, which is the one the video shows, or on one the device did not name. Nothing was pressed. A takeover on the video is not granted for it; a press that met it leaves the window the device.",
       "common_causes": "The emulator keeps the application on a display of its own, or the phone shows it on a second screen.",
-      "handling": "Use take_over, which shows and presses the application's own display picture by picture; after a refused press release the control first."
+      "handling": "Try take_over, which shows and presses the application's own display picture by picture where the device's pictures come by the same backend as its touch, and refuses with live_view_control_unsupported where they do not; after a refused press release the control first."
     },
     "live_view_control_gesture_too_long": {
       "category": "error",
@@ -27911,7 +27911,7 @@
       "since": "0.12.206",
       "description": "The device's touch cannot make a gesture as long as this one, required_ms long, whatever the screen does; limit_ms is the longest it can. Nothing was pressed, and the window keeps the device. Most are refused before any input is recorded; one that an emulator's command turns out too short for only on the way is refused just before the finger, as an input that was not performed.",
       "common_causes": "A hold of nine seconds or more on a phone, whose touch ends a session it hears nothing from for that long, or a gesture on an emulator nearly as long as its input command may take.",
-      "handling": "Hold or drag for less than limit_ms. On a phone a drag may be as long as a gesture can be, since it moves all the time. On an emulator the limit follows the instance's command_timeout_ms."
+      "handling": "Hold or drag for less than limit_ms. On a phone a drag is not bounded by its touch, since it moves all the time, but by the time the window and the hold have left, past which it is live_view_control_unavailable. On an emulator the limit follows the instance's command_timeout_ms."
     },
     "live_view_phone_unready": {
       "category": "error",

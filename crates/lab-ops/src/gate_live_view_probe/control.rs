@@ -22,6 +22,10 @@
 // - c8: a refresh refused for the age of its frame is sent once more under the same takeover and the
 //   tap then once: one that failed is `failed`, never sent again, its request named. A second such
 //   refusal ends the row with the Runtime's code, no third refresh and no tap.
+// The row on the window's live video (`--on-video`, since 0.12.206) has its tests in `on_video`.
+
+/// The row on the window's live video.
+mod on_video;
 
 use super::*;
 use crate::live_view_probe::control::{
@@ -289,7 +293,9 @@ fn probe_c1_no_point_is_made_up_and_a_runtime_too_old_is_not_asked() {
             .iter()
             .find(|param| param.name == point)
             .expect("the point is the caller's");
-        assert!(param.required && param.default.is_none(), "{point}");
+        // Since 0.12.206 the corners of the live video take its place, so the table leaves it to the
+        // code to refuse the row without it: below.
+        assert!(!param.required && param.default.is_none(), "{point}");
     }
     let wait = control
         .params

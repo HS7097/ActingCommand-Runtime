@@ -235,12 +235,29 @@ pub static READ_HERE: [Reads; 54] = [
     reads("takeover mode", &["instance", "takeover", "mode"]),
     // The console's live view, the Lab's probe: one view of a device read for some seconds; since
     // 0.12.205 also a device window's, and the control of one: taken, refreshed, tapped once at the
-    // caller's point and handed back.
+    // caller's point and handed back; since 0.12.206 also on its live video, at the point or at the
+    // corners.
     reads(
         "live-view probe",
         &["instance", "seconds", "max_fps", "edge", "window"],
     ),
-    reads("live-view control", &["instance", "x", "y", "wait_seconds"]),
+    reads(
+        "live-view control",
+        &[
+            "instance",
+            "x",
+            "y",
+            "wait_seconds",
+            "on_video",
+            "picture",
+            "plan",
+            "corners",
+            "inset_percent",
+            "pause_ms",
+            "live_seconds",
+            "records_seconds",
+        ],
+    ),
     // Workflow #467 RPT-1: the problem report of the errors view; RPT-2: or of one run, by its
     // id.
     reads(
