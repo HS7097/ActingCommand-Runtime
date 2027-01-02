@@ -183,8 +183,8 @@ actingcommand_contract::outcome_codes! {
         LedgerReclaimedUnreadable => "ledger_reclaimed_unreadable": warning / none,
         /// Warning (since 0.12.206, Workflow #285 R9a, `contracts/ledger-observer.md` §11.12). A row
         /// that says what was reclaimed of one run's records does not read, so the run's answer cannot
-        /// say whether a step or frame it lacks was reclaimed or never recorded. Only ever the
-        /// `unread_code` of that answer, never a record.
+        /// say whether a step it lacks, or what one recognized, was reclaimed or never recorded. Only
+        /// ever the `unread_code` of that answer, never a record.
         LedgerReclaimedRunUnreadable => "ledger_reclaimed_run_unreadable": warning / none,
         LedgerRecordMismatch => "ledger_record_mismatch": error / none,
         LedgerRecordMissing => "ledger_record_missing": error / none,

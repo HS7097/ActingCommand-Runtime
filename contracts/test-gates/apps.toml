@@ -5083,7 +5083,7 @@ tests = [
 ]
 incident = ["2027-01-02 every diagnosis incomplete"]
 
-# Workflow #285 R9a, the Lab's half (0.12.206; contracts/ledger-observer.md section 11.12), on the scripted Runtime: the runs a row read are asked about once, only what the Runtime says of a run goes into its answer, no run sends no request, and a Runtime whose manifest declares runtime-client up to 57 is asked nothing, one that declares 58 or whose revisions cannot be learnt is (a); a read that fails is its code in each run's answer, and a Runtime that ends the connection at the request says nothing of any run (b)
+# Workflow #285 R9a, the Lab's half (0.12.206; contracts/ledger-observer.md section 11.12), on the scripted Runtime: the runs a row read are asked about once, only what the Runtime says of a run goes into its answer, no run sends no request, and a Runtime whose manifest declares runtime-client up to 57 is asked nothing, one that declares 58 or whose revisions cannot be learnt is (a); a read that fails is its code in each run's answer, and so is a connection that ends at the request where the manifest declares 58, while nothing is said of any run where the Runtime's revisions cannot be learnt (b)
 [[gate]]
 coverage = "Y"
 tests = [

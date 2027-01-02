@@ -3,17 +3,21 @@
 //! Workflow #285 R9a (since 0.12.206; `runtime-client` 58; `contracts/ledger-observer.md` §11.12): what
 //! was reclaimed of a run's records, which `runs`, `run show` and `run evidence` put beside what they
 //! read of it ([`MEMBER`]). A record whose look-back is over may be taken out of the ledger, so a run's
-//! answer that shows few steps or frames says whether they were taken out, which class of them, how many
-//! and when, or, without the member, that none was: what is missing then was never recorded.
+//! answer that lacks a step, or what one of its steps recognized, says whether it was taken out, which
+//! class of the records, how many and when, or, without the member, that none was: what is missing then
+//! was never recorded.
 //!
 //! - **Asked last.** Each row asks (`ReclaimedRuns`) after it read the run: a record taken out meanwhile
 //!   is then said too.
 //! - **An older Runtime** is not asked where its manifest in the program root declares less than
 //!   [`RECLAIMED_REVISION`]. Where that cannot be learnt it is asked, and one that does not know the
-//!   request has nothing to say: records are reclaimed only by builds that have it.
+//!   request, and ends the connection, has nothing to say: records are reclaimed only by builds that
+//!   have it. It records one failed connection for that.
 //! - **Not known.** Any other failure of the read leaves the row its answer, with the failure's code in
 //!   the member of each run asked about (`unread_code`), as the Runtime gives the code of a run's own row
-//!   that does not read. It is never left out as if nothing had been reclaimed.
+//!   that does not read. It is never left out as if nothing had been reclaimed. A connection that ends at
+//!   the request is one of them where the manifest declares [`RECLAIMED_REVISION`] or more: that Runtime
+//!   knows the request, so its connection was lost.
 //!
 //! The sentence for a person stands in the operation table (`contracts/lab-operations.json`), once for
 //! every front.
@@ -63,7 +67,8 @@ pub fn read_from(
     root: Result<PathBuf, Outcome>,
 ) -> Reclaimed {
     let runs = runs.into_iter().collect::<Vec<_>>();
-    if runs.is_empty() || older(root) {
+    let known = serves(root);
+    if runs.is_empty() || known == Some(false) {
         return Reclaimed::default();
     }
     match client.reclaimed_runs(&runs) {
@@ -73,7 +78,10 @@ pub fn read_from(
                 .map(|run| (run.run_id, run.reclaimed))
                 .collect(),
         ),
-        Err(error) if error.code() == ClientCode::RuntimeOperationUnsupported.code() => {
+        Err(error)
+            if known.is_none()
+                && error.code() == ClientCode::RuntimeOperationUnsupported.code() =>
+        {
             Reclaimed::default()
         }
         Err(error) => {
@@ -83,10 +91,13 @@ pub fn read_from(
     }
 }
 
-/// Whether the manifest of the program root `root` declares a `runtime-client` below
-/// [`RECLAIMED_REVISION`]: not when there is no root or no manifest, or one that cannot be read or
-/// declares none, which says nothing of the Runtime that answers.
-fn older(root: Result<PathBuf, Outcome>) -> bool {
+/// Whether the manifest of the program root `root` declares a `runtime-client` of
+/// [`RECLAIMED_REVISION`] or more; `None` when there is no root or no manifest, or one that cannot be
+/// read or declares none, which says nothing of the Runtime that answers.
+fn serves(root: Result<PathBuf, Outcome>) -> Option<bool> {
     let declared = root.and_then(|root| runtime_facts::runtime_client_max(&root));
-    matches!(declared, Ok(Some(max)) if max < RECLAIMED_REVISION)
+    match declared {
+        Ok(Some(max)) => Some(max >= RECLAIMED_REVISION),
+        Ok(None) | Err(_) => None,
+    }
 }

@@ -4,8 +4,9 @@
 // run's records, read by the run (`GlobalLedger::reclaimed_runs`) and beside the rows of a `QueryRuns`
 // page that asks for it.
 // - (a) a run is answered with each class the ledger has a row of, `steps` first, in the three states,
-//   with its count and its time; a run without one is answered as nothing reclaimed, in the same page;
-//   a page that does not ask has the same rows without the member;
+//   with its time and the count of what is gone of it: 0 of a class that was only marked, and what the
+//   earlier rounds took of one that is marked again; a run without a row is answered as nothing
+//   reclaimed, in the same page; a page that does not ask has the same rows without the member;
 // - (b) a row no build writes (a word, a count below 0) is the code `ledger_reclaimed_run_unreadable` of
 //   its run alone, beside the class that reads; a table that cannot be read at all is its failure's code
 //   in every run asked about; the page is answered with all its rows every time;
@@ -197,14 +198,19 @@ fn r9a_a_a_run_is_answered_with_what_was_reclaimed_of_it_and_the_others_without(
     let root = Root::with_reclaimed(&[1, 2, 3]);
     root.says(&[None, None, None, None, None], "no run has a row");
 
-    root.row(0, ("steps", "marked"), 7, AT);
+    // Marked for the first time, none of it gone yet; and again, after a round that took 400.
+    root.row(0, ("steps", "marked"), 0, AT);
+    root.row(0, ("observations", "marked"), 400, AT + 5);
     root.row(1, ("steps", "done"), 1, AT + 1);
     root.row(2, ("observations", "partial"), 3, AT + 2);
     root.row(3, ("observations", "done"), 40, AT + 3);
     root.row(3, ("steps", "done"), 1, AT + 4);
     root.says(
         &[
-            whole(vec![said(Steps, Marked, 7, AT)]),
+            whole(vec![
+                said(Steps, Marked, 0, AT),
+                said(Observations, Marked, 400, AT + 5),
+            ]),
             whole(vec![said(Steps, Done, 1, AT + 1)]),
             whole(vec![said(Observations, Partial, 3, AT + 2)]),
             whole(vec![

@@ -37,14 +37,18 @@ fn code(spelling: &str) -> CodeStr {
 
 #[test]
 fn r9a_c1_what_is_said_of_a_run_keeps_its_members_and_its_words() {
-    for (state, word) in [
-        (ReclaimState::Marked, "marked"),
-        (ReclaimState::Done, "done"),
-        (ReclaimState::Partial, "partial"),
+    // `records` counts what is gone, so a class that was only chosen has 0 and is said all the same.
+    for (state, word, records) in [
+        (ReclaimState::Marked, "marked", 0),
+        (ReclaimState::Done, "done", 12),
+        (ReclaimState::Partial, "partial", 5),
     ] {
         let reclaimed = RunReclaimed {
             classes: vec![
-                said(ReclaimedClass::Steps, state),
+                ReclaimedRecords {
+                    records,
+                    ..said(ReclaimedClass::Steps, state)
+                },
                 said(ReclaimedClass::Observations, ReclaimState::Done),
             ],
             unread_code: None,
@@ -54,7 +58,7 @@ fn r9a_c1_what_is_said_of_a_run_keeps_its_members_and_its_words() {
         assert_eq!(
             written,
             json!({"classes": [
-                {"class": "steps", "state": word, "records": 12, "at_unix_ms": 1_700_000_000_000_u64},
+                {"class": "steps", "state": word, "records": records, "at_unix_ms": 1_700_000_000_000_u64},
                 {"class": "observations", "state": "done", "records": 12, "at_unix_ms": 1_700_000_000_000_u64},
             ]})
         );

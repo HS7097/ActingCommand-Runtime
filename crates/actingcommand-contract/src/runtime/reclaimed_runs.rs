@@ -2,9 +2,9 @@
 
 //! Workflow #285 (since 0.12.206; `runtime-client` revision 58; `contracts/ledger-observer.md`
 //! §11.12): what the ledger says of the reclaiming of a run's records. A record whose look-back is over
-//! may be taken out of the ledger, so a run that shows fewer steps or frames than it took is one of two
-//! things: its records were reclaimed, which the ledger keeps a row of, or they were never recorded,
-//! of which there is none.
+//! may be taken out of the ledger, so a run that lacks a step, or what one of its steps recognized, is
+//! one of two things: its records were reclaimed, which the ledger keeps a row of, or they were never
+//! recorded, of which there is none.
 //!
 //! - **A run** has [`RunReclaimed`] exactly when the ledger has something to say of it; without it
 //!   nothing of the run was reclaimed.
@@ -33,21 +33,24 @@ pub enum ReclaimedClass {
     Observations,
 }
 
-/// How far the reclaiming of one class of a run's records is.
+/// How far the reclaiming of one class of a run's records is. A class is reclaimed in rounds, for its
+/// records do not all expire at once, and this is its latest round's. In each state some of the class
+/// were taken out or are about to be, and a reader takes what is missing of it for reclaimed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReclaimState {
-    /// Chosen, and being taken out: some may still be read. A reader takes them for reclaimed.
+    /// Chosen, and being taken out: perhaps none is gone yet.
     Marked,
-    /// Taken out.
+    /// The round is over: what was due is taken out. Records of the class that are not due yet, or are
+    /// kept on purpose, may be left.
     Done,
-    /// Stopped after a part was taken out: what is left stays.
+    /// Stopped after a part was taken out: what is left is still there, and may be taken out later.
     Partial,
 }
 
 /// One class of a run's records as the ledger keeps its reclaiming: how far it is (`state`), how many
-/// of its records the ledger counts for it (`records`: those chosen while it is `marked`, those taken
-/// out once it is `done` or `partial`), and when that was written (`at_unix_ms`).
+/// of its records were taken out up to now, in all its rounds and whatever its state (`records`: 0
+/// while it is first `marked` and none is gone yet), and when that was last written (`at_unix_ms`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReclaimedRecords {

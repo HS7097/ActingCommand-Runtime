@@ -2739,7 +2739,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The ledger has a row that says what was reclaimed of a run's records, that is taken out because their look-back is over, and the row does not read. Whether a step or a frame the run lacks was taken out or never recorded is therefore not known. It is the unread_code of the run's answer in runs, run show, run evidence, QueryRuns or ReclaimedRuns, never a record; the rest of the answer is whole.",
+      "description": "The ledger has a row that says what was reclaimed of a run's records, that is taken out because their look-back is over, and the row does not read. Whether a step the run lacks, or what one of its steps recognized, was taken out or never recorded is therefore not known. It is the unread_code of the run's answer in runs, run show, run evidence, QueryRuns or ReclaimedRuns, never a record; the rest of the answer is whole.",
       "common_causes": "The row was written by a build this one does not know, changed by something other than the ledger, or damaged on the disk: its class or its state is no word this build has, or its count is none.",
       "handling": "Read the run's answer as it is. Keep the database, and look whether the ledger's background check found anything, which may point to the disk. Nothing repairs the row, and no other part of the answer goes by it."
     },

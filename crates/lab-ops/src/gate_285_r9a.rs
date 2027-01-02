@@ -8,8 +8,9 @@
 //!   run goes into that run's answer: one it says nothing of stays as it was. No run, no request. A
 //!   Runtime whose manifest declares `runtime-client` up to 57 is not asked; one that declares 58, none at
 //!   all or what cannot be read is.
-//! - (b) A read that fails leaves its code in each run's answer, never nothing; a Runtime that ends the
-//!   connection at a request it does not know says nothing of any run.
+//! - (b) A read that fails leaves its code in each run's answer, never nothing. A Runtime of which nothing
+//!   is known and that ends the connection at the request does not know it, and nothing is said of any
+//!   run; one whose manifest declares 58 knows it, so the same end is a failed read.
 //!
 //! What the rows themselves answer on a real Runtime is the host's gate of the same name.
 
@@ -22,10 +23,10 @@ use actingcommand_contract::{
     ReclaimedRunsView, RunId, RunReclaimed, RuntimeErrorCode, RuntimeErrorProjection,
     RuntimeOperation, RuntimeReceiptState, RuntimeResult,
 };
-use actingcommand_runtime_client::RuntimeClient;
 use actingcommand_runtime_client::test_support::{
     ScriptedAnswer, ScriptedConnection, ScriptedRuntime,
 };
+use actingcommand_runtime_client::{ClientCode, RuntimeClient};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -52,6 +53,25 @@ fn done() -> RunReclaimed {
 /// The run's answer before anything is put into it.
 fn answer() -> Value {
     json!({"state": "succeeded"})
+}
+
+/// The program root `name` under `temp`, its Runtime's build manifest `manifest` when it has one.
+fn program_root(temp: &TempDir, name: &str, manifest: Option<String>) -> PathBuf {
+    let root = temp.path().join(name);
+    fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
+    if let Some(manifest) = manifest {
+        fs::write(root.join("runtime").join("BUILD-MANIFEST.json"), manifest).expect("a manifest");
+    }
+    root
+}
+
+/// A build manifest that declares `runtime-client` up to `max`.
+fn declaring(max: u64) -> String {
+    json!({"interfaces": {
+        "schema_version": "actingcommand.component-interfaces.v1",
+        "speaks": {"runtime-client": [18, max]}
+    }})
+    .to_string()
 }
 
 /// What is read of `runs` behind the program root `root` of a Runtime that runs `script`, and the runs
@@ -84,22 +104,7 @@ fn read_on(
 #[test]
 fn r9a_lab_a_what_the_runtime_says_of_a_run_goes_into_its_answer_alone() {
     let temp = TempDir::new().expect("tempdir");
-    let root = |name: &str, manifest: Option<String>| {
-        let root = temp.path().join(name);
-        fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
-        if let Some(manifest) = manifest {
-            fs::write(root.join("runtime").join("BUILD-MANIFEST.json"), manifest)
-                .expect("a manifest");
-        }
-        root
-    };
-    let declaring = |max: u64| {
-        json!({"interfaces": {
-            "schema_version": "actingcommand.component-interfaces.v1",
-            "speaks": {"runtime-client": [18, max]}
-        }})
-        .to_string()
-    };
+    let root = |name: &str, manifest: Option<String>| program_root(&temp, name, manifest);
     let runs = two_runs();
     let view = ReclaimedRunsView {
         runs: vec![ReclaimedRun {
@@ -179,11 +184,23 @@ fn r9a_lab_b_a_read_that_fails_is_said_and_an_older_runtime_says_nothing() {
         assert!(said[MEMBER]["unread_code"].is_string(), "{said}");
     }
 
-    let older = vec![
-        ScriptedConnection::new().request(|_| ScriptedAnswer::Close),
-        ScriptedConnection::new(),
-    ];
-    let (read, asked) = read_on(older, &runs, no_root());
+    // The connection ends at the request, and the next one reaches the same Runtime.
+    let ended = || {
+        vec![
+            ScriptedConnection::new().request(|_| ScriptedAnswer::Close),
+            ScriptedConnection::new(),
+        ]
+    };
+    let (read, asked) = read_on(ended(), &runs, no_root());
     assert_eq!(asked, [runs.to_vec()], "asked once");
-    assert_eq!(read, Reclaimed::default());
+    assert_eq!(read, Reclaimed::default(), "it does not know the request");
+
+    let temp = TempDir::new().expect("tempdir");
+    let root = program_root(&temp, "up-to-58", Some(declaring(58)));
+    let (read, asked) = read_on(ended(), &runs, Ok(root));
+    assert_eq!(asked, [runs.to_vec()], "asked once");
+    let lost = RunReclaimed::unread(ClientCode::RuntimeOperationUnsupported.code().into());
+    for run in runs {
+        assert_eq!(read.of(Some(run)), Some(&lost), "it knows the request");
+    }
 }

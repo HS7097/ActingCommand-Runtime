@@ -2,7 +2,8 @@
 
 //! Workflow #285 R9a (`contracts/ledger-observer.md` §11.12): what the ledger says of the reclaiming of
 //! a run's records, its rows of `ledger_reclaimed_runs`, for the readers that show a run. They tell a
-//! step or a frame that was taken out because its look-back is over from one that was never recorded.
+//! step, or what one recognized, that was taken out because its look-back is over from one that was
+//! never recorded.
 //!
 //! - **The format first.** A ledger of format 2 has no such table: only the format's number is read of
 //!   it, and nothing is said of any run.

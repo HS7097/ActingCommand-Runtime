@@ -1427,7 +1427,8 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
   - `ledger_reclaimed_counts`: by segment, event type and whether the severity is warning or above,
     the records and bytes reclaimed.
   - `ledger_reclaimed_runs`: by run and class of its records, whether their reclaiming is `marked`,
-    `done` or `partial`, with how many records and when.
+    `done` or `partial`, how many of them were taken out up to now whichever it is, and when the row was
+    last written.
   - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
     to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
     one was made from.
@@ -1472,11 +1473,19 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
 - **What is said of a run** (R9a). The Lab's `runs`, `run show` and `run evidence` put `reclaimed` beside
   what they read of a run that `ledger_reclaimed_runs` has a row of, and `QueryRuns` does in a row it is
   asked it of ([runtime-interface.md](runtime-interface.md), "What was reclaimed of some runs"): each
-  class with its state, how many records (those chosen while it is `marked`, those taken out once it is
-  `done` or `partial`) and when the row was written. Without it nothing of the run was reclaimed, and
-  what it lacks was never recorded. A row that does not read is said there,
-  `ledger_reclaimed_run_unreadable`, and a table that cannot be read by its failure's code; neither fails
-  the answer. A ledger of format 2 is asked its format's number alone.
+  class with its state, how many of its records were taken out up to now and when the row was last
+  written. A class is taken out in rounds, its warnings long after the rest: a new round makes it `marked`
+  again and keeps the count, and after `done` or `partial` records of the class may still be there.
+  Without it nothing of the run was reclaimed, and what it lacks was never recorded. A row that does not
+  read is said there, `ledger_reclaimed_run_unreadable`, and a table that cannot be read by its failure's
+  code; neither fails the answer. A ledger of format 2 is asked its format's number alone.
+- **The Lab asks it with a request of its own** (`ReclaimedRuns`), once the run is read, whatever format
+  the ledger has. Where that request itself fails, the answer has one member more: each run asked about
+  gets a `reclaimed` with the failure's code as its `unread_code` and no class. This can happen on a
+  ledger of format 2 too, as while the Runtime stops; the rest of the answer is whole. A connection that
+  ends at the request is such a failure (`runtime_operation_unsupported`) where the manifest declares
+  `runtime-client` 58 or later; where it cannot be learnt what the Runtime declares, it is a Runtime that
+  does not know the request and has nothing to say.
 - **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
   their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 

@@ -100,8 +100,8 @@ pub(super) const R1: usize = 5;
 
 /// One run of the fixture: its links.
 #[derive(Clone)]
-struct Run {
-    request: RequestId,
+pub(super) struct Run {
+    pub(super) request: RequestId,
     /// Its semantic facts': its instance and its whole identity.
     links: EventLinksDraft,
     /// Its request's alone: its origin record's.
@@ -113,8 +113,8 @@ struct Run {
 
 /// The fixture's records, appended one by one by a writer of the closed root, each a millisecond
 /// after the one before.
-struct Records {
-    ledger: GlobalLedger,
+pub(super) struct Records {
+    pub(super) ledger: GlobalLedger,
     ids: IdentifierIssuer,
     fingerprinter: Sha256SecretFingerprinter,
     /// The last record's time.
@@ -142,11 +142,11 @@ impl Records {
         self.clock = at;
     }
 
-    fn instance(&self) -> IssuedInstanceId {
+    pub(super) fn instance(&self) -> IssuedInstanceId {
         self.ids.mint_instance_id().expect("instance")
     }
 
-    fn run(&self, instance: IssuedInstanceId) -> Run {
+    pub(super) fn run(&self, instance: IssuedInstanceId) -> Run {
         let ids = &self.ids;
         let request = ids.mint_request_id().expect("request");
         let correlation = ids.mint_correlation_id().expect("correlation");
@@ -192,7 +192,7 @@ impl Records {
     }
 
     /// A command line's request of `run`: a run by hand's origin.
-    fn by_hand(&mut self, run: &Run) -> PersistedEvent {
+    pub(super) fn by_hand(&mut self, run: &Run) -> PersistedEvent {
         self.append(
             EventOrigin::new(EventSource::Cli, OriginModule::Actingctl, EventActor::Cli),
             run.request_only.clone(),
@@ -243,7 +243,7 @@ impl Records {
         )
     }
 
-    fn fact(&mut self, run: &Run, fact: TaskSemanticFact) -> PersistedEvent {
+    pub(super) fn fact(&mut self, run: &Run, fact: TaskSemanticFact) -> PersistedEvent {
         self.append(
             EventOrigin::new(
                 EventSource::Runtime,
@@ -269,7 +269,7 @@ impl Records {
     }
 
     /// `run`'s main admission of `MAIN`.
-    fn admitted(&mut self, run: &Run) -> PersistedEvent {
+    pub(super) fn admitted(&mut self, run: &Run) -> PersistedEvent {
         self.admitted_as(run, MAIN)
     }
 
@@ -289,7 +289,7 @@ impl Records {
 
     /// `run`'s terminal ending as `outcome`; a failure carries `FAILED_CODE` and a cancellation the
     /// Runtime's code of a cancelled task: a terminal that is no success names its code.
-    fn ended(&mut self, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
+    pub(super) fn ended(&mut self, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
         let code = match outcome {
             TaskOutcome::Success => None,
             TaskOutcome::Failure => Some(Outcome::relayed(FAILED_CODE)),
@@ -438,7 +438,7 @@ pub(super) fn seeded_root() -> Fixture {
 /// A writer of the formal root made in `root`, its dispatch intents pinning the generation
 /// `published_generation` puts in the root's catalog store, and the State database it writes; the
 /// fixture closes the writer and drops the database once its records are appended.
-fn open_records(root: &TempDir) -> (Records, Arc<RuntimeDatabase>) {
+pub(super) fn open_records(root: &TempDir) -> (Records, Arc<RuntimeDatabase>) {
     formal_root(root.path());
     let catalog = published_generation(root.path());
     let database =
