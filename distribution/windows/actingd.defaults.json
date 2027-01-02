@@ -476,6 +476,7 @@
     "history_scan_rows": 65536,
     "frame_query_steps_per_second": 500000,
     "frame_query_chunk_frames": 256,
+    "fact_snapshot_interval_ms": 600000,
     "tag": {
       "workbench_patterns": [
         "task.*.last_duration_ms",

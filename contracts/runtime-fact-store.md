@@ -169,9 +169,10 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG ยง3.1โ€
    loaded: this start observes or replays them again, so the takeover invalidation of
    `device.`/`backend.`/`application.` and `task.page` has nothing left to drop. Any other key is
    not loaded and reports `ledger_tag_key_unclassified` once per prefix.
-5. **Snapshot.** The core stops sealing `runtime.fact_snapshot` (AO-4); the ledger seals it itself
-   when a revision changed (probe T2, AO-8), so the offline "latest snapshot plus later records"
-   read keeps working.
+5. **Snapshot.** Not built: the host seals `runtime.fact_snapshot` itself, on the performance
+   monitor's thread, as "Periodic snapshot" below says, and no thread of the ledger does. The model
+   has the core stop (AO-4) and the ledger seal it when a revision changed (probe T2, AO-8), so that
+   the offline "latest snapshot plus later records" read keeps working.
 6. **Workbench changes use only** `runtime.fact_recorded` / `runtime.fact_invalidated`; the key
    tells what changed (no per-feature record type).
 
@@ -222,7 +223,11 @@ events, next to the instance fact store's recovery:
    detail. Nothing else is skipped.
 
 Replay marks nothing dirty; the ledger already holds everything the store
-holds.
+holds. What it rebuilds does not depend on how long ago the last set was sealed:
+a longer `ledger_observer.fact_snapshot_interval_ms` ("Periodic snapshot" below)
+only leaves it more events to read after the set, in step 4. Their number has no
+limit of its own; they are read by their `origin_module` index, a page of
+`ledger_observer.history_page_rows` events at a time.
 
 ## Takeover invalidation
 
@@ -267,8 +272,17 @@ skips. A store that never changed appends nothing, so there is no ledger noise
 before producers exist.
 
 The performance monitor thread calls it with its own elapsed accumulator, so a
-seal is attempted at most once every `RUNTIME_FACT_SNAPSHOT_INTERVAL_MS`
-(60 000 ms) regardless of the performance sample interval. When that thread
+seal is attempted at most once every `ledger_observer.fact_snapshot_interval_ms`
+(600 000 ms unless set, `60000..=3600000`; until 0.12.205 a constant 60 000 ms)
+regardless of the performance sample interval. The key is settable and read at
+every performance tick: a changed interval is in force from the next one and
+measured from the last attempt. Each set carries the whole store, so it is the
+interval and not the number of changes that decides how much it adds to the
+ledger ([runtime-config.md](runtime-config.md), "The `ledger_observer` section").
+An attempt whose read of the ledger's position the writer did not answer in time
+is skipped, said in the daemon's log, and made again one interval later. A
+Runtime that closes seals nothing: the next start replays the changes since the
+last set. When that thread
 is not spawned (no performance sample interval and frame retention disabled)
 or has exited (sampling stopped with retention disabled), periodic snapshots
 stop; durability then rests entirely on the per-record events, which is the

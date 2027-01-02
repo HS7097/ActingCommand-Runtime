@@ -10,9 +10,9 @@
 use super::*;
 use crate::ledger_observer::{
     BUFFER_BYTES, BUFFER_HYSTERESIS_RATIO, BUFFER_RECORDS, BUFFER_TIER1_RATIO, BUFFER_TIER2_RATIO,
-    BUFFER_TIER3_RATIO, DUMP_MAX_BYTES, FLUSH_ATTEMPT_STALL_MS, FLUSH_BATCH_RECORDS,
-    FLUSH_BATCH_RECORDS_BUSY, FLUSH_LAG_WARN_MS, HEALTH_PROBE_INTERVAL_MS, OPEN_TIMEOUT_MS,
-    OPEN_WARN_RATIO_MILLI, PROBE_INTERVAL_MS, PROBE_SAMPLE_KEYS, READ_BUDGET_MS,
+    BUFFER_TIER3_RATIO, DUMP_MAX_BYTES, FACT_SNAPSHOT_INTERVAL_MS, FLUSH_ATTEMPT_STALL_MS,
+    FLUSH_BATCH_RECORDS, FLUSH_BATCH_RECORDS_BUSY, FLUSH_LAG_WARN_MS, HEALTH_PROBE_INTERVAL_MS,
+    OPEN_TIMEOUT_MS, OPEN_WARN_RATIO_MILLI, PROBE_INTERVAL_MS, PROBE_SAMPLE_KEYS, READ_BUDGET_MS,
     REQUEST_INDEX_RECORDS, SCRUB_CHUNK_ROWS, SCRUB_OVERDUE_DAYS, SCRUB_PASS_INTERVAL_MS,
     SCRUB_PROGRESS_INTERVAL_MS, SCRUB_ROWS_PER_SECOND, SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
     SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES, SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS,
@@ -171,14 +171,15 @@ fn ao1_keys_every_ledger_observer_key_has_its_contract_default() {
     // LN-WS's `read_check_vm_steps` and `history_scan_rows`, #422 LN-7c Q's
     // `frame_query_steps_per_second` and `frame_query_chunk_frames`, 0.12.193's
     // `scrub_whole_file_check_interval_ms`, `wal_checkpoint_interval_ms`, `wal_limit_bytes` and
-    // `wal_over_limit_ms`, 0.12.196's `scrub_progress_interval_ms` and `scrub_overdue_days`, and
-    // 0.12.200's `scrub_whole_file_check_wal_limit_bytes`.
+    // `wal_over_limit_ms`, 0.12.196's `scrub_progress_interval_ms` and `scrub_overdue_days`,
+    // 0.12.200's `scrub_whole_file_check_wal_limit_bytes`, and 0.12.205's
+    // `fact_snapshot_interval_ms`.
     assert_eq!(
         parameters
             .iter()
             .filter(|parameter| parameter.key.starts_with("ledger_observer."))
             .count(),
-        42
+        43
     );
 
     let config = from_file(json!({}));
@@ -846,6 +847,98 @@ fn scrub_c2_the_checks_own_log_limit_defaults_and_is_refused_out_of_range_and_be
     assert_eq!(refused.failure_code(), ConfigCode::ConfigValueInvalid);
     assert_eq!(refused.config_key(), KEY);
     assert_eq!(refused.problem(), Some(ConfigValueProblem::SectionCheck));
+}
+
+// Since 0.12.205 (`actingd-config` revision 80): the least time between two writes of the Runtime's
+// whole fact store. A section that does not name it, as every file before it is written, is accepted
+// and reads ten minutes from the defaults file; an explicit value is taken, its least and its
+// greatest included; it is settable, an instruction out of its range is refused and leaves the value
+// in effect; a value outside its range in the file is refused.
+#[test]
+fn fact_snapshot_c1_the_interval_is_ten_minutes_unless_set_and_is_refused_out_of_range() {
+    const KEY: &str = FACT_SNAPSHOT_INTERVAL_MS;
+    const MEMBER: &str = "fact_snapshot_interval_ms";
+    let interval = |config: &EffectiveConfig| {
+        config
+            .ledger_observer()
+            .expect("the section in effect")
+            .fact_snapshot_interval_ms
+    };
+    // An earlier file: the section without the member.
+    let earlier = json!({"scrub_overdue_days": 7});
+    serde_json::from_value::<LedgerObserverFile>(earlier.clone())
+        .expect("a section that does not name the key");
+    for section in [json!({}), earlier] {
+        let parameter = render(section.clone())
+            .expect("the defaults resolve")
+            .into_iter()
+            .find(|parameter| parameter.key == KEY)
+            .expect("the key's parameter");
+        assert_eq!(parameter.value, FactScalar::DurationMs(600_000));
+        assert_eq!(parameter.source, ConfigParameterSource::Default);
+        assert!(parameter.settable);
+        let defaulted = from_file(section);
+        defaulted
+            .check(&context())
+            .expect("the default passes the check");
+        assert_eq!(interval(&defaulted), 600_000);
+    }
+    // A host started without a manifest reads the same value from the defaults file.
+    assert_eq!(interval(&EffectiveConfig::default()), 600_000);
+
+    serde_json::from_value::<LedgerObserverFile>(json!({ (MEMBER): 120_000 }))
+        .expect("a section that names the key");
+    for value in [60_000_u64, 120_000, 3_600_000] {
+        let configured = from_file(json!({ (MEMBER): value }));
+        configured.check(&context()).expect("a value in its range");
+        assert_eq!(interval(&configured), value);
+    }
+    for value in [0_u64, 59_999, 3_600_001] {
+        let refused = render(json!({ (MEMBER): value })).expect_err("a value out of range");
+        assert_eq!(
+            refused.failure_code(),
+            ConfigCode::ConfigValueInvalid,
+            "{value}"
+        );
+        assert_eq!(refused.config_key(), KEY, "{value}");
+        assert_eq!(
+            refused.problem(),
+            Some(ConfigValueProblem::OutOfRange),
+            "{value}"
+        );
+    }
+
+    let stamp = InstructionStamp {
+        set_unix_ms: 1,
+        set_in_owner_epoch: "epoch".to_owned(),
+        request_id: "request".to_owned(),
+        channel: None,
+    };
+    let change = |value: u64| ConfigSettingChange {
+        key: KEY.to_owned(),
+        value: Some(json!(value)),
+    };
+    let running = from_file(json!({ (MEMBER): 120_000 }));
+    let applied = running
+        .apply(&[change(1_800_000)], &stamp, &context())
+        .expect("the interval is settable");
+    assert_eq!(interval(&applied.config), 1_800_000);
+    for value in [59_999, 3_600_001] {
+        let refused = running
+            .apply(&[change(value)], &stamp, &context())
+            .expect_err("an instruction out of range");
+        assert_eq!(
+            refused.failure_code(),
+            ConfigCode::ConfigValueInvalid,
+            "{value}"
+        );
+        assert_eq!(
+            refused.problem(),
+            Some(ConfigValueProblem::OutOfRange),
+            "{value}"
+        );
+    }
+    assert_eq!(interval(&running), 120_000);
 }
 
 // Since 0.12.196 (`actingd-config` revision 73): how often the scrub records its progress and after

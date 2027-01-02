@@ -1030,6 +1030,7 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
 | `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
 | `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (0.12.200) | integer `16777216..=68719476736` (bytes), not below `wal_limit_bytes` | `17179869184` | no |
+| `ledger_observer.fact_snapshot_interval_ms` (0.12.205) | milliseconds `60000..=3600000` | `600000` | yes |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1146,6 +1147,16 @@ log ends that table's read, which is tried again at the end of the next pass; an
 `ledger_wal_over_limit` is judged by this limit. The disk needs that much room beside the database. It
 is read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`), and so is one below `wal_limit_bytes` in effect (`section_check`).
+
+0.12.205 (#285 S1, `actingd-config` revision 80;
+[runtime-fact-store.md](runtime-fact-store.md), "Periodic snapshot"):
+`fact_snapshot_interval_ms` is the least time between two writes of the Runtime's whole fact store
+into the ledger, made only while the store changes; until then it was 60 000 ms and no key. Each
+change of a fact is a record of its own the moment it is made, whatever the interval, and a start
+rebuilds the store from the last whole one and the changes after it. So a longer interval writes
+less and leaves a start more changes to read, never fewer facts. It is settable: the host reads the
+value in effect at every performance tick and measures it from the last time one ended. A value
+outside its range is `config_value_invalid` (`out_of_range`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each

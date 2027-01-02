@@ -1070,6 +1070,22 @@ impl HostShared {
             })
     }
 
+    /// Since 0.12.205: `ledger_observer.fact_snapshot_interval_ms` in effect (settable; the defaults
+    /// file's value for a host started without actingd's manifest), read at each performance tick.
+    pub(super) fn fact_snapshot_interval(&self) -> RuntimeHostResult<Duration> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .ledger_observer()
+            .map(|section| Duration::from_millis(section.fact_snapshot_interval_ms))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// #422 LN-7c Q (`rd-1026/ln7c/final-query.md` §5): the frame cleaner's keys in effect, read at
     /// each of its rounds: `frame_retention_evidence_max_age_days` (settable; a pass takes it at
     /// its start), `ledger_observer.frame_query_steps_per_second` (settable; read after each

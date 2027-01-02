@@ -1002,6 +1002,42 @@ const fn is_pipeline_event(event_type: EventType) -> bool {
     )
 }
 
+impl HostShared {
+    /// The periodic seal of the Runtime's fact store at one tick of the monitor's loop: `since` is
+    /// the time the loop slept since it last tried one, `slept` this tick's sleep. Once the two reach
+    /// `ledger_observer.fact_snapshot_interval_ms` in effect, whatever the sampling period, the store
+    /// is sealed if it changed since its last seal (`append_runtime_fact_snapshot_if_dirty`). The
+    /// interval is read at every tick (settable since 0.12.205), so a changed one is in force at the
+    /// next tick, measured from the last try. Answers what the next tick counts on from. #411 A51
+    /// (R3): a ledger read the writer did not answer in time skips this seal, said in the daemon's
+    /// log; the store stays dirty and is tried again one interval later. Every other failure stops
+    /// the Runtime.
+    fn seal_runtime_facts_on_tick(
+        &self,
+        since: Duration,
+        slept: Duration,
+    ) -> RuntimeHostResult<Duration> {
+        let since = since.saturating_add(slept);
+        let counted = self.fact_snapshot_interval().and_then(|interval| {
+            if since < interval {
+                return Ok(since);
+            }
+            match self.append_runtime_fact_snapshot_if_dirty() {
+                Ok(_) => {}
+                Err(error) if unanswered_ledger_read(&error) => {
+                    self.fatal.report_skipped(&error.outcome());
+                }
+                Err(error) => return Err(error),
+            }
+            Ok(Duration::ZERO)
+        });
+        if let Err(error) = &counted {
+            self.fatal.mark(error.clone())?;
+        }
+        counted
+    }
+}
+
 /// The performance monitor's loop, the host's one periodic sample: a sleep of the sampling period,
 /// then a tick. The first sleep is `sample_interval`, the start's; Workflow #513: each later one is
 /// the period the tick before it took (`HostShared::sample_performance`), so a changed
@@ -1010,7 +1046,6 @@ pub(super) fn performance_monitor_loop(
     shared: Arc<HostShared>,
     mut sample_interval: Duration,
 ) -> RuntimeHostResult<()> {
-    let snapshot_interval = Duration::from_millis(RUNTIME_FACT_SNAPSHOT_INTERVAL_MS);
     let mut since_runtime_fact_snapshot = Duration::ZERO;
     while !shared.fatal.is_shutdown_requested() {
         thread::sleep(sample_interval);
@@ -1043,24 +1078,8 @@ pub(super) fn performance_monitor_loop(
         }
         // Workflow #513 A1: `false` only in a test that holds the frame cleaner.
         let retention_enabled = shared.maintain_frame_retention()?;
-        // Sealed at most once per RUNTIME_FACT_SNAPSHOT_INTERVAL_MS, whatever the sample interval.
-        since_runtime_fact_snapshot = since_runtime_fact_snapshot.saturating_add(sample_interval);
-        if since_runtime_fact_snapshot >= snapshot_interval {
-            since_runtime_fact_snapshot = Duration::ZERO;
-            match shared.append_runtime_fact_snapshot_if_dirty() {
-                Ok(_) => {}
-                // #411 A51 (R3): a ledger read the writer did not answer in time skips this
-                // seal, said in the daemon's log; the store stays dirty and the next tick seals
-                // it.
-                Err(error) if unanswered_ledger_read(&error) => {
-                    shared.fatal.report_skipped(&error.outcome());
-                }
-                Err(error) => {
-                    shared.fatal.mark(error.clone())?;
-                    return Err(error);
-                }
-            }
-        }
+        since_runtime_fact_snapshot =
+            shared.seal_runtime_facts_on_tick(since_runtime_fact_snapshot, sample_interval)?;
         if stop_sampling && !retention_enabled {
             break;
         }
@@ -1115,6 +1134,20 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<bool> {
         self.shared_ref(crate::codes::test_spellings::TestLocation::SamplePerformanceForTest)?
             .sample_performance(|| Ok(clock_unix_ms))
+    }
+
+    /// Since 0.12.205: the periodic seal of the Runtime's fact store at one tick, as the monitor's
+    /// loop takes it (`seal_runtime_facts_on_tick`): `since` is what the tick before it answered,
+    /// `slept` this tick's sleep.
+    pub(crate) fn seal_runtime_facts_on_tick_for_test(
+        &self,
+        since: Duration,
+        slept: Duration,
+    ) -> RuntimeHostResult<Duration> {
+        self.shared_ref(
+            crate::codes::test_spellings::TestLocation::AppendRuntimeFactSnapshotForTest,
+        )?
+        .seal_runtime_facts_on_tick(since, slept)
     }
 
     /// Workflow #513: one business admission now, as every one is taken (`admit_capacity`).

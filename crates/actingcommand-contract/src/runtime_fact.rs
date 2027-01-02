@@ -34,8 +34,6 @@ pub const MAX_RUNTIME_FACT_RECORD_FIELDS: usize = 64;
 /// event: the same single-event payload bound the ledger applies to a
 /// `fact.observed` event. A larger store is sealed as several parts, never truncated.
 pub const MAX_RUNTIME_FACT_SNAPSHOT_BYTES: usize = crate::fact::MAX_FACT_OBSERVATION_BYTES;
-/// Shortest period between two periodic `runtime.fact_snapshot` events.
-pub const RUNTIME_FACT_SNAPSHOT_INTERVAL_MS: u64 = 60_000;
 /// Key of the runtime fact that carries the manifest's subsystem rows.
 pub const CONFIG_SUBSYSTEMS_FACT_KEY: &str = "config.subsystems";
 /// Key prefix of the runtime facts that carry the manifest's parameter rows: one fact
