@@ -414,11 +414,12 @@ mod standard_pack_schedule;
 pub use standard_pack_schedule::{
     ConfiguredStandardPackSchedule, RootGoalTables, RootGoals, RootUnread, StandardPackGoalRoot,
     StandardPackGoalRoots, StandardPackSchedulePreview, compose_configured_standard_packs,
-    preview_standard_pack_schedule,
+    preview_standard_pack_schedule, standard_pack_schedule_in_use,
 };
 #[cfg(test)]
 pub(crate) use standard_pack_schedule::{
-    DECLARATION_METADATA_FAILS_FOR_TEST, REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
+    DECLARATION_METADATA_FAILS_FOR_TEST, DECLARATIONS_READ_FOR_TEST,
+    REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
 };
 // Workflow #526 standby: an idle instance's standby package, judged as it is named and before each
 // run of it.

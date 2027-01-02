@@ -1343,9 +1343,11 @@ mod gate_rl1c_fix1;
 // ROUT-L RL-1c fix round 2 (#411; work order `rd-1027/brief-rl1c-fix2.md`, re-review M2 and L3):
 // the suspended report's smaller selection, its deadline path and a run it leaves unread.
 mod gate_rl1c_fix2;
-// ROUT-L RL-1c follow-ups (#411 L1 and review 2 L1; 0.12 wave 1 slice W1-9): a run's read within
-// the deadline, and the bounded walk for the daemon start that leaves the rest answered.
+// ROUT-L RL-1c follow-up (#411 L1; 0.12 wave 1 slice W1-9): a run's read within the deadline.
 mod gate_rl1c_follow;
+// Since 0.12.205: the suspended report ends in time on a long ledger with hundreds of pairs: the
+// generation in use, work that follows the pairs, and what a deadline leaves unread named.
+mod gate_diag_s2;
 // Workflow #442 REM-1 (register §1.326): in composer mode the remedy table the start builds reads
 // the composed packages, and every table says what it found.
 mod gate_442_rem1;

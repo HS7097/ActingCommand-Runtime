@@ -1168,8 +1168,9 @@ naming this file.
   `not_recorded` with `no_journal_names_it` or `journals_unreadable`; each pack answers `pairs`
   (each task and instance the installation's one `actingd suspended` names: its `suspended`
   `pause_cause` and its `break_in` row, as the report names it), or in their place the word
-  `suspension_report_not_read` or `bindings_not_read`, or (fix round 1) for a pack no composed task
-  runs `no_task_bound`; the root answers `installation` (`operations_read`, `operations_unread`,
+  `suspension_report_not_read`, `bindings_not_read` or (since 0.12.205) `suspended_pairs_not_read`
+  (the report did not read every suspended pair, which is not that none is), or (fix round 1) for a
+  pack no composed task runs `no_task_bound`; the root answers `installation` (`operations_read`, `operations_unread`,
   `suspension_report_read`, `report_warnings`, the report's `ledger_read_incomplete` passed on, and
   the word's outcome, in the detail `ACTINGCOMMAND_DETAIL` sets) and, in `warnings`, outcomes
   only: the composition's warnings that concern the game. The child is started before the

@@ -241,7 +241,8 @@ impl RuntimeDatabase {
     /// `open_existing(root, true)` does, without the whole-file `PRAGMA quick_check(1)`.
     /// Only for the check-config catalog preview and the offline `actingledger events` and
     /// `export --performance` range opening (Workflow #411 A4) and the bounded offline snapshot
-    /// of `GlobalLedger::open_metadata` (#422 LN-OFF-1), which authenticate every row
+    /// of `GlobalLedger::open_metadata` (#422 LN-OFF-1) and `actingd suspended`'s report
+    /// (`LedgerReportReader`, with the State rows it reads), which authenticate every row
     /// they read, and the start's ledger format probe, which reads only the format
     /// (`user_version` and the ledger table count, Workflow #378 A3), and `ledger-maintenance
     /// verify` without flags of a formal root (#422 LN-VERIFY), the stopped-root `usage` report

@@ -12787,8 +12787,8 @@
       }
     },
     "pairs_unread": {
-      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. The first two words hold for the whole answer and appear both in installation.pairs_unread, beside pairs_unread_outcome with the cause, and in every package's pairs; no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report that was read names no pair of that package, and when installation.report_warnings holds ledger_read_incomplete, that report may lack rows.",
-      "review": "settled",
+      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. suspension_report_not_read, bindings_not_read and suspended_pairs_not_read hold for the whole answer and appear both in installation.pairs_unread and in every package's pairs; pairs_unread_outcome beside the first two gives the cause. no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report read both tables the pairs come from and names no pair of that package.",
+      "review": "pending",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PairsUnread"
@@ -12802,6 +12802,9 @@
         },
         "no_task_bound": {
           "description": "The report and the bindings were read, but no bound task runs this package, so no report row can be matched to it. Examples are a package no composed rule runs, a game the composition left out, a composition refused as a whole and a configuration that binds its procedures itself."
+        },
+        "suspended_pairs_not_read": {
+          "description": "The report and the bindings were read, but the report did not read its table of suspended pairs or of break-ins whole: the table is null, or the report's unread names it, usually because its deadline passed. A suspended pair may be missing, so this does not say that nothing is suspended. No cause is given beside it; installation.report_warnings then holds ledger_read_incomplete. Ask again, or read the report itself with actingd suspended and a longer --deadline-ms."
         }
       }
     },

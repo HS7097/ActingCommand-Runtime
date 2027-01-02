@@ -28,7 +28,10 @@ mod fake {
     use std::marker::PhantomData;
     use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
     use std::thread::{self, ThreadId};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
+
+    /// How far ahead of the wall clock the deadline an armed clock hands out lies.
+    const FAR_AHEAD: Duration = Duration::from_secs(24 * 60 * 60);
 
     /// An armed fake clock: the looks taken, and how many looks see the deadline still ahead.
     #[derive(Clone, Copy)]
@@ -77,8 +80,10 @@ mod fake {
             armed.push((thread, Armed { looks: 0, ahead }));
             drop(armed);
             Self {
-                // Only a value to hand to a read; the fake clock alone says when it passes.
-                deadline: Instant::now(),
+                // Only a value to hand to a read; the fake clock alone says when it passes. Far
+                // ahead, so that work beside the reads the wall clock judges by it (a report's
+                // measuring of a package) does not end at once.
+                deadline: Instant::now() + FAR_AHEAD,
                 _thread: PhantomData,
             }
         }
