@@ -260,6 +260,14 @@ walk:
 | `upgrade` | a root the previous release's `new` built, run once; upgraded by the previous release's `deploy` while stopped, that upgrade taken back by `undo`; started again and upgraded while it runs | this build's files after each upgrade, the previous release's after the `undo`; the configuration file unchanged |
 | `interrupted` | the same kind of root; the `deploy` process killed once it renamed its first program file aside, then `undo`; killed the same way again, then `op resume` | while it is broken off: one unfinished operation that `op status` names, and `up` refused; then the previous release complete and running, or this build |
 
+An upgrade is **one way** when this build's newest `ledger` revision is none the previous release reads,
+which the two packages' manifests say. Then the installer refuses the `undo` of the finished upgrade, and
+`upgrade` asserts that: `install_command_refused` with `install_refusal` `interface_edge`, the ledger's
+`previous_max_in_next` the one failed edge, the root unchanged, and this build starting and running on it.
+The upgrade of a running installation is then walked on a second root of the previous release.
+`interrupted` is the same either way: an upgrade broken off before its start is undone and resumed
+whatever the revisions are.
+
 `Get-PreviousRelease.ps1` fetches the release the last two start from: the published release with the
 highest version whose commit the built commit descends from. When it cannot be had the two walks are
 skipped, and a step named `UPGRADES NOT WALKED, …` says why, as a warning and in the run's summary;

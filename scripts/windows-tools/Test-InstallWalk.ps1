@@ -17,6 +17,15 @@
 #   (`op resume`) and this build runs. This build's installer does it all, from the kept build: the
 #   root's own programs are half swapped then.
 #
+# An upgrade is one way when this build may write a ledger revision the previous release does not read,
+# which both packages' manifests say (`speaks.ledger`). The installer takes a finished one back no more
+# (contracts/install-cli.md, "An undo once the build has started"), also one of a stopped root that
+# started nothing: its own check of the ledger has this build open the state root, which counts. So
+# `upgrade` then asserts that the undo is refused, by that one edge and with nothing changed, and that
+# this build starts and runs all the same; and it upgrades a second root of the previous release while
+# that runs. `interrupted` is the same either way: an operation that was broken off before its start is
+# not judged by the edges, and is undone and resumed as any other.
+#
 # After every step the programs on disk are held, file by file, to the manifest of the package they
 # came from, the recorded live build to its commit, and the Runtime to running or being down.
 # Anything else throws `install_walk_failed: …` (with the last answer, the newest journals and the
@@ -153,6 +162,10 @@ function Read-Release {
             Sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
             Files = @($manifest['files'])
         }
+        $ledger = Get-Value $manifest @('speaks', 'ledger')
+        if (@($ledger).Count -ne 2) {
+            Stop-Walk "the $half manifest of the $Name build does not say which ledger revisions it speaks"
+        }
     }
     $unpacked = Join-Path $WorkRoot "unpacked-$Name"
     if (-not (Test-Path -LiteralPath $unpacked)) {
@@ -161,6 +174,8 @@ function Read-Release {
     $script:Builds[$Name] = @{
         Commit = $commit
         Halves = $halves
+        # The first and the last revision it reads; it writes the last.
+        Ledger = @([long]$ledger[0], [long]$ledger[1])
         Dir = $Dir
         Program = Join-Path $unpacked 'actinglab.exe'
     }
@@ -290,6 +305,34 @@ function Assert-PostCheck {
     }
 }
 
+# Whether the previous release reads the newest ledger revision of this build: the installer's own edge
+# `ledger previous_max_in_next`, asked of an undo.
+function Test-OneWay {
+    $newest = $script:Builds['this'].Ledger[1]
+    $reads = $script:Builds['previous'].Ledger
+    return $newest -lt $reads[0] -or $newest -gt $reads[1]
+}
+
+# The undo of the one way upgrade $Operation is refused, by the ledger's edge alone, and the root is what
+# it was: this build, whole, down, no operation left open.
+function Assert-UndoRefused {
+    param([Parameter(Mandatory)][string] $Operation)
+    $answer = Invoke-Lab $script:Lab @('undo', $Operation) -Expected 1
+    $code = Get-Value $answer @('outcome', 'code')
+    $refusal = Get-Value $answer @('outcome', 'values', 'install_refusal')
+    if ($code -cne 'install_command_refused' -or $refusal -cne 'interface_edge') {
+        Stop-Walk "the undo of a one way upgrade was refused $code $refusal, not install_command_refused interface_edge"
+    }
+    $edges = Get-Value $answer @('edges')
+    $failed = @(@($edges) | Where-Object { $_['result'] -ceq 'fail' } | ForEach-Object { "$($_['interface']) $($_['check'])" })
+    if (($failed -join ', ') -cne 'ledger previous_max_in_next') {
+        Stop-Walk "the undo of a one way upgrade was refused by [$($failed -join ', ')], not by the ledger's edge alone"
+    }
+    Assert-Installed 'this'
+    Assert-Stopped
+    Write-Host "install walk: $Operation is one way, and its undo was refused with nothing changed"
+}
+
 # --- The steps of a walk ---
 
 function New-InstalledRoot {
@@ -381,6 +424,13 @@ function Invoke-NewWalk {
     Stop-Installed
 }
 
+function Assert-ConfigUnchanged {
+    param([Parameter(Mandatory)][string] $Sha256)
+    if ((Get-Sha256 (Join-Path $script:Root 'actingd.config.json')) -cne $Sha256) {
+        Stop-Walk 'an upgrade changed the configuration file'
+    }
+}
+
 function Invoke-UpgradeWalk {
     $release = $script:Builds['this'].Dir
     New-InstalledRoot 'previous'
@@ -393,9 +443,26 @@ function Invoke-UpgradeWalk {
     Assert-Installed 'this'
     Assert-Stopped
     $operation = Get-Value $answer @('outcome', 'values', 'install_operation_id')
-    $null = Invoke-Lab $script:Lab @('undo', [string]$operation)
-    Assert-Installed 'previous'
-    Assert-Stopped
+    if (Test-OneWay) {
+        # It stays this build, which starts and runs on that root.
+        Assert-UndoRefused ([string]$operation)
+        Start-Installed
+        Assert-Installed 'this'
+        Stop-Installed
+        Assert-ConfigUnchanged $config
+        # The previous release runs on that root no more: another one of it, which ran once as well.
+        $script:Root = Join-Path $WorkRoot "root-$Walk-running"
+        $script:Lab = Join-Path $script:Root 'tools\actinglab.exe'
+        New-InstalledRoot 'previous'
+        Start-Installed
+        Stop-Installed
+        $config = Get-Sha256 (Join-Path $script:Root 'actingd.config.json')
+    }
+    else {
+        $null = Invoke-Lab $script:Lab @('undo', [string]$operation)
+        Assert-Installed 'previous'
+        Assert-Stopped
+    }
 
     # The previous release runs again and is upgraded while it runs.
     Start-Installed
@@ -406,9 +473,7 @@ function Invoke-UpgradeWalk {
     Assert-Installed 'this'
     Assert-Running
     Stop-Installed
-    if ((Get-Sha256 (Join-Path $script:Root 'actingd.config.json')) -cne $config) {
-        Stop-Walk 'an upgrade changed the configuration file'
-    }
+    Assert-ConfigUnchanged $config
 }
 
 function Invoke-InterruptedWalk {
@@ -422,6 +487,7 @@ function Invoke-InterruptedWalk {
     $null = Invoke-Lab $script:Lab @('release', 'stage', $release, '--facts', (Join-Path $release 'release-facts.json'))
     $kept = Join-Path $script:Root "install\builds\$SourceSha\tools\actinglab.exe"
 
+    # Of a one way upgrade too: no Runtime of this build started in it, so no edge is asked.
     $operation = Stop-DeployHalfway $kept
     $null = Invoke-Lab $kept @('undo', $operation)
     Assert-Installed 'previous'
