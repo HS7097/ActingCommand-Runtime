@@ -544,8 +544,9 @@ its own.
   which the watchdog considers a start (§8.2). The writer says itself what it has in hand and when
   that began: a command, a flush's wait for its next batch, a batch; and it says when that moved: an
   attempt ended, a read of its history begins or goes on to its next page, a retry's wait is over.
-  (A read with a work budget says nothing between its pages: it stops at `read_budget_ms`. The read of
-  the tagged state says it at each row, for a start's has no budget, §11.5.) How long
+  (A read with a work budget says nothing between its pages: it stops at `read_budget_ms`. The reads of a
+  start that no budget stops say it at each row, §11.5: the load of the tagged state as its statement
+  lists the row and again as the row's record is read, an index read as a row's record is read.) How long
   a caller has waited counts for nothing. So a long drain, a settlement of many reads or a read of
   many pages is stuck only when one step of it is; a commit is one step, judged from its own start:
   one of 21 s is slow, one past the limit is stuck.
@@ -1013,17 +1014,36 @@ time L that D2 needs (D2 A-7) is the end of step 7.
   first `GlobalLedger::tagged_state` of an opened ledger, which is its start's; a later one stops at the
   budget as every read does (`ledger_read_budget_exceeded`), so a running Runtime has none without it. A
   row that disagrees with its record or has none stops the start as before. While its rows go on, the
-  load is no stuck writer (§9.1); one step of it that lasts longer than `flush_attempt_stall_ms` is. A
-  load that took the budget or longer has a line of its own in the start's log, before
-  `actingd startup_recovery`: `actingd fact_store_load read_ms=… read_budget_ms=… over_ms=… segments=1`
-  (how long the command took, the budget, how far past it, in how many commands). The other index reads
-  of a start (`GlobalLedger::index_records`, below) still stop at the budget, which fails the start.
+  load is no stuck writer (§9.1); one step of it that lasts longer than `flush_attempt_stall_ms` is, and
+  a step is one row that its statement lists, its record looked up with it, or one record read. Two
+  lines in the start's log, before `actingd startup_recovery`, are about a load past the budget:
+  - `actingd fact_store_load going_on read_ms=… read_budget_ms=…` as soon as a row finds the budget
+    spent, whatever becomes of the load: how long it has taken by then, and the budget;
+  - `actingd fact_store_load read_ms=… read_budget_ms=… over_ms=… segments=1` once it was read to its
+    end: how long the command took, the budget, how far past it, and in how many commands.
+
+  The other index reads of a start (`GlobalLedger::index_records`, below) are stopped by no budget
+  either, but not by going past it: one command lists the rows, from the index table alone, and further
+  ones read the records of at most 255 rows each, one fewer than a read visits before it looks at its
+  clock. So neither the number of rows nor a slow disk fails such a read, and the writer does what else
+  waits for it between two of the commands: one of them holds it for the listing or for 255 records, no
+  longer. The answer is the one of the listing's position, whatever is written meanwhile. And a paged
+  read whose page the budget stops (`history_page_rows` above 256 makes such pages) is read again with
+  half as many events.
+
+  `writer_largest_read_events` of `actingd startup_recovery` is the most records one command of the
+  writer read back in that window. Since 0.12.206 the line's last member, `writer_largest_read_step`,
+  names the recovery step under way then, by its `_ms` member without that ending (`fact_store`,
+  `monitor_registry`, `policy_host`, `policy_dispatches`, `policy_outcomes`, `approvals`,
+  `runtime_state`), `between` for a read outside of all of them, and `-` when none read a record. The
+  first counts when several read as many.
 
 - **As built by LN-4** (Workflow #422, register §1.184; LEAN-L model §3.2 step 5):
   - The start reads the `lifecycle` row `tagged_state_enabled` first.
-  - Each index read is one writer command (`GlobalLedger::index_records`): the rows of one role
-    with a key prefix, a point read of each row's record by its sequence, and the checks of
-    step 3. A row whose event id, key or hash disagrees with its record is
+  - Each index read (`GlobalLedger::index_records`) has the rows of one role with a key prefix, a
+    point read of each row's record by its sequence, and the checks of step 3. It was one writer
+    command; since 0.12.206 it is one for the rows and one for the records of each 255 of them
+    ("The read budget" above). A row whose event id, key or hash disagrees with its record is
     `ledger_tag_index_mismatch` (fatal), relayed by the host.
   - Loads, when the marker is present:
     - **decision memory**: the `decision_memory/` and `activity_memory/` records, applied with
@@ -1710,7 +1730,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `probe_sample_keys` | 1 024 | integer | keys per T1 sample: the whole instance store plus a workbench sample | AO-8, 0.12.x |
 | `request_index_records` | 4 096 | integer | ring size of `request` rows (X3) | AO-2 (rows), AO-6 (read), v0.12.0 |
 | `status_gap_window_ms` | 86 400 000 | ms | window of "recent gaps" in status | AO-8, 0.12.x |
-| `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`, but for a start's one load of the instance facts, which since 0.12.206 goes on and says how far (§11.5); below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
+| `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`, but for a start's one load of the instance facts, which since 0.12.206 goes on and says how far, and its other index reads, commands too short to be stopped (§11.5); below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
 | `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end, since 0.12.197 the replies of the deferred appends included, and since 0.12.193, within the same wait, for the end of the log's background copy (§15); then `ledger_close_timeout` (#411 A51); since 0.12.193 also how long it waits, before the writer, for a probe at its dump (§8.2) | A51, 0.12.9 |
 | `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); since 0.12.193 it does not hold the read of every owner record, which ends with the history and says how far it is in the daemon's log (ledger-store.md, "Open, ownership and append durability"); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |

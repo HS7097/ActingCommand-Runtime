@@ -764,6 +764,17 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# A start's index reads and the ledger's read budget (since 0.12.206; contracts/ledger-observer.md §11.5, "The read budget"): with more rows than a read visits between two looks at a clock that finds the budget spent at each look, the records are those of a read within the budget, no command reads more than 255 of them, and one command that reads as many records is stopped (ledger_read_budget_exceeded, not fatal) (a); a newer record of a listed key and a record of a new key, written after the rows were listed and before their records were read, are not in the answer, nor is the later position, and the next read has all three (b); a row of the second batch whose hash is not its record's and one whose record is missing each stop the read with the fatal ledger_tag_index_mismatch (c); the load of the tagged state that no budget stops says once that it is past the budget, before it has read as many rows as there are, also when a missing record fails it later, and says nothing within the budget, and it moves the writer's clock at each row its statement lists and at each record (d)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_index_read::ir_a_more_rows_than_one_read_visits_are_read_past_the_budget_in_batches",
+    "actingcommand-ledger::lib::global::tests::gate_index_read::ir_b_what_is_written_after_the_rows_were_listed_is_not_in_the_answer",
+    "actingcommand-ledger::lib::global::tests::gate_index_read::ir_c_a_row_that_disagrees_or_has_no_record_stops_the_read_with_its_own_code",
+    "actingcommand-ledger::lib::global::tests::gate_index_read::ir_d_the_load_no_budget_stops_says_that_it_goes_on_past_it_also_when_it_fails",
+]
+incident = ["#285 the start's fact load"]
+
 # LN-8d (#422; brief rd-1026/brief-open-stall.md; the v0.12.14 start on the production ledger, 10-26): a history page of a link set with no other row condition picks its sequences in each dimension's own index, ordered and limited there, so its plan sorts nothing at its top and its SQLite work does not follow the linked records after the page (v0.12.14 sorted every linked record after the page, n²/(2·rows) visits); the writer open reads a link set's dimensions in one read, so its SQLite work per record read does not grow with a history whose live frames span it; the open's deadline (`ledger_observer.open_timeout_ms`) stops its retention read with `ledger_read_budget_exceeded`
 [[gate]]
 coverage = "Y"

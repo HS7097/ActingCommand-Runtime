@@ -2553,7 +2553,7 @@ impl RuntimeHost {
             // Since 0.12.206: how long a read past the budget took is said also when the load fails after
             // it. That it is past the budget it said itself as it went on (`ledger_failure_plan`), also
             // one that failed in the end.
-            if let Some(overrun) = overrun {
+            if let Some(overrun) = startup_recovery.fact_load_overrun {
                 println!("{}", fact_load_line(overrun));
             }
             let facts = facts?;

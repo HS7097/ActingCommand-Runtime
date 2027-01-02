@@ -2648,6 +2648,17 @@ tests = [
 ]
 incident = ["#285 the start's fact load"]
 
+# A Runtime's start past the ledger's read budget, beyond the load of the facts (since 0.12.206; contracts/ledger-observer.md §11.5, "The read budget"), on a clock that finds the budget spent at each look: with a value record each of more pairs than a read visits between two looks, a start that seeds, which takes the pairs' break-ins from them, and one that loads them have the decision memory of a start within the budget, which is the records', and the seeding one names the policy host as the step of its largest read (h1); with history pages of 512 events and more workbench facts to rebuild than such a read visits, the start reads them all and has the newest (h2); the members of `actingd startup_recovery` about the writer are those of one window however often it was taken, and the step named is the one whose part had the largest read, the first of several alike, `-` before any; the line of a load of the facts past the budget that goes on has how long it took so far and the budget
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_index_read_budget::ir_h1_a_runtime_seeds_and_loads_more_pairs_than_one_read_visits_past_the_read_budget",
+    "actingcommand-runtime-host::lib::tests::gate_index_read_budget::ir_h2_a_runtime_with_long_history_pages_starts_past_the_read_budget",
+    "actingcommand-runtime-host::lib::recovery_timing::tests::the_largest_read_is_named_by_its_step_and_the_window_stays_whole",
+    "actingcommand-runtime-host::lib::recovery_timing::tests::a_load_past_the_budget_that_goes_on_has_a_line_of_its_own",
+]
+incident = ["#285 the start's fact load"]
+
 # LN-4 (Workflow #422, LEAN-L model v1.0 §3.2 step 5, §3.6, §5.1 row LN-4; contracts/ledger-observer.md §11.1, §11.5, §11.6; register §1.184): a start without the marker replays once, writes one value record per key and the marker; the next start loads the decision memory, the agent dispatcher and the monitor registry from the records the index names, equal to today's recoveries on the synthetic ledger, and those loads, the dispatch journal among them, read nothing but the index rows, their records and point reads of the dispatches the records name; the dispatch journal is bounded, never by the event count (flat under 10k dispatches); the agent dispatcher's maps are pruned at session end; the agent dispatcher's ledger failure (agent_ledger_failure) keeps the ledger's own failure as its native detail (LN-4 follow-up). Workflow #513 A3 (0.12.137) retired the agent dispatcher: the loads are the decision memory's, the dispatch journal's and the monitor registry's, and the two agent dispatcher tests left the row (ci/retired-gates.toml)
 [[gate]]
 coverage = "Y"

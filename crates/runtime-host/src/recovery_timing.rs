@@ -421,4 +421,15 @@ mod tests {
         timing.add_writer_peak(RecoveryStep::RuntimeState, peak(1, 1, 301));
         assert_eq!(timing.largest_read_step, Some(RecoveryStep::RuntimeState));
     }
+
+    #[test]
+    fn a_load_past_the_budget_that_goes_on_has_a_line_of_its_own() {
+        assert_eq!(
+            fact_load_going_on_line(&LedgerReadOverrun {
+                budget_ms: 1_000,
+                elapsed_ms: 1_004,
+            }),
+            "actingd fact_store_load going_on read_ms=1004 read_budget_ms=1000"
+        );
+    }
 }
