@@ -23,7 +23,8 @@ use super::state::{self, CurrentState, OperationKind, Paths};
 use super::update::SwapIntent;
 use super::{Answer, Face, external_runner, files, instance_add, instance_remove, launch};
 use crate::cli_line;
-use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
+use crate::codes::{ArgumentProblem, InstallCaveat, InstallLocation, InstallRefusal};
+use crate::watchdog::observe::Starts;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope,
 };
@@ -638,6 +639,10 @@ struct Progress {
     /// none counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lookup_failed: Option<OutcomeEnvelope>,
+    /// Of a removal that goes back: a start on the file without the application took the state root and
+    /// was not ready, so it may have dropped the application's pause.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pause_at_risk: bool,
 }
 
 impl Progress {
@@ -1342,20 +1347,20 @@ impl Transaction<'_> {
         Ok(Some(applied))
     }
 
-    /// Whether another Runtime ran on the file in place since the one the operation asked. What cannot
-    /// be read says nothing of one: the failure is noted.
-    fn ran_since(&mut self, operation: &Operation<'_>) -> bool {
-        let ran = launch::ran_since(
+    /// What became of the starts made on the file in place since the Runtime the operation asked. What
+    /// cannot be read says nothing of one: the failure is noted.
+    fn starts_since(&mut self, operation: &Operation<'_>) -> Starts {
+        let starts = launch::starts_since(
             operation.host(),
             operation.paths(),
             &self.loaded.state_root,
             &self.guard.owner.epoch,
         );
-        self.progress.lookup_failed = ran
+        self.progress.lookup_failed = starts
             .as_ref()
             .err()
             .map(|cause| cause.envelope(Detail::Codes));
-        ran.unwrap_or(false)
+        starts.unwrap_or(Starts::None)
     }
 
     /// No Runtime runs, so nothing can take the apply any more. A recorded success stays with its
@@ -1363,8 +1368,10 @@ impl Transaction<'_> {
     /// out drops its pause, and the file from before would bring it back without one. And so does a
     /// change another Runtime ran on since, sent or not and whatever was answered: it may have been in
     /// effect for days. A start on it that failed before it was ready keeps nothing: the file may be
-    /// why. A file of neither version is another change's, and so is the one from before beside a
-    /// change that stays. Anything else goes back; a return that began goes on.
+    /// why. But it may have dropped the pause of an application a removal took out of that file, before
+    /// it failed: a removal that goes back after one says so. A file of neither version is another
+    /// change's, and so is the one from before beside a change that stays. Anything else goes back; a
+    /// return that began goes on.
     fn settle_stopped(
         &mut self,
         operation: &mut Operation<'_>,
@@ -1387,14 +1394,19 @@ impl Transaction<'_> {
             }
             Version::Before => self.give_back(operation, action),
             Version::Candidate => {
-                let by = match stays {
-                    None if self.ran_since(operation) => Some(SettledBy::LaterStart),
-                    stays => stays,
-                };
-                match by {
-                    Some(by) => self.keep(operation, action, by),
-                    None => self.give_back(operation, action),
+                if let Some(by) = stays {
+                    return self.keep(operation, action, by);
                 }
+                let starts = self.starts_since(operation);
+                if starts == Starts::Ready {
+                    return self.keep(operation, action, SettledBy::LaterStart);
+                }
+                if self.guard.remove && starts == Starts::Unready && !self.progress.pause_at_risk {
+                    // Recorded at once: a return cut off half way goes on without the file to ask of.
+                    self.progress.pause_at_risk = true;
+                    self.progress.save(operation)?;
+                }
+                self.give_back(operation, action)
             }
         }
     }
@@ -1809,6 +1821,15 @@ fn transact(
                 None => failure,
             }
         }
+    };
+    let outcome = if work.progress.pause_at_risk && !applied {
+        outcome.joined(
+            CauseRelation::Note,
+            super::caveat(guard.command(), InstallCaveat::PauseMayBeDropped)
+                .names([guard.alias.clone()]),
+        )
+    } else {
+        outcome
     };
     operation.close_with_end(GUARD, json!(work.progress));
     operation.close_with_end(

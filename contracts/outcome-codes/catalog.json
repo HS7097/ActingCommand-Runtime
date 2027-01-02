@@ -10903,7 +10903,7 @@
     },
     "install_caveat": {
       "description": "A qualification reported by an installation or rescue command, as a note or the primary result. Consult the operation's outcome and records for what completed.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "release_unconfirmed": {
           "description": "The command verified a release without release facts or accepted a local build. It did not establish that the build matches the published release and tag."
@@ -10985,6 +10985,9 @@
         },
         "emulators_unresolved": {
           "description": "The post-start check listed instances whose emulator binding could not be resolved or whose expected name did not match. count and names identify them. Check the emulators row and the operation result: an unresolved entry introduced by a configuration change can fail that check."
+        },
+        "pause_may_be_dropped": {
+          "description": "A removal of an instance with --hot-only that was never sent, or was refused, went back to the file from before, and since the Runtime it was asked of was gone a start on the file without the application had taken the state root without getting ready, as the owner journal and the start logs say (contracts/install-cli.md, \"Settling a change whose Runtime is gone\"). A start drops the pause of an application its file does not name, for good, so that start may have dropped this one's (names its alias). Result: the application is back in the configuration, perhaps without the pause somebody set. Operation: before it may run, look whether its pause is still there, and set it again if not. A note of the operation's outcome, refused or undone. (Workflow #513, since 0.12.205)"
         },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"

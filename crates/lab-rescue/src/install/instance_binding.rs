@@ -24,6 +24,7 @@ use super::update::SwapIntent;
 use super::{Answer, Face, config_swap, files, instance_add, instance_change, launch};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, InstallLocation, InstallRefusal};
+use crate::watchdog::observe::Starts;
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     CorrelationId, HandsetBindingFile, HandsetBindingTarget, HandsetGroupMember,
@@ -1384,17 +1385,17 @@ impl Transaction<'_, '_> {
     /// Whether another Runtime ran on the file in place since the one the request went to. What cannot
     /// be read says nothing of one: the failure is noted.
     fn ran_since(&mut self, operation: &Operation<'_>) -> bool {
-        let ran = launch::ran_since(
+        let starts = launch::starts_since(
             operation.host(),
             operation.paths(),
             &self.loaded.state_root,
             &epoch_text(self.intent.owner_epoch),
         );
-        self.progress.lookup_failed = ran
+        self.progress.lookup_failed = starts
             .as_ref()
             .err()
             .map(|cause| cause.envelope(Detail::Codes));
-        ran.unwrap_or(false)
+        matches!(starts, Ok(Starts::Ready))
     }
 
     /// Whether the owner the request went to uses another change's file by now. Only asked once the

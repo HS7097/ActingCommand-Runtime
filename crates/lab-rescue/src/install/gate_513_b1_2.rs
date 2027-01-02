@@ -2166,6 +2166,11 @@ fn b12_t13_a_hot_only_addition_started_on_since_stays_and_an_overtaken_one_ends(
         assert_eq!(line["applied"], false, "{run:?}: {line}");
         assert_eq!(line["settled_by"], "returned", "{run:?}: {line}");
         assert!(line.get("lookup_failed").is_none(), "{run:?}: {line}");
+        // No start drops the pause of an application its file names: only a removal warns of one.
+        assert!(
+            link_of(&line["outcome"], "install_caveat_noted").is_none(),
+            "{run:?}: {line}"
+        );
         assert_eq!(file_hash(&root), old, "{run:?}");
         assert!(!unfinished(&root), "{run:?}");
     }

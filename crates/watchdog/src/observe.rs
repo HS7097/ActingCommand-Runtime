@@ -307,55 +307,81 @@ fn owner_blocks(bytes: &[u8]) -> Result<Vec<OwnerRecord>, Outcome> {
     Ok(owners)
 }
 
-/// Since 0.12.205 (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"): whether a
-/// Runtime ran on `state_root` after the owner `owner_epoch`, which is gone: whether one of the owners
-/// the journal holds after that one ([`owners_after`]) was ready.
+/// What became of the starts made on a state root since ([`starts_since`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Starts {
+    /// None took the state root: nobody did, or offline commands alone.
+    None,
+    /// At least one took the state root, and nothing says that any was ready.
+    Unready,
+    /// A Runtime was ready: it ran.
+    Ready,
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"): what became
+/// of the starts made on `state_root` after the owner `owner_epoch`, which is gone: those of the owners
+/// the journal holds after that one ([`owners_after`]).
 ///
-/// The journal does not say it: `ledger-maintenance` and `claim-state-root` open an epoch of their own
-/// with no Runtime, one ended half way leaves it open, and a start that took the state root and failed
-/// before it was ready leaves the records one that ran leaves. A start's log does, by the line actingd
-/// writes once it is ready ([`ready_logged`]), with the owner's process id and in a log written since
-/// that owner opened. An owner without such a log did not run. One that holds the lock now counts
-/// unread: nothing is to be moved under it.
+/// The journal does not say which of them ran: `ledger-maintenance` and `claim-state-root` open an epoch
+/// of their own with no Runtime, one ended half way leaves it open, and a start that took the state root
+/// and failed before it was ready leaves the records one that ran leaves. A start's log does, by the
+/// line actingd writes once it is ready ([`start_logged`]), with the owner's process id and in a log
+/// written since that owner opened. An owner without such a log did not run; that it was a start all the
+/// same is said by its records, or by the line a start writes once it holds the state root. One that
+/// holds the lock now counts as ready unread: nothing is to be moved under it.
 ///
 /// A log that cannot be read is the failure, unless another one says that a Runtime ran.
-pub fn ran_since(
+pub fn starts_since(
     state_root: &Path,
     log_directories: &[PathBuf],
     owner_epoch: &str,
-) -> Result<bool, Outcome> {
+) -> Result<Starts, Outcome> {
     let (lock, _, bytes) = read_owner_journal(state_root)?;
     if lock == OwnerLock::Locked {
-        return Ok(true);
+        return Ok(Starts::Ready);
     }
     let owners = owners_after(&bytes, owner_epoch)
         .map_err(|failure| failure.path(state_root.join(OWNER_JOURNAL_FILE)))?;
     if owners.is_empty() {
-        return Ok(false);
+        return Ok(Starts::None);
     }
+    let mut starts = if owners.iter().any(|owner| owner.a_start) {
+        Starts::Unready
+    } else {
+        Starts::None
+    };
     let mut unread = None;
     for (path, modified) in candidate_logs(log_directories, &FileTimes)? {
         let pids = owners
             .iter()
-            .filter(|(started_at, _)| *started_at <= modified)
-            .map(|(_, pid)| *pid)
+            .filter(|owner| owner.started_at_unix_ms <= modified)
+            .map(|owner| owner.pid)
             .collect::<Vec<_>>();
         // The candidate logs come newest first.
         if pids.is_empty() {
             break;
         }
-        match ready_logged(&path, &pids) {
-            Ok(true) => return Ok(true),
-            Ok(false) => {}
+        match start_logged(&path, &pids) {
+            Ok(Starts::Ready) => return Ok(Starts::Ready),
+            Ok(Starts::Unready) => starts = Starts::Unready,
+            Ok(Starts::None) => {}
             Err(failure) => unread = unread.or(Some(failure)),
         }
     }
-    unread.map_or(Ok(false), Err)
+    unread.map_or(Ok(starts), Err)
 }
 
-/// The owners the journal holds after the last record of `owner_epoch`, each when it started and its
-/// process id. Of a journal that does not hold that one, begun anew since, every owner.
-fn owners_after(bytes: &[u8], owner_epoch: &str) -> Result<Vec<(u64, u32)>, Outcome> {
+/// An owner after the one asked about ([`owners_after`]).
+struct LaterOwner {
+    started_at_unix_ms: u64,
+    pid: u32,
+    /// Whether it wrote more than its opening and its close, as no offline command does.
+    a_start: bool,
+}
+
+/// The owners the journal holds after the last record of `owner_epoch`. Of a journal that does not hold
+/// that one, begun anew since, every owner.
+fn owners_after(bytes: &[u8], owner_epoch: &str) -> Result<Vec<LaterOwner>, Outcome> {
     let records = owner_lines(bytes)?;
     let asked = records
         .iter()
@@ -366,17 +392,24 @@ fn owners_after(bytes: &[u8], owner_epoch: &str) -> Result<Vec<(u64, u32)>, Outc
     };
     owners.extend(
         records[later..]
-            .iter()
-            .map(|record| (record.started_at_unix_ms, record.pid)),
+            .chunk_by(|one, next| one.owner_epoch == next.owner_epoch)
+            .map(|owner| LaterOwner {
+                started_at_unix_ms: owner[0].started_at_unix_ms,
+                pid: owner[0].pid,
+                a_start: match owner {
+                    [_] => false,
+                    [_, second] => second.active,
+                    _ => true,
+                },
+            }),
     );
-    owners.dedup();
     Ok(owners)
 }
 
 /// [`owners_after`] among the owners whose records a later one folded into the checkpoint, which keeps a
 /// summary of each (`contracts/owner-journal.md`, "Checkpoint"): without them a Runtime that ran for
 /// days is not seen once a start after it folds the journal and fails. Empty without a checkpoint.
-fn folded_after(bytes: &[u8], owner_epoch: &str) -> Result<Vec<(u64, u32)>, Outcome> {
+fn folded_after(bytes: &[u8], owner_epoch: &str) -> Result<Vec<LaterOwner>, Outcome> {
     let first = bytes
         .split(|byte| *byte == b'\n')
         .next()
@@ -402,33 +435,52 @@ fn folded_after(bytes: &[u8], owner_epoch: &str) -> Result<Vec<(u64, u32)>, Outc
     for epoch in epochs {
         let pid = u32::try_from(number(epoch, "pid")?).map_err(|_| journal_unrecognised())?;
         // Any revision is past `None`, a checkpoint that does not name the one asked about.
-        if Some(number(epoch, "first_revision")?) > asked {
-            owners.push((number(epoch, "started_at_unix_ms")?, pid));
+        let first = number(epoch, "first_revision")?;
+        if Some(first) > asked {
+            let after_opening = number(epoch, "final_revision")?.saturating_sub(first);
+            let open = epoch["last_active"]
+                .as_bool()
+                .ok_or_else(journal_unrecognised)?;
+            owners.push(LaterOwner {
+                started_at_unix_ms: number(epoch, "started_at_unix_ms")?,
+                pid,
+                a_start: after_opening > 1 || (after_opening == 1 && open),
+            });
         }
     }
     Ok(owners)
 }
 
-/// Whether the start's log at `path` holds the ready line of a process of `pids`. A start writes that
-/// line once, before all a Runtime writes while it runs, so the log is read from its beginning up to it.
-/// An unreadable log is `watchdog_log_unreadable` (`path`).
-fn ready_logged(path: &Path, pids: &[u32]) -> Result<bool, Outcome> {
+/// The line, up to its values, a start writes on stdout once it holds the state root and before any
+/// device opens (`contracts/nemu-owned-resource-close.md`).
+const STATE_ROOT_TAKEN_LINE: &str = "actingd vendor_output ";
+
+/// What the start's log at `path` says of its start: ready when it holds the ready line of a process of
+/// `pids`, and one that took the state root when it holds that line alone. A start writes the ready line
+/// once, before all a Runtime writes while it runs, so the log is read from its beginning up to it. An
+/// unreadable log is `watchdog_log_unreadable` (`path`).
+fn start_logged(path: &Path, pids: &[u32]) -> Result<Starts, Outcome> {
     let unreadable = |error: &std::io::Error, op: IoOp| {
         io_failure(ActingctlCode::WatchdogLogUnreadable, path, error, op)
     };
     let file = File::open(path).map_err(|error| unreadable(&error, IoOp::Open))?;
     let mut log = BufReader::new(file);
     let mut line = Vec::new();
+    let mut said = Starts::None;
     loop {
         line.clear();
         let read = log
             .read_until(b'\n', &mut line)
             .map_err(|error| unreadable(&error, IoOp::Read))?;
         if read == 0 {
-            return Ok(false);
+            return Ok(said);
         }
-        if ready_pid(&String::from_utf8_lossy(&line)).is_some_and(|pid| pids.contains(&pid)) {
-            return Ok(true);
+        let line = String::from_utf8_lossy(&line);
+        if ready_pid(&line).is_some_and(|pid| pids.contains(&pid)) {
+            return Ok(Starts::Ready);
+        }
+        if line.starts_with(STATE_ROOT_TAKEN_LINE) {
+            said = Starts::Unready;
         }
     }
 }

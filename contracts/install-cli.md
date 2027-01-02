@@ -2120,7 +2120,14 @@ take the request any more, so `op resume` and `undo` always have an end to reach
     `watchdog` folder and the console's log folder) holds actingd's `runtime_ready` line with its process
     id.
     - A start that took the state root and failed before it was ready does not count: the file may be why it
-      failed.
+      failed. **Of a removal it may have dropped the application's pause already**: a start drops, for good,
+      the pause of an application its file does not name, before it is ready. So where the file from before
+      goes back in such a case (the removal never sent, or refused), the outcome notes the caveat
+      `pause_may_be_dropped` (`names` the application): before the application may run, look whether its
+      pause is still there, and set it again if not. Nothing else that goes back says so: there was no such
+      start, or the change was an addition or a binding. That one was made is known by its records in the
+      owner journal, more than an opening and a close, or by the line a start writes once it holds the state
+      root (`actingd vendor_output`) in a start's log written since.
     - Neither does the epoch `ledger verify` and `state-root claim` open there without a Runtime, closed or
       cut off half way.
     - Neither does a Runtime nothing says was ready: one started by hand without such a log, or one whose
@@ -4631,6 +4638,9 @@ the fragment registers, names the command.
 - **An instance without an emulator** (since 0.12.200; "An instance the start left without an
   emulator"): `install_caveat` `emulators_unresolved` (`count`, `names` the aliases), a note of the
   outcome of every operation whose start left one, done or refused; no code, location or key is new.
+- **A removal that went back after a failed start** (since 0.12.205; "Settling a change whose Runtime is
+  gone"): `install_caveat` `pause_may_be_dropped` (`names` the application), a note of the outcome of the
+  `op resume` or `undo` that put the file from before back; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

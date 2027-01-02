@@ -308,7 +308,8 @@ pub(super) fn write_owners(root: &Path, owners: &[(&str, OwnerRun)]) {
     let mut opened_at = 1_800_000_000_000_u64;
     for (pid, (epoch, run)) in (7_000_u32..).zip(owners) {
         if !matches!(run, OwnerRun::Offline | OwnerRun::Cut) {
-            let mut text = start_lines(&[]);
+            let mut text = "actingd vendor_output stdout=file stderr=file sink=open\n".to_owned();
+            text.push_str(&start_lines(&[]));
             if *run != OwnerRun::Failed {
                 let ready = json!({"schema_version": "actingcommand.outcome.v1",
                     "code": "runtime_ready", "category": "success", "values": {"pid": pid}});

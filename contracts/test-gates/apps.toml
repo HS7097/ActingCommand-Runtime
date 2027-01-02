@@ -2733,8 +2733,9 @@ incident = ["12-27 production stop"]
 # What the Lab asks of the owner journal and the start logs once no Runtime runs, whether one ran after the
 # asked one: an owner after it, folded since or not, with its process id in the ready line of a log written
 # since it opened; never the asked one's own records, an offline command's epoch, closed or cut off half
-# way, a start that failed before it was ready, nor one whose log is missing; a journal that does not read
-# is a failure (t3).
+# way, a start that failed before it was ready, nor one whose log is missing; such a start, by what it wrote
+# in the journal, folded or not, or by the line of its log that it took the state root, is told from no
+# start at all; a journal that does not read is a failure (t3).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3432,9 +3433,12 @@ incident = ["#513 B1-3a"]
 # stays and next.resume names it, another party's is not named. With no Runtime the file from before goes
 # back only before the apply was sent, and the next start holds the application as before; once sent, taken
 # or not, answered or not, the file without the application stays, so that one a person holds never comes
-# back without its pause, nor after a refusal or unsent once another owner started on that file; and with the
-# file from before copied back by hand that file stands, the operation ends as superseded, and its note says
-# that the pause may be gone (t22).
+# back without its pause, nor after a refusal or unsent once another owner was ready on that file. Refused or
+# unsent and only a start on that file since that failed before it was ready: the file from before goes back,
+# by op resume and undo, a return cut off half way or not, and the answer and the record note the caveat
+# pause_may_be_dropped naming the application; after an offline command's epoch, cut off or not, or nobody's
+# they note none. With the file from before copied back by hand that file stands, the operation ends as
+# superseded, and its note says that the pause may be gone (t22).
 [[gate]]
 coverage = "Y"
 tests = [

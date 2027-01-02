@@ -1931,12 +1931,23 @@ fn left(host: &FakeHost, root: &Path, label: &str) -> String {
         .to_owned()
 }
 
+/// The caveat of a removal that went back after a start that may have dropped the application's pause.
+const PAUSE_MAY_BE_DROPPED: &str = "pause_may_be_dropped";
+
+/// That caveat's note in the outcome of `line`, if it has one.
+fn pause_warning(line: &Value) -> Option<&Value> {
+    link_of(&line["outcome"], "install_caveat_noted")
+        .filter(|noted| noted["values"]["install_caveat"] == PAUSE_MAY_BE_DROPPED)
+}
+
 // Goes red when a hot-only removal cannot be settled once its reply is lost or its owner is gone, or is
 // settled by sending, pausing or releasing anything under an owner it never asked: the pause it set then
 // stays, and the answer names the resume that ends it, and none where the pause was another party's. And
 // when, once it was sent, the file from before goes back with no Runtime running: the one it was asked of
 // may have dropped the application's pause with it, and the next start would bring the application back
-// without the pause a person set; so may another that was started on the candidate since. And when the
+// without the pause a person set; so may another that was started on the candidate since. When one never
+// sent, or refused, goes back after a start on the candidate that failed before it was ready and does not
+// say that this one may have dropped the pause, or says so where there was no such start. And when the
 // file from before copied back by hand leaves no command that ends it, or the answer keeps quiet about
 // that pause.
 #[test]
@@ -2144,8 +2155,76 @@ fn b13b_t22_a_hot_only_removal_whose_reply_or_runtime_is_gone_is_settled() {
         let (line, exit) = resume(&host, &root, &id);
         assert_eq!(exit, 0, "{case}: {line}");
         assert_eq!(line["settled_by"], "later_start", "{case}: {line}");
+        assert!(pause_warning(&line).is_none(), "{case}: {line}");
         assert_eq!(file_hash(&root), installed, "{case}");
         assert!(!unfinished(&root), "{case}");
+    }
+
+    // The same with no Runtime ready on the candidate since: the file from before goes back. A start that
+    // took the state root and failed may have dropped the pause before it did, which the answer and the
+    // operation's record say, a return cut off half way or not; nobody else's epoch does.
+    for refused in [true, false] {
+        for (since, command, cut) in [
+            (Some(OwnerRun::Failed), "op resume", false),
+            (Some(OwnerRun::Failed), "undo", false),
+            (Some(OwnerRun::Failed), "op resume", true),
+            (Some(OwnerRun::Offline), "op resume", false),
+            (Some(OwnerRun::Cut), "undo", false),
+            (None, "op resume", true),
+        ] {
+            let case = format!("refused {refused}, {since:?}, {command}, cut off {cut}");
+            let name = case.replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+            let (host, root) = fresh(&name);
+            let old = file_hash(&root);
+            host.runtime.pause_as(TARGET, PERSON);
+            if refused {
+                lost(&host, false);
+            } else {
+                host.crash_after.set(Some(3));
+            }
+            let asked = host.runtime.owner.borrow().epoch.clone();
+            let id = left(&host, &root, &case);
+            if refused {
+                // The refusal is found in the ledger of one that answers on the candidate, and kept.
+                *host.runtime.hot_terminal.borrow_mut() = Some(terminal(false));
+                host.runtime.starts_on(&root);
+                let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+                assert_ne!(exit, 0, "{case}: {line}");
+            }
+            let mut owners = vec![(asked.as_str(), OwnerRun::Died)];
+            owners.extend(since.map(|run| ("epoch-later", run)));
+            write_owners(&root, &owners);
+            host.runtime.running.set(false);
+            if cut {
+                host.crash_after_undone.set(Some(3));
+                let (line, exit) = rescue_line(&host, &root, command, json!({"op": id}));
+                assert_ne!(exit, 0, "{case}: {line}");
+                assert!(unfinished(&root), "{case}");
+                assert_eq!(file_hash(&root), old, "{case}");
+            }
+            let (line, exit) = rescue_line(&host, &root, command, json!({"op": id}));
+            assert_eq!(exit, u8::from(command != "undo"), "{case}: {line}");
+            assert_eq!(line["applied"], false, "{case}: {line}");
+            assert_eq!(line["settled_by"], "returned", "{case}: {line}");
+            assert_eq!(file_hash(&root), old, "{case}");
+            assert!(!unfinished(&root), "{case}");
+            let failed = since == Some(OwnerRun::Failed);
+            let warned = pause_warning(&line);
+            assert_eq!(warned.is_some(), failed, "{case}: {line}");
+            if let Some(warned) = warned {
+                assert_eq!(warned["values"]["operation"], "install_instance_remove");
+                assert_eq!(warned["values"]["names"], json!([TARGET]), "{case}: {line}");
+            }
+            let (_, journal) = journals(&root)
+                .into_iter()
+                .find(|(operation, _)| *operation == id)
+                .expect("the operation's journal");
+            assert_eq!(
+                journal["result"].to_string().contains(PAUSE_MAY_BE_DROPPED),
+                failed,
+                "{case}: {journal}"
+            );
+        }
     }
 
     // Sent, and the file from before copied back by hand: that stands, the operation ends, and the answer

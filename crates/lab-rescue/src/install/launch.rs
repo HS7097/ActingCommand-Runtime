@@ -26,7 +26,7 @@ use super::plan::Loaded;
 use super::state::Paths;
 use crate::codes::{ActingctlCode, InstallGuard, InstallLocation, InstallRefusal};
 use crate::watchdog::decide::{CLOCK_SLACK_MS, LiveOwner, OwnerLock};
-use crate::watchdog::observe;
+use crate::watchdog::observe::{self, Starts};
 use crate::watchdog::start::{StartedState, Target};
 use actingcommand_contract::outcome::{Category, Detail, IoOp, Outcome};
 use serde_json::{Value, json};
@@ -203,17 +203,17 @@ pub(crate) fn answering_epoch(
     Ok(None)
 }
 
-/// Since 0.12.205: whether a Runtime ran on `state_root` after the owner `owner_epoch` an operation
-/// asked, asked once none runs ([`answering_epoch`] gave `None`): one that was ready, not one that
-/// failed while it started ([`observe::ran_since`], by the owner journal and the start logs). The owner
-/// asked still answered once the operation's file was in place, so any later one read that file.
-pub(crate) fn ran_since(
+/// Since 0.12.205: what became of the starts made on `state_root` after the owner `owner_epoch` an
+/// operation asked, asked once no Runtime runs ([`answering_epoch`] gave `None`): whether one was ready,
+/// or only ones that failed before ([`observe::starts_since`], by the owner journal and the start logs).
+/// The owner asked still answered once the operation's file was in place, so any later one read that file.
+pub(crate) fn starts_since(
     host: &dyn Host,
     paths: &Paths,
     state_root: &Path,
     owner_epoch: &str,
-) -> Result<bool, Outcome> {
-    observe::ran_since(state_root, &host.log_dirs(&paths.root), owner_epoch)
+) -> Result<Starts, Outcome> {
+    observe::starts_since(state_root, &host.log_dirs(&paths.root), owner_epoch)
 }
 
 /// LAB-DECOUPLE fix 1: the check that nothing of the Runtime an operation closed still runs, by its
