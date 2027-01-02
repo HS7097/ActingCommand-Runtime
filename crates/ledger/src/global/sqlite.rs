@@ -1295,6 +1295,9 @@ impl SqliteStorage {
             work,
             counted.flush(),
         );
+        if let JointCommit::RolledBack(error) | JointCommit::CommitFailed(error) = &attempt {
+            counted.failed(error);
+        }
         self.usage.ended(
             counted,
             match &attempt {
@@ -2087,6 +2090,11 @@ impl DurableStorage for SqliteStorage {
             LedgerCode::LedgerMetaMismatch.code(),
             LedgerLocation::ReadBackLedgerWrite.location(),
         ))
+    }
+
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10).
+    fn failed_with_counts(&self) -> bool {
+        self.usage.failed_with_counts()
     }
 
     fn close(&mut self) -> GlobalLedgerResult<()> {
@@ -6360,7 +6368,7 @@ mod gate_468_s4c;
 
 // Workflow #285 M1: the usage tally, written with the batches (counts that cannot be written, a
 // writer killed between two writes, a root without the tables, records an older build wrote, a
-// commit whose end is not known) and the plans of its statements.
+// commit whose end is not known, a write of one attempt) and the plans of its statements.
 #[cfg(test)]
 #[path = "sqlite/gate_285_m1.rs"]
 mod gate_285_m1;

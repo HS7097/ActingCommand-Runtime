@@ -14,9 +14,16 @@
 //   segments are complete; of a longer one the open says which records it is, and its segments are
 //   not complete, then or later;
 // - (e) a commit that reports a failure after it took effect counts its records once, and one that
-//   did not take effect loses none; the attempt after either carries no counts;
+//   did not take effect loses none and is a line with the commit's failure; the attempt after either
+//   carries no counts;
 // - (f) the open of an older root creates the tables `schema.sql` declares, and every statement of
-//   the tally passes the plan rule (`plan_check`), the clearing of the tables reading no row.
+//   the tally passes the plan rule (`plan_check`), the clearing of the tables reading no row;
+// - (g) a write of one attempt (an offline writer's, and the Runtime's by a policy of one) whose
+//   batch fails with counts in it, before its commit or at it, is committed all the same, once, and
+//   every record is counted in the end;
+// - (h) what fails without counts is the batch's own failure: an offline writer whose batch fails
+//   again without them, and one whose batch carried none, report it after that attempt, and nothing
+//   of the batch is there; the next open counts every record.
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep. In tests a segment is 64 records,
 // 16 wait for a write and 48 are counted at an open.
@@ -35,7 +42,7 @@ use crate::{LedgerReadCounter, LedgerReadCounts, LedgerWriteFaultGate};
 use actingcommand_contract::{
     AuditInput, CommandPayloadDraft, DiagnosticCode, EffectDisposition, EventAction, EventActor,
     EventDraft, EventLinksDraft, EventOrigin, EventPayloadDraft, EventSeverity, EventSource,
-    IdentifierIssuer, MonitorPayloadDraft, OriginModule,
+    IdentifierIssuer, MonitorPayloadDraft, OriginModule, SanitizedEventDraft,
 };
 use actingcommand_runtime_database::{DATABASE_FILE, INTEGRITY_KEY_FILE, MaintenanceLimits};
 use std::collections::BTreeMap;
@@ -48,46 +55,50 @@ const _: () = assert!(SEGMENT_RECORDS == 64 && FLUSH_RECORDS == 16 && CATCH_UP_R
 
 const DROP_TABLES: &str = "DROP TABLE ledger_usage_tally; DROP TABLE ledger_usage_segments;";
 
-/// Appends `records` records, each a batch of its own: refused commands (errors), probes and
-/// received commands in turn, every tenth with a time before all others. Each is committed at the
-/// next sequence.
+/// The record after `before` others: refused commands (errors), probes and received commands in
+/// turn, every tenth with a time before all others.
+fn record(ids: &IdentifierIssuer, before: u64) -> SanitizedEventDraft {
+    let payload: EventPayloadDraft = if before.is_multiple_of(3) {
+        CommandPayloadDraft::rejected(
+            EventAction::RuntimeStart,
+            DiagnosticCode::CommandRejected,
+            EffectDisposition::NotPerformed,
+            AuditInput::new(),
+        )
+        .into()
+    } else if before.is_multiple_of(5) {
+        MonitorPayloadDraft::requested(AuditInput::new()).into()
+    } else {
+        CommandPayloadDraft::received(EventAction::RuntimeStart, AuditInput::new()).into()
+    };
+    EventDraft::new(
+        ids.mint_event_id().expect("event"),
+        if before % 10 == 7 {
+            AT_MS - before
+        } else {
+            AT_MS + before * 1_000
+        },
+        EventSeverity::Info,
+        EventOrigin::new(
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+        ),
+        EventLinksDraft::default(),
+        payload,
+    )
+    .sanitize(&Sha256SecretFingerprinter::new(b"gate-285-m1-fixture").expect("fingerprinter"))
+    .expect("a sanitized record")
+}
+
+/// Appends `records` records, each a batch of its own. Each is committed at the next sequence.
 fn append(ledger: &GlobalLedger, records: u64) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
-    let salt = Sha256SecretFingerprinter::new(b"gate-285-m1-fixture").expect("fingerprinter");
     for _ in 0..records {
         let before = head_of(ledger);
-        let payload: EventPayloadDraft = if before.is_multiple_of(3) {
-            CommandPayloadDraft::rejected(
-                EventAction::RuntimeStart,
-                DiagnosticCode::CommandRejected,
-                EffectDisposition::NotPerformed,
-                AuditInput::new(),
-            )
-            .into()
-        } else if before.is_multiple_of(5) {
-            MonitorPayloadDraft::requested(AuditInput::new()).into()
-        } else {
-            CommandPayloadDraft::received(EventAction::RuntimeStart, AuditInput::new()).into()
-        };
-        let draft = EventDraft::new(
-            ids.mint_event_id().expect("event"),
-            if before % 10 == 7 {
-                AT_MS - before
-            } else {
-                AT_MS + before * 1_000
-            },
-            EventSeverity::Info,
-            EventOrigin::new(
-                EventSource::Runtime,
-                OriginModule::Runtime,
-                EventActor::Runtime,
-            ),
-            EventLinksDraft::default(),
-            payload,
-        )
-        .sanitize(&salt)
-        .expect("a sanitized record");
-        let event = ledger.append(draft).expect("the record is committed");
+        let event = ledger
+            .append(record(&ids, before))
+            .expect("the record is committed");
         assert_eq!(event.sequence(), before + 1);
     }
 }
@@ -220,9 +231,20 @@ fn judged(tally: &LedgerUsageTally) -> Vec<Judged> {
         .collect()
 }
 
+/// The line of counts the fixture's trigger refused (`SQLITE_CONSTRAINT_TRIGGER`).
 fn failed(waiting_records: u64) -> LedgerUsageTallyLine {
     LedgerUsageTallyLine::Failed {
         cause: ("ledger_sqlite_failed", "ledger_usage_tally"),
+        detail: Some("SQLite extended code 1811".to_owned()),
+        waiting_records,
+    }
+}
+
+/// The line of counts whose batch met a write fault, a full disk (`SQLITE_FULL`).
+fn failed_with_the_batch(waiting_records: u64) -> LedgerUsageTallyLine {
+    LedgerUsageTallyLine::Failed {
+        cause: ("ledger_sqlite_failed", "commit_sqlite_event"),
+        detail: Some("SQLite extended code 13".to_owned()),
         waiting_records,
     }
 }
@@ -465,15 +487,22 @@ fn m1_d_records_an_older_build_wrote_are_counted_at_the_open_or_leave_their_segm
     );
 }
 
-/// The Runtime's writer of the closed root, which tries a failed write a second time.
-fn start(database: &Arc<RuntimeDatabase>) -> GlobalLedger {
+/// The Runtime's writer of the closed root, which makes `attempts` attempts of a write.
+fn start(database: &Arc<RuntimeDatabase>, attempts: u32) -> GlobalLedger {
     let epoch = *IdentifierIssuer::new()
         .expect("identifier issuer")
         .mint_owner_epoch()
         .expect("owner epoch")
         .transport();
     let plan = LedgerFailurePlan::new(
-        LedgerWritePolicy::new(2, vec![0, 0], 120_000, 1_000, 1_073_741_824).expect("write policy"),
+        LedgerWritePolicy::new(
+            attempts,
+            vec![0; attempts as usize],
+            120_000,
+            1_000,
+            1_073_741_824,
+        )
+        .expect("write policy"),
         database.root(),
         None,
         epoch,
@@ -501,7 +530,7 @@ fn m1_e_a_commit_that_reports_a_failure_counts_its_records_once_whether_it_took_
     let dir = tempfile::tempdir().expect("state root");
     let (database, ledger) = formal_root(dir.path());
     ledger.close().expect("close the formal writer");
-    let ledger = start(&database);
+    let ledger = start(&database, 2);
     assert_eq!(head_of(&ledger), 0);
     let faults = LedgerWriteFaultGate::arm(dir.path()).expect("the write faults");
 
@@ -511,6 +540,10 @@ fn m1_e_a_commit_that_reports_a_failure_counts_its_records_once_whether_it_took_
     append(&ledger, 1);
     assert_eq!(faults.met(), 1);
     assert_eq!(judged(&tally(&database)), [(0, 16, 16, false, true)]);
+    assert!(
+        ledger.take_usage_tally_lines().is_empty(),
+        "the tables took the counts"
+    );
 
     // So does the thirty-second's, but it did not commit: its second attempt does, without them.
     append(&ledger, 15);
@@ -519,6 +552,12 @@ fn m1_e_a_commit_that_reports_a_failure_counts_its_records_once_whether_it_took_
     assert_eq!(faults.met(), 2);
     assert_eq!(head_of(&ledger), 32);
     assert_eq!(judged(&tally(&database)), [(0, 16, 16, false, false)]);
+    let lines = ledger.take_usage_tally_lines();
+    assert_eq!(lines, [failed_with_the_batch(15)]);
+    assert_eq!(
+        lines[0].line(),
+        "usage_tally=failed cause=ledger_sqlite_failed cause_operation=commit_sqlite_event waiting_records=15 detail=\"SQLite extended code 13\""
+    );
 
     append(&ledger, 40);
     assert!(
@@ -528,6 +567,95 @@ fn m1_e_a_commit_that_reports_a_failure_counts_its_records_once_whether_it_took_
     ledger.close().expect("close the writer");
     assert_eq!(tally(&database).head_sequence, 72);
     assert_whole(&database);
+}
+
+#[test]
+fn m1_g_a_write_of_one_attempt_that_fails_with_counts_in_it_is_committed_without_them() {
+    for runtime in [false, true] {
+        let dir = tempfile::tempdir().expect("state root");
+        let (database, formal) = formal_root(dir.path());
+        let ledger = if runtime {
+            formal.close().expect("close the formal writer");
+            start(&database, 1)
+        } else {
+            formal
+        };
+        let faults = LedgerWriteFaultGate::arm(dir.path()).expect("the write faults");
+
+        // The sixteenth record's batch takes the counts along, and its commit takes no effect.
+        append(&ledger, 15);
+        faults.commit_fails_uncommitted(1);
+        append(&ledger, 1);
+        assert_eq!((faults.met(), head_of(&ledger)), (1, 16));
+        assert!(
+            tally(&database).segments.is_empty(),
+            "the batch committed without the counts"
+        );
+        assert_eq!(ledger.take_usage_tally_lines(), [failed_with_the_batch(15)]);
+
+        // The thirty-first's takes them along again, commits and reports a failure.
+        append(&ledger, 14);
+        faults.commit_then_fail(1);
+        append(&ledger, 1);
+        assert_eq!((faults.met(), head_of(&ledger)), (2, 31));
+        assert_eq!(judged(&tally(&database)), [(0, 31, 31, false, true)]);
+        assert!(ledger.take_usage_tally_lines().is_empty());
+
+        // The forty-seventh's fails before its commit.
+        append(&ledger, 15);
+        faults.fail_writes(1);
+        append(&ledger, 1);
+        assert_eq!((faults.met(), head_of(&ledger)), (3, 47));
+        assert_eq!(judged(&tally(&database)), [(0, 31, 31, false, false)]);
+        assert_eq!(ledger.take_usage_tally_lines(), [failed_with_the_batch(15)]);
+
+        ledger.close().expect("close the writer");
+        assert_whole(&database);
+        assert_eq!(
+            verified_records(&database).len(),
+            47,
+            "the whole chain, each record once"
+        );
+    }
+}
+
+#[test]
+fn m1_h_a_batch_that_fails_without_counts_is_reported_and_leaves_nothing() {
+    // The records before it, the attempts that fail, and the lines: with counts and then without
+    // them; and without any from the start, which is not tried again.
+    for (before, failing, lines) in [(15, 2, vec![failed_with_the_batch(15)]), (3, 1, Vec::new())] {
+        let dir = tempfile::tempdir().expect("state root");
+        let (database, ledger) = formal_root(dir.path());
+        append(&ledger, before);
+        let faults = LedgerWriteFaultGate::arm(dir.path()).expect("the write faults");
+        faults.commit_fails_uncommitted(failing);
+        let ids = IdentifierIssuer::new().expect("identifier issuer");
+        let error = ledger
+            .append(record(&ids, before))
+            .expect_err("the batch is not committed");
+        assert_eq!(
+            (error.code(), error.operation()),
+            ("ledger_sqlite_failed", "commit_sqlite_event")
+        );
+        assert_eq!(faults.met(), failing);
+        assert_eq!(ledger.take_usage_tally_lines(), lines);
+        ledger.close().expect_err("the writer ended with it");
+
+        assert_eq!(tally(&database).head_sequence, before);
+        assert!(tally(&database).segments.is_empty(), "none of the counts");
+        let stored = recounted(&database);
+        assert_eq!(
+            stored.values().map(|segment| segment.records).sum::<u64>(),
+            before,
+            "nothing of the batch"
+        );
+
+        // The next open counts what the writer left in its memory.
+        let (ledger, _) = reopen(&database);
+        assert!(ledger.take_usage_tally_lines().is_empty());
+        ledger.close().expect("close the writer");
+        assert_whole(&database);
+    }
 }
 
 #[test]

@@ -22,9 +22,11 @@
 //!   statement fails the savepoint takes them back; when the failure took the whole transaction
 //!   with it (a full disk, an I/O error), nothing of the batch was in it yet, and the batch begins
 //!   again without them. An attempt after one that did not commit never carries counts, so the
-//!   write's own retry does not meet the tally either. A joint record's transaction never does.
-//!   Counts that did not reach the tables wait in memory for the next write, until
-//!   [`CATCH_UP_RECORDS`] of them wait: then they are given up, and their segments stay incomplete.
+//!   write's own retry does not meet the tally either, and a write of one attempt is made once
+//!   more without them (`super::super::storage`'s `persist_once`, [`UsageTally::failed_with_counts`]).
+//!   A joint record's transaction never carries any. Counts that did not reach the tables wait in
+//!   memory for the next write, until [`CATCH_UP_RECORDS`] of them wait: then they are given up, and
+//!   their segments stay incomplete.
 //! - **The writer open** reads where the counting stopped and, when at most [`CATCH_UP_RECORDS`]
 //!   records follow it, their types, severities, times and lengths (`length` of a BLOB is in the
 //!   row's header: no record is read). A longer stretch, which an older build wrote, is not
@@ -321,12 +323,14 @@ fn write_counts(connection: &Connection, counts: &Counts) -> GlobalLedgerResult<
 
 /// One line of actingd about the usage tally, `actingd ledger ` and [`Self::line`]
 /// (`contracts/ledger-observer.md` §11.10). No batch failed for it and nothing is latched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LedgerUsageTallyLine {
-    /// The tables did not take counts: the failure's code and operation, and the records whose
-    /// counts wait in memory. Said once until they take some again.
+    /// The tables did not take counts, whether their own statement failed or the batch they were in
+    /// could not be committed: the failure's code and operation, its detail (SQLite's extended
+    /// code), and the records whose counts wait in memory. Said once until they take some again.
     Failed {
         cause: (&'static str, &'static str),
+        detail: Option<String>,
         waiting_records: u64,
     },
     /// The records `from..=through` are not counted, and their segments not complete: an older
@@ -336,14 +340,17 @@ pub enum LedgerUsageTallyLine {
 
 impl LedgerUsageTallyLine {
     /// The line's `key=value` tokens: `usage_tally=failed cause=<code> cause_operation=<operation>
-    /// waiting_records=<n>` or `usage_tally=uncounted from_sequence=<…> through_sequence=<…>`.
+    /// waiting_records=<n> detail="<… or none>"` or `usage_tally=uncounted from_sequence=<…>
+    /// through_sequence=<…>`.
     pub fn line(&self) -> String {
         match self {
             Self::Failed {
                 cause: (failed, at),
+                detail,
                 waiting_records,
             } => format!(
-                "usage_tally=failed cause={failed} cause_operation={at} waiting_records={waiting_records}"
+                "usage_tally=failed cause={failed} cause_operation={at} waiting_records={waiting_records} detail={:?}",
+                detail.as_deref().unwrap_or("none")
             ),
             Self::Uncounted { from, through } => {
                 format!("usage_tally=uncounted from_sequence={from} through_sequence={through}")
@@ -370,7 +377,10 @@ impl UsageTallyLines {
 /// The counts one batch is to take to the tables, and what became of them in its transaction.
 pub(super) struct Flush {
     counts: Counts,
+    /// They are in the transaction the batch's own rows went into.
     written: bool,
+    /// Why they did not reach the tables: their own statement's failure, or the batch's
+    /// ([`Attempt::failed`]).
     failed: Option<GlobalLedgerError>,
 }
 
@@ -419,6 +429,18 @@ impl Attempt {
     pub(super) fn flush(&mut self) -> Option<&mut Flush> {
         self.flush.as_mut()
     }
+
+    /// The writer, when the batch failed with `error`: counts that were in its transaction failed
+    /// with it, and when it could not be written (a full disk) they may be what it failed for. An
+    /// integrity failure of the store says nothing about them.
+    pub(super) fn failed(&mut self, error: &GlobalLedgerError) {
+        if let Some(flush) = &mut self.flush
+            && flush.written
+            && error.is_write_failure()
+        {
+            flush.failed = Some(error.clone());
+        }
+    }
 }
 
 /// How a batch's attempt ended.
@@ -439,6 +461,8 @@ pub(super) struct UsageTally {
     /// The latest attempt is known to have committed. An attempt after any other carries no counts,
     /// and the close writes none.
     settled: bool,
+    /// The latest attempt did not commit, as far as the writer knows, and its counts failed in it.
+    failed_with_counts: bool,
     /// The attempt whose end is not known.
     unknown: Option<Attempt>,
     /// A `failed` line is out and the tables have taken nothing since.
@@ -455,6 +479,7 @@ impl UsageTally {
             pending: Counts::default(),
             due: FLUSH_RECORDS,
             settled: true,
+            failed_with_counts: false,
             unknown: None,
             said: false,
             lines,
@@ -501,6 +526,8 @@ impl UsageTally {
     pub(super) fn ended(&mut self, attempt: Attempt, end: AttemptEnd) {
         self.settled = end == AttemptEnd::Committed;
         let Attempt { batch, flush } = attempt;
+        self.failed_with_counts =
+            !self.settled && flush.as_ref().is_some_and(|flush| flush.failed.is_some());
         match end {
             AttemptEnd::Committed => match flush {
                 // The counts the tables took hold this batch's too.
@@ -523,6 +550,12 @@ impl UsageTally {
             }
             AttemptEnd::Unknown => self.unknown = Some(Attempt { batch, flush }),
         }
+    }
+
+    /// Whether the latest attempt failed and its counts with it, so that they may be what it failed
+    /// for. The next attempt carries none.
+    pub(super) fn failed_with_counts(&self) -> bool {
+        self.failed_with_counts
     }
 
     /// The writer, once it read back an attempt whose commit had reported a failure. The batch and
@@ -580,6 +613,7 @@ impl UsageTally {
             self.said = true;
             self.say(LedgerUsageTallyLine::Failed {
                 cause: (error.code(), error.operation()),
+                detail: error.detail().map(str::to_owned),
                 waiting_records: self.pending.records,
             });
         }

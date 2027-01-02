@@ -580,7 +580,8 @@ its own.
   - The rules hold for the running Runtime's writer, opened with a *failure plan*: the write
     policy of §15, the two dump places and the sink that reports and stops
     (`LedgerMaintenance::open_writer_timed` with a plan). An offline writer (§6) has no plan:
-    one attempt, and its first failure ends it as before.
+    one attempt, and its first failure ends it as before (but for a batch that failed with counts
+    of the usage tally in it, §11.10).
   - A batch is one record. The unflushed records are the record in flight and the plain appends
     still queued for the writer. A joint record (`append_transaction`, G15's work) is never
     dumped: its state work rolls back with it, so neither took effect, and its caller gets
@@ -1387,9 +1388,14 @@ the tables' names, as in §11.9.
   next batch takes the counts to the tables in its own transaction, under a savepoint (a joint
   record's batch never does); a clean close writes the rest. **A count never fails a batch or a
   close.** Counts that cannot be written are taken back and wait for the next write, and the batch
-  commits as always: `actingd ledger usage_tally=failed cause=<code> cause_operation=<operation>
-  waiting_records=<n>`, once until the tables take some again. When 4,096 records wait they are
-  given up: `actingd ledger usage_tally=uncounted from_sequence=<…> through_sequence=<…>`.
+  commits as always. A batch that could not be written with counts in its transaction (a write
+  failure of §9.1, its commit's included) is read back and written again without them: by the retry
+  of §9.1, or, for a write of one attempt (an offline writer's, `write_attempts` 1), once more
+  within that attempt; what fails then is the batch's own. Either way the counts wait, and the line
+  is `actingd ledger usage_tally=failed cause=<code> cause_operation=<operation>
+  waiting_records=<n> detail="<…>"`, the failure's own detail with SQLite's extended code (`none`
+  when it has none), once until the tables take some again. When 4,096 records wait they are given
+  up: `actingd ledger usage_tally=uncounted from_sequence=<…> through_sequence=<…>`.
 - **The open** counts the records after the last one counted from their types, severities, times and
   lengths when there are at most 4,096 of them, and reads no record. A longer stretch (an older
   build wrote it) is not counted and is the same `usage_tally=uncounted` line. A root without the
