@@ -587,17 +587,21 @@ same two folders, `merge_wal` for the new database's log, and `listed_records`, 
 lists (10 by default, 1 to 1,000).
 
 It reads every record the new database was given after the swap, each checked and none missing. **Only what
-the next start on the old database writes again by itself, or what says the same as the old one says already,
-may be lost.** So a start and a close on the new database, under a pause as well, leave the way back open.
-These are let through, each for one of the two reasons:
+the next start on the old database, or an evaluation after it, writes again by itself, or what says the same
+as the old one says already, may be lost.** So a start on the new database, a look at it under a pause and a
+close as usual leave the way back open, as long as every device passed its self-check and nothing further
+below was written. These are let through, each for one of the two reasons:
 
 | Record | Condition | Why it may be lost |
 |---|---|---|
-| `runtime.started`, `runtime.takeover`, `runtime.instance_bound`, `provider.startup_observed` | none | Every start writes its own. |
+| `runtime.started`, `runtime.takeover`, `runtime.instance_bound`, `provider.startup_observed` | none | Every start writes its own. A binding can also be a person's word that an emulator is the instance's under its new name (`emu selfcheck --accept-name`, [provider-startup.md](provider-startup.md), "The emulator under a number"). The start on the old database asks for it again: "After an undo" below. |
 | `runtime.lifecycle_observed` | of no run, and how an epoch began, ran and ended or what was seen of a device: not a recovery's rungs, a startup package, another backend, a lifted fence, or what others were told | The next start and its own look at the devices write them again. |
 | `runtime.fact_recorded`, `runtime.fact_invalidated` of `config.…`, `device.…`, `backend.…`, `provider.adb_gate`, `host.storage…`, `host.contained_settlement…`, `host.idle_state…`, `host.capped_episodes…` | none | Observed or counted anew by the next start. What else could change the last two is a dispatch or a command, which has a record of its own. |
 | `runtime.fact_recorded` of `host.scheduling_pause`, `host.config_overrides` | it says what the old database's latest record of that fact says, but for which start found it | Every start that finds one records it again. The old database has the same pauses and the same changed settings. |
 | `fact.published` | each fact in it is `session.instance.available`, `session.instance.capabilities` or `session.instance.preferred_tasks`, and its source one the Runtime names itself by | The next start publishes them of its instances again. |
+| `fact.published` of `session.book`, an instance's book of resources | the Runtime's own, and its `source_snapshot_id` begins with `resource_book:restart:start-` | Every start ends each row in force of the book it finds, and the old database has the same book. |
+| `policy.planning_signal_observed`, a task held past its time and the end of that | its `signal_id` begins with `signal:task_held:held:` or `signal:task_held:ended:` | A start ends each hold the run before it told of and left open, under the same id. An evaluation tells again of a task that is still held. No decision reads either ([scheduling/README.md](scheduling/README.md), "Held records"). |
+| `policy.planning_signal_observed`, a due slot a pause held back | its `signal_id` begins with `signal:clock_slot:deferred:` and its `gate_code` is `dispatch_paused_global` or `dispatch_paused_instance` | The old database has the same pause, for one set since is refused itself. An evaluation under it tells of the slot at first sight, under the same id, or, when a later slot came due meanwhile, that this one was superseded. No decision reads it. |
 | `runtime.failed` | of no run, by the Runtime, and it says that nothing was done | A warning of what was found, which is given again as long as it is so. |
 | `runtime.fact_snapshot` | none | An image of the runtime facts, each of which is judged by its own record. |
 | `ledger.health_observed`, the `performance.…` records | none | The ledger's check and the measuring go on by themselves. |
@@ -606,12 +610,26 @@ These are let through, each for one of the two reasons:
 
 Any other one refuses the undo: `ledger_reclaim_undo_refused`, with how many there are as `count` and the
 first as `ledger_sequence`, and the first `listed_records` of them in the report's `records` (`sequence`,
-`event_type` and, where it has one, `fact_key`, `phase` and `run_id`). So each of these keeps the new
-database: a pause or a setting changed since, a hold, a command, a task, a press, a climb of the recovery
-ladder, a planning signal, a reading published by anyone but the Runtime of its own instances, and a ledger
-whose writer was not closed (`ledger.recovered`), which misses records (`ledger.gap_recorded`) or took a dump
-in. That a stored file was cleaned up is in no record and keeps nothing. `reclaim-restore` is the way to a
-record that is missed.
+`event_type` and, where it has one, `fact_key`, `phase`, `signal_id` and `run_id`). So each of these keeps
+the new database:
+
+- what somebody did: a pause or a setting changed since, a pause whose time came, a hold, a command, a press,
+  a book of resources written for a person who took the instance over;
+- what was done: a task, a dispatch, a climb of the recovery ladder, a message that woke an agent, a book a
+  run booked on, and a self-check that failed, for it does not say that nothing was done;
+- a reading published by anyone but the Runtime of its own instances, and one that ended
+  (`fact.invalidated`);
+- **every other planning signal.** Three kinds an evaluation writes under a pause as well: a detection
+  allowance taken, or used up, for a fact it does not know (`signal:detection:`; the allowance is counted for
+  each window of activity, so the first evaluations of a new window take it again); a slot that expired, was
+  superseded, was refused or was held back by another gate than a pause (`signal:clock_slot:expired:`,
+  `…:superseded:`, `…:refused:`, `…:deferred:`); and a remedy's (`signal:remedy:`). A task or a package that was
+  suspended or let go again is told by such a signal as well;
+- a ledger whose writer was not closed (`ledger.recovered`), which misses records (`ledger.gap_recorded`) or
+  took a dump in (`ledger.dump_imported`).
+
+That a stored file was cleaned up is in no record and keeps nothing. `reclaim-restore` is the way to a record
+that is missed.
 
 Where the new database does not read at all, or a Runtime crashed on it, the undo is refused too, for nobody
 can tell what is in it. Then stop and let a person decide: start nothing, move nothing and delete nothing.
@@ -631,20 +649,38 @@ takes the epochs of these commands, which no ledger has either.
 
 - **Write `merge_wal` `true` into both requests from the start.** A log that holds nothing is then left as it
   is, and one that holds something needs no second run.
-- **Between the first start on the new database and the decision to keep it, only look.** Open no live view,
-  set and lift no pause, change no setting, mark nothing to be kept and run nothing of the Lab, nobody at
-  all: each leaves a record that closes the way back. Look, stop the Runtime, decide.
+- **Before the Runtime is stopped for the swap, see that every device passes its self-check**
+  (`emu selfcheck <instance>`). Pause each instance whose device does not, by itself: a start leaves the device
+  of a paused instance alone, but looks at one that only the pause of everything holds. One self-check that
+  fails at the first start on the new database closes the way back. So does a pause with a deadline that
+  comes meanwhile: lift it before, or set it again without one.
+- **Keep away from the daily resets and from the beginning of a window of activity**, from the stop until the
+  decision. After a reset facts are unknown, and in a new window an evaluation has a new allowance to take for
+  them; and a slot that runs out of its grace (`missed`) while the Runtime is stopped, or that a later one
+  replaces, is told of at the first evaluation after it. Each of these closes the way back, under a pause too.
+- **Between the first start on the new database and the decision to keep it, only look**, and not for long.
+  Open no live view, set and lift no pause, change no setting, mark nothing to be kept and run nothing of the
+  Lab, nobody at all: each leaves a record that closes the way back. Look, stop the Runtime, decide.
+- **Stop it as usual (`actinglab down`), never by ending its process.** Once a Runtime crashed or was ended on
+  the new database there is no way back to the old one, whatever was written: the next open records
+  `ledger.recovered`, and like `ledger.gap_recorded` and `ledger.dump_imported` it always refuses the undo, for
+  records may be missing and nobody can tell which. From then on the only way is forward: keep the new
+  database and write what is missed back with `reclaim-restore`.
 - **Keep `build.json` in `new_dir`.** Neither command runs without it, and the undo needs the old database on
   the volume of the state root: once that was moved to another one, only `reclaim-restore` is left, with its
   new folder as `old_dir`.
 - **After an undo reopen the console and the MCP clients.** The same sequence is another record in each of the
-  two databases, and what they have read stays with them.
+  two databases, and what they have read stays with them. **And accept an emulator's new name again**, where
+  somebody did since the swap (`emu selfcheck --accept-name`). It is the one thing a person does that an undo
+  lets go: the start on the old database finds the emulator under the name it does not know, records the error
+  `emulator_name_mismatch`, holds that instance and does nothing with it until it is accepted once more.
 - **Rehearse on a copy first, and count there.** Take the latest restart under a pause in the copied ledger,
   count what it wrote from the start to the first dispatch by type and key, and hold it against the table
-  above: none of it should be refused. Look for `session.book`, which the book of resources may publish at a
-  start, and for `policy.planning_signal_observed`, which neither is let through. Then go the whole way with
-  the pause set: swap, start, stop, undo, start. A fixture has no device to look at; only a real ledger shows
-  all a start writes.
+  above: none of it should be refused. Count three of them apart: `policy.planning_signal_observed` by how the
+  `signal_id` begins, `session.book` by how its `source_snapshot_id` does, and `runtime.failed` by whether it
+  says that nothing was done (`effect_disposition` `not_performed`) or does not know. Then go the whole way
+  with the pause set: swap, start, stop, undo, start. A fixture has no device to look at; only a real ledger
+  shows all a start writes.
 
 ## Writing reclaimed records back (since 0.12.206)
 
@@ -674,7 +710,8 @@ A request that names neither a record nor `plan_dir` is refused. What it names a
 - **So is what goes with it.** The columns beside the record, its link row, its artifact rows and its frame
   index rows are in none of those hashes. Before a segment is committed its records are read there again, and
   each of those rows is held against what the record's own bytes say. Where one differs nothing of the
-  segment is written back (`ledger_record_mismatch`, `ledger_index_mismatch`).
+  segment is written back (`ledger_record_mismatch`, `ledger_index_mismatch`), and the developer line names the
+  first record that differs (`sequence`): the same request without it writes the others.
 - **One transaction for each segment** of 65,536 sequences has its records with their link, artifact and
   frame index rows, clears their bits, takes them out of `ledger_reclaimed_counts` and
   `ledger_reclaimed_runs`, where a row that comes to none goes, and raises `generation`. Ctrl+C, a failure or

@@ -528,12 +528,28 @@ rename, run `actinglab emu selfcheck <instance> --accept-name "<name>"` on each 
     evidence shows a process spawned (an attempt ready or ended, a progress sample, an owner a
     resumed start found), including one that exited during startup or was left running at its
     deadline; a `start` step begun with no evidence while the operation is unfinished, which a crash
-    before its first progress leaves and the journal cannot tell from no spawn; or an owner record
-    of a finished operation that began after the operation did, whether inside it or after its end.
-  - **What does not.** A plain update or rollback, a composite interrupted before its `start`, a
-    `start` refused before any spawn (`guard_failed`, `runtime_running`, `owner_lock_held`, a run
-    lock not taken: the operation ended with no evidence on the step), and a spawn that failed on
-    every attempt. These undo as they did.
+    before its first progress leaves and the journal cannot tell from no spawn; or, once the
+    operation is finished, an owner record that began after the operation did, whether inside it or
+    after its end and whoever wrote it: a Runtime, or any pass of `ledger-maintenance`, which takes
+    the owner too. The operation's own `ledger_verify` is such a pass. So a finished update or
+    rollback between two builds of different `ledger` ranges counts as started, also one onto a
+    stopped root that started nothing.
+  - **What does not.** A finished update or rollback between two builds of one `ledger` range after
+    which neither a Runtime nor a `ledger-maintenance` pass ran on the state root, any operation
+    interrupted before its `start`, a `start` refused before any spawn (`guard_failed`,
+    `runtime_running`, `owner_lock_held`, a run lock not taken: the operation ended with no evidence on
+    the step), and a spawn that failed on every attempt, the last two where the operation had no
+    `ledger_verify`. These undo as they did.
+  - **An update the previous build cannot follow**, one that raises the `ledger` `max` past what that
+    build reads (so 0.12.206 over every build before it, for its ledger revision 22). Three things
+    follow from the above:
+    - *Interrupted before its `start`*, its files swapped or not: `resume` finishes it and `undo` takes it
+      back; neither asks the edges.
+    - *Finished without a start*, onto a stopped root: `undo` is refused `interface_edge`, by the ledger's
+      `previous_max_in_next`, for its own `ledger_verify` counts. Start the new build, or fix forward.
+    - *Once the new build was started*: there is no way back to the previous one, only a fix forward. The
+      automatic rollback of a composite whose start or post-start check failed is refused the same way
+      ("The composite's failures", next): the new build and the hold stay.
   - **The composite's failures.** A failed post-start check or a new start that exited begins the
     automatic rollback. When its gate refuses it, by the edges or any other part
     (`rollback_gate_failed`, the new build and the hold kept), the undo of that operation is judged
