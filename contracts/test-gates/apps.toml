@@ -4808,3 +4808,14 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t11_another_partys_pause_is_neither_taken_nor_ended",
 ]
 incident = ["#513"]
+
+# The watchdog's query of the scheduled task holds nobody else up (Workflow #374, since 0.12.205; contracts/runtime-watchdog.md, "Task"): the status's task section says how long its query took whichever way it ended and the overview's block repeats it; the overview reads that block after every read of the Runtime, so its seconds are none of theirs, in the place it always had; a deployment's check that the Runtime is alive reads a status that asks nothing of the task, the row alive still does. No real scheduler, no device, no wait.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-watchdog::lib::tests::the_task_section_and_the_overviews_block_say_how_long_the_query_took",
+    "actingcommand-watchdog::lib::tests::an_alive_answer_asks_nothing_of_the_scheduled_task",
+    "actingcommand-lab-ops::lib::overview::watchdog_last_tests::the_watchdogs_block_is_read_after_every_read_of_the_runtime",
+    "actingcommand-lab-rescue::lib::install::gate_434_lab3::deploy_steps_in_order",
+]
+incident = ["#374"]
