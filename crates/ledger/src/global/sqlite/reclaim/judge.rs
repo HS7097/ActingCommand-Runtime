@@ -1120,7 +1120,8 @@ impl Judge<'_> {
                 return Err(failure(
                     LedgerCode::LedgerIndexMismatch.code(),
                     LedgerLocation::VerifySqliteRelations.location(),
-                ));
+                )
+                .with_detail(format!("record {sequence} has no link row")));
             }
             let amount = LedgerReclaimAmount {
                 records: 1,

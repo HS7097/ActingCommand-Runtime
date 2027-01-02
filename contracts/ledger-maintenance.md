@@ -304,6 +304,7 @@ files written).
 | `profile` | `light`, `standard`, `detailed` or `developer`: its look-backs, counted from the time of the ledger's newest record, never from this machine's clock. |
 | `steps_before_unix_ms`, `observations_before_unix_ms`, `evidence_before_unix_ms` | Instead of `profile`, all three: the cutoffs themselves, `evidence` ≤ `steps` ≤ `observations` ≤ the newest record's time. |
 | `files_list` | Only for a copy, and required there: a UTF-8 text file with the relative path of every file below `artifacts` and `kept`, one a line. |
+| `no_frames_in` | Which of the two frame folders, `artifacts` and `kept`, hold no frame (`[]` by default). What is kept for a folder's frames goes where the plan is given none of them, and a folder that is missing or was not listed gives none. So each folder the plan gets no frame of has to be named here, and one it gets frames of may not be: otherwise the request is refused. |
 | `progress_interval_ms` | How long it is silent at most; 30,000 by default, 1,000 to 3,600,000. |
 
 **A stopped root or a copy.** A stopped root is held as by every other pass, and its two frame folders
@@ -311,11 +312,14 @@ are listed, names only. A copy taken of a running Runtime's root says that its w
 every pass refuses (`source_writer_not_closed`). The file `ledger-copy.json` directly below the root marks
 it as a copy: `{"schema": "actingcommand.ledger-copy.v1", "copied_at_unix_ms": …, "files": [{"relative_path",
 "byte_count", "sha256"}, …]}`, `files` being `runtime-state.sqlite` and, where there is one,
-`runtime-state.sqlite-wal`, and optionally `source` (what it was copied from, in the copier's words) and
-`source_head_sequence`. Whoever copies writes it last. With it
+`runtime-state.sqlite-wal`, and optionally `source` (what it was copied from, in the copier's words),
+`source_head_sequence` and `files_list` (`{"byte_count", "sha256"}` of the list made with the copy, which
+then is the only one taken). Whoever copies writes it last. With it
 the writer record is not asked, only the ledger's file lock is taken, and no owner journal is written; the
-lengths are compared (`ledger_copy_record_invalid`), the digests are for whoever checks the copy whole. Never
-put the file into a root a Runtime uses.
+lengths of `files` are compared (`ledger_copy_record_invalid`), their digests are for whoever checks the copy
+whole. The copy's write-ahead log is read with its database file and is not merged into it: neither of the
+two changes, so a second plan of the copy is the same. Beside the database SQLite writes its `-shm`, and a
+stopped root's empty `-wal` and its `-shm` come and go. Never put the mark into a root a Runtime uses.
 
 **What may go** is told by the event type's class without its severity: the steps and the observations. The
 summaries (a failed or cancelled task among them) and every other type never go, whatever the cutoffs.
@@ -328,9 +332,10 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `rule` | What stays |
 |---|---|
 | `within_look_back` | What has not outlived its look-back, or whose run is not settled. |
-| `after_start_line` | Everything from the start line on, the least of four places the next start reads back to: the first record of the owner epochs it still settles, the start that last settled direct runs, the planning signals' checkpoint, and the first part of the newest complete image of the Runtime's facts. Where one is not known, or the frame index does not cover every record, the line is 1 and **nothing goes**. |
+| `time_out_of_order` | What has outlived it by the time it names and not by its place: it, or the end of its run, stands after the first record of the cutoff or a later time (`cutoff_lines` in `plan.json`). The ledger's times need not rise: a clock that was set back writes old times after newer records. One record of a clock that ran ahead keeps everything after it, until its own time has passed. |
+| `after_start_line` | Everything from the start line on, the least of four places the next start reads back to: the first record of the owner epochs it still settles, the start that last settled direct runs, the planning signals' checkpoint, and the first part of the newest complete image of the Runtime's facts. Where one is not known, the frame index does not cover every record, or a dump of records the ledger never took waits for the next start (`ledger-dump.jsonl` in the root, or this root's in the fallback folder, which is not asked for a copy), the line is 1 and **nothing goes**. |
 | `named_by_index`, `named_by_projection` | What a row of `ledger_index` or an entry of the State projection names. |
-| `unfinished_run` | Every record of a run that began something without a known end: more `task.effect_intent` than `task.effect_completed`, an admitted dispatch without its completion, an open intent in `ledger_index`, or an effect in a run that was cut (no terminal, or the cancellation a restart writes). |
+| `unfinished_run` | Every record of a run that began something without a known end, for the first of these causes that holds (`unfinished` in `plan.json` has the runs and records of each): `open_effect`, a `task.effect_intent` with no later `task.effect_completed` or `task.step_finished` of the same action, which is one attempt of one step; `open_dispatch`, an admitted dispatch without its completion; `open_intent`, an open intent in `ledger_index`; `cut`, a run that had begun a step and was cut (no terminal, or the cancellation a restart writes), whether or not the step announced a press: an application step and an external step write no `task.effect_intent`. |
 | `live_frame` | Every record of a run with a frame below `artifacts`, and every record that names such a frame. |
 | `kept_frame` | Of a run with a frame below `kept`, the steps and what is at Warning or above, and every record that names the frame. |
 | `lab` | What the Lab wrote. |
@@ -340,12 +345,15 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 
 What cannot be judged (a type or severity this build does not know, no link row, a payload that does not
-decode) stays too and is counted apart (`unjudged`, in sum `undecided`).
+decode) stays too and is counted apart (`unjudged`, in sum `undecided`). A missing link row that would hide
+what a run began or how it ended, of a type that never goes or of `task.step_started`, refuses the plan
+instead (`ledger_index_mismatch` of `verify_sqlite_relations`): other records of the run would go because of
+it.
 
 **The plan.** `plan.bits` has one bit for each sequence, the lowest bit of the first byte for sequence 1, set
-where the record would go. `plan.json` has the head, the cutoffs, the start line and its four places, the
-counts by type and rule, the digest of `plan.bits`, and `plan_sha256`, the digest of its member `plan` as
-compact JSON, which names the plan. `plan.md` is the owner's page. Nothing in them names a path or the time
+where the record would go. `plan.json` has the head and its time, the cutoffs, the start line and its four
+places, the counts by type and rule, how many files it was given (`stored_files`, `listed` all of them), the
+digest of `plan.bits`, and `plan_sha256`, the digest of its member `plan` as compact JSON, which names the plan. `plan.md` is the owner's page. Nothing in them names a path or the time
 of the run: the same ledger and request give the same bytes. Bytes are those of the canonical records alone,
 without their share of the indexes. `plan.json` is written last; without it there is no plan.
 

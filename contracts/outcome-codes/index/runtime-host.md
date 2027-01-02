@@ -668,7 +668,7 @@ hand. The [summary](README.md) says what each column means. 1353 codes.
 | `live_view_unknown` | error | none | 0.12.182 | active | settled | written | The host could not find a live view eligible for the requested operation. |
 | `live_view_unsupported` | error | none | 0.12.182 | active | settled | written | The host could not identify a supported capture backend for this live view. |
 | `maintenance_archive_failed` | error | none | 0.12.204 | active | settled | written | The in-memory ledger archive plan could not encode, finish or verify the exact sequence and bytes of the requested segment. |
-| `maintenance_arguments_invalid` | error | none | 0.12.0 | active | pending | written | Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan request… |
+| `maintenance_arguments_invalid` | error | none | 0.12.0 | active | pending | written | Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan request,… |
 | `maintenance_artifact_material_unavailable` | error | none | 0.11.5 | active | settled | written | Ledger maintenance refused to verify a root over its recorded artifact evictions: a segment source had an eviction or a formal root had an eviction intent… |
 | `maintenance_check_interrupted` | error | none | 0.12.195 | active | pending | written | actingd ledger-maintenance verify --structure, or since 0.12.206 reclaim-plan, was stopped before it reached its end. |
 | `maintenance_evidence_capacity_exceeded` | error | none | 0.12.0 | active | settled | written | Predictive maintenance exceeded the evidence limit for duration or confidence samples. |

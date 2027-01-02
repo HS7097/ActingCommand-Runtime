@@ -42,6 +42,10 @@
 //!   a terminal. A dispatched run a restart cut in its entry left no other trace that lists it: without
 //!   it a client is told that there was no such run.
 //! - Every record of a run that is not settled, whose look-back has not begun.
+//! - Every record of a run that did not finish what it began: a press whose step has no end, a dispatch
+//!   or an intent that is still open, or a run that was cut after it began a step. What was done in it
+//!   is told nowhere else. `task.step_started` and `task.step_finished` say so themselves, so a run is
+//!   judged before any of its records is removed.
 
 use crate::EventType;
 

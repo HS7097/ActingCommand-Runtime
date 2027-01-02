@@ -250,7 +250,11 @@ impl LedgerMaintenance {
         let fallback = fallback_dir
             .filter(|_| !self.copied)
             .map(|directory| fallback_dump_path(directory, &self.root));
-        write_failure::dump_at(&self.root.join(LEDGER_DUMP_FILE_NAME), fallback.as_deref())
+        write_failure::dump_at(
+            &self.root.join(LEDGER_DUMP_FILE_NAME),
+            fallback.as_deref(),
+            LedgerLocation::LedgerReclaimPlan,
+        )
     }
 
     /// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): judges every

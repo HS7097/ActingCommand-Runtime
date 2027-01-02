@@ -45,6 +45,7 @@ fn r1_a1_the_command_takes_its_two_files_and_nothing_else() {
         "schema": "actingcommand.ledger-reclaim-plan-request.v1",
         "out_dir": out,
         "profile": "developer",
+        "no_frames_in": ["artifacts", "kept"],
     });
     std::fs::write(&request, asked.to_string()).expect("the request file");
 

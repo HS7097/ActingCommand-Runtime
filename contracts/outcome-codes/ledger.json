@@ -8348,7 +8348,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Judging, for ledger-maintenance reclaim-plan, which records of a stopped ledger or of a marked copy of one have outlived their look-back and which a rule keeps: listing the stored files' names, reading the runs and the named records by the indexes, and walking every record once. It only reads."
+      "description": "Judging, for ledger-maintenance reclaim-plan, which records of a stopped ledger or of a marked copy of one have outlived their look-back and which a rule keeps: listing the stored files' names, looking for a dump that waits for the next start, reading the runs and the named records by the indexes, and walking every record once. It only reads."
     },
     "write_ledger_reclaim_plan": {
       "owner": "ledger",

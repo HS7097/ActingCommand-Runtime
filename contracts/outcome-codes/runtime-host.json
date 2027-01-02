@@ -10117,9 +10117,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan request file, whose refused member is field (empty: the file itself). Nothing was read or written for it.",
-      "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, the root did not support frame queries, or the archive-plan range was empty, reversed or longer than 4096 records. For reclaim-plan: the request cannot be read or holds an unknown member, it names both a profile and cutoffs or neither, the cutoffs are out of order or later than the ledger's newest record, out_dir is not an empty folder, or files_list is missing for a copy, given for a stopped root or no list of files.",
-      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records. For reclaim-plan correct the member field names and run it again with an empty out_dir."
+      "description": "Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan request, whose refused member is field (empty: the request file itself). No file of a plan was written. Most of a request is refused before the state root is touched; no_frames_in and an observations_before_unix_ms later than the newest record are refused once the root is held, so that a stopped root's owner journal then has the open and close records of the pass, and the latter after the ledger's head was read.",
+      "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, the root did not support frame queries, or the archive-plan range was empty, reversed or longer than 4096 records. For reclaim-plan: the request cannot be read or holds an unknown member, it names both a profile and cutoffs or neither, the cutoffs are out of order or later than the ledger's newest record, out_dir is not an empty folder, files_list is missing for a copy, given for a stopped root or no list of files, or no_frames_in does not name a frame folder the plan is given no frame of, or names one it is given frames of.",
+      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records. For reclaim-plan correct the member field names and run it again with an empty out_dir. Name a folder in no_frames_in only after looking that it holds no frame: a folder that is missing and a list that is not whole look the same to the plan, which then lets go what the frames would keep."
     },
     "maintenance_check_interrupted": {
       "category": "error",
@@ -11090,8 +11090,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The file ledger-copy.json marks a state root as a copy taken of a running Runtime's, and it cannot be read as such a mark or does not match the root beside it: field names the member (empty: the file itself). Nothing was read of the ledger.",
-      "common_causes": "The copy was not finished, the mark has another schema or an unknown member, a file of the state database is longer or shorter than the mark says or is not in it, or the ledger's newest record is another than the mark names.",
+      "description": "The file ledger-copy.json marks a state root as a copy taken of a running Runtime's, and it cannot be read as such a mark or does not match the root beside it: field names the member (empty: the file itself). No file of a plan was written. Only source_head_sequence is compared after the ledger's head was read; everything else is refused before the ledger is opened.",
+      "common_causes": "The copy was not finished, the mark has another schema or an unknown member, a file of the state database is longer or shorter than the mark says or is not in it, the request names another list of files than the mark, or the ledger's newest record is another than the mark names.",
       "handling": "Take the copy again with the program that made it and let it write the mark last. Do not write or correct ledger-copy.json by hand, and never put one into a state root a Runtime uses: a root without it is taken for a stopped one."
     },
     "ledger_open_slow": {
