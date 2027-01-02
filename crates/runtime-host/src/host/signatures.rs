@@ -12,6 +12,14 @@ use actingcommand_ledger::signatures::{
 };
 use actingcommand_ledger::{GlobalLedgerError, GlobalLedgerEvidenceConfig};
 
+/// #285 S2: the longest database files, in bytes together, of an input root a match reads: 512 MiB,
+/// what one maintenance pass reads unless it is given more (`MaintenanceLimits`). The match opens
+/// its input whole, inside the running Runtime and at no pace: SQLite's check of the whole file, then
+/// every record kept in memory. A match itself takes at most the first 16,384 records and 32 MiB of
+/// them (`contracts/diagnostic-signatures.md`), so a longer input costs the Runtime more than a match
+/// can use; `actingledger signatures` reads it in a process of its own.
+const INPUT_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
+
 impl HostShared {
     fn current_signature_catalog(&self) -> Result<SignatureCatalog, RequestFailure> {
         let through = self
@@ -105,6 +113,9 @@ impl HostShared {
                 .map_err(signature_ledger_error)?;
         let catalog = SignatureCatalog::from_prefix(&catalog_prefix);
         let root = Path::new(&request.input_state_root);
+        // #285 S2: a large input, the Runtime's own state root among them, is refused before
+        // anything of it is read.
+        GlobalLedger::admit_whole_read(root, INPUT_LIMIT_BYTES).map_err(signature_input_refused)?;
         // Workflow #375 R5b: each artifact is verified separately; one that does not verify
         // (a frame deleted by hand) makes the page incomplete evidence, recorded as a Warning,
         // instead of failing the whole opening.
@@ -167,4 +178,18 @@ fn relayed_signature_request_error(relayed_code: &'static str) -> RequestFailure
         RuntimeReceiptState::Denied,
         None,
     )
+}
+
+/// #285 S2: an input the match does not read: the request alone is refused, its outcome with the
+/// values the ledger attached (the input's bytes and the limit).
+fn signature_input_refused(error: GlobalLedgerError) -> RequestFailure {
+    let mut refused = relayed_signature_request_error(error.code());
+    if let Some(values) = error.outcome_values() {
+        *refused.error = refused
+            .error
+            .as_ref()
+            .clone()
+            .with_outcome_values(|_| values.clone());
+    }
+    refused
 }

@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = []
+# #285 S2: the count of the databases a thread opened and checked whole (`DatabaseOpenCounter`),
+# for tests in other crates.
+test-hooks = []
+
 [dependencies]
 actingcommand-contract = { workspace = true }
 rusqlite = { workspace = true, features = ["backup", "hooks"] }

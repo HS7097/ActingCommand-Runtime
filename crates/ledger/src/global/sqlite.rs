@@ -1076,6 +1076,8 @@ impl From<RuntimeDatabaseError> for GlobalLedgerError {
     fn from(error: RuntimeDatabaseError) -> Self {
         let mut converted = Self::fatal(error.code(), error.operation());
         converted.detail = error.detail().map(str::to_owned);
+        // #285 S2: and the values it attached (the sizes of a refused read of the whole file).
+        converted.values = error.outcome_values().cloned().map(Box::new);
         converted
     }
 }

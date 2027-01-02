@@ -38,6 +38,10 @@ pub struct OwnerUnlockFailure {
 /// `installation_root`: Workflow #453 S11, the installation root the command runs from, if any:
 /// before the owner lock is taken the state root's installation record is checked as a start
 /// checks it, and nothing is minted or claimed.
+///
+/// `limits`: #285 S2, what a start's ledger open is held to (`ledger_open_limits`). Only the record
+/// of the unlock is held to them, so a failure to have them is that record's, looked at once the
+/// unlock stands: nothing but the owner journal and its lock decides whether the owner is unlocked.
 pub(crate) fn run(
     root: &Path,
     installation_root: Option<&Path>,
@@ -45,6 +49,7 @@ pub(crate) fn run(
     clock: Arc<dyn RuntimeClock>,
     actor: OwnerUnlockActor,
     confirmed: bool,
+    limits: RuntimeHostResult<MaintenanceLimits>,
 ) -> Result<OwnerUnlockReceipt, OwnerUnlockFailure> {
     let refused = |error| OwnerUnlockFailure {
         error,
@@ -56,11 +61,13 @@ pub(crate) fn run(
     let unlocked = unlock_retained_owner(root, confirmed).map_err(refused)?;
     // The fact is recorded under the still-held owner lock. No new epoch is acquired, so
     // the confirmed epoch remains the last record and the next start takes it over.
-    record(root, salt, clock, actor, &unlocked).map_err(|error| OwnerUnlockFailure {
-        error,
-        stage: HostLocation::UnlockOwnerLedger.location(),
-        journal_appended: true,
-    })?;
+    limits
+        .and_then(|limits| record(root, salt, clock, limits, actor, &unlocked))
+        .map_err(|error| OwnerUnlockFailure {
+            error,
+            stage: HostLocation::UnlockOwnerLedger.location(),
+            journal_appended: true,
+        })?;
     Ok(OwnerUnlockReceipt {
         owner_epoch: unlocked.owner_epoch,
         previous_resource_disposition: unlocked.previous_resource_disposition,
@@ -68,18 +75,24 @@ pub(crate) fn run(
     })
 }
 
+/// Opens the existing ledger as a start does and appends the fact. #285 S2: that open runs no check
+/// of the whole database file, whose time grows with the file and which no deadline stops: while it
+/// ran the unlock already stood, the owner lock was still held here and nothing could start. The
+/// open authenticates what a start's authenticates (the keyed meta row, the end of the stored rows
+/// and the newest records), and its deadline counts from the opened database, as a start's does.
 fn record(
     root: &Path,
     salt: &[u8],
     clock: Arc<dyn RuntimeClock>,
+    limits: MaintenanceLimits,
     actor: OwnerUnlockActor,
     unlocked: &OwnerUnlock,
 ) -> RuntimeHostResult<()> {
     let events = RuntimeEvents::new(salt, Arc::clone(&clock))?;
-    let limits = MaintenanceLimits::default();
-    let deadline = limits.deadline().map_err(database_error)?;
     // Existing storage only: the retained owner already ran on this root.
-    let database = Arc::new(RuntimeDatabase::open_existing(root, false).map_err(database_error)?);
+    let database =
+        Arc::new(RuntimeDatabase::open_existing_for_start(root).map_err(database_error)?);
+    let deadline = limits.deadline().map_err(database_error)?;
     let maintenance =
         LedgerMaintenance::acquire(root, false, limits, deadline).map_err(ledger_error)?;
     if !maintenance.formal_ready(&database).map_err(ledger_error)? {

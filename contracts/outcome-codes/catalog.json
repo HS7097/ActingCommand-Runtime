@@ -10645,7 +10645,7 @@
     },
     "install_refusal": {
       "description": "Why an installation or rescue command refused work or reported failure. The operation, its journal and any linked failures determine which changes took effect and whether recovery remains unfinished.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "not_single_location": {
           "description": "The root is no single-location root: runtime\\BUILD-MANIFEST.json is not a file."
@@ -10708,7 +10708,7 @@
           "description": "A running daemon was found under the installation root where the operation required it to be stopped."
         },
         "owner_lock_held": {
-          "description": "The operation found an owner lock on the state root or could not complete the unlock-owner request. Inspect the linked failure; this reason alone does not identify a running daemon."
+          "description": "The operation found the owner lock of the state root held. This reason alone does not identify a running daemon: an offline command of actingd holds the lock too while it works, such as an unlock-owner that is still running."
         },
         "processes_unreadable": {
           "description": "The command could not determine the running state from the process list, owner record, Runtime status or current configuration selection."
@@ -10793,6 +10793,9 @@
         },
         "state_root_claim_unanswered": {
           "description": "The Lab's rescue module's state-root claim got no report from the live build's actingd claim-state-root (contracts/state-root-installation.md, \"Handing a state root over\"): it did not run (the child's failure as the caused_by link), printed no report (a build before 0.12.60 refuses the subcommand as a start's arguments: foreign_other_error with the exit code and stderr), or was still running at install.child.check_config_timeout_ms and was left running (pid and config_key). path is the state root. Whether actingd handed the state root over is then not known: run the row again once no actingd runs; a hand-over that was done answers that nothing changed. (Workflow #453 S12, since 0.12.60)"
+        },
+        "unlock_unanswered": {
+          "description": "The Lab's rescue module's unlock got no report from the live build's actingd unlock-owner (contracts/actingd-unlock-owner.md, \"Through the Lab\"): it did not run (the child's failure as the caused_by link), printed no report (foreign_other_error with the exit code and stderr), or was still running at install.child.check_config_timeout_ms and was left running (pid and config_key). path is the state root. Result: the release may stand all the same, because actingd records it in the owner journal first and writes the ledger after that. The answer's released says whether the journal holds it, null when that cannot be read, and its owner_lock whether the lock is held. Operation: while the process pid runs and owner_lock is locked, it holds the lock and nothing can start on the state root, so wait for it to end and neither end it nor unlock again; then start the Runtime when released is true, and unlock again only when it is false. (#285 S2, since 0.12.205)"
         },
         "place_authorization_missing": {
           "description": "The Lab's rescue module's place of a plan that changes something names no authorization: --authorization is absent or blank (contracts/install-cli.md, \"The authorization a placement names\"). plan_id and game name the plan. Only --plan and a plan that changes nothing need none; the tool records a reference and grants nothing, so it never supplies one. Refused after the plan and before the hold: nothing was paused or written, no journal begun. (Workflow #463 S3-2, since 0.12.64)"

@@ -793,6 +793,10 @@ pub struct RuntimeHostConfig {
     /// contract's `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS`.
     #[cfg(test)]
     query_runs_window_rows_for_test: Option<u64>,
+    /// #285 S2, test only: the most `ledger-maintenance verify --full` reads whole, in place of
+    /// `WHOLE_READ_LIMIT_BYTES`.
+    #[cfg(test)]
+    full_verify_limit_bytes_for_test: Option<u64>,
     /// #480 PG-1, test only: how long after its start an instance pause's drain and grace
     /// deadlines both come, in place of the request's drain timeout and the grace after it.
     #[cfg(test)]
@@ -950,6 +954,8 @@ impl RuntimeHostConfig {
             adb_baseline_wait_for_test: None,
             #[cfg(test)]
             query_runs_window_rows_for_test: None,
+            #[cfg(test)]
+            full_verify_limit_bytes_for_test: None,
             #[cfg(test)]
             scheduling_pause_deadlines_for_test: None,
             #[cfg(test)]
@@ -1181,6 +1187,15 @@ impl RuntimeHostConfig {
     #[cfg(test)]
     pub(crate) fn with_query_runs_window_rows_for_test(mut self, rows: u64) -> Self {
         self.query_runs_window_rows_for_test = Some(rows);
+        self
+    }
+
+    /// #285 S2, test only: `ledger-maintenance verify --full` refuses a formal root whose database
+    /// files are longer than `bytes` together instead of `WHOLE_READ_LIMIT_BYTES`, so a test
+    /// reaches the refusal without a file of that size.
+    #[cfg(test)]
+    pub(crate) fn with_full_verify_limit_bytes_for_test(mut self, bytes: u64) -> Self {
+        self.full_verify_limit_bytes_for_test = Some(bytes);
         self
     }
 
@@ -1857,14 +1872,23 @@ impl RuntimeHost {
             }
             _ => None,
         };
+        // #285 S2: a formal root longer than this is refused before `--full` reads it.
+        let full_limit_bytes = actingcommand_runtime_database::WHOLE_READ_LIMIT_BYTES;
+        #[cfg(test)]
+        let full_limit_bytes = config
+            .full_verify_limit_bytes_for_test
+            .unwrap_or(full_limit_bytes);
         crate::ledger_maintenance::run(
             &config.state_root,
             config.installation_root.as_deref(),
             &config.secret_fingerprint_salt,
             config.clock,
             request,
-            frame_query,
-            bounded_tail,
+            crate::ledger_maintenance::VerifyReads {
+                frame_query,
+                bounded_tail,
+                full_limit_bytes,
+            },
         )
     }
 
@@ -1922,6 +1946,8 @@ impl RuntimeHost {
         actor: actingcommand_contract::OwnerUnlockActor,
         confirmed: bool,
     ) -> Result<crate::OwnerUnlockReceipt, crate::OwnerUnlockFailure> {
+        // #285 S2: the record of the unlock is written within the deadline of a start's ledger open.
+        let limits = ledger_observer_section(&config).map(|section| ledger_open_limits(&section));
         crate::owner_unlock::run(
             &config.state_root,
             config.installation_root.as_deref(),
@@ -1929,6 +1955,7 @@ impl RuntimeHost {
             config.clock,
             actor,
             confirmed,
+            limits,
         )
     }
 
@@ -10311,7 +10338,7 @@ pub(crate) fn ledger_open_slow_outcome(
 
 /// P0-LO: the maintenance limits of the start's ledger open, whose deadline is
 /// `ledger_observer.open_timeout_ms` (in whole seconds, rounded up, as the limits count it); the
-/// other limits keep their defaults.
+/// other limits keep their defaults. #285 S2: and of `unlock-owner`'s, which opens as a start does.
 fn ledger_open_limits(
     section: &actingcommand_runtime_config::LedgerObserverConfig,
 ) -> actingcommand_runtime_database::MaintenanceLimits {

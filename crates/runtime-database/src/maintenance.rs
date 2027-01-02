@@ -9,6 +9,12 @@ use std::time::Instant;
 const MANIFEST_FILE: &str = "backup.json";
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 
+/// #285 S2: the most an offline command reads whole ([`RuntimeDatabase::admit_whole_read`]) unless
+/// its caller asks for more: 4 GiB, the most any maintenance pass may be given. A whole-file check
+/// that reads 50 MiB/s takes about 80 s for it, two thirds of a maintenance pass's 120 s, and the
+/// records read after that check are all kept in memory.
+pub const WHOLE_READ_LIMIT_BYTES: u64 = MaintenanceLimits::MAX_ALLOWED_BYTES;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaintenanceLimits {
@@ -154,23 +160,56 @@ impl DatabaseBackup {
     }
 }
 
+/// The lengths of the main file and its write-ahead log in `root`, opening neither. Only an absent
+/// log is `None`.
+fn database_file_bytes(root: &Path) -> RuntimeDatabaseResult<(u64, Option<u64>)> {
+    require_regular_directory(root)?;
+    let main = root.join(DATABASE_FILE);
+    require_regular_file(&main)?;
+    let inspect = DatabaseLocation::InspectMaintenanceMaterial.location();
+    let main_file_bytes = fs::metadata(&main)
+        .map_err(|error| io(inspect, &error))?
+        .len();
+    let wal_file_bytes = match fs::symlink_metadata(root.join(format!("{DATABASE_FILE}-wal"))) {
+        Ok(info) if info.is_file() && !is_link_or_reparse(&info) => Some(info.len()),
+        Ok(_) => return Err(failure(DatabaseCode::MaintenancePathUnsafe.code(), inspect)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(io(inspect, &error)),
+    };
+    Ok((main_file_bytes, wal_file_bytes))
+}
+
 impl RuntimeDatabase {
+    /// #285 S2: refuses a read of the whole state database in `root` before it begins when the main
+    /// file and its write-ahead log together are longer than `limit_bytes`:
+    /// `state_database_whole_read_too_large` with the bytes measured and the limit. Such a read is
+    /// SQLite's check of the whole file (`open_existing`), whose time no deadline bounds, or one
+    /// that keeps every record. This looks at the files' lengths and opens neither, so a refused
+    /// read has read nothing; files exactly as long as the limit pass.
+    pub fn admit_whole_read(root: &Path, limit_bytes: u64) -> RuntimeDatabaseResult<()> {
+        const CODE: DatabaseCode = DatabaseCode::StateDatabaseWholeReadTooLarge;
+        const OPERATION: DatabaseLocation = DatabaseLocation::OpenExistingDatabase;
+        let (main_file_bytes, wal_file_bytes) = database_file_bytes(root)?;
+        let actual_bytes = main_file_bytes.saturating_add(wal_file_bytes.unwrap_or(0));
+        if actual_bytes <= limit_bytes {
+            return Ok(());
+        }
+        Err(failure(CODE.code(), OPERATION.location())
+            .with_detail(format!(
+                "actual_bytes={actual_bytes};limit_bytes={limit_bytes}"
+            ))
+            .with_outcome(
+                actingcommand_contract::outcome::Outcome::new(CODE)
+                    .operation(OPERATION)
+                    .actual_bytes(actual_bytes)
+                    .limit_bytes(limit_bytes),
+            ))
+    }
+
     /// #285 D2a: only under the stopped Runtime owner and ledger locks. Measure the files before
     /// even a read-only SQLite open can create an empty WAL. Only an absent WAL is `None`.
     pub fn open_existing_for_usage(root: &Path) -> RuntimeDatabaseResult<(Self, DatabaseUsage)> {
-        require_regular_directory(root)?;
-        let main = root.join(DATABASE_FILE);
-        require_regular_file(&main)?;
-        let inspect = DatabaseLocation::InspectMaintenanceMaterial.location();
-        let main_file_bytes = fs::metadata(&main)
-            .map_err(|error| io(inspect, &error))?
-            .len();
-        let wal_file_bytes = match fs::symlink_metadata(root.join(format!("{DATABASE_FILE}-wal"))) {
-            Ok(info) if info.is_file() && !is_link_or_reparse(&info) => Some(info.len()),
-            Ok(_) => return Err(failure(DatabaseCode::MaintenancePathUnsafe.code(), inspect)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(io(inspect, &error)),
-        };
+        let (main_file_bytes, wal_file_bytes) = database_file_bytes(root)?;
         let database = Self::open_existing_unchecked(root)?;
         let count_op = DatabaseLocation::ReadBackupPageCount.location();
         let connection = database.connection(count_op)?;

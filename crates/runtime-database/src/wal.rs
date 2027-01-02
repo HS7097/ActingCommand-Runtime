@@ -112,6 +112,8 @@ impl RuntimeDatabase {
     /// `state_database_journal_invalid`); the shared connection is not touched.
     pub fn wal_checkpointer(&self, operation: Location) -> RuntimeDatabaseResult<WalCheckpointer> {
         let sql = |error: rusqlite::Error| RuntimeDatabaseError::sql(operation, &error);
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::opened();
         let connection = Connection::open_with_flags(
             &self.database_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,

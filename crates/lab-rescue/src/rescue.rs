@@ -4309,12 +4309,50 @@ fn configuration(
     Ok((value, settings))
 }
 
+/// #285 S2: what an `unlock` that did not end done leaves, as members of its answer. `owner_lock` is
+/// the owner lock as it is now (`locked`, `unlocked` or `missing`; `null` when the journal could not
+/// be read, with that failure as `owner_journal_unread`). `released` is whether the owner journal
+/// holds the release: as actingd reported it (`told`), else by the journal's last record, which
+/// nobody can read while the lock is held: `null` then, for the release is written first and the
+/// command goes on holding the lock.
+fn owner_after_unlock(members: &mut Map<String, Value>, state_root: &Path, told: Option<bool>) {
+    use crate::watchdog::decide::{Journal, OwnerLock};
+    const CONFIRMED_CLOSED: &str = "confirmed_closed";
+    let (lock, recorded, unread) = match crate::watchdog::observe::owner_journal(state_root) {
+        Ok((OwnerLock::Missing, _)) => (Some(OwnerLock::Missing), Some(false), None),
+        Ok((lock, Journal::Record { record, .. })) => (
+            Some(lock),
+            Some(record.resource_disposition.as_deref() == Some(CONFIRMED_CLOSED)),
+            None,
+        ),
+        Ok((lock, Journal::Absent)) => (Some(lock), None, None),
+        Ok((lock, Journal::Unrecognised { failure })) => (Some(lock), None, Some(failure)),
+        Err(failure) => (None, None, Some(failure)),
+    };
+    members.insert("released".to_owned(), json!(told.or(recorded)));
+    members.insert("owner_lock".to_owned(), json!(lock.map(OwnerLock::as_str)));
+    if let Some(failure) = unread {
+        members.insert(
+            "owner_journal_unread".to_owned(),
+            cli_line::warning(&failure),
+        );
+    }
+}
+
 /// `unlock`: actingd's `unlock-owner` for the root's state root, run from the live build, with
 /// the initiator as `--actor` (§5: the caller passes no confirmation; since Workflow #434 LAB-7
 /// actingd's `unlock-owner` takes none either, running it is the confirmation). actingd's report
-/// is the answer.
+/// is the answer. #285 S2: an unlock that is not done also says whether the owner was released all
+/// the same and whether its lock is still held ([`owner_after_unlock`]): actingd records the release
+/// before it writes the ledger, so an unlock can fail or outlast this command's wait with the release
+/// standing. No report from actingd is `install_command_refused` with `install_refusal`
+/// `unlock_unanswered` and the state root as `path`: the child's failure its cause, or, for a child
+/// still running at `install.child.check_config_timeout_ms`, which is left running, its `pid` and
+/// that key.
 fn unlock(context: &Context<'_>) -> Exit {
     const UNLOCK: InstallLocation = InstallLocation::Unlock;
+    let state_root = &context.location.state_root;
+    let unanswered = || install::refusal(UNLOCK, InstallRefusal::UnlockUnanswered).path(state_root);
     let run = || -> Result<Exit, Outcome> {
         let (_, settings) = configuration(context, UNLOCK)?;
         let program = context
@@ -4334,14 +4372,25 @@ fn unlock(context: &Context<'_>) -> Exit {
                 context.initiator.as_str(),
             ],
             Deadline::check_config(&settings),
-        )
-        // actingd's command did not answer: the owner lock is as it was.
-        .map_err(|failure| {
-            failure.onto(
-                install::refusal(UNLOCK, InstallRefusal::OwnerLockHeld)
-                    .path(&context.location.state_root),
-            )
-        })?;
+        );
+        let members_of = |report: Value| {
+            let mut members = Map::new();
+            members.insert("report".to_owned(), report);
+            members.insert(
+                "actor".to_owned(),
+                Value::String(context.initiator.as_str().to_owned()),
+            );
+            members
+        };
+        let ran = match ran {
+            Ok(ran) => ran,
+            Err(failure) => {
+                let mut members = members_of(Value::Null);
+                owner_after_unlock(&mut members, state_root, None);
+                let refused = failure.onto(unanswered());
+                return Ok(cli_line::receipt(members, &refused, true));
+            }
+        };
         let report = serde_json::from_slice::<Value>(files::without_bom(&ran.stdout)).ok();
         let reported = report
             .as_ref()
@@ -4349,12 +4398,10 @@ fn unlock(context: &Context<'_>) -> Exit {
                 serde_json::from_value::<OutcomeEnvelope>(report["outcome"].clone()).ok()
             })
             .map(OutcomeEnvelope::into_outcome);
-        let mut members = Map::new();
-        members.insert("report".to_owned(), report.unwrap_or(Value::Null));
-        members.insert(
-            "actor".to_owned(),
-            Value::String(context.initiator.as_str().to_owned()),
-        );
+        let told = report
+            .as_ref()
+            .and_then(|report| report["journal_appended"].as_bool());
+        let mut members = members_of(report.unwrap_or(Value::Null));
         Ok(match (ran.exit_code, reported) {
             (Some(0), Some(reported)) => cli_line::success(
                 members,
@@ -4362,8 +4409,15 @@ fn unlock(context: &Context<'_>) -> Exit {
                     .installation_changed(true)
                     .link(CauseRelation::Related, reported),
             ),
-            (_, Some(reported)) => cli_line::receipt(members, &reported, true),
-            (_, None) => cli_line::receipt(members, &programs::exited(&ran), true),
+            (_, Some(reported)) => {
+                owner_after_unlock(&mut members, state_root, told);
+                cli_line::receipt(members, &reported, true)
+            }
+            (_, None) => {
+                owner_after_unlock(&mut members, state_root, told);
+                let refused = unanswered().joined(CauseRelation::CausedBy, programs::exited(&ran));
+                cli_line::receipt(members, &refused, true)
+            }
         })
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
