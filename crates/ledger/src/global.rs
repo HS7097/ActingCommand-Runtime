@@ -63,6 +63,7 @@ pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 pub use sqlite::scrub::SteppingScrubClock;
 pub use sqlite::scrub::{
     LedgerScrubClock, LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerScrubStop,
+    LedgerTableCheckLimits,
 };
 // The background copy of the write-ahead log, and what the storage threads hand to actingd.
 pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};

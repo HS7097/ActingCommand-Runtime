@@ -3462,6 +3462,30 @@
       "type": "vocab:ledger_check_interruption",
       "description": "The log limit or Runtime end recorded with interrupted_at_unix_ms. A memory or budget warning leaves this pair unchanged (contracts/ledger-observer.md §15, since 0.12.196)."
     },
+    "check_deferrals": {
+      "type": "list<integer>",
+      "description": "For each table of check_tables_left, in the same order, how many times in a row the background check put it off or did not begin it since it was last found sound; 0 for one that was not. Absent while all are 0. A restart goes on counting (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_not_begun": {
+      "type": "list<integer>",
+      "description": "For each table of check_tables_left, in the same order, how many times in a row the background check did not begin it for its estimate, since it was last begun; 0 for one that it did not skip so. At ledger_observer.scrub_table_check_deferrals_warn it is begun in its next turn whatever is estimated. Absent while all are 0. A restart goes on counting (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_table": {
+      "type": "name",
+      "description": "The table of the database file that a record of the ledger's background check is about (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_read_bytes": {
+      "type": "integer",
+      "description": "About how many bytes the background check reads of check_table with its indexes, by an estimate that reads a few pages of each tree (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "check_read_ms": {
+      "type": "duration_ms",
+      "description": "How long the background check is expected to read check_table, at its configured pace or by what its latest check of that table since the Runtime started says (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
+    "wal_bytes_per_second": {
+      "type": "integer",
+      "description": "The bytes commits added to the database's write-ahead log a second, over the latest ledger_observer.scrub_table_check_estimate_window_ms or since the Runtime started while that is shorter (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
     "capacity_purposes": {
       "type": "list<vocab:capacity_purpose>",
       "description": "What the volume that closed the disk capacity gate is used for, on capacity_gate_closed; the capacity sample of the perf.summary beside it names the volume by the same words (contracts/capacity-admission.md \"While the gate is closed\", since 0.12.198)."

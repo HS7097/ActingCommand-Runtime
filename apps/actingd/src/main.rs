@@ -321,7 +321,11 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// what the search read; `INFO actingd: ledger_check_round_ended …` and, once a day while no round
     /// ends, `WARN actingd: ledger_check_overdue …`. Since 0.12.200 also `INFO actingd:
     /// ledger_check_progress at=table table=… elapsed_ms=…` for each table of the file found sound, and
-    /// `… at=log table=… wal_bytes=…` when the log grew long while one was read.
+    /// `… at=log table=… wal_bytes=…` when the log grew long while one was read. Since 0.12.205
+    /// `WARN actingd: ledger_check_table_deferred table=… deferrals=… cause=…` for a table put off
+    /// again and again, and, with an estimate before each table, `… at=estimate table=…` for one that
+    /// is begun and `INFO actingd: ledger_check_table_not_begun table=…` for one that is not, and `WARN
+    /// actingd: ledger_check_estimate_failed table=… error=…` when a statement of that estimate failed.
     fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&daemon_lines(outcome, Some(developer)));
     }

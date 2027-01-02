@@ -14,7 +14,11 @@ use crate::ledger_observer::{
     FLUSH_BATCH_RECORDS, FLUSH_BATCH_RECORDS_BUSY, FLUSH_LAG_WARN_MS, HEALTH_PROBE_INTERVAL_MS,
     OPEN_TIMEOUT_MS, OPEN_WARN_RATIO_MILLI, PROBE_INTERVAL_MS, PROBE_SAMPLE_KEYS, READ_BUDGET_MS,
     REQUEST_INDEX_RECORDS, SCRUB_CHUNK_ROWS, SCRUB_OVERDUE_DAYS, SCRUB_PASS_INTERVAL_MS,
-    SCRUB_PROGRESS_INTERVAL_MS, SCRUB_ROWS_PER_SECOND, SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
+    SCRUB_PROGRESS_INTERVAL_MS, SCRUB_ROWS_PER_SECOND, SCRUB_TABLE_CHECK_BURST_BYTES,
+    SCRUB_TABLE_CHECK_BYTES_PER_SECOND, SCRUB_TABLE_CHECK_DEFERRALS_WARN,
+    SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS, SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI,
+    SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES, SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI,
+    SCRUB_TABLE_CHECK_MEMORY_YIELD_MIN_BYTES, SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
     SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES, SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS,
     TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS, WAL_CHECKPOINT_INTERVAL_MS, WAL_LIMIT_BYTES,
     WAL_OVER_LIMIT_MS, WRITE_ATTEMPTS, WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
@@ -173,13 +177,13 @@ fn ao1_keys_every_ledger_observer_key_has_its_contract_default() {
     // `scrub_whole_file_check_interval_ms`, `wal_checkpoint_interval_ms`, `wal_limit_bytes` and
     // `wal_over_limit_ms`, 0.12.196's `scrub_progress_interval_ms` and `scrub_overdue_days`,
     // 0.12.200's `scrub_whole_file_check_wal_limit_bytes`, and 0.12.205's
-    // `fact_snapshot_interval_ms`.
+    // `fact_snapshot_interval_ms` and eight `scrub_table_check_*`.
     assert_eq!(
         parameters
             .iter()
             .filter(|parameter| parameter.key.starts_with("ledger_observer."))
             .count(),
-        43
+        51
     );
 
     let config = from_file(json!({}));
@@ -939,6 +943,187 @@ fn fact_snapshot_c1_the_interval_is_ten_minutes_unless_set_and_is_refused_out_of
         );
     }
     assert_eq!(interval(&running), 120_000);
+}
+
+// Since 0.12.205 (`actingd-config` revision 81): what the scrub's check of a table may use, whether it
+// estimates before each, and after how many deferrals in a row it warns, are read from the defaults
+// file, where the first six are what was fixed before, and from explicit values, are read when the
+// ledger opens (an instruction is refused), and are refused outside their ranges, and so are a greatest
+// yield line below the least and a window too short to measure in.
+#[test]
+fn scrub_c3_the_table_check_keys_default_to_the_fixed_values_and_refuse_out_of_range_values() {
+    // (key, member, default, least, greatest), in the order of `values`.
+    let keys: [(&str, &str, u64, u64, u64); 7] = [
+        (
+            SCRUB_TABLE_CHECK_BYTES_PER_SECOND,
+            "scrub_table_check_bytes_per_second",
+            32 * 1_048_576,
+            1_048_576,
+            1_073_741_824,
+        ),
+        (
+            SCRUB_TABLE_CHECK_BURST_BYTES,
+            "scrub_table_check_burst_bytes",
+            4 * 1_048_576,
+            65_536,
+            268_435_456,
+        ),
+        (
+            SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI,
+            "scrub_table_check_memory_yield_milli",
+            125,
+            10,
+            500,
+        ),
+        (
+            SCRUB_TABLE_CHECK_MEMORY_YIELD_MIN_BYTES,
+            "scrub_table_check_memory_yield_min_bytes",
+            512 * 1_048_576,
+            67_108_864,
+            68_719_476_736,
+        ),
+        (
+            SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES,
+            "scrub_table_check_memory_yield_max_bytes",
+            8_192 * 1_048_576,
+            67_108_864,
+            68_719_476_736,
+        ),
+        (
+            SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI,
+            "scrub_table_check_memory_resume_milli",
+            1_250,
+            1_000,
+            2_000,
+        ),
+        (
+            SCRUB_TABLE_CHECK_DEFERRALS_WARN,
+            "scrub_table_check_deferrals_warn",
+            3,
+            2,
+            100,
+        ),
+    ];
+    let values = |config: &EffectiveConfig| {
+        let section = config.ledger_observer().expect("the section in effect");
+        [
+            section.scrub_table_check_bytes_per_second,
+            section.scrub_table_check_burst_bytes,
+            section.scrub_table_check_memory_yield_milli,
+            section.scrub_table_check_memory_yield_min_bytes,
+            section.scrub_table_check_memory_yield_max_bytes,
+            section.scrub_table_check_memory_resume_milli,
+            section.scrub_table_check_deferrals_warn,
+        ]
+    };
+    let window = |config: &EffectiveConfig| {
+        config
+            .ledger_observer()
+            .expect("the section in effect")
+            .scrub_table_check_estimate_window_ms
+    };
+    let defaulted = from_file(json!({}));
+    defaulted
+        .check(&context())
+        .expect("the defaults pass the check");
+    assert_eq!(
+        values(&defaulted),
+        keys.map(|(_, _, default, _, _)| default)
+    );
+    assert_eq!(window(&defaulted), 0, "no estimate");
+    let parameters = render(json!({})).expect("the defaults resolve");
+    for (key, ..) in keys {
+        let parameter = parameters
+            .iter()
+            .find(|parameter| parameter.key == key)
+            .unwrap_or_else(|| panic!("no parameter {key}"));
+        assert_eq!(parameter.source, ConfigParameterSource::Default, "{key}");
+        assert!(!parameter.settable, "{key}");
+    }
+
+    // The least and the greatest of every range together, and nothing beyond them.
+    for greatest in [false, true] {
+        let mut section = json!({ "scrub_table_check_estimate_window_ms": 60_000 });
+        for (_, member, _, least, most) in keys {
+            section[member] = json!(if greatest { most } else { least });
+        }
+        let configured = from_file(section);
+        configured
+            .check(&context())
+            .expect("values at the ends of their ranges");
+        let expected = keys.map(|(_, _, _, least, most)| if greatest { most } else { least });
+        assert_eq!(values(&configured), expected);
+        assert_eq!(window(&configured), 60_000);
+    }
+    for (key, member, _, least, most) in keys {
+        for value in [least - 1, most + 1] {
+            let refused = render(json!({ (member): value })).expect_err(key);
+            assert_eq!(
+                refused.failure_code(),
+                ConfigCode::ConfigValueInvalid,
+                "{key} {value}"
+            );
+            assert_eq!(refused.config_key(), key, "{key} {value}");
+            assert_eq!(
+                refused.problem(),
+                Some(ConfigValueProblem::OutOfRange),
+                "{key} {value}"
+            );
+        }
+    }
+
+    // A window is a minute at least and a day at most; a greatest line is not below the least, here
+    // its default of 512 MiB.
+    let refused = render(json!({ "scrub_table_check_estimate_window_ms": 86_400_001 }))
+        .expect_err("more than a day");
+    assert_eq!(refused.config_key(), SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS);
+    assert_eq!(refused.problem(), Some(ConfigValueProblem::OutOfRange));
+    for (section, key) in [
+        (
+            json!({ "scrub_table_check_estimate_window_ms": 1 }),
+            SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS,
+        ),
+        (
+            json!({ "scrub_table_check_estimate_window_ms": 59_999 }),
+            SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS,
+        ),
+        (
+            json!({ "scrub_table_check_memory_yield_max_bytes": 536_870_911 }),
+            SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES,
+        ),
+    ] {
+        let refused = from_file(section)
+            .check(&context())
+            .expect_err("a rule of the section");
+        assert_eq!(refused.failure_code(), ConfigCode::ConfigValueInvalid);
+        assert_eq!(refused.config_key(), key);
+        assert_eq!(refused.problem(), Some(ConfigValueProblem::SectionCheck));
+    }
+
+    let stamp = InstructionStamp {
+        set_unix_ms: 1,
+        set_in_owner_epoch: "epoch".to_owned(),
+        request_id: "request".to_owned(),
+        channel: None,
+    };
+    for (key, value) in [
+        (SCRUB_TABLE_CHECK_BYTES_PER_SECOND, json!(67_108_864)),
+        (SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS, json!(3_600_000)),
+        (SCRUB_TABLE_CHECK_DEFERRALS_WARN, json!(5)),
+    ] {
+        let change = ConfigSettingChange {
+            key: key.to_owned(),
+            value: Some(value),
+        };
+        let refused = defaulted
+            .apply(&[change], &stamp, &context())
+            .expect_err("the key is read when the ledger opens");
+        assert_eq!(
+            refused.failure_code(),
+            ConfigCode::ConfigKeyNotSettable,
+            "{key}"
+        );
+    }
 }
 
 // Since 0.12.196 (`actingd-config` revision 73): how often the scrub records its progress and after

@@ -14,12 +14,81 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MIB: u64 = 1024 * 1024;
-const RATE: u128 = 32 * MIB as u128;
-const BURST: u128 = 4 * MIB as u128 * 1_000;
 const SLICE_MS: u64 = 50;
 // A long stretch without callbacks can overshoot the burst. Never pin the snapshot for
 // more than two seconds of repayment at a single observation, or carry an unbounded debt.
-const MAX_DEBT: u128 = BURST + RATE * 2_000;
+const MAX_REPAYMENT_MS: u128 = 2_000;
+
+/// What the check of a table may use (`ledger_observer.scrub_table_check_*`, since 0.12.205; the
+/// values of [`Self::default`] were fixed until then).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerTableCheckLimits {
+    /// The bytes it reads a second, by the estimate of this file.
+    pub bytes_per_second: u64,
+    /// What it may read at once before it waits.
+    pub burst_bytes: u64,
+    /// The share of the machine's physical memory, in thousandths, at or below which available
+    /// memory makes it yield, and the least and the greatest that line may be.
+    pub memory_yield_milli: u64,
+    pub memory_yield_min_bytes: u64,
+    pub memory_yield_max_bytes: u64,
+    /// The share of that line, in thousandths, which available memory must reach before a check that
+    /// yielded begins again.
+    pub memory_resume_milli: u64,
+}
+
+impl Default for LedgerTableCheckLimits {
+    fn default() -> Self {
+        Self {
+            bytes_per_second: 32 * MIB,
+            burst_bytes: 4 * MIB,
+            memory_yield_milli: 125,
+            memory_yield_min_bytes: 512 * MIB,
+            memory_yield_max_bytes: 8 * 1024 * MIB,
+            memory_resume_milli: 1_250,
+        }
+    }
+}
+
+impl LedgerTableCheckLimits {
+    /// Whether a check can go on within them at all: it reads something, and the line it resumes at
+    /// is not below the one it yields at.
+    pub(super) const fn hold_together(&self) -> bool {
+        self.bytes_per_second > 0
+            && self.burst_bytes > 0
+            && self.memory_yield_min_bytes <= self.memory_yield_max_bytes
+            && self.memory_resume_milli >= 1_000
+    }
+
+    /// Thousandths of a byte in a millisecond, which is bytes in a second.
+    fn rate(&self) -> u128 {
+        u128::from(self.bytes_per_second)
+    }
+
+    /// In thousandths of a byte, as the balance is kept.
+    fn burst(&self) -> u128 {
+        u128::from(self.burst_bytes) * 1_000
+    }
+
+    fn max_debt(&self) -> u128 {
+        self.burst() + self.rate() * MAX_REPAYMENT_MS
+    }
+
+    /// The available memory a check needs more than, and once it has yielded at least.
+    fn memory_line(&self, total_bytes: u64, recovering: bool) -> u64 {
+        let low = thousandths(total_bytes, self.memory_yield_milli)
+            .clamp(self.memory_yield_min_bytes, self.memory_yield_max_bytes);
+        if recovering {
+            thousandths(low, self.memory_resume_milli)
+        } else {
+            low
+        }
+    }
+}
+
+fn thousandths(value: u64, milli: u64) -> u64 {
+    u64::try_from(u128::from(value) * u128::from(milli) / 1_000).unwrap_or(u64::MAX)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Pressure {
@@ -65,21 +134,40 @@ enum Permit {
 
 /// One scrub thread owns this balance, across tables and passes. Keep thousandths of
 /// a byte so rounding the elapsed time never gives a free page per callback.
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) struct Budget {
+    limits: LedgerTableCheckLimits,
     used: u128,
+    /// All the bytes ever charged.
+    read: u128,
     last_ms: u64,
     recovering: bool,
 }
 
 impl Budget {
+    pub(super) const fn new(limits: LedgerTableCheckLimits) -> Self {
+        Self {
+            limits,
+            used: 0,
+            read: 0,
+            last_ms: 0,
+            recovering: false,
+        }
+    }
+
+    /// The bytes the checks have read so far, by this estimate.
+    pub(super) const fn read_bytes(&self) -> u128 {
+        self.read
+    }
+
     fn account(&mut self, now: u64, bytes: u128) -> Result<(), Pressure> {
         let elapsed = now
             .checked_sub(self.last_ms)
             .ok_or_else(|| unavailable("scrub budget clock moved backwards"))?;
         self.last_ms = now;
-        self.used =
-            (self.used.saturating_sub(RATE * u128::from(elapsed)) + bytes * 1_000).min(MAX_DEBT);
+        self.read += bytes;
+        let repaid = self.limits.rate() * u128::from(elapsed);
+        self.used = (self.used.saturating_sub(repaid) + bytes * 1_000).min(self.limits.max_debt());
         Ok(())
     }
 
@@ -100,8 +188,7 @@ impl Budget {
                 "invalid physical memory: total={total} available={available}"
             )));
         }
-        let low = (total / 8).clamp(512 * MIB, 8 * 1024 * MIB);
-        let limit = if self.recovering { low + low / 4 } else { low };
+        let limit = self.limits.memory_line(total, self.recovering);
         self.recovering = if self.recovering {
             available < limit
         } else {
@@ -128,11 +215,11 @@ impl Budget {
             let native = self.memory(clock)?;
             let now = clock.now_ms();
             self.account(now, 0)?;
-            let over = self.used.saturating_sub(BURST);
+            let over = self.used.saturating_sub(self.limits.burst());
             if over == 0 {
                 return Ok(Permit::Check { native });
             }
-            let delay = over.div_ceil(RATE).min(u128::from(SLICE_MS)) as u64;
+            let delay = over.div_ceil(self.limits.rate()).min(u128::from(SLICE_MS)) as u64;
             let due = now
                 .checked_add(delay)
                 .ok_or_else(|| unavailable("scrub budget deadline overflow"))?;

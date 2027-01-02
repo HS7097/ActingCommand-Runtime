@@ -390,7 +390,8 @@ takes the factor of the new mode. `full` is set only in the configuration file.
   (`log_over_limit`, `runtime_ended`). A table check deferred for low memory or an unavailable
   budget can also leave `phase: waiting`; read `ledger_check_memory_low` or
   `ledger_check_budget_unavailable` in the ledger's health records or the daemon log for the
-  reason. The Lab's reads ask for this status. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
+  reason. So can, since 0.12.205, a table that was not begun (`ledger_check_table_not_begun`); one
+  put off again and again is `ledger_check_table_deferred`. The Lab's reads ask for this status. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
   more optional members, read from memory, nothing in the ledger:
   - `memory`: `process {private_bytes, working_set_bytes, peak_working_set_bytes}`, the
     Runtime process's own counters (Windows `GetProcessMemoryInfo` on itself), sampled after the
