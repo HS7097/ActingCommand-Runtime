@@ -1054,12 +1054,12 @@ fn whole_file_check(
         let yield_now = warnings.iter().any(Option::is_some);
         let goes_on = others > 0 && !yield_now;
         let elapsed_ms = clock.now_ms().saturating_sub(began);
-        if matches!(
-            read,
-            Ok(TableRead::Sound | TableRead::Log { started: true, .. })
-        ) {
+        if let Ok(ended @ (TableRead::Sound | TableRead::Log { started: true, .. })) = &read {
             let read_bytes = check.budget.read_bytes().saturating_sub(read_before);
-            check.forecasts.table_read(&table, read_bytes, elapsed_ms);
+            let to_its_end = matches!(ended, TableRead::Sound);
+            check
+                .forecasts
+                .table_read(&table, read_bytes, elapsed_ms, to_its_end);
         }
         // How often in a row the table is put off now, if it is, and what put it off.
         let (mut times, mut why) = (None, None);

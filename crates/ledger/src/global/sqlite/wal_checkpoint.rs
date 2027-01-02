@@ -870,3 +870,70 @@ impl LogWatch {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One copy a second over a window of a minute, each leaving the log in a stretch and a length.
+    struct Copies {
+        growth: Growth,
+        now_ms: u64,
+    }
+
+    impl Copies {
+        fn saw(&mut self, stretch: u32, bytes: u64) {
+            self.growth.saw(self.now_ms, &Ok(Some(stretch)), bytes);
+            self.now_ms += 1_000;
+        }
+
+        /// What was added, and over how long.
+        fn added(&self) -> (u64, u64) {
+            let growth = self.growth.rate().expect("two copies have seen the log");
+            (growth.bytes, growth.over_ms)
+        }
+    }
+
+    #[test]
+    fn scrub_f3_the_logs_growth_is_what_commits_added_however_often_it_started_again() {
+        let mut copies = Copies {
+            growth: Growth::new(60_000),
+            now_ms: 0,
+        };
+        assert_eq!(copies.growth.rate(), Err(GrowthUnknown::Unmeasured));
+        // What the log held before the first copy is nobody's growth.
+        copies.saw(7, 900);
+        assert_eq!(copies.growth.rate(), Err(GrowthUnknown::Unmeasured));
+        copies.saw(7, 1_000);
+        assert_eq!(copies.added(), (100, 1_000));
+        // Started again, it holds only what was added since: shorter than before, unchanged, longer
+        // than before and as long as before.
+        copies.saw(8, 50);
+        copies.saw(8, 50);
+        assert_eq!(copies.added(), (150, 3_000));
+        copies.saw(9, 200);
+        copies.saw(10, 200);
+        assert_eq!(copies.added(), (550, 5_000));
+
+        // A quiet minute later nothing of that is recent.
+        while copies.now_ms <= 70_000 {
+            copies.saw(10, 200);
+        }
+        assert_eq!(copies.added(), (0, 60_000));
+
+        // A copy whose stretch cannot be read says so, and the measure begins anew after it.
+        let directory = tempfile::tempdir().expect("a directory");
+        let unreadable = RuntimeDatabase::open_existing(&directory.path().join("none"), true)
+            .map(|_| ())
+            .expect_err("no database there");
+        copies.growth.saw(copies.now_ms, &Err(unreadable), 300);
+        assert!(matches!(
+            copies.growth.rate(),
+            Err(GrowthUnknown::Unreadable { .. })
+        ));
+        copies.saw(10, 400);
+        assert_eq!(copies.growth.rate(), Err(GrowthUnknown::Unmeasured));
+        copies.saw(10, 500);
+        assert_eq!(copies.added(), (100, 1_000));
+    }
+}

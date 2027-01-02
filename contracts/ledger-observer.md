@@ -1554,6 +1554,14 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `scrub_progress_interval_ms` | 600 000 | ms | how often at most the scrub records how far its pass is, which is what the next open may read twice (0.12.196 below); `60000..=86400000` | SCRUB-1227, 0.12.196 |
 | `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.196 below); never before a day after a whole-file check fell due; `1..=365` | SCRUB-1227, 0.12.196 |
 | `scrub_whole_file_check_wal_limit_bytes` | 16 GiB | integer | the write-ahead log's limit while the whole-file check reads a table: above it the check gives that table's read snapshot back, and `wal_over_limit_ms` watches it in place of `wal_limit_bytes`, below which it may not lie (0.12.200 below); `16777216..=68719476736` | SCRUB-1228, 0.12.200 |
+| `scrub_table_check_bytes_per_second` | 32 MiB | integer | how many bytes a second the whole-file check reads of a table, by its estimate (the resource limits below; fixed until 0.12.205); `1048576..=1073741824` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_burst_bytes` | 4 MiB | integer | how many it may read at once before it waits (fixed until 0.12.205); `65536..=268435456` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_memory_yield_milli` | 125 | integer | the share of the physical memory, in thousandths, at or below which available memory makes it yield (an eighth, fixed until 0.12.205); `10..=500` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_memory_yield_min_bytes` | 512 MiB | integer | the least that line may be (fixed until 0.12.205); `67108864..=68719476736` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_memory_yield_max_bytes` | 8 GiB | integer | the greatest that line may be, never below the least (fixed until 0.12.205); `67108864..=68719476736` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_memory_resume_milli` | 1 250 | integer | the share of that line, in thousandths, which available memory must reach before a check that yielded begins again (fixed until 0.12.205); `1000..=2000` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_estimate_window_ms` | 0 | ms | over how long the write-ahead log's growth is measured, for the estimate before each table (0.12.205 below); `0`, no measure and no estimate, or `60000..=86400000` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_deferrals_warn` | 3 | integer | after how many deferrals of one table in a row `ledger_check_table_deferred` says so, and then after each as many more (0.12.205 below); `2..=100` | SCRUB-0102, 0.12.205 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -1885,8 +1893,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   - **A table the log stops is put off.** A log past the check's own limit ends the table's statement:
     `ledger_whole_file_check_stopped` (info), with that limit, and with the table last in
     `check_tables_left`. The check goes on with the other tables; the next pass's end reads what is
-    left, that one from its beginning. Repeated deferrals for the log have no warning of their
-    own: `ledger_check_overdue` says when the round has been missing for too long.
+    left, that one from its beginning. Until 0.12.205 repeated deferrals had no warning of their
+    own, only `ledger_check_overdue` once the round had been missing for too long.
   - **Between two tables the log is copied back first.** The next table begins once a round of the
     background copy has copied the whole log and the log is no longer than `wal_limit_bytes`, or no
     commit has touched it since. The check waits `wal_over_limit_ms` for that at most; then the
@@ -1906,14 +1914,17 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     SQLite page-cache misses multiplied by the database page size. It reads the size before
     the statement. The progress callback samples the counter without resetting it or running
     SQL. SQLite steps determine when to look, not how many bytes were read. The target is
-    32 MiB/s with a 4 MiB burst allowance shared across tables. An idle period cannot earn
+    `scrub_table_check_bytes_per_second` (32 MiB/s) with a burst allowance of
+    `scrub_table_check_burst_bytes` (4 MiB) shared across tables. An idle period cannot earn
     unlimited credit. Reads between callbacks, including overflow pages, can exceed the
     allowance. The target is not a measured throughput or a hard limit on disk I/O.
   - **Waiting and yielding.** A pacing wait checks the stop signal and write-ahead log in
     slices of at most 50 ms. On Windows it also checks available memory, and the priority
-    change is confined to the scrub thread during table checks. The low threshold is one eighth of
-    total physical memory, clamped to 512 MiB through 8 GiB. At or below it, the scrub yields.
-    After that it requires at least 125% of the low threshold to resume. The measurement is
+    change is confined to the scrub thread during table checks. The low threshold is
+    `scrub_table_check_memory_yield_milli` of total physical memory (one eighth), clamped to
+    `scrub_table_check_memory_yield_min_bytes` through `scrub_table_check_memory_yield_max_bytes`
+    (512 MiB through 8 GiB). At or below it, the scrub yields. After that it requires at least
+    `scrub_table_check_memory_resume_milli` of the low threshold (125%) to resume. The measurement is
     available memory on the machine, not the Runtime's heap. A failed Windows memory sample
     makes the budget unavailable. Other platforms use the SQLite read budget without the
     Windows memory and thread priority policies.
@@ -1941,6 +1952,57 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     A failed final sample or priority restoration does not invalidate a table already checked:
     the warning's `check_tables_left` can then be empty. Only `ledger_check_round_ended`
     marks a completed round. Resource deferral does not reset the overdue timer.
+- 0.12.205 (`actingd-config` revision 81): a large table's check that cannot end is not begun again
+  and again, and one that does not get its turn is said. At its read pace a table of a large database
+  holds its snapshot for an hour or more, and on a busy Runtime the log passes
+  `scrub_whole_file_check_wal_limit_bytes` before it ends; the table was then read for nothing at each
+  pass's end, and no check of it ever finished. What the checks read, and when a pass or a check
+  begins, is as before; with the defaults so is which tables it begins.
+  - **The estimate before a table** (only with `scrub_table_check_estimate_window_ms`). Right before a
+    table would be read, its turn come and the log copied back, the scrub works out what the log would
+    be when it ended: the log's length now, plus the time the table takes times the rate at which
+    commits lengthened the log lately. More than `scrub_whole_file_check_wal_limit_bytes`, and the
+    table is not begun: no snapshot, nothing read.
+    - *The table's bytes.* SQLite keeps no size of a table. Of each tree of the file, tables and
+      indexes, the scrub reads the way down to the first leaf (through `dbstat`, a few pages of each,
+      once for the checks after a pass); the children of those pages, multiplied, are about the tree's
+      leaves, and the overflow pages of that leaf about those of each. What all trees come to is
+      scaled to the pages the file has in use, which it knows exactly. A check reads the pages of a
+      table and its indexes once, and the table's own without its overflow pages a second time, for
+      its rows. It is an estimate: a table whose first rows are unlike the others is off, in
+      proportion, and so are the others then.
+    - *The time.* Those bytes at `scrub_table_check_bytes_per_second`. The latest check of the same
+      table in this open says better: one that read it to its end, what it took; one that the log
+      ended, the pace it read at, when that was slower than the target, for those bytes or a quarter
+      more than it had read, whichever is more. So a disk that does not reach the target, or a table
+      estimated too small, is known from the first attempt on.
+    - *The log's growth.* Each copy of the log sees its length; what was added since the one before is
+      the difference while the log goes on, and all of its length once it has started again from its
+      beginning, which the salt in the header of its file tells. The sum over the latest window, or
+      since the first copy of this open while that is shorter, over that time, is the rate. What a
+      process before left in the log does not count. An hour suits a large database: about as long as
+      its largest table takes.
+    - Where a part of it is not known (the copy does not run, a page on the way down is damaged) the
+      table is read, as without an estimate: damage is never what keeps a table from its check. A
+      statement of the estimate that fails is the scrub's finding, as any of its statements is.
+  - **What it says.** A table that is not begun is `ledger_check_table_not_begun` (info), a record and a
+    line: `check_table`, `check_read_bytes` and `check_read_ms`, the log's length now (`actual_bytes`),
+    its growth (`wal_bytes_per_second`), what it would be (`expected_bytes`) and `limit_bytes`. It
+    carries the scrub's progress as `ledger_whole_file_check_stopped` does, with the table last in
+    `check_tables_left`, but it is no interruption. The other tables have their turn, and this one is
+    estimated again at the end of the next pass, when a check that the log ended would be tried again
+    too. The daemon's log has a line `at=estimate table=…` for each table that is begun, to compare
+    with its `at=table table=… elapsed_ms=…`.
+  - **Put off in a row** (always on). A table that is put off, because the log passed its limit, was not
+    copied back before it or is expected to pass it, because memory was low or the budget could not be
+    measured, has one more deferral. `check_deferrals` in the scrub's records gives the count of each
+    table of `check_tables_left`, in their order, once one is not 0, so a restart goes on counting; a
+    check that the Runtime's end cut off is none. A table found sound has none any more. When the count
+    of a table reaches `scrub_table_check_deferrals_warn`, and then each multiple of it,
+    `ledger_check_table_deferred` (warning) says so, a record and a line: `check_table`, `count`, that
+    number (`limit_count`), the tables left, and as its cause the outcome of the latest deferral with
+    its own values. So a table that is never begun does not stay unsaid. `ledger_check_overdue` is as
+    before.
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -2143,6 +2205,8 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`, `check_missing`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 | `ledger_check_memory_low` | warning | no | `operation`, `elapsed_ms`, `check_tables_left`, `actual_bytes`, `limit_bytes` | Table check resource limits (§15) |
 | `ledger_check_budget_unavailable` | warning | no | `operation`, `elapsed_ms`, `check_tables_left` | Table check resource limits (§15) |
+| `ledger_check_table_not_begun` | info | no | `operation`, `check_table`, `check_read_bytes`, `check_read_ms`, `actual_bytes`, `wal_bytes_per_second`, `expected_bytes`, `limit_bytes`; the scrub's progress as in `ledger_check_progress` | The estimate before a table (§15), 0.12.205 |
+| `ledger_check_table_deferred` | warning | no | `operation`, `check_table`, `count`, `limit_count`, `check_tables_left` | A table put off in a row (§15), 0.12.205 |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

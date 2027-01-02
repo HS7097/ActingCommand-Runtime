@@ -3476,7 +3476,7 @@
     },
     "check_read_ms": {
       "type": "duration_ms",
-      "description": "How long the background check is expected to read check_table, at its configured pace or as slowly as it last read that table (contracts/ledger-observer.md §15, since 0.12.205)."
+      "description": "How long the background check is expected to read check_table, at its configured pace or by what its latest check of that table since the Runtime started says (contracts/ledger-observer.md §15, since 0.12.205)."
     },
     "wal_bytes_per_second": {
       "type": "integer",

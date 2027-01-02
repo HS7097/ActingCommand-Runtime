@@ -70,6 +70,15 @@ schema, so there the check covers the tables' and indexes' structure, `NOT NULL`
 types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-maintenance verify
 --full` uses, is such a connection too.
 
+Since 0.12.205 `RuntimeDatabase::table_check_bytes(connection, operation)` gives about how many bytes
+that check reads of each table, by name, without reading the tables: of each tree of the file it reads
+the way down to the first leaf (a few pages, through SQLite's `dbstat`) and scales what all of them
+come to to the pages the file has in use. A table with a damaged page on that way is left out; a
+statement that fails is `database_maintenance_sql_failed`. `RuntimeDatabase::wal_generation(operation)`
+reads the first salt in the header of the log's file, another number each time the log has started
+again from its beginning; `None` while there is no header. The Ledger's background scrub and its copy
+of the log use both, only when told to estimate ([ledger-observer.md](ledger-observer.md) §15).
+
 `RuntimeDatabase::check_structure(look)` (since 0.12.195) is `ledger-maintenance verify
 --structure`: `PRAGMA quick_check(100)` on the owner's own connection, without a time limit. It asks
 `look` before it begins and every thousand steps, stops at the first `true`, and answers sound,

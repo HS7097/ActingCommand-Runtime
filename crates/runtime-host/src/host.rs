@@ -10432,7 +10432,7 @@ fn frame_query_check(
 
 /// Since 0.12.205 (`contracts/ledger-observer.md` §15): what the ledger's background check of a table
 /// may use, from `ledger_observer.scrub_table_check_*` in effect.
-fn table_check_limits(
+pub(crate) fn table_check_limits(
     section: &actingcommand_runtime_config::LedgerObserverConfig,
 ) -> actingcommand_ledger::LedgerTableCheckLimits {
     actingcommand_ledger::LedgerTableCheckLimits {
