@@ -27909,6 +27909,39 @@
       "common_causes": "adb did not answer while the stream was being opened or closed, or the server process did not end in time.",
       "handling": "A single line needs nothing. The Runtime tries the server process and the forward again before the next stream of that application, which it does not open while either is left, and also when the application is removed and at shutdown. An adb command that did not end is counted once and cannot be tried again. If the line repeats, check that adb on this host answers. The shutdown's final line for an application follows the last try: what is left then holds only a process on this host or a local port, and can be ended by hand once the Runtime is down."
     },
+    "live_view_press_after_absent": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "live_view_picture_absence": "required",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "A press on a window's live video has no stored picture of the screen after it; live_view_picture_absence says why. It is one runtime.lifecycle_observed record under the press's request and action, and no failure of the press: whether that was made is told by its own input records.",
+      "common_causes": "Nothing on the screen changed within the time set for the picture after a press (unchanged), which is usual for a press on something that does not react. Otherwise the video ended first, presses came faster than their pictures could be written, the disk's capacity gate was closed, or the picture could not be written.",
+      "handling": "For unchanged, look at the picture before the press and at the live window: several of them in a row can also mean that the video hangs. For capacity, free space on the disk. For store_failed, read the linked cause. For busy and stream_ended there is nothing to do."
+    },
+    "live_view_picture_thread_spawn_failed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The system did not start the thread that stores the pictures of presses on a window's live video, so a picture was not stored. It is the outcome of that picture's capture.failed record, or the cause of live_view_press_after_absent. The press itself was not held back, and no application is fenced.",
+      "common_causes": "The system refused a new thread, for example because the process is out of memory or threads.",
+      "handling": "Nothing to do for the press. The next press tries to start the thread again. If the code repeats, check the host's memory and the Runtime's thread count."
+    },
     "realtime_not_pressed": {
       "category": "error",
       "ladder_class": "none",
