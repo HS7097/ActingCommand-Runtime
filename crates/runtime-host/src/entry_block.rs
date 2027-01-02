@@ -39,6 +39,9 @@ pub(crate) struct EntryBlockGate {
     pub(crate) failure_code: CodeStr,
     /// When its settlement blocked the instance (its execution record's observation time).
     pub(crate) since_unix_ms: u64,
+    /// Workflow #522 (since 0.12.205): the display map's refusal that failure names as its cause,
+    /// when it does; the warnings that tell a person of the block name it too.
+    pub(crate) cause: Option<Outcome>,
 }
 
 /// Fix round 4 (rulings 2 and 3; `contracts/policy-suspension.md`, "A pair that keeps failing at

@@ -13,22 +13,26 @@
 //! and has `home` checked first; the return-home package bound to it is `gate_392_da2a`'s, the same
 //! press with no check; the instance's startup package is `gate_522_unmet`'s, which restarts the
 //! application and awaits `home`. The Runtime clock is manual: the kernel's waits alone move it.
+//! The climb that fails runs on a game root that also declares what a run on its way home does by
+//! itself on a screen no page is recognised on (`gate_unknown_screen_s2`'s member and text reader).
 
 use super::gate_373_nav6::operation;
 use super::gate_392_da2a::{self as da2a, HOME, TERMINAL};
 use super::gate_392_da2b_b::{failed_terminals, manifest};
 use super::gate_398_rd1b::{bound, resolved_handset};
 use super::gate_522_c3::{self as c3, FRAME, Picture};
-use super::gate_522_unmet::restarting;
+use super::gate_522_unmet::{self as unmet, restarting};
+use super::gate_unknown_screen_s2 as unknown_screen;
 use super::instance_workers::{
     admit_ladder_run, all_events, ladder_finished, ladder_setup_with_packages, rung_outcomes,
     wait_for_ladder_end,
 };
 use super::*;
+use crate::codes::HostCode;
 use crate::display_calibration::KEY;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    PolicyFailureRecord, RecoveryLadderOutcome, RecoveryRung, RecoveryRungOutcome,
+    PolicyFailureRecord, RecoveryLadderOutcome, RecoveryRung, RecoveryRungOutcome, RuntimePayload,
 };
 use serde_json::{Value, json};
 
@@ -104,19 +108,62 @@ fn checked() -> Vec<u8> {
     zip.finish().expect("finish package").into_inner()
 }
 
+/// C3's game root that declares `unknown_screen` too, its feature package with the target that
+/// reads the whole screen (`locate` is of task schema 0.9, whose control is v2): a run on its way
+/// home that is handed a frame no page is recognised on reads it and presses the declared places.
+fn declaring_the_unknown_screen(temp: &TempDir) -> PathBuf {
+    let packages = c3::root(temp);
+    let directory = unmet::task_directory(&packages);
+    let mut whole = unmet::text("unknown/text", json!({"mode": "full_frame"}));
+    whole["locate"] = json!({
+        "normalize": "identity_v1", "blocks": "detect", "line_merge": {"gap_factor": 1}
+    });
+    let mut task = unmet::read_task(&directory);
+    task["schema_version"] = json!("0.9");
+    task["ocr_targets"] = json!([whole]);
+    c3::write_json(&directory.join("task.json"), task);
+    let game = packages.join("neutral");
+    let control_path = game.join(c3::FEATURES).join("control.json");
+    let control = fs::read(&control_path).expect("the feature package's control");
+    let mut control: Value = serde_json::from_slice(&control).expect("control JSON");
+    control["schema_version"] = json!("Lab-1y.control.v2");
+    c3::write_json(&control_path, control);
+    c3::write_json(
+        &game.join("interrupts.json"),
+        json!({
+            "schema_version": "actingcommand.interrupts.v1", "game": "neutral",
+            "interrupts": [], "unknown_screen": unknown_screen::member()
+        }),
+    );
+    packages
+}
+
 /// The admitted scheduled run on a calibrated instance no run has measured.
 struct Scheduled {
     _root: TempDir,
     host: RuntimeHost,
     state: Arc<FakeState>,
+    /// What reads the text of a screen no page is recognised on.
+    reader: Arc<unknown_screen::Reader>,
     context: Box<PolicyRunContext>,
     request: ContainedTaskRequest,
 }
 
 impl Scheduled {
-    /// Frames of `size` that show `home`, from the scheduled run's first on the first `hidden`
-    /// without the marks; the startup package awaits `home` for `startup_ms`, a frame each 200.
+    /// [`Self::on_root`] of C3's game root.
     fn new(size: (u32, u32), hidden: usize, startup_ms: u64) -> Self {
+        Self::on_root(c3::root, size, hidden, startup_ms)
+    }
+
+    /// On the game root `packages` writes, frames of `size` that show `home`, from the scheduled
+    /// run's first on the first `hidden` without the marks; the startup package awaits `home` for
+    /// `startup_ms`, a frame each 200.
+    fn on_root(
+        packages: impl FnOnce(&TempDir) -> PathBuf,
+        size: (u32, u32),
+        hidden: usize,
+        startup_ms: u64,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let (config, request) = ladder_setup_with_packages(
             root.path(),
@@ -130,6 +177,7 @@ impl Scheduled {
         let state = Arc::new(FakeState::default());
         state.physical_task_geometry.store(true, Ordering::Release);
         *state.physical_task_extent.lock().expect("extent") = Some(size);
+        let reader = Arc::new(unknown_screen::Reader::default());
         let registered = instance_id();
         let rule = json!({"scale": {"by": "calibrated"}, "anchor_area": "screen"});
         let host = RuntimeHost::start(
@@ -139,13 +187,12 @@ impl Scheduled {
                     startup,
                 )]))
                 .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
-                .with_standard_packs_root(Some(c3::root(&root)))
+                .with_standard_packs_root(Some(packages(&root)))
                 .with_config_manifest(manifest(registered, Some(rule))),
-            Arc::new(FakeProvider::one(
-                POLICY_INSTANCE_ALIAS,
-                registered,
-                Arc::clone(&state),
-            )),
+            Arc::new(
+                FakeProvider::one(POLICY_INSTANCE_ALIAS, registered, Arc::clone(&state))
+                    .with_vision_provider(reader.clone()),
+            ),
         )
         .expect("the calibrated instance's host");
         let context = admit_ladder_run(&host, &request);
@@ -163,13 +210,15 @@ impl Scheduled {
             _root: root,
             host,
             state,
+            reader,
             context,
             request,
         }
     }
 
     /// Runs the scheduled task, which its first frame ends: a failure at its entry, no page known,
-    /// by the refusal of `problem` at `stage`, and no failure of its rule.
+    /// by the refusal of `problem` at `stage`, which its check's end and its terminal name as the
+    /// cause (its execution record holds the code alone), and no failure of its rule.
     fn fail_at_entry(&self, problem: &str, stage: &str) {
         let error = self
             .host
@@ -178,22 +227,15 @@ impl Scheduled {
         assert!(!error.is_fatal(), "{}", error.code());
         assert_eq!(error.code(), PAGE_UNKNOWN);
 
-        let facts = self.entry_facts();
-        let [
-            TaskSemanticFact::EntryRecognition { matched: false, .. },
-            TaskSemanticFact::EntryRecoveryDecision { required: true },
-            TaskSemanticFact::EntryTargetDisposition {
-                disposition: TaskEntryTargetDisposition::FailClosed,
-                outcome: Some(closed),
-            },
-        ] = facts.as_slice()
-        else {
-            panic!("one check that matched no page, closed: {facts:#?}");
-        };
-        assert_caused(closed, problem, stage);
+        assert_check_closed(&self.entry_facts(), problem, stage);
+        let terminals = failed_terminals(&self.host);
+        let terminal = terminals
+            .first()
+            .expect("the scheduled run's failed terminal");
+        assert_caused(terminal, problem, stage);
 
         let failure = self.settled();
-        assert_caused(&failure.outcome, problem, stage);
+        assert_eq!(failure.outcome.code().as_str(), PAGE_UNKNOWN, "{failure:?}");
         assert!(
             crate::policy_control::entry_blocked(&failure),
             "a condition of its instance: {failure:?}"
@@ -208,27 +250,13 @@ impl Scheduled {
 
     /// The scheduled run's facts of its entry, in order.
     fn entry_facts(&self) -> Vec<TaskSemanticFact> {
-        self.host
-            .query_persisted_events_for_test(EventQuery {
+        entry_facts(
+            &self.host,
+            EventQuery {
                 run_id: Some(self.context.run_id()),
                 ..EventQuery::default()
-            })
-            .expect("the scheduled run's records")
-            .iter()
-            .filter_map(|event| match event.payload() {
-                EventPayload::Task(TaskPayload::Semantic(payload)) => Some(payload.fact()),
-                _ => None,
-            })
-            .filter(|fact| {
-                matches!(
-                    fact,
-                    TaskSemanticFact::EntryRecognition { .. }
-                        | TaskSemanticFact::EntryRecoveryDecision { .. }
-                        | TaskSemanticFact::EntryTargetDisposition { .. }
-                )
-            })
-            .cloned()
-            .collect()
+            },
+        )
     }
 
     /// The failure its settlement recorded.
@@ -255,6 +283,19 @@ impl Scheduled {
         let events = all_events(&self.host);
         let (_, ended, _) = ladder_finished(&events).expect("the ladder's end");
         (ended, rung_outcomes(&events))
+    }
+
+    /// What a person is told of a climb that did not recover the instance.
+    fn told(&self) -> Vec<Outcome> {
+        all_events(&self.host)
+            .iter()
+            .filter_map(|event| match event.payload() {
+                EventPayload::Runtime(RuntimePayload::Failed(record)) => Some(record.outcome()),
+                _ => None,
+            })
+            .filter(|outcome| outcome.is(HostCode::InstanceEntryBlockedRecoveryFailed))
+            .cloned()
+            .collect()
     }
 
     /// The sequences of the stored factor's publications.
@@ -291,6 +332,45 @@ impl Scheduled {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close the host");
     }
+}
+
+/// The facts of an entry check among the records `query` selects, in order.
+fn entry_facts(host: &RuntimeHost, query: EventQuery) -> Vec<TaskSemanticFact> {
+    host.query_persisted_events_for_test(query)
+        .expect("the run's records")
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Task(TaskPayload::Semantic(payload)) => Some(payload.fact()),
+            _ => None,
+        })
+        .filter(|fact| {
+            matches!(
+                fact,
+                TaskSemanticFact::EntryRecognition { .. }
+                    | TaskSemanticFact::EntryRecoveryDecision { .. }
+                    | TaskSemanticFact::EntryTargetDisposition { .. }
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// `facts` are those of one check that matched no page, closed with the failure
+/// [`assert_caused`] tells.
+#[track_caller]
+fn assert_check_closed(facts: &[TaskSemanticFact], problem: &str, stage: &str) {
+    let [
+        TaskSemanticFact::EntryRecognition { matched: false, .. },
+        TaskSemanticFact::EntryRecoveryDecision { required: true },
+        TaskSemanticFact::EntryTargetDisposition {
+            disposition: TaskEntryTargetDisposition::FailClosed,
+            outcome: Some(closed),
+        },
+    ] = facts
+    else {
+        panic!("one check that matched no page, closed: {facts:#?}");
+    };
+    assert_caused(closed, problem, stage);
 }
 
 /// `outcome` is, or its cause names, the display map's refusal.
@@ -386,14 +466,18 @@ fn self_recover_the_startup_package_measures_after_the_restart_where_the_way_hom
 /// tried once and the ladder ends exhausted. Every run on the way says why: the scheduled run as
 /// the cause of its page unknown, the return-home package's run by the refusal itself, and the
 /// startup package's, whose wait spent its time on such frames, as the cause of the wait's own
-/// code, which its rung names. Nothing is pressed and no factor is stored.
+/// code, which its rung names. So does the one warning that tells a person the instance is not
+/// recovered: its `failure_code` is the page unknown, its cause the scheduled run's whole. Nothing
+/// is pressed and no factor is stored, though the game root has both rungs' runs press the places
+/// it declares on a screen no page is recognised on: no frame without a factor is handed to that,
+/// so no screen's text is read either.
 #[test]
 fn self_recover_an_exhausted_climb_says_why_at_every_run_and_presses_nothing() {
     for (size, problem, stage) in [
         (FRAME, "calibration_unmatched", "display_calibration"),
         (TURNED, "orientation_mismatch", "display_map_build"),
     ] {
-        let run = Scheduled::new(size, usize::MAX, 400);
+        let run = Scheduled::on_root(declaring_the_unknown_screen, size, usize::MAX, 400);
         run.fail_at_entry(problem, stage);
         let (ended, rungs) = run.climbed();
         assert_eq!(ended, RecoveryLadderOutcome::Exhausted, "{problem}");
@@ -425,8 +509,19 @@ fn self_recover_an_exhausted_climb_says_why_at_every_run_and_presses_nothing() {
             ],
             "{problem}"
         );
+        let told = run.told();
+        let [told] = told.as_slice() else {
+            panic!("{problem}: a person is told once, {told:#?}");
+        };
+        assert_eq!(
+            told.value("failure_code"),
+            Some(&json!(PAGE_UNKNOWN)),
+            "{told:?}"
+        );
+        assert_eq!(refusal(told), refusal(scheduled), "{problem}: {told:?}");
         assert!(run.measured().is_empty(), "{problem}: no factor is stored");
         assert_eq!(run.first_input(), None, "{problem}: nothing is pressed");
+        assert_eq!(run.reader.reads(), 0, "{problem}: no screen's text is read");
         run.close();
     }
 }
@@ -475,8 +570,9 @@ fn self_recover_a_run_whose_first_frame_gives_a_factor_runs_as_before() {
 
 /// `contracts/device-binding.md`, "A portrait frame at the entry", since 0.12.205 on every handset:
 /// an Android handset with no rule for its display, its first frame upright for a package that is
-/// not, ends its run as no page known, caused by the frame gate's refusal, with nothing pressed.
-/// `gate_479_ios_entry`'s h6 and h7 have an iOS handset's and an emulator's.
+/// not and has `home` checked first, ends its run as no page known, caused by the frame gate's
+/// refusal, with nothing pressed; the check is recorded as one that matched no page and closed
+/// with that failure. `gate_479_ios_entry`'s h6 and h7 have an iOS handset's and an emulator's.
 #[test]
 fn self_recover_an_upright_first_frame_on_an_android_handset_is_no_page_known() {
     let temp = TempDir::new().expect("tempdir");
@@ -491,7 +587,7 @@ fn self_recover_an_upright_first_frame_on_an_android_handset_is_no_page_known() 
             resolved_handset(da2a::ALIAS, registered, bound(da2a::ALIAS, SERIAL)),
         );
     let host = RuntimeHost::start(config(&temp), Arc::new(provider)).expect("the handset's host");
-    let run = da2a::run(&host, &temp, "upright", &da2a::package_at(16, 9));
+    let run = da2a::run(&host, &temp, "upright", &checked());
     assert_eq!(
         run.receipt.state(),
         RuntimeReceiptState::Failed,
@@ -500,6 +596,11 @@ fn self_recover_an_upright_first_frame_on_an_android_handset_is_no_page_known() 
     );
     assert_caused(
         run.receipt.outcome(),
+        "orientation_mismatch",
+        "display_map_build",
+    );
+    assert_check_closed(
+        &entry_facts(&host, EventQuery::default()),
         "orientation_mismatch",
         "display_map_build",
     );

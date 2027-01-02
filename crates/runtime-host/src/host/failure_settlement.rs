@@ -21,7 +21,7 @@
 //! start suspends the bound packages it refuses so (`crate::pack_admission`).
 
 use super::contained_task::{PackageLoad, RefusedPackage, prepare_measured_naming_refusal};
-use super::entry_blocks::{EntryMarks, EntrySettlement};
+use super::entry_blocks::{EntryMarks, EntrySettlement, display_refusal};
 use super::policy_outcome::{SettlementRead, policy_dispatch_intent};
 use super::*;
 use crate::codes::{BreakInProblem, HostCode, HostLocation};
@@ -857,6 +857,12 @@ impl HostShared {
                 entry: Some(EntrySettlement::AtEntry {
                     marks: resolution.marks,
                     window_end,
+                    // Workflow #522 (since 0.12.205): of the terminal's whole outcome; the record
+                    // `failed` makes holds its top node alone.
+                    cause: failure
+                        .task_failure
+                        .as_ref()
+                        .and_then(|evidence| display_refusal(&evidence.outcome)),
                 }),
             });
         }

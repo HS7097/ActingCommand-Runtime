@@ -2442,8 +2442,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// task failure that ends the run meanwhile names it as its cause.
     last_unmeasured: Option<Outcome>,
     /// Workflow #522 (since 0.12.205): the entry pages the run's entry check asked its first frame
-    /// for, read only when the run's first frame gave no factor
-    /// ([`Self::end_unmeasured_first_frame`]); `None` for a run that checks no entry.
+    /// for, read only when that frame ended the run as one on a page no package knows, since it gave
+    /// no factor or was of the other orientation ([`Self::close_first_entry_check`]); `None` for a
+    /// run that checks no entry.
     pub(super) first_entry_pages: Option<Vec<String>>,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
@@ -3157,6 +3158,18 @@ pub(super) fn orientation_refusal(
             DisplayProblem::OrientationMismatch.as_str(),
         )
         && says("stage", DisplayLocation::MapBuild.as_str())
+}
+
+/// Workflow #522 (since 0.12.205): whether `error` names `cause` as one of its causes already.
+fn names_cause(
+    error: &actingcommand_execution_kernel::ContainedTaskError,
+    cause: &Outcome,
+) -> bool {
+    error
+        .outcome()
+        .causes()
+        .iter()
+        .any(|link| link.outcome() == cause)
 }
 
 /// Workflow #392 DA-4b-D: a declared safe area the frame cannot have, as `display_map_unresolved`
@@ -12855,7 +12868,9 @@ impl HostShared {
         // package started (an entry fact that says so, or an application entry's effect before
         // the frame, as a startup run's restart) and every other instance end as before. Workflow
         // #522 (since 0.12.205): so does a run on any other handset, but for one the host starts
-        // itself, a ladder's rung among them, whose climb goes on to its next rung at once.
+        // itself, a ladder's rung among them, whose climb goes on to its next rung at once; and on
+        // every handset, where the run's entry check asked for that frame, the check is recorded
+        // as any that matched no page and closed with this failure, so the run failed at its entry.
         if let Err(ContainedTaskRunError::Task(error)) = &mut execution
             && runtime.frames_retained == 1
             && !runtime.effect_before_first_frame
@@ -12866,6 +12881,11 @@ impl HostShared {
                 .map_err(RequestFailure::poison_without_terminal)?
         {
             error.end_as(SharedCode::ContainedTaskPageUnknown.code());
+            let ended = error.outcome();
+            if let Err(failure) = runtime.close_first_entry_check(&ended) {
+                execution = Err(ContainedTaskRunError::Boundary(failure));
+                runtime.settle_breach(&mut execution);
+            }
         }
         // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
         // picture"): a run that ends with a task failure while its latest captures saw no picture
@@ -12878,9 +12898,12 @@ impl HostShared {
         }
         // Workflow #522 (since 0.12.205; `contracts/display-adapter.md` section 15): so does one
         // whose latest capture gave its calibrated instance no factor (the wait after the
-        // application's start that spent its window on such frames).
+        // application's start that spent its window on such frames), unless the failure names that
+        // refusal already (the handling of a screen no page is recognised on, which ends the run on
+        // such a frame after a press).
         if let Err(ContainedTaskRunError::Task(error)) = &mut execution
             && let Some(cause) = runtime.last_unmeasured.take()
+            && !names_cause(error, &cause)
         {
             error.add_caused_by(cause);
         }

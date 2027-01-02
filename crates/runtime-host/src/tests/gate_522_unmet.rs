@@ -108,20 +108,20 @@ impl VisionProvider for Reader {
 }
 
 /// The directory of the feature package's one task in the game root of `packages`.
-fn task_directory(packages: &Path) -> PathBuf {
+pub(super) fn task_directory(packages: &Path) -> PathBuf {
     packages
         .join("neutral")
         .join(FEATURES)
         .join("resources/operations/task")
 }
 
-fn read_task(directory: &Path) -> Value {
+pub(super) fn read_task(directory: &Path) -> Value {
     let bytes = fs::read(directory.join("task.json")).expect("the feature package's task");
     serde_json::from_slice(&bytes).expect("task JSON")
 }
 
 /// The text target `id`, which expects [`EXPECTED`] in `region` with a confidence of 0.5.
-fn text(id: &str, region: Value) -> Value {
+pub(super) fn text(id: &str, region: Value) -> Value {
     json!({
         "id": id, "region": region, "languages": ["en"], "timeout_ms": 1000,
         "match_mode": "exact", "expected": [EXPECTED], "case_sensitive": false,

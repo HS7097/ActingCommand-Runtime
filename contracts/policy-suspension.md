@@ -390,11 +390,11 @@ with, the excluded ones included: `contained_task_page_unknown`,
 `contained_task_guard_refused`. Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset a run's first
 frame of the other orientation than its package's ends the run as `contained_task_page_unknown`
 ([device-binding.md](device-binding.md), "A portrait frame at the entry"), so at its entry it is
-one of these. Workflow #522 (0.12.205): so does the first frame of a dispatched run that gives its
-calibrated instance no factor ([display-adapter.md](display-adapter.md) section 15, "A first frame
-that gives no factor"), with the run's entry check recorded as one that matched no page. A run the
-start's reconciliation settles from its terminal (its
-settlement was interrupted) has no failure identity and settles as before. *A known gap, not
+one of these. Workflow #522 (0.12.205): so does such a frame on any other handset, and the first
+frame of a dispatched run that gives its calibrated instance no factor
+([display-adapter.md](display-adapter.md) section 15, "A first frame that gives no factor"), each
+with the run's entry check recorded as one that matched no page. A run the start's reconciliation
+settles from its terminal (its settlement was interrupted) has no failure identity and settles as before. *A known gap, not
 fixed in this slice* (fix round 6, ruling 6): a failure at the entry that a reconciliation settles
 (the process died between the run's terminal state and its settlement, or the online settlement
 of a run whose worker channel was abandoned) is settled from its terminal, so it counts against
@@ -922,6 +922,12 @@ client's or the Lab's run are not scheduled candidates: the block never holds th
   ends the series, and so does the pair's release (SETASIDE-KEEP, "A pair that keeps failing at
   its entry"). Nothing else follows: no block, and the task is tried at its intervals as before.
   Memory only, as the pair.
+- *Why no page was known* (Workflow #522, since 0.12.205). Where the failure a person is told of
+  names the display map's refusal (`display_map_unresolved`: a calibrated instance's frame that
+  gave no factor, a handset's upright one), the warning names it too, whole, as its cause
+  (`caused_by`), since its `failure_code` says only that no page was known: the three warnings above
+  and `instance_entry_task_set_aside_reported`. The run's execution record holds the code alone, as of
+  any failure. Every other warning is as it was.
 
 **Status.** No member of the status is added (a v0.12.75 reader refuses a status with a member it
 does not know). The not-running row of `ScheduleExplanation` carries it: its `why` is

@@ -2139,10 +2139,11 @@ counts against its rule ([policy-suspension.md](policy-suspension.md), "A failur
 The ladder then recovers it: the return-home package's run measures on its own first frame, and
 where that gives no factor either, the application is restarted and the startup package's wait
 measures. Nothing is pressed before a factor is known, and the key of the stored row is as it was. A
-ladder whose rungs all fail ends exhausted, each of their runs naming the refusal. A person's run
-ends with the refusal itself, and so does a run the host starts itself, a rung's among them, so
-that the climb goes on to its next rung at once. `calibration_undeclared` and every other refusal
-end a run as before: no other frame remedies them.
+ladder whose rungs all fail ends exhausted, each of their runs naming the refusal, and so does the
+warning that tells a person of the instance (`caused_by`). A person's run ends with the refusal
+itself, and so does a run the host starts itself, a rung's among them, so that the climb goes on to
+its next rung at once. `calibration_undeclared` and every other refusal end a run as before: no
+other frame remedies them.
 
 **What a failure measured** (since 0.12.197). The last three also name, in the failure's values,
 one declared page and its candidate:
