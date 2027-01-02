@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 47] = [
+pub static READ_HERE: [Reads; 49] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -206,6 +206,9 @@ pub static READ_HERE: [Reads; 47] = [
     reads("standby", &["instance", "all"]),
     reads("standby set", &["instance", "package", "expected_version"]),
     reads("standby clear", &["instance", "expected_version"]),
+    // Workflow #526 rest here (since 0.12.205): the application a shared device rests on.
+    reads("standby here set", &["instance", "expected_version"]),
+    reads("standby here clear", &["instance", "expected_version"]),
     // Since 0.12.200: the standby packages of a game root, without a Runtime.
     reads("standby packages", &["root"]),
     // #517 TAKEOVER: an application taken over until a deadline, and handed back by its takeover

@@ -2550,7 +2550,9 @@ startup package run; then the member rests by its own `idle.action`. Somebody wh
 itself without a pause is not seen, and the application is stopped under them: pause it, or take it
 over, first. The conditions, what is never touched and what a failure does are
 [device-group.md](device-group.md)'s, "The member the device rests on". Clear the key before going
-back to a Runtime before 0.12.193.
+back to a Runtime before 0.12.193. The Lab's `standby` shows the member named, and its `standby here
+set` and `standby here clear` (since 0.12.205) name one, in one such request, and clear it
+([lab-two-entries.md](lab-two-entries.md) section 9.3, "The standby package").
 
 ### Reading the standby state
 

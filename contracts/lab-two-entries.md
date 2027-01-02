@@ -1803,6 +1803,23 @@ package"). They send no request of their own kind.
   recognition models a package needs are installed (`package_unreadable`). A path that holds no game
   root is refused (`--root` `unusable`), and so is a root with a file that does not read; a package
   that does not read is a warning.
+- **Which application a shared device rests on** (Workflow #526 rest here, since 0.12.205;
+  [device-group.md](device-group.md), "The member the device rests on"). `standby` shows, of each
+  application that shares its device with others, `device_rests_on`: the alias of the one the device is
+  told to rest on, null where none is, and then it rests on the one in front. Of an application alone
+  on its device it says nothing. Two core rows, entries `lab` and `ui`, name it and clear it:
+  - `standby here set <instance> [--expected-version <n>]` (`ac_standby_here_set`) sends one
+    `ConfigureSettings`, all of it or none: `idle.rest_device_here` `false` on the application named
+    before, where there is one, and `true` on this one. The two are never sent apart, so a refusal
+    leaves the device as it was, and an answer that never came leaves it as it was or as asked. An
+    application alone on its device is refused, no change sent (`<instance>` `unusable`);
+  - `standby here clear <instance> [--expected-version <n>]` (`ac_standby_here_clear`), of any
+    application of the device, writes `false` on the one named, whichever it is. It writes `false`
+    and does not clear the key, because a cleared key returns to the configuration file's value,
+    which may name the application. Where none was named nothing changes;
+  - both answer as `standby set` does, with `device_rests_on`; each of `changes` names its
+    application too (`instance_alias`). Neither writes `idle.action` or another key, and without a
+    name the device rests as before these rows.
 
 #### A live view probe (the console's live view)
 
