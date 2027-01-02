@@ -2250,7 +2250,7 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     ),
     (
         "execute_contained_task_with_lease",
-        "ios_handset",
+        "portrait_start_is_unknown",
         &[Kept::SharedState],
     ),
     // LEASE-GONE (test 2): the checkpoint between the run's execution and its end phase, beside

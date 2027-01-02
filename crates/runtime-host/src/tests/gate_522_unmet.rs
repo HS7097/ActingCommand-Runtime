@@ -108,20 +108,20 @@ impl VisionProvider for Reader {
 }
 
 /// The directory of the feature package's one task in the game root of `packages`.
-fn task_directory(packages: &Path) -> PathBuf {
+pub(super) fn task_directory(packages: &Path) -> PathBuf {
     packages
         .join("neutral")
         .join(FEATURES)
         .join("resources/operations/task")
 }
 
-fn read_task(directory: &Path) -> Value {
+pub(super) fn read_task(directory: &Path) -> Value {
     let bytes = fs::read(directory.join("task.json")).expect("the feature package's task");
     serde_json::from_slice(&bytes).expect("task JSON")
 }
 
 /// The text target `id`, which expects [`EXPECTED`] in `region` with a confidence of 0.5.
-fn text(id: &str, region: Value) -> Value {
+pub(super) fn text(id: &str, region: Value) -> Value {
     json!({
         "id": id, "region": region, "languages": ["en"], "timeout_ms": 1000,
         "match_mode": "exact", "expected": [EXPECTED], "case_sensitive": false,
@@ -178,9 +178,12 @@ fn asking_a_caption_of_the_refined(temp: &TempDir) -> PathBuf {
 }
 
 /// A step plan of `base` whose one step restarts the application from any screen and awaits `home`
-/// for 400 ms, a frame each 200: its run takes its first frame after the restart, and three that
-/// show no home.
-fn restarting(base: (u32, u32)) -> Vec<u8> {
+/// for `step_timeout_ms`, a frame each `capture_interval_ms`: its run takes its first frame after
+/// the restart, and of 400 ms, a frame each 200, three that show no home.
+pub(super) fn restarting(
+    base: (u32, u32),
+    (capture_interval_ms, step_timeout_ms): (u64, u64),
+) -> Vec<u8> {
     let space = json!({"width": base.0, "height": base.1});
     let files = [
         (
@@ -188,8 +191,9 @@ fn restarting(base: (u32, u32)) -> Vec<u8> {
             json!({
                 "schema_version": "Lab-1y.control.v2", "package_id": "neutral.test.restart",
                 "execution_mode": "linear_steps", "game": "neutral", "server": "test",
-                "resolution": space, "entry_task_id": "task", "capture_interval_ms": 200,
-                "step_timeout_ms": 400, "timeout_ms": 8000, "max_steps": 1
+                "resolution": space, "entry_task_id": "task",
+                "capture_interval_ms": capture_interval_ms, "step_timeout_ms": step_timeout_ms,
+                "timeout_ms": 8000, "max_steps": 1
             }),
         ),
         (
@@ -401,7 +405,8 @@ fn unmet_a_run_records_a_refused_factor_again_for_another_word_and_not_for_anoth
     ]);
     let fixture = Fixture::on_root_read_by(asking_a_caption_of_the_refined, reader.clone());
     let read = Arc::clone(&reader);
-    let run = fixture.run_drawn(refine::FRAME, &restarting(refine::BASE), move |_, _| {
+    let restarting = restarting(refine::BASE, (200, 400));
+    let run = fixture.run_drawn(refine::FRAME, &restarting, move |_, _| {
         let mut pixels = refine::drawn(refine::LAID_OUT, HOME);
         if read.reads.load(Ordering::Acquire) > 0 {
             let (left, top) = refine::LAID_OUT[0];

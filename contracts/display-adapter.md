@@ -365,7 +365,9 @@ The crate's registry is `crates/display-adapter/src/codes.rs`, its fragment
   Workflow #479 IOS-ENTRY (0.12.119): on an iOS handset, a run's first frame refused at
   `display_map_build` with `orientation_mismatch` before its main package started ends the run as
   `contained_task_page_unknown`, this refusal its cause ([device-binding.md](device-binding.md),
-  "A portrait frame at the entry"); every other refusal ends a run as before.
+  "A portrait frame at the entry"; since 0.12.205 on every handset), and so does (since 0.12.205) a
+  dispatched run whose first frame gave its calibrated instance no factor (section 15); every other
+  refusal ends a run as before.
 - Locations (the value of `stage`): `display_map_build`, `display_region_map`,
   `display_input_map`.
 - Refusals the host reports under its own codes: an unknown rotation
@@ -2123,8 +2125,25 @@ adds its `path` and the `json_pointer` where it breaks; until then these two sto
 beyond tolerance; `calibration_unverified` when verification does not hold. No factor
 is stored or input sent on failure. Only the last three can count as a missed frame in
 the arrival wait after launch or restart: that wait keeps its original window and
-failure. An exhausted run deadline, failed capture or failed publication keeps its own
-error.
+failure; since 0.12.205 a wait that ends on such a frame names that frame's refusal as its
+failure's cause (`caused_by`). An exhausted run deadline, failed capture or failed publication
+keeps its own error.
+
+**A first frame that gives no factor** (Workflow #522, since 0.12.205). A run the policy dispatched
+that ends on its first frame, before its main package started, with one of the last three, or with
+a frame of the other orientation than the base's (`orientation_mismatch` at `display_map_build`),
+met a screen nothing is known of, as a run on a page no package knows: it ends with
+`contained_task_page_unknown`, the refusal whole as its cause. Where its entry check asked for that
+frame, the check is recorded as one that matched no page, so the run failed at its entry and nothing
+counts against its rule ([policy-suspension.md](policy-suspension.md), "A failure at the entry").
+The ladder then recovers it: the return-home package's run measures on its own first frame, and
+where that gives no factor either, the application is restarted and the startup package's wait
+measures. Nothing is pressed before a factor is known, and the key of the stored row is as it was. A
+ladder whose rungs all fail ends exhausted, each of their runs naming the refusal, and so does the
+warning that tells a person of the instance (`caused_by`). A person's run ends with the refusal
+itself, and so does a run the host starts itself, a rung's among them, so that the climb goes on to
+its next rung at once. `calibration_undeclared` and every other refusal end a run as before: no
+other frame remedies them.
 
 **What a failure measured** (since 0.12.197). The last three also name, in the failure's values,
 one declared page and its candidate:
@@ -2175,8 +2194,9 @@ answer are no unrecognised page: they keep their own code (`display_map_unresolv
 They are ids, words and numbers, never a pixel. The receipt and the run's `task.failed` record hold
 them; a public projection and an answer in codes mode keep `display_problem`, `stage` and
 `unmet_target_problem` alone, the words, as of any outcome. A miss that the arrival wait takes as a
-missed frame names nothing. Since 0.12.198 the candidate named is still the one the sweep placed
-where the factor the marks' places gave was refused; that factor is on its own record alone.
+missed frame names nothing, but the last one of a wait that ends on it (since 0.12.205). Since
+0.12.198 the candidate named is still the one the sweep placed where the factor the marks' places
+gave was refused; that factor is on its own record alone.
 
 **The entries that only read** (the coordinator's rulings of 12-20 on the first-run
 calibration, items 21, 22 and 26). A Lab request the Runtime serves (`observe --capture`, a

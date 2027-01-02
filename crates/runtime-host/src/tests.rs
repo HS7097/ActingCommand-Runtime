@@ -846,6 +846,9 @@ mod gate_522_unmet;
 // Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
 // instance map by the row stored for their frame's shape, and store none.
 mod gate_522_stored;
+// Workflow #522, since 0.12.205: a dispatched run whose first frame gives no factor is recovered as
+// one on a page no package knows: measured on the way home, else after the application's restart.
+mod gate_522_self_recover;
 // Workflow #392 DA-2b-R: a reading off the base keeps its OCR observation bound to its frame.
 mod gate_392_da2b_r;
 // Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance

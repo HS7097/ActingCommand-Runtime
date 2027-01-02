@@ -225,9 +225,10 @@ fn reading(colour: Colour, width: u32, earlier: usize) -> Reading {
 }
 
 /// The fake OCR provider: it reads a whole frame by its first pixel and counts its reads, and it
-/// counts the reads of a page's own text apart, each [`PAGE_WORD`].
+/// counts the reads of a page's own text apart, each [`PAGE_WORD`]. Workflow #522: shared with
+/// `gate_522_self_recover` (`pub(super)`), as [`member`] is.
 #[derive(Default)]
-struct Reader {
+pub(super) struct Reader {
     reads: AtomicUsize,
     page_reads: AtomicUsize,
     own: std::sync::Mutex<Option<OwnTexts>>,
@@ -246,7 +247,7 @@ impl std::fmt::Debug for Reader {
 }
 
 impl Reader {
-    fn reads(&self) -> usize {
+    pub(super) fn reads(&self) -> usize {
         self.reads.load(Ordering::Acquire)
     }
 
@@ -668,7 +669,7 @@ fn features(base: (u32, u32), page_text: bool, icons: bool) -> Package {
 // ---- The game root.
 
 /// The member `unknown_screen`: three positions, and limits no test meets but those that set them.
-fn member() -> Value {
+pub(super) fn member() -> Value {
     json!({
         "text_target": "unknown/text",
         "close_words": ["close-a", "close-b"],

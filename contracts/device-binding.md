@@ -1249,8 +1249,14 @@ preparation").
   ([policy-suspension.md](policy-suspension.md), "A failure at the entry"); elsewhere (a fact
   refresh's run, which checks no entry) the `pack_logic` trigger's ladder at its lease end. Until
   0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
-  takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
-  first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
+  takes, so each task only failed and the next one was dispatched. Since 0.12.205 (Workflow #522) a
+  run on any other handset ends so too, but for one the host starts itself, a ladder's rung among
+  them, whose climb goes on to its next rung at once, and for a person's on an instance whose rule is
+  `calibrated`, which ends with the refusal itself ([display-adapter.md](display-adapter.md)
+  section 15, "A first frame that gives no factor"); and on every handset the run's entry check,
+  where it asked for that frame, is recorded as one that matched no page, closed with that failure.
+  Only that refusal of a run's
+  first frame on a handset changes: another `display_problem`, a later frame, a run whose main
   package started (a frame after an application entry's own start included, which the arrival
   wait after a `launch` or a `restart` takes as a frame that did not confirm the step,
   [display-adapter.md](display-adapter.md) section 8) and every other instance end as before,

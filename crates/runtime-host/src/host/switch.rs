@@ -506,6 +506,28 @@ impl HostShared {
         Ok(system == Some(actingcommand_contract::DeviceSystem::Ios))
     }
 
+    /// Workflow #479 IOS-ENTRY (`contracts/device-binding.md`, "A portrait frame at the entry"):
+    /// whether a run on `instance_id` whose first frame is of the other orientation than its
+    /// package's met a screen no package knows: a run on an iOS handset, and (Workflow #522, since
+    /// 0.12.205) one on any other handset that the host did not start itself (`host_package`).
+    pub(super) fn portrait_start_is_unknown(
+        &self,
+        instance_id: InstanceId,
+        host_package: bool,
+    ) -> RuntimeHostResult<bool> {
+        let system = lock(
+            &self.registered_instances,
+            HostLocation::ReadInstanceRegistry,
+        )?
+        .get(&instance_id)
+        .and_then(RegisteredInstance::handset_system);
+        Ok(match system {
+            Some(actingcommand_contract::DeviceSystem::Ios) => true,
+            Some(_) => !host_package,
+            None => false,
+        })
+    }
+
     /// Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-group.md`, "A group of one is today",
     /// "The switch before a run"): whether the switch before a run takes part in a run of
     /// `instance_id`: a member of a device group of several, or an iOS handset, alone on its
