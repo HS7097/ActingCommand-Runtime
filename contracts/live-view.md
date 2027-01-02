@@ -283,7 +283,7 @@ An invalid alias keeps `invalid_instance_alias`. The host distinguishes:
 | `live_view_control_unavailable` | The group is unavailable, or a surface failure ended this window |
 | `live_view_control_expired` | Queue or lease deadline passed |
 | `live_view_control_lost` | Grant preempted or revoked |
-| `live_view_control_unsupported` | Unproven display pairing or unsupported gesture |
+| `live_view_control_unsupported` | Unproven display pairing or unsupported gesture; on the live video (below), a touch that does not read its screen |
 | `live_view_control_frame_stale` | No fresh, matching, unused capture and geometry |
 | `live_view_control_point_outside` | A point is outside the refreshed image |
 
@@ -325,7 +325,13 @@ open or does not answer fails it with its own code; the device is given back eit
 status stays `live` all the time; whether it has the device says `held`, never `following_work`. A
 `poll` leaves the video as it is.
 
-**A press.** As the finger goes down, remember the frame on the surface: `frame_seq`, `geometry_seq`,
+**These calls can take long.** `take_over_video`, the `poll` that finds the grant and a `press` can take
+tens of seconds when the touch has to be opened ([input-receipt-wait.md](input-receipt-wait.md)), and the
+same connection renews no window meanwhile. With little of the window's lease left, renew first, then
+send.
+
+**A press.** Take one only while the window's status is `live`: while the video is gone, take none at
+all. As the finger goes down, remember the frame on the surface: `frame_seq`, `geometry_seq`,
 `image_width`, `image_height` and the point in its pixels. Send one `press` once it is lifted;
 `duration_ms` of a hold or a drag is how long it really took, 60 000 at most. The end of a drag counts
 in the same frame; take one that left the picture to its edge, or the whole press is
@@ -343,23 +349,35 @@ presses on one frame are both made. Never send again what was not answered.
   `live_view.control.changed_gesture_max_ms` (3 s by default). How far behind a picture is counts from
   the fastest one the stream brought within `video_lag_window_ms`, so a delay that is always there is
   not seen. A lag counts no more once nothing has come for as long as it, or for `video_quiet_ms`.
+  When the video was gone and came back, nobody saw when the screen changed in between: a frame of before
+  counts from when it came itself, so one that had stood there is refused `superseded` at once and only
+  one that had just come is still good.
 - *The screen.* The touch reads it once more just before the finger. Another size, another way round
   (on a phone; half a turn looks the same in the video) or another display presses nothing, and the next
-  press goes by the new one.
+  press goes by the new one. Nor is a frame pressed on once the video has a picture of another geometry.
+  A press on the turned picture itself is made, the first one too: the Runtime reads the screen again and
+  finds the one the person sees.
 - *How long.* A phone's touch cannot hold for 9 s or longer, and a gesture on an emulator has to end
   within the time of its input command less what the lift needs, `command_timeout_ms` less
   `shutdown_timeout_ms` of the instance, 11 s by default. Longer ones are
   `live_view_control_gesture_too_long` before anything is written; a phone's drag has no such bound.
+  One that an emulator's command turns out too short for only on the way is refused so just before the
+  finger, its input recorded as not performed.
 - *The session.* Another work's failure can close the device's session under a control. The press
   after it confirms the device and opens the touch again by itself, which takes as long as a takeover.
-- *Renewal.* A press renews the grant as a gesture on a current picture does. A refused one does not.
+  While the session is there, nobody asks again whether it is the same device.
+- *Renewal.* A press renews the grant as a gesture on a current picture does. One the Runtime refuses for
+  what it knows beforehand does not; one refused only just before the finger has renewed it already.
 
 **Somebody is there.** `presence` renews the grant as a press does, once less than half of it is left, but
 only for `live_view.control.presence_alone_ms` (five minutes by default; 0: never) from `held` or the
 last press. Send one only for a person who moves the mouse or presses a key in the window, and only
 when less than half the time is left that the grant had when it was given or last renewed. Never send
-one on a timer. `renewed` says whether this call moved the end. When it did not although so little is
-left, stop sending, show the time that is left, and begin again after the next press.
+one on a timer. `renewed` says whether this call moved the end; read it with the `expires_at_unix_ms`
+beside it. `false` with more than half the time left is no end of it: something had renewed the grant
+already, as a press refused just before the finger does, whose answer does not say so. Go on by the new
+end. `false` with less than half left means that presence keeps the device no more: stop sending, show
+the time that is left, and begin again after the next press.
 
 **The pictures of a press** are two frames of the video, lossy as it is, and not screenshots: the one
 pressed on, and the newest one `live_view.control.picture_after_ms` (0.4 s by default, 0: none) after
@@ -382,7 +400,8 @@ was made all the same, and nothing has to stop for it.
 - No record of the command is added beside them. A press refused before its intent is one
   `command.rejected`; one refused just before the finger is an `input.failed` that was not performed, and
   its first picture is stored all the same.
-- Both pictures carry the time of the press, and `frame_age_ms` says how long the frame had been there.
+- The first picture carries the time of the press, and `frame_age_ms` says how long the frame had been
+  there by then. The second carries the time it was taken itself.
 - **An intent that names a picture of which the ledger has neither the records nor a failure means that
   the Runtime was killed in between: whether it was stored is not known.** A regular stop stores what
   waits, for `picture_stop_within_ms` at most, and records the rest as failed.
@@ -391,29 +410,37 @@ was made all the same, and nothing has to stop for it.
   before it fails leaves its first picture to the day.
 
 **Refusals.** The codes above keep their meaning. New with this kind of control are five, and two of the
-old ones have more to them. After each of these but the last two rows the window still has the device:
+old ones have more to them. After each of these at a press the window still has the device; a takeover that
+is refused with one of them was not granted it:
 
 | Code | Meaning | What the console does |
 |---|---|---|
-| `live_view_control_geometry_changed`, `live_view_geometry_part` `sequence` or `size` | the press named an old geometry, or the screen has another size by now | lets nobody press until a frame with a newer `geometry_seq` is there; drops the gesture |
+| `live_view_control_geometry_changed`, `live_view_geometry_part` `sequence` or `size` | the press named an old geometry, or the screen or the video's newest picture has another size by now | drops the gesture and lets nobody press until a frame with a newer `geometry_seq` is there, but for a second or two at most |
 | the same, `rotation` | the screen was turned, and the window shows it as it is or cannot tell | the person can press again at once |
 | `live_view_control_video_late`, `live_view_late_cause` `behind` | the video is behind the device by `elapsed_ms` | says so; the person waits for it |
-| the same, `superseded` | the screen had changed before the press | the person looks and presses again |
+| the same, `superseded` | the screen had changed before the press, or the video was gone since the frame came | the person looks and presses again |
 | the same, `gesture` | the screen changed under a gesture of `elapsed_ms`, longer than `limit_ms` | the person holds for less |
 | `live_view_control_video_unusable`, `live_view_video_problem` `not_live` or `geometry_unknown` | there is no video now, or none whose place on the screen is known | waits for `live` and a new frame; if none comes, `release` and `take_over` |
 | `live_view_control_gesture_too_long` | the device's touch cannot make it, whatever the screen does; `required_ms` is not below `limit_ms` | says how long it may be |
 | `live_view_control_busy` at a press | another work is at the device, or closed its session just then | the person can press again |
 | `live_view_control_other_display` | the application's touches land on another display | at the takeover, `take_over` instead; at a press, `release` first |
-| `live_view_control_unsupported` at the takeover | no such control of this device | `take_over` instead |
+| `live_view_control_unsupported` at the takeover | no such control of this device: its touch does not read the screen it presses on | `take_over` instead |
+| the same at a press | the gesture is `back`, or the device's touch is another one by now and cannot make it so | for `back`, does not offer it; else `release`, then `take_over` |
 
 A gesture that was refused is never sent again by the console: the person decides anew.
+
+**After a turn** wait for the new `geometry_seq`, and not for ever: a screen that turned for a moment and
+back can leave the window the number it had. After a second or two let the person press again: the Runtime
+checks each press anew.
 
 **What the Runtime cannot tell the console.** A video that hangs looks like a screen that stands still.
 If three presses in a row are made and no new frame is drawn within two seconds of each, say that the
 video may hang and offer to hand back and take over again. And a phone that slept and woke can make every
 picture seem late for a while (the time it slept): presses are refused `superseded` or `behind` until the
 picture has stood still for `video_quiet_ms`, or for as long as `video_lag_window_ms`. Closing the window
-and opening it again ends that at once.
+and opening it again ends that at once only where this window alone had the video open. While another
+window or a preview of the device shows it, or the video is that of a task's own session, the new window
+gets the very same one, and only the waiting helps.
 
 ## Where the frames come from (S2)
 

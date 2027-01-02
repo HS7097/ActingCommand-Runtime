@@ -13846,7 +13846,7 @@
           "description": "The press named another geometry than the window's newest frame has, so its points were chosen on a picture of another shape."
         },
         "size": {
-          "description": "The device's screen has another size than the frame pressed on shows. The video will show it with a new geometry."
+          "description": "The device's screen, or the video's newest picture of it, has another size than the frame pressed on shows. The window will show it with a new geometry, unless the screen turned back at once."
         },
         "rotation": {
           "description": "The screen was turned, and the window shows it as it is now or cannot tell: half a turn looks the same in the video. The Runtime goes by the new screen from here on, so the same press can be made again at once."
@@ -13865,7 +13865,7 @@
           "description": "The video is behind the device: the frame pressed on, or the one that replaced it, came late, or the stream is not done with what it received. elapsed_ms is by how much."
         },
         "superseded": {
-          "description": "The screen had been another one for too long when the gesture began, or the window no longer knows the frame, in which case there is no elapsed_ms."
+          "description": "The screen had been another one for too long when the gesture began. So it counts from when the frame came where the video was gone since, for nobody saw the screen then. Or the window no longer knows the frame, in which case there is no elapsed_ms."
         },
         "gesture": {
           "description": "The screen changed while the gesture was made, and the gesture, elapsed_ms long, is longer than may be played on a changed screen."

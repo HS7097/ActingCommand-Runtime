@@ -27720,12 +27720,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
-      "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there.",
-      "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities.",
-      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route."
+      "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there. Since 0.12.206 also, for a control on a window's live video: the device's touch does not read the screen it presses on, so the Runtime cannot tell where a press would land.",
+      "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities. On the live video, the touch is neither nemu_ipc nor an Android handset's acipb, as in an iPhone's window, or it was changed to such a one under the control; how the pictures are captured does not matter there.",
+      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route. After a refused take_over_video try take_over, which works on single pictures; after a refused press release the control first."
     },
     "live_view_control_point_outside": {
       "category": "error",
@@ -27766,7 +27766,7 @@
       "since": "0.12.206",
       "description": "A press on a window's live video was for another screen than the device has now; live_view_geometry_part says in what. Nothing was pressed, and the window keeps the device.",
       "common_causes": "The phone was turned, or an application turned the screen or changed its size, after the frame was shown or between two presses.",
-      "handling": "For sequence and size wait until the window shows a frame with a newer geometry_seq. For rotation nothing newer comes: press again at once. Never send the old gesture again by itself; the person chooses the point anew."
+      "handling": "For sequence and size wait until the window shows a frame with a newer geometry_seq, but for a second or two at most: a screen that turned for a moment and back brings none, and the next press is checked anew. For rotation nothing newer comes: press again at once. Never send the old gesture again by itself; the person chooses the point anew."
     },
     "live_view_control_video_late": {
       "category": "error",
@@ -27788,8 +27788,8 @@
       "status": "active",
       "since": "0.12.206",
       "description": "A press on a window's live video was made on a frame too old to press on; live_view_late_cause says what made it so, elapsed_ms by how much and limit_ms what is allowed. Nothing was pressed, and the window keeps the device.",
-      "common_causes": "The computer is busy and the video falls behind the device (behind), the screen changed before the person pressed (superseded), or it changed while the person held or dragged for long (gesture). A device whose clock stood while it slept sends pictures that seem late for a while after it woke.",
-      "handling": "For behind, wait for the video to catch up. For superseded, look at the window again and press anew. For gesture, hold or drag for less than limit_ms, or on a screen that stands still. If every press is refused behind although the video moves, close the window and open it again. The limits are live_view.control.video_max_lag_ms and live_view.control.changed_gesture_max_ms."
+      "common_causes": "The computer is busy and the video falls behind the device (behind), the screen changed before the person pressed (superseded), or it changed while the person held or dragged for long (gesture). Superseded is also a press on the frame that stood there when the video was gone for a while, once another video came. A device whose clock stood while it slept sends pictures that seem late for a while after it woke.",
+      "handling": "For behind, wait for the video to catch up. For superseded, look at the window again and press anew. For gesture, hold or drag for less than limit_ms, or on a screen that stands still. If every press is refused behind although the video moves, close the window and open it again; that helps only where no other window, preview or task keeps the same video open, and otherwise the refusals end once the picture stands still for live_view.control.video_quiet_ms. The limits are live_view.control.video_max_lag_ms and live_view.control.changed_gesture_max_ms."
     },
     "live_view_control_video_unusable": {
       "category": "error",
@@ -27850,7 +27850,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The device's touch cannot make a gesture as long as this one, required_ms long, whatever the screen does; limit_ms is the longest it can. Nothing was pressed and no input was recorded, and the window keeps the device.",
+      "description": "The device's touch cannot make a gesture as long as this one, required_ms long, whatever the screen does; limit_ms is the longest it can. Nothing was pressed, and the window keeps the device. Most are refused before any input is recorded; one that an emulator's command turns out too short for only on the way is refused just before the finger, as an input that was not performed.",
       "common_causes": "A hold of nine seconds or more on a phone, whose touch ends a session it hears nothing from for that long, or a gesture on an emulator nearly as long as its input command may take.",
       "handling": "Hold or drag for less than limit_ms. On a phone a drag may be as long as a gesture can be, since it moves all the time. On an emulator the limit follows the instance's command_timeout_ms."
     },

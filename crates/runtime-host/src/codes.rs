@@ -5231,7 +5231,9 @@ actingcommand_contract::outcome_codes! {
         ControlLost => "live_view_control_lost": error / none,
         /// No current, unused capture of this input session matches the frame and geometry.
         ControlFrameStale => "live_view_control_frame_stale": error / none,
-        /// Capture and input are not known to share a display or the gesture is not supported.
+        /// Capture and input are not known to share a display or the gesture is not supported; since
+        /// 0.12.206 also a control on the live video, or a press of it, whose touch does not read the
+        /// screen it presses on.
         ControlUnsupported => "live_view_control_unsupported": error / none,
         /// A gesture names a point outside the refreshed picture or the video's frame it was made on,
         /// before inverse sampling.
@@ -5252,7 +5254,9 @@ actingcommand_contract::outcome_codes! {
         /// the control where it is.
         ControlOtherDisplay => "live_view_control_other_display": error / none,
         /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is longer than
-        /// the device's touch can make one, `limit_ms`. Denied before any intent; the control stays.
+        /// the device's touch can make one, `limit_ms`. Denied before any intent or, where an
+        /// emulator's command turns out too short for it on the way, just before the finger, its input
+        /// then recorded as not performed; the control stays either way.
         ControlGestureTooLong => "live_view_control_gesture_too_long": error / none,
         /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
         /// open, or its controller's refresh or gesture was not carried out and the control given
@@ -5387,7 +5391,8 @@ actingcommand_contract::outcome_vocabulary! {
     pub enum LiveViewGeometryPart: "live_view_geometry_part" {
         /// The press named another geometry than the window's newest frame has.
         Sequence => "sequence",
-        /// The screen has another size than the frame pressed on shows.
+        /// The screen, or the video's newest picture of it, has another size than the frame pressed on
+        /// shows.
         Size => "size",
         /// The screen was turned, and the window shows it as it is now or cannot tell.
         Rotation => "rotation",
