@@ -78,6 +78,8 @@ mod offline;
 // Since 0.12.205: the reads of a report that answers by its deadline with what it read
 // (`actingd suspended`).
 pub(super) mod report_read;
+// Workflow #285 R1 (`contracts/ledger-maintenance.md`): what a reclaim would let go; it only reads.
+pub(super) mod reclaim;
 mod tagged;
 mod views;
 pub(super) use offline::{OfflineReads, SqliteViewSnapshot, archive_segment, usage};

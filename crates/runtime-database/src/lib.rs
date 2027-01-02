@@ -262,7 +262,8 @@ impl RuntimeDatabase {
     /// (`user_version` and the ledger table count, Workflow #378 A3), and `ledger-maintenance
     /// verify` without flags of a formal root (#422 LN-VERIFY), the stopped-root `usage` report
     /// (#285 D2a, authenticated head and sampled lengths only), `archive-plan` (#285 D2c,
-    /// an authenticated bounded range), and `verify --structure`, which then
+    /// an authenticated bounded range), `reclaim-plan` (#285 R1, every record's columns once: an
+    /// answer for a person, which changes nothing), and `verify --structure`, which then
     /// runs that check itself (`check_structure`); `ledger-maintenance verify --full`
     /// opens through `open_existing`, which still runs the check, and the start through
     /// `open_existing_for_start` (LN-8). #285 S2: of a file too large to be read whole

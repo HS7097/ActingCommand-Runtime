@@ -3,8 +3,8 @@
 use super::*;
 use actingcommand_host_metrics::console_interrupt;
 use actingcommand_runtime_host::{
-    LedgerMaintenanceOperation, LedgerMaintenanceRequest, LedgerStructureProgress,
-    RuntimeHostConfig,
+    LedgerMaintenanceOperation, LedgerMaintenanceRequest, LedgerReclaimPlanRequest,
+    LedgerReclaimProgress, LedgerStructureProgress, RuntimeHostConfig,
 };
 
 /// Workflow #378 A6a (model section 7.4): the ledger-maintenance report, the receipt's members
@@ -22,6 +22,7 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     let operation = match arguments.get(1).and_then(|value| value.to_str()) {
         Some("usage") => return usage(&arguments[2..]),
         Some("archive-plan") => return archive_plan(&arguments[2..]),
+        Some("reclaim-plan") => return reclaim_plan(&arguments[2..]),
         Some("dry-run") => LedgerMaintenanceOperation::DryRun,
         Some("import") => LedgerMaintenanceOperation::Import,
         Some("verify") => LedgerMaintenanceOperation::Verify,
@@ -212,6 +213,86 @@ fn archive_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError
     let receipt = RuntimeHost::ledger_archive_plan(measurement_config(path)?, after, through)
         .map_err(|error| ActingdError::maintenance(error).with_report("activated", false.into()))?;
     completed(&receipt)
+}
+
+/// Workflow #285 R1: which records a reclaim would let go. `--config` and `--request`, each once; what
+/// the plan is made by is all in the request file. It has no time limit: it says on stderr how far it
+/// is, and the first Ctrl+C stops it.
+fn reclaim_plan(options: &[std::ffi::OsString]) -> Result<Reported, ActingdError> {
+    let invalid = || ActingdError::config(ActingdCode::MaintenanceOptionInvalid);
+    let (pairs, remaining) = options.as_chunks::<2>();
+    if pairs.len() != 2 || !remaining.is_empty() {
+        return Err(invalid());
+    }
+    let (mut config, mut request) = (None, None);
+    for pair in pairs {
+        let slot = match pair[0].to_str() {
+            Some("--config") => &mut config,
+            Some("--request") => &mut request,
+            _ => return Err(invalid()),
+        };
+        let value = Path::new(&pair[1]);
+        if slot.is_some() || pair[1].is_empty() || pair[1].to_string_lossy().starts_with("--") {
+            return Err(invalid());
+        }
+        *slot = Some(value);
+    }
+    let (Some(config), Some(request)) = (config, request) else {
+        return Err(invalid());
+    };
+    let refused = |error| ActingdError::maintenance(error).with_report("activated", false.into());
+    let request = LedgerReclaimPlanRequest::read(request).map_err(refused)?;
+    let config = load_config(config, false)?;
+    if let Err(error) = console_interrupt::catch() {
+        write_stderr(&format!(
+            "{}; Ctrl+C ends this plan without an answer\n",
+            developer_line(&error, None).trim_end()
+        ));
+    }
+    let started = Instant::now();
+    let mut lines = ReclaimLines::every(request.progress_interval_ms());
+    let look = move |progress: LedgerReclaimProgress| {
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(line) = lines.due(elapsed_ms, progress) {
+            write_stderr(&line);
+        }
+        console_interrupt::requested()
+    };
+    let receipt = RuntimeHost::ledger_reclaim_plan(config, &request, look).map_err(refused)?;
+    completed(&receipt)
+}
+
+/// When `reclaim-plan` says how far it is, and the line: the first at once, each other one at least
+/// the request's interval after the one before.
+pub(super) struct ReclaimLines {
+    interval_ms: u64,
+    next_ms: u64,
+}
+
+impl ReclaimLines {
+    pub(super) const fn every(interval_ms: u64) -> Self {
+        Self {
+            interval_ms,
+            next_ms: 0,
+        }
+    }
+
+    pub(super) fn due(
+        &mut self,
+        elapsed_ms: u64,
+        progress: LedgerReclaimProgress,
+    ) -> Option<String> {
+        if elapsed_ms < self.next_ms {
+            return None;
+        }
+        self.next_ms = elapsed_ms.saturating_add(self.interval_ms);
+        Some(format!(
+            "INFO actingd: ledger-maintenance reclaim-plan is running, no answer yet: elapsed_ms={elapsed_ms} pass={} sequence={} head_sequence={}\n",
+            progress.pass.as_str(),
+            progress.sequence,
+            progress.head_sequence
+        ))
+    }
 }
 
 /// The report of a completed pass: the members of its receipt.

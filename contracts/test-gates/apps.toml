@@ -237,6 +237,15 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# `actingd ledger-maintenance reclaim-plan` (Workflow #285 R1, since 0.12.206; contracts/ledger-maintenance.md, "What a reclaim would let go"): it takes --config and --request, each once, and any argument more, less or other is maintenance_option_invalid before the root is touched; on a real closed root its report is reclaim-plan-sqlite with the digest plan.json holds and nothing put into effect, and a refusal's report names the member; a running plan says how far it is at once and then at the request's interval
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_285_reclaim_plan::r1_a1_the_command_takes_its_two_files_and_nothing_else",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_285_reclaim_plan::r1_a2_a_running_plan_says_how_far_it_is_by_the_requests_interval",
+]
+incident = ["#285 R1"]
+
 # request-shutdown --wait waits for the exact owner epoch's close and its process's exit; another epoch's close never counts, and past its time it is shutdown_wait_timeout with the last state seen (Workflow #382 A-1 G11, injected poller and clock). Workflow #434 LAB-7: the wait is lab-ops' `shutdown_wait`, which the Lab's `shutdown --wait` runs; its three tests moved there from actingctl
 [[gate]]
 key = "18"

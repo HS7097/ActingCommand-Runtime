@@ -697,6 +697,21 @@ impl RuntimeStateStore {
             .transpose()
     }
 
+    /// Workflow #285 R1: the ledger records the projection's entries name, each once, in order: what
+    /// goes of the ledger may be none of them. No entry is validated here.
+    pub fn projection_ledger_sequences(&self) -> RuntimeStateResult<BTreeSet<u64>> {
+        const OPERATION: Location = StateLocation::ReadProjectionEntry.location();
+        let connection = self.connection(OPERATION)?;
+        let mut statement = connection
+            .prepare("SELECT ledger_sequence FROM projection_entries")
+            .map_err(|_| fatal(StateCode::ProjectionEntryQueryFailed.code(), OPERATION))?;
+        let rows = statement
+            .query_map([], |row| row_u64(row, 0))
+            .map_err(|_| fatal(StateCode::ProjectionEntryQueryFailed.code(), OPERATION))?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|_| fatal(StateCode::ProjectionEntryReadFailed.code(), OPERATION))
+    }
+
     /// Compacts a ledger-derived projection to the newest value for one stable identity.
     pub fn write_projection_entry(
         &self,
