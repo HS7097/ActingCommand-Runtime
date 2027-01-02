@@ -4292,8 +4292,9 @@ actingcommand_contract::outcome_codes! {
         /// expected: told whether the instance's switch is on or off, since a reading compared with
         /// nothing tells nothing either way. One `device_state_observed` record for each such key under
         /// the links of the run whose reading it was, never a `runtime.failed`. Keys `alias`,
-        /// `fact_key`, `operation`, and `first_run_id`, absent while no run booked on the row; no
-        /// amount, no count and no instant.
+        /// `fact_key`, `match_exact` (false of a reading that only lay within a range, which does not
+        /// say that the booked amount is right), `operation`, and `first_run_id`, absent while no run
+        /// booked on the row; no amount, no count and no instant.
         Matched => "resource_book_matched": info / none,
     }
 }

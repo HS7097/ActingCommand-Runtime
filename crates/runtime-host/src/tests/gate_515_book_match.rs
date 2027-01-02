@@ -7,9 +7,13 @@
 // and gains 5 of it a run, the key's pool not regenerating:
 //
 // - each match is one record, with the instance's switch `scheduling.resource_book.enabled` off (the
-//   default) as on, and the record holds the instance, the key, the run that first booked on the row
-//   and the operation: no number of any kind;
+//   default) as on, and the record holds the instance, the key, that the reading was the one value that
+//   could match (`match_exact`), the run that first booked on the row and the operation: no number of any
+//   kind;
 // - a drift is told as before and is no match, and a reading compared with nothing is neither.
+//
+// A reading that lies within the range of a key that regenerates is such a record too, `match_exact`
+// false: `book_b3_e2` of that gate.
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock but the
 // manual one.
@@ -53,7 +57,7 @@ fn bench(on: bool) -> ReadBench {
 // The matches the ledger tells, those under the run of `correlation_id` when one is named: each an Info
 // record under a run, and none of them a failure.
 #[track_caller]
-fn matches(
+pub(super) fn matches(
     bench: &ReadBench,
     correlation_id: Option<actingcommand_contract::CorrelationId>,
 ) -> Vec<Outcome> {
@@ -89,8 +93,9 @@ fn matches(
 }
 
 // Reading 40 where 40 is booked, and then 45 where the run's own gain made it 45: one record under each
-// of the two runs, with the switch off and with it on. All a record holds is four words, compared whole:
-// neither reading, nor what was booked, nor how many runs or when, is in it under any name.
+// of the two runs, with the switch off and with it on. All a record holds is four words and that the match
+// was exact, compared whole: neither reading, nor what was booked, nor how many runs or when, is in it
+// under any name.
 #[test]
 fn book_match_e1_each_match_is_one_record_switched_off_or_on_and_holds_no_number() {
     for on in [false, true] {
@@ -110,6 +115,7 @@ fn book_match_e1_each_match_is_one_record_switched_off_or_on_and_holds_no_number
                     "alias": POLICY_INSTANCE_ALIAS,
                     "fact_key": KEY_A,
                     "first_run_id": first_run,
+                    "match_exact": true,
                     "operation": "write_run_resource_book",
                 }),
                 "on {on}, {shows}"

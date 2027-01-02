@@ -25528,15 +25528,16 @@
       "values": {
         "alias": "required",
         "fact_key": "required",
+        "match_exact": "required",
         "first_run_id": "optional",
         "operation": "optional"
       },
       "review": "pending",
       "status": "active",
       "since": "0.12.205",
-      "description": "A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected, or lay within the range it expected of a key that regenerates. It is recorded whether scheduling.resource_book.enabled is on or off, once for each such key of the run, as one runtime.lifecycle_observed record of the phase device_state_observed under the run's links. It names no amount.",
-      "common_causes": "The bookings on the row account for what the key's runs changed since the reading the row rests on. A key that regenerates matches within a range, so a booking wrong by less than that range also matches.",
-      "handling": "Nothing needs to be done. first_run_id is the first run that booked on the row; without it no run had booked on the row before the one that read, so the match tests that run's own bookings at most. A reading of a booked key with neither this record nor resource_book_drift was not compared: contracts/resource-readings.md, Reconciliation, says when."
+      "description": "A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected (match_exact true), or only lay within the range it expected of a key that regenerates (match_exact false), which does not say that the booked amount is right. It is recorded whether scheduling.resource_book.enabled is on or off, once for each such key of the run, as one runtime.lifecycle_observed record of the phase device_state_observed under the run's links. It names no amount.",
+      "common_causes": "With match_exact true, the bookings on the row add up to what the key's runs changed since the reading the row rests on. With match_exact false, they may be wrong by as much as the range is wide and the reading still match; and of a key that was full when it was read, by as much as it may have regenerated since the reading the row rests on, so after long enough by any amount.",
+      "handling": "Nothing needs to be done. A match with match_exact false does not by itself show that the bookings are right: contracts/resource-readings.md, Reconciliation, Proved, says when it does. first_run_id is the first run that booked on the row; without it no run had booked on the row before the one that read, so the match tests that run's own bookings at most. A reading of a booked key with neither this record nor resource_book_drift was not compared: the same section says when."
     },
     "contained_task_application_update_required": {
       "category": "warning",

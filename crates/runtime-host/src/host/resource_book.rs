@@ -929,6 +929,17 @@ pub(super) struct BookEdit {
     pub(super) drifts: Vec<BookDrift>,
 }
 
+/// Workflow #515, since 0.12.205: a reading of a run that matched its key's row, as
+/// `resource_book_matched` tells it. Nothing of how much either held, nor how wide a range was, is kept.
+struct BookMatch {
+    fact_key: String,
+    /// The first run that booked on the row; `None` while none did.
+    first_run: Option<String>,
+    /// One value alone would have matched, and the reading was it: the width of [`Compared::Matched`] is
+    /// 0. That width counts what a full key held back, so it is not 0 of one, close as its bounds lie.
+    exact: bool,
+}
+
 /// What one write of a book met, recorded once the gate is released
 /// ([`HostShared::record_book_notes`]).
 pub(super) struct BookNotes {
@@ -945,10 +956,9 @@ pub(super) struct BookNotes {
     /// Workflow #522 BOOK-B3: the readings of the run that did not match their rows, and the run's
     /// links their warnings are recorded under ([`Self::on_run`]).
     drifts: Vec<BookDrift>,
-    /// Workflow #515, since 0.12.205: the key of each reading of the run that matched its row, with the
-    /// first run that booked on that row (`None` while none did), told under the same links. Nothing
-    /// of how much either held is kept here.
-    matches: Vec<(String, Option<String>)>,
+    /// Workflow #515, since 0.12.205: the readings of the run that matched their rows, told under the
+    /// same links.
+    matches: Vec<BookMatch>,
     links: Option<EventLinksDraft>,
     /// Workflow #522 BOOK-B4a-3: what failed is already noted against the instance's rows
     /// ([`HostShared::doubt_book`]).
@@ -1955,8 +1965,14 @@ impl HostShared {
         edited.matches = proof
             .compared
             .iter()
-            .filter(|(_, row)| matches!(row.found, Compared::Matched { .. }))
-            .map(|(fact_key, row)| (fact_key.clone(), row.first_run.clone()))
+            .filter_map(|(fact_key, row)| match row.found {
+                Compared::Matched { width, .. } => Some(BookMatch {
+                    fact_key: fact_key.clone(),
+                    first_run: row.first_run.clone(),
+                    exact: width == 0,
+                }),
+                Compared::Drifted => None,
+            })
             .collect();
         // Workflow #522 BOOK-B4b-1: what the run found and booked, in the same hold of the gate.
         self.book_use.note_proof(
@@ -2673,14 +2689,8 @@ impl HostShared {
         for drift in &notes.drifts {
             self.record_resource_book_drift(notes.links.clone(), &notes.alias, operation, drift);
         }
-        for (fact_key, first_run) in &notes.matches {
-            self.record_resource_book_match(
-                notes.links.clone(),
-                &notes.alias,
-                operation,
-                fact_key,
-                first_run.as_deref(),
-            );
+        for matched in &notes.matches {
+            self.record_resource_book_match(notes.links.clone(), &notes.alias, operation, matched);
         }
         for (fact_key, runs) in &notes.underflows {
             self.record_resource_book_warning(
@@ -2823,26 +2833,28 @@ impl HostShared {
 
     /// Workflow #515, since 0.12.205: one Info `runtime.lifecycle_observed` `resource_book_matched` under
     /// `links`, the links of the run whose reading it was (system links without them), for the reading of
-    /// `fact_key` on the instance `alias` that was what its book expected: the key, and the first run that
-    /// booked on the row it was compared with, where one did; nothing of how much there was, was booked or
-    /// was expected. It is in the phase `device_state_observed`, which takes any outcome, and no
-    /// `runtime.failed`: that is counted among the failures, and ends every fact that lists the type in its
-    /// `invalidate_on`. One the ledger cannot take is a line of the daemon's log, beside the failure that
-    /// kept it out; one the ledger took is no line there.
+    /// `matched`'s key on the instance `alias` that was what its book expected: the key, whether one value
+    /// alone would have matched (`match_exact`; a reading within a range does not say that the booked
+    /// amount is right), and the first run that booked on the row it was compared with, where one did;
+    /// nothing of how much there was, was booked or was expected. It is in the phase
+    /// `device_state_observed`, which takes any outcome, and no `runtime.failed`: that is counted among the
+    /// failures, and ends every fact that lists the type in its `invalidate_on`. One the ledger cannot take
+    /// is a line of the daemon's log, beside the failure that kept it out; one the ledger took is no line
+    /// there.
     fn record_resource_book_match(
         &self,
         links: Option<EventLinksDraft>,
         alias: &str,
         location: ResourceBookLocation,
-        fact_key: &str,
-        first_run: Option<&str>,
+        matched: &BookMatch,
     ) {
         let mut outcome = Outcome::new(ResourceBookCode::Matched)
             .operation(location)
             .alias(alias)
-            .fact_key(fact_key);
-        if let Some(run) = first_run {
-            outcome = outcome.first_run_id(run);
+            .fact_key(matched.fact_key.as_str())
+            .match_exact(matched.exact);
+        if let Some(run) = &matched.first_run {
+            outcome = outcome.first_run_id(run.as_str());
         }
         let links = match links {
             Some(links) => Ok(links),

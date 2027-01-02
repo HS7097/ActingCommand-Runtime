@@ -234,6 +234,10 @@ outcome_keys! {
     first_run_id: id,
     last_run_id: id,
     drift_by: integer,
+    // Workflow #515 (since 0.12.205): whether only one reading would have matched a resource book's
+    // row, and the real reading was that one (`resource_book_matched`); false of one that lay within a
+    // range, whatever it read.
+    match_exact: boolean,
     // Workflow #522 BOOK-B6: what a package's booking of one run and a rule's effect on the same
     // pool each declare that one run changes; constants of a standard pack, never an account's.
     booked_amount: integer,

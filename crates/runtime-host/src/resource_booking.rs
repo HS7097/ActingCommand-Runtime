@@ -1023,8 +1023,8 @@ pub(crate) struct BookDrift {
 /// `contracts/resource-readings.md`, "Reconciliation", *Proved*): what a run's end found and booked,
 /// key by key, for the host's memory of which packages' bookings a real reading matched
 /// ([`crate::book_proof::BookProofs`]). Nothing of it is written in the book; Workflow #515, since
-/// 0.12.205: that a reading matched is told (`resource_book_matched`), by its key and its row's first run
-/// alone.
+/// 0.12.205: that a reading matched is told (`resource_book_matched`), by its key, its row's first run and
+/// whether the width it matched in is 0, never by how wide it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RunProof {
     /// Workflow #522 BOOK-B4b-4a: [`RunBooking::chooses`] and [`RunBooking::catalog_hash`] of the run.

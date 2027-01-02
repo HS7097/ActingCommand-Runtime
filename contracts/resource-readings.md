@@ -1225,9 +1225,22 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   which a row opens when it may. Since 0.12.205 (Workflow #515) it is told, whether the instance's
   switch is on or off: one Info `resource_book_matched` per key, under the run's links after its
   terminal, a `runtime.lifecycle_observed` of the phase `device_state_observed` and no failure, with
-  `alias`, `fact_key`, `operation` and `first_run_id`, the first run that booked on the row (absent
-  while none did). No amount, no count and no instant is in it. So a reading of a booked key that
-  has neither this record nor a drift's was not compared ("Not compared" above).
+  `alias`, `fact_key`, `operation`, `match_exact` and `first_run_id`, the first run that booked on the
+  row (absent while none did). No amount, no count and no instant is in it. So a reading of a booked
+  key that has neither this record nor a drift's was not compared ("Not compared" above).
+
+  `match_exact` is true where one value alone would have matched and the reading was it, as of a key that
+  does not regenerate. It is false where the reading lay within a range, as of a key that regenerates,
+  whatever it read there, and **such a match does not by itself say that the booked amount is right**: it
+  may be wrong by as much as the range is wide, and of a key that was full when it was read by as much as
+  may have regenerated since the row's base, so after long enough by any amount, however narrow the range
+  ("Proved" below says when such a match shows more).
+
+  With the switch off two readings are compared, and told as a match or a drift, that are not compared
+  with it on: one a run took after a press no page confirmed ("Not confirmed" above), and one a run that
+  leaves the key to its own reading took after it pressed for the key ("Read back" above). And a run that
+  ended without a terminal leaves its rows in force then ("Stopping" above), so the next reading is
+  compared with them. Of a key that regenerates, such a reading may match by chance.
 - **A drift** ends the row (`end_reason` `drift`, `end_by` the run whose reading it was, its
   identifier's text), resting on the reading (`base_event`), so no row opens on that reading; the
   next real reading of the key opens one as before, a later reading of the same run included. The

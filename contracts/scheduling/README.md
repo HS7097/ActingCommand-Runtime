@@ -3484,9 +3484,11 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   ([runtime-config.md](../runtime-config.md), "Resource books"), off by default. Turn it on for one
   instance first, one whose keys have shown no `resource_book_drift` for a while (a key a timeline
   reset clears is not compared across it; since 0.12.205 each comparison that held is one
-  `resource_book_matched`, recorded with the switch off too), and only after its rows were written by a
-  Runtime since BOOK-B4a-1: a row stopped by an earlier one may rest on a record an adjustment has
-  replaced, and then says nothing of it.
+  `resource_book_matched`, recorded with the switch off too; one whose `match_exact` is false lay within a
+  range, as of every key that regenerates, and does not by itself say that the booked amount is right:
+  [../resource-readings.md](../resource-readings.md), "Reconciliation", *A match* and *Proved*), and only
+  after its rows were written by a Runtime since BOOK-B4a-1: a row stopped by an earlier one may rest on a
+  record an adjustment has replaced, and then says nothing of it.
 - **Before its rows stand for the runs before them** (Workflow #522 BOOK-B4b-4b, since 0.12.198): what to
   look at before `scheduling.resource_book.spending` is turned on for an instance (off by default; it does
   nothing without the switch above). From then on an amount booked wrong is spent by, and what is spent
