@@ -1136,10 +1136,13 @@ ends at its next holding check. The rungs:
   from an earlier read, or from an application restart rung whose startup package ended busy, which
   stopped the others and started it. The lease stays the ladder's through its rungs' runs and holds
   (each run hands the key straight back to the continuation); a ladder that got the device anew knows
-  nothing yet. Where it does not know it, no answer skips the rung as above and a read that fails
-  fails it with its own code; a read that left the instance fenced does so either way. A pause, a
-  tool's hold or a shutdown that came while the read was made starts nothing: the ladder makes its
-  holding check again right after it ([device-group.md](device-group.md), "Where the switch runs").
+  nothing yet. Where it does not know it, no answer skips the rung as above, the outcome then caused
+  by `application_foreground_unknown` (with an iOS handset's `ios_front_problem` and `acib_problem`
+  where the read gave them; without that cause the device said that something else is in front), and
+  a read that fails fails it with its own code; a read that left the instance fenced does so either
+  way. A pause, a tool's hold or a shutdown that came while the read was made starts nothing: the
+  ladder makes its holding check again right after it ([device-group.md](device-group.md), "Where the
+  switch runs").
 - `application_restart`: the assigned application is restarted (Workflow #369-2). The checks
   the startup package's run makes come first: a known unavailable capture or input channel its
   entry needs (`capture_unavailable` / `input_unavailable`), or an ADB baseline that does not

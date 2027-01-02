@@ -600,7 +600,8 @@ enum RungAttempt {
     /// asked before its Stop on an instance its wake could not bring back
     /// (`recovery_rung_skipped_start_held`, caused by what held it). Workflow #437 LADDER-FRONT: the
     /// application of a member of a device group of several is not in front before its return-home
-    /// package (`recovery_rung_skipped_not_in_front`).
+    /// package (`recovery_rung_skipped_not_in_front`, caused by `application_foreground_unknown` where
+    /// the device did not say what is).
     SkippedBy {
         outcome: Outcome,
     },
@@ -4339,11 +4340,12 @@ impl HostShared {
     /// step before it, and a pause, a takeover or a shutdown that came meanwhile starts nothing.
     ///
     /// Another application or the home screen, and no answer where nothing is known, skips the rung
-    /// (`recovery_rung_skipped_not_in_front`), and the climb goes on to the next rung: the application
-    /// restart, which stops the member in front itself, or, with none left, its end. A read that fails
-    /// where nothing is known fails the rung with its own code (`application_foreground_unknown`); a
-    /// read that left the instance fenced, a key the scheduler no longer takes and a refused renewal
-    /// fail it with theirs, whatever is known.
+    /// (`recovery_rung_skipped_not_in_front`; no answer hangs under it as its cause, `front_untold`),
+    /// and the climb goes on to the next rung: the application restart, which stops the member in
+    /// front itself, or, with none left, its end. A read that fails where nothing is known fails the
+    /// rung with its own code (`application_foreground_unknown`); a read that left the instance
+    /// fenced, a key the scheduler no longer takes and a refused renewal fail it with theirs, whatever
+    /// is known.
     fn return_home_kept_back(
         &self,
         pending: &PendingRecoveryLadder,
@@ -4360,13 +4362,20 @@ impl HostShared {
         let known = key.own_front_known();
         match front {
             Ok(OwnFront::InFront) => key.set_own_front(true),
-            Ok(OwnFront::Untold) if known => {}
+            Ok(OwnFront::Untold(_)) if known => {}
             Err(failure)
                 if known && failure.code() == HostCode::ApplicationForegroundUnknown.as_str() => {}
-            Ok(OwnFront::NotInFront | OwnFront::Untold) => {
+            Ok(OwnFront::NotInFront) => {
                 key.set_own_front(false);
                 return Ok(Some(RungAttempt::SkippedBy {
                     outcome: Outcome::new(HostCode::RecoveryRungSkippedNotInFront),
+                }));
+            }
+            Ok(OwnFront::Untold(why)) => {
+                key.set_own_front(false);
+                return Ok(Some(RungAttempt::SkippedBy {
+                    outcome: Outcome::new(HostCode::RecoveryRungSkippedNotInFront)
+                        .caused_by(front_untold(why)),
                 }));
             }
             Err(failure) => {
@@ -5745,6 +5754,22 @@ fn rung_reason_outcome(
             .lease_id(identifier_text(&key.token.lease_id()))
     } else {
         outcome
+    }
+}
+
+/// Workflow #437 LADDER-FRONT: what a return-home rung skipped because the device did not say what is
+/// in front is caused by: `application_foreground_unknown`, with why (`ios_front_problem`, and
+/// `acib`'s own word, `acib_problem`) where an iOS handset's read gave it. A skip without a cause is
+/// one whose device said that something else is in front.
+fn front_untold(why: Option<actingcommand_device::IosFrontUnknown>) -> Outcome {
+    let unknown = Outcome::new(HostCode::ApplicationForegroundUnknown);
+    let Some(why) = why else {
+        return unknown;
+    };
+    let unknown = unknown.ios_front_problem(why.problem);
+    match why.acib_problem {
+        Some(word) => unknown.acib_problem(word),
+        None => unknown,
     }
 }
 

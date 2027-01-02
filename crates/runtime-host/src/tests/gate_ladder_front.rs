@@ -63,8 +63,14 @@ const MAX_WAIT_MS: u64 = 100_000;
 /// The busy return-home package's page it leaves by one press.
 const BUSY_ERROR: [u8; 3] = [255, 255, 0];
 
-/// A finished rung as [`rung_outcomes`] reads it.
-type Rung = (RecoveryRung, RecoveryRungOutcome, Option<String>);
+/// A finished rung as [`rung_outcomes`] reads it, then what the skip of a rung kept back is caused by
+/// (empty for every other rung).
+type Rung = (
+    RecoveryRung,
+    RecoveryRungOutcome,
+    Option<String>,
+    Vec<Value>,
+);
 
 /// What A's device answers the read before a rerun.
 #[derive(Debug, Clone, Copy)]
@@ -330,7 +336,7 @@ impl Bench {
         });
         let facts = self.ladder(ladder);
         let (_, result, tried) = ladder_finished(&facts).expect("the ladder's end");
-        (rung_outcomes(&facts), result, tried)
+        (finished_rungs(&facts), result, tried)
     }
 
     /// The ladder `ladder` recorded `count` rungs so far and has not ended.
@@ -411,17 +417,67 @@ impl Bench {
     }
 }
 
-fn rung(rung: RecoveryRung, result: RecoveryRungOutcome, code: Option<HostCode>) -> Rung {
-    (rung, result, code.map(|code| code.as_str().to_owned()))
+/// The finished rungs among `events`, in order.
+fn finished_rungs(events: &[PersistedEvent]) -> Vec<Rung> {
+    let causes = phases(events)
+        .into_iter()
+        .filter_map(|(_, phase)| match phase {
+            RuntimeLifecyclePhase::RecoveryRungFinished { outcome, .. } => Some(outcome),
+            _ => None,
+        })
+        .map(|outcome| {
+            outcome
+                .filter(|outcome| outcome.is(HostCode::RecoveryRungSkippedNotInFront))
+                .map_or_else(Vec::new, |skipped| {
+                    skipped
+                        .causes()
+                        .iter()
+                        .map(|link| {
+                            json!({
+                                "relation": link.relation().as_str(),
+                                "code": link.outcome().code().as_str(),
+                                "values": link.outcome().values(),
+                            })
+                        })
+                        .collect()
+                })
+        });
+    rung_outcomes(events)
+        .into_iter()
+        .zip(causes)
+        .map(|((rung, result, code), causes)| (rung, result, code, causes))
+        .collect()
 }
 
-/// The return-home rung kept back: the member's application is not in front.
+fn rung(rung: RecoveryRung, result: RecoveryRungOutcome, code: Option<HostCode>) -> Rung {
+    (
+        rung,
+        result,
+        code.map(|code| code.as_str().to_owned()),
+        Vec::new(),
+    )
+}
+
+/// The return-home rung kept back by a device that said that something else is in front: nothing
+/// hangs under the skip.
 fn kept_back() -> Rung {
     rung(
         RecoveryRung::ReturnHome,
         RecoveryRungOutcome::Skipped,
         Some(HostCode::RecoveryRungSkippedNotInFront),
     )
+}
+
+/// The return-home rung kept back because the device did not say what is in front: the skip is caused
+/// by `application_foreground_unknown` with `values`, why it did not say where the read gave that.
+fn kept_back_untold(values: &Value) -> Rung {
+    let (rung, result, code, _) = kept_back();
+    let cause = json!({
+        "relation": "caused_by",
+        "code": HostCode::ApplicationForegroundUnknown.as_str(),
+        "values": values,
+    });
+    (rung, result, code, vec![cause])
 }
 
 fn recovered(which: RecoveryRung) -> Rung {
@@ -740,18 +796,22 @@ fn ladder_front_3_a_ladder_behind_another_member_neither_runs_nor_waits_on_its_s
 }
 
 /// Nobody's application is named in front: no resumed activity, which is also what every answer of
-/// an iOS handset but "in front" reads as (`gate_479_g3`), or the home screen. The rung is skipped;
-/// the restart stops each other member once and starts A. Nothing is pressed.
+/// an iOS handset but "in front" reads as (`gate_479_g3`), or the home screen. The rung is skipped,
+/// and only the skip of a device that did not say is caused by `application_foreground_unknown`; the
+/// restart stops each other member once and starts A. Nothing is pressed.
 #[test]
 fn ladder_front_4_with_no_member_named_in_front_every_other_one_is_stopped_once() {
     let packages = TempDir::new().expect("tempdir");
-    for front in [None, Some(LAUNCHER)] {
+    for (front, skipped) in [
+        (None, kept_back_untold(&json!({}))),
+        (Some(LAUNCHER), kept_back()),
+    ] {
         let bench = Bench::start(&packages, json!({}));
         bench.front_until_started(A, front);
         assert_eq!(
             bench.climb(A, 4_370),
             (
-                vec![kept_back(), recovered(RecoveryRung::ApplicationRestart)],
+                vec![skipped, recovered(RecoveryRung::ApplicationRestart)],
                 RecoveryLadderOutcome::Recovered,
                 1
             ),
@@ -899,7 +959,7 @@ fn ladder_front_7_a_rerun_after_a_hold_reads_once_and_no_answer_leaves_what_was_
                 expected.push(held(code));
                 bench.await_hold(ladder, expected.len());
                 assert_eq!(
-                    rung_outcomes(&bench.ladder(ladder)),
+                    finished_rungs(&bench.ladder(ladder)),
                     expected,
                     "{case}, {answer:?}"
                 );
@@ -953,7 +1013,10 @@ fn ladder_front_8_the_key_is_renewed_before_a_slow_read_after_a_hold() {
             false,
             None,
             (
-                vec![kept_back(), recovered(RecoveryRung::ApplicationRestart)],
+                vec![
+                    kept_back_untold(&json!({})),
+                    recovered(RecoveryRung::ApplicationRestart),
+                ],
                 2,
                 3,
             ),
@@ -1078,11 +1141,12 @@ fn ladder_front_10_without_a_restart_rung_the_ladder_ends_on_the_rung_kept_back(
     );
     let outcome = end.payload().outcome().expect("the end's outcome");
     assert_eq!(
-        outcome
-            .causes()
-            .first()
-            .map(|cause| cause.outcome().code().as_str()),
-        Some(HostCode::RecoveryRungSkippedNotInFront.as_str())
+        outcome.causes().first().map(|cause| (
+            cause.outcome().code().as_str(),
+            cause.outcome().causes().len()
+        )),
+        Some((HostCode::RecoveryRungSkippedNotInFront.as_str(), 0)),
+        "the device said that B is in front, so nothing hangs under the skip"
     );
     for alias in [A, B, D] {
         assert!(bench.actions(alias).is_empty(), "{alias}");
@@ -1148,7 +1212,7 @@ fn ladder_front_11_a_fences_ladder_on_a_member_skips_the_rung_as_before() {
         .collect::<Vec<_>>();
     assert_eq!(stages, [RecoveryTriggerStage::ResourceFence]);
     assert_eq!(
-        rung_outcomes(&events),
+        finished_rungs(&events),
         [
             rung(
                 RecoveryRung::ReturnHome,
@@ -1311,7 +1375,10 @@ fn ladder_front_13_a_rerun_after_the_device_changed_hands_reads_anew() {
     assert_eq!(
         bench.ended(A, ladder),
         (
-            vec![kept_back(), recovered(RecoveryRung::ApplicationRestart)],
+            vec![
+                kept_back_untold(&json!({})),
+                recovered(RecoveryRung::ApplicationRestart)
+            ],
             RecoveryLadderOutcome::Recovered,
             1
         )
@@ -1364,7 +1431,7 @@ fn ladder_front_14_a_restart_that_ends_busy_is_held_and_rerun_without_an_answer(
             Some(HostCode::RecoveryRungBusyOutcome),
         ),
     ];
-    assert_eq!(rung_outcomes(&bench.ladder(ladder)), expected);
+    assert_eq!(finished_rungs(&bench.ladder(ladder)), expected);
 
     *bench.state(A).pixel_script.lock().expect("pixel script") = None;
     bench.clock.advance(RECHECK_MS);
@@ -1389,8 +1456,8 @@ fn ladder_front_14_a_restart_that_ends_busy_is_held_and_rerun_without_an_answer(
 /// handset, on which a drill is refused, so A's scheduled run fails on a screen it does not know and
 /// hands its key to the ladder, which climbs the handset's profile of two rungs. What is in front
 /// answered for A to the run's own switch and answers nothing until A is started: the return-home
-/// rung is skipped, B and D are stopped once each, A is restarted once and recovers, and nothing is
-/// pressed.
+/// rung is skipped, caused by what the phone did not say and why, B and D are stopped once each, A is
+/// restarted once and recovers, and nothing is pressed.
 #[test]
 fn ladder_front_15_a_phone_that_does_not_answer_skips_the_rung_and_restarts_the_application() {
     let root = TempDir::new().expect("tempdir");
@@ -1498,8 +1565,11 @@ fn ladder_front_15_a_phone_that_does_not_answer_skips_the_rung_and_restarts_the_
         })
     );
     assert_eq!(
-        rung_outcomes(&events),
-        [kept_back(), recovered(RecoveryRung::ApplicationRestart)]
+        finished_rungs(&events),
+        [
+            kept_back_untold(&json!({"ios_front_problem": "ios_state_unheard"})),
+            recovered(RecoveryRung::ApplicationRestart)
+        ]
     );
     let (_, result, tried) = ladder_finished(&events).expect("the ladder's end");
     assert_eq!((result, tried), (RecoveryLadderOutcome::Recovered, 1));

@@ -1121,7 +1121,7 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `recovery_rung_skipped_no_emulator_control` | info | none | 0.12.0 | active | settled | written | The ladder skipped emulator restart because the resolved instance lacked a discovered emulator control binding. |
 | `recovery_rung_skipped_no_recovery_package` | info | none | 0.12.0 | active | settled | written | A stuck-recovery ladder skipped its return-home rung because it had no return-home package to run. |
 | `recovery_rung_skipped_no_startup_package` | info | none | 0.12.0 | active | settled | written | The ladder skipped application restart because the instance had no startup package. |
-| `recovery_rung_skipped_not_in_front` | info | none | 0.12.205 | active | pending | written | Recovery skipped the return-home rung on a device that several applications share, because the instance's own application was not in front. |
+| `recovery_rung_skipped_not_in_front` | info | none | 0.12.205 | active | pending | written | Recovery skipped the return-home rung on a device that several applications share, because the device did not report the instance's own application in front. |
 | `recovery_rung_skipped_resource_fence` | info | none | 0.12.0 | active | settled | written | A ladder triggered by a resource fence skipped return-home. |
 | `recovery_rung_skipped_start_held` | info | none | 0.12.108 | active | settled | written | Recovery skipped an emulator restart before stopping the instance because the start gate was held and no idle wake could take over. |
 | `recovery_rung_target_not_reached` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The rung would fail if a completed package reported a non-success outcome. |

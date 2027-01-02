@@ -145,7 +145,7 @@ use crate::failure_identity::identifier_text;
 use actingcommand_contract::IssuedCausationId;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CodeStr, LadderClass, Outcome};
-use actingcommand_device::{DeviceResourceQuiescence, IosFront, IosFrontMismatch};
+use actingcommand_device::{DeviceResourceQuiescence, IosFront, IosFrontMismatch, IosFrontUnknown};
 use std::collections::btree_map::Entry;
 
 /// SWITCH-ALERT: a series is told once it holds this many failed switches at least (the
@@ -309,8 +309,9 @@ pub(crate) enum OwnFront {
     /// It is not, and the device said so: another application or the home screen is there, or an iOS
     /// handset answered that its own is not installed, does not run or is suspended.
     NotInFront,
-    /// The device did not say: no resumed activity reported, or no answer of an iOS handset.
-    Untold,
+    /// The device did not say: no resumed activity reported, or no answer of an iOS handset, with why
+    /// where the read gave a cause.
+    Untold(Option<IosFrontUnknown>),
 }
 
 impl OwnFront {
@@ -324,9 +325,9 @@ impl OwnFront {
                 | IosFrontMismatch::IosNotRunning
                 | IosFrontMismatch::IosSuspended,
             ) => Self::NotInFront,
+            IosFront::Unknown(why) => Self::Untold(Some(why)),
             IosFront::NotInFront(IosFrontMismatch::IosOrientationDiffers)
-            | IosFront::Unknown(_)
-            | IosFront::PressUnsettled => Self::Untold,
+            | IosFront::PressUnsettled => Self::Untold(None),
         }
     }
 }
@@ -1412,7 +1413,7 @@ impl HostShared {
                 } else if observation.foreground.is_some() {
                     OwnFront::NotInFront
                 } else {
-                    OwnFront::Untold
+                    OwnFront::Untold(None)
                 }
             }))
     }

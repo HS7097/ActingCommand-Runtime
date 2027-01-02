@@ -33,7 +33,8 @@ use actingcommand_contract::{InputFrameReference, InstanceStuckRecovery};
 use actingcommand_device::{
     AcibBounds, AcibCaptureSource, AcibCommand, AcibKeySalt, AcibLauncher, AcibProcess, AdbConfig,
     CaptureBackendChoice, CaptureBackendConfig, DeviceResourceCloseOutcome, DeviceSerial,
-    DeviceTarget, MaaTouchConfig, TouchBackendChoice, TouchBackendConfig,
+    DeviceTarget, IosFrontProblem, IosFrontUnknown, MaaTouchConfig, TouchBackendChoice,
+    TouchBackendConfig,
 };
 use serde_json::json;
 use std::io::Read;
@@ -499,8 +500,8 @@ fn g3_h3_a_read_that_tells_nothing_stops_every_other_member_and_either_shape_is_
 
 /// Workflow #437 LADDER-FRONT (`contracts/device-group.md`, "Where the switch runs"): a handset that
 /// answers that A is left behind, or does not run, has A's application not in front; one that cannot
-/// tell, or whose interface turned between the two shapes asked about, does not say, which the
-/// ladder tells apart; A in front, in either shape, lets its return-home package run. Each look is
+/// tell, with why, or whose interface turned between the two shapes asked about, does not say, which
+/// the ladder tells apart; A in front, in either shape, lets its return-home package run. Each look is
 /// `acib front` of A's bundle and nothing more. (A drill is refused on a handset of this system, so
 /// the climb itself is `gate_ladder_front`'s, on a fake.)
 #[test]
@@ -529,11 +530,12 @@ fn g3_h4_the_ladders_look_before_its_return_home_package_takes_only_in_front_for
         panic!("A's lease: {leased:?}");
     };
     let connection = ConnectionId::new(4940).expect("connection");
+    let unheard = IosFrontUnknown::of(IosFrontProblem::IosStateUnheard);
     for (answer, front) in [
         ("left behind", OwnFront::NotInFront),
         ("not running", OwnFront::NotInFront),
-        ("no answer", OwnFront::Untold),
-        ("turned between the two shapes", OwnFront::Untold),
+        ("no answer", OwnFront::Untold(Some(unheard))),
+        ("turned between the two shapes", OwnFront::Untold(None)),
         ("in front of the other shape", OwnFront::InFront),
         ("in front", OwnFront::InFront),
     ] {

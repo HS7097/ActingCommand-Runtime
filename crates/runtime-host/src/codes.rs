@@ -614,7 +614,9 @@ actingcommand_contract::outcome_codes! {
         /// of the device when it was read before its package (another application or the home
         /// screen, or no answer where the ladder did not know it in front), so the package was not
         /// run and nothing was pressed (the rung's `recovery_rung_finished` outcome, `skipped`; the
-        /// cause of a climb's `recovery_ladder_exhausted` when no rung ran after it).
+        /// cause of a climb's `recovery_ladder_exhausted` when no rung ran after it). Caused by
+        /// `application_foreground_unknown` when the device did not say what was in front; without a
+        /// cause it said that another application or the home screen was.
         RecoveryRungSkippedNotInFront => "recovery_rung_skipped_not_in_front": info / none,
         // Workflow #390 DRILL-1 begin: a person's drill of an instance's ladder.
         /// Info. The trigger of a drill's ladder: a person asked for it (`DrillRecoveryLadder`);
