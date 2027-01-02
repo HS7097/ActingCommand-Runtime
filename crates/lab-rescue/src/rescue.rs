@@ -4312,10 +4312,12 @@ fn configuration(
 /// #285 S2: what an `unlock` that did not end done leaves, as members of its answer. `owner_lock` is
 /// the owner lock as it is now (`locked`, `unlocked` or `missing`; `null` when the journal could not
 /// be read, with that failure as `owner_journal_unread`). `released` is whether the owner journal
-/// holds the release: as actingd reported it (`told`), else by the journal's last record, which
-/// nobody can read while the lock is held: `null` then, for the release is written first and the
-/// command goes on holding the lock.
-fn owner_after_unlock(members: &mut Map<String, Value>, state_root: &Path, told: Option<bool>) {
+/// holds the release: `true` when actingd reported that this unlock wrote it (`appended`), else what
+/// the journal's last record says. That an unlock wrote nothing is never `false` by itself: one before
+/// it, left running at its deadline, may have released the owner already (this one is then refused as
+/// not required, or for the lock that one still holds). Nobody can read the journal while the lock is
+/// held: `null` then, for the release is written first and the command goes on holding the lock.
+fn owner_after_unlock(members: &mut Map<String, Value>, state_root: &Path, appended: bool) {
     use crate::watchdog::decide::{Journal, OwnerLock};
     const CONFIRMED_CLOSED: &str = "confirmed_closed";
     let (lock, recorded, unread) = match crate::watchdog::observe::owner_journal(state_root) {
@@ -4329,7 +4331,8 @@ fn owner_after_unlock(members: &mut Map<String, Value>, state_root: &Path, told:
         Ok((lock, Journal::Unrecognised { failure })) => (Some(lock), None, Some(failure)),
         Err(failure) => (None, None, Some(failure)),
     };
-    members.insert("released".to_owned(), json!(told.or(recorded)));
+    let released = if appended { Some(true) } else { recorded };
+    members.insert("released".to_owned(), json!(released));
     members.insert("owner_lock".to_owned(), json!(lock.map(OwnerLock::as_str)));
     if let Some(failure) = unread {
         members.insert(
@@ -4386,7 +4389,7 @@ fn unlock(context: &Context<'_>) -> Exit {
             Ok(ran) => ran,
             Err(failure) => {
                 let mut members = members_of(Value::Null);
-                owner_after_unlock(&mut members, state_root, None);
+                owner_after_unlock(&mut members, state_root, false);
                 let refused = failure.onto(unanswered());
                 return Ok(cli_line::receipt(members, &refused, true));
             }
@@ -4398,9 +4401,9 @@ fn unlock(context: &Context<'_>) -> Exit {
                 serde_json::from_value::<OutcomeEnvelope>(report["outcome"].clone()).ok()
             })
             .map(OutcomeEnvelope::into_outcome);
-        let told = report
+        let appended = report
             .as_ref()
-            .and_then(|report| report["journal_appended"].as_bool());
+            .is_some_and(|report| report["journal_appended"] == true);
         let mut members = members_of(report.unwrap_or(Value::Null));
         Ok(match (ran.exit_code, reported) {
             (Some(0), Some(reported)) => cli_line::success(
@@ -4410,11 +4413,11 @@ fn unlock(context: &Context<'_>) -> Exit {
                     .link(CauseRelation::Related, reported),
             ),
             (_, Some(reported)) => {
-                owner_after_unlock(&mut members, state_root, told);
+                owner_after_unlock(&mut members, state_root, appended);
                 cli_line::receipt(members, &reported, true)
             }
             (_, None) => {
-                owner_after_unlock(&mut members, state_root, told);
+                owner_after_unlock(&mut members, state_root, appended);
                 let refused = unanswered().joined(CauseRelation::CausedBy, programs::exited(&ran));
                 cli_line::receipt(members, &refused, true)
             }

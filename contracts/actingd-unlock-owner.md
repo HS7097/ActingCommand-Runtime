@@ -169,9 +169,13 @@ The Lab's rescue row `unlock` waits for the command at most
 `report` and the initiator as `actor`. Since 0.12.205 (#285 S2) an unlock that is not done also says
 what it left:
 
-- `released`: whether the owner journal holds the release, as `journal_appended` reported it, else by
-  the journal's last record (`confirmed_closed`); `null` when that cannot be read, as while the
-  lock is held;
+- `released`: whether the owner journal holds the release: `true` when this unlock wrote it
+  (`journal_appended` `true`), else what the journal's last record says (`true` for
+  `confirmed_closed`), and `null` when that cannot be read, as while the lock is held. An unlock that
+  wrote nothing does not answer `false` for that alone: after one that was left running, a second
+  one is refused (`owner_unlock_not_required`, or `owner_unlock_daemon_active` while the first still
+  holds the lock), and the first one's release is what counts. `false` beside
+  `owner_unlock_not_required` says that there was nothing to release;
 - `owner_lock`: the lock as it is when the row answers, `locked`, `unlocked` or `missing`; `null`, with
   the failure as `owner_journal_unread`, when it cannot be read.
 
@@ -179,7 +183,8 @@ A failure actingd reported is the answer's outcome. Without a report the outcome
 `install_command_refused` with `install_refusal` `unlock_unanswered` and the state root as `path`, and
 either the child's failure as its `caused_by` link or, for a command still running at the end of that
 wait, its `pid` and the key. Such a command goes on: while it runs it may hold the lock, with the
-release already recorded, so wait for it to end before starting the Runtime or unlocking again.
+release already recorded, so wait for it to end before starting the Runtime or unlocking again. Once
+it has ended, unlocking again is how to learn whether the release stands.
 
 ## Exit code
 

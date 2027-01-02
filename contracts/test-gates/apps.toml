@@ -1686,13 +1686,14 @@ tests = [
 ]
 incident = ["#453 S12"]
 
-# #285 S2 (0.12.205; contracts/actingd-unlock-owner.md, "Through the Lab"), on the fake host's actingd and a real owner journal: a completed unlock answers actingd's report and the initiator alone, as before; a child left running at its deadline is unlock_unanswered with its pid and the deadline's key, released null and owner_lock locked while it holds the lock, and what the journal's last record says once the lock is free; a failure actingd reports is the answer, released as it reported journal_appended; a child that ended without a report is unlock_unanswered with its exit as the cause, released read from the journal
+# #285 S2 (0.12.205; contracts/actingd-unlock-owner.md, "Through the Lab"), on the fake host's actingd and a real owner journal: a completed unlock answers actingd's report and the initiator alone, as before; a child left running at its deadline is unlock_unanswered with its pid and the deadline's key, released null and owner_lock locked while it holds the lock, and what the journal's last record says once the lock is free; a failure actingd reports is the answer, released true when it reports journal_appended, whoever holds the lock by then; an unlock that reports it wrote nothing, a second one after one left running, answers released by the journal's last record, true when the first one's release is there and null while the lock is held, false only when the last record is no release; a child that ended without a report is unlock_unanswered with its exit as the cause, released read from the journal
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-lab-rescue::lib::install::gate_285_s2::s2_unlock_done_answers_as_before",
     "actingcommand-lab-rescue::lib::install::gate_285_s2::s2_an_unlock_left_running_names_the_child_and_never_says_the_lock_is_as_it_was",
     "actingcommand-lab-rescue::lib::install::gate_285_s2::s2_an_unlock_that_failed_after_the_release_says_so",
+    "actingcommand-lab-rescue::lib::install::gate_285_s2::s2_an_unlock_that_wrote_nothing_answers_what_the_journal_holds",
     "actingcommand-lab-rescue::lib::install::gate_285_s2::s2_an_unlock_without_a_report_reads_the_journal",
 ]
 incident = ["#285 S2"]
