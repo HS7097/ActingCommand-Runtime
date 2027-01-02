@@ -32,9 +32,9 @@
 //!   connection, not from VM steps. It is shared across tables. Low memory or an unavailable
 //!   budget ends this attempt, leaving unfinished tables in place until a later pass.
 //! - **The estimate** ([`forecast`], since 0.12.205, off by default): before a table is read, whether
-//!   the log stays within that limit until it is. A table for which it does not is not begun, which
-//!   is said as `ledger_check_table_not_begun` (info) with what was estimated; the others are read,
-//!   and that one is estimated again at the end of the next pass.
+//!   the log stays within its limit (below) until the table is. One for which it does not is not
+//!   begun, which is said as `ledger_check_table_not_begun` (info) with what was estimated; the others
+//!   are read, and that one is estimated again at the end of the next pass.
 //! - **A table put off again and again** (since 0.12.205), for the log, for a resource or not begun, is
 //!   `ledger_check_table_deferred` (warning) at each `ledger_observer.scrub_table_check_deferrals_warn`
 //!   times in a row, over restarts, until it is found sound.
