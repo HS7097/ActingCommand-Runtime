@@ -5,15 +5,18 @@
 //! fails during recovery (never a Ledger event). A step that did not run prints `-`; a step
 //! that failed prints the time until it failed, and `recovery_ms` stays `-`.
 
-use actingcommand_ledger::LedgerWriterPeak;
+use actingcommand_ledger::{LedgerReadOverrun, LedgerWriterPeak};
 use std::fmt;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct StartupRecoveryTiming {
-    /// `InstanceFactStore::recover`, the tagged instance store load before the held point
+    /// `InstanceFactStore::recover_timed`, the tagged instance store load before the held point
     /// (Workflow #422 LN-2; before it, the whole-Ledger replay).
     pub(crate) fact_store_ms: Option<u64>,
+    /// Since 0.12.206: how long that load's read of the facts took, when it was the ledger's read
+    /// budget or longer. A line of its own says it ([`fact_load_line`]), not this one.
+    pub(crate) fact_load_overrun: Option<LedgerReadOverrun>,
     pub(crate) monitor_registry_ms: Option<u64>,
     pub(crate) policy_host_ms: Option<u64>,
     /// `reconcile_policy_dispatches`.
@@ -34,6 +37,18 @@ pub(crate) struct StartupRecoveryTiming {
     /// The longest wait for the shared SQLite connection (the writer and the state store hold
     /// the same one) over the same window; set when the line is printed.
     pub(crate) connection_longest_wait_ms: Option<u64>,
+}
+
+/// Since 0.12.206: the stdout line of a start whose read of the facts took the ledger's read budget
+/// (`ledger_observer.read_budget_ms`) or longer, which delays the start and does not fail it: how long,
+/// the budget, how far past it, and in how many reads, which is always one.
+pub(crate) fn fact_load_line(overrun: LedgerReadOverrun) -> String {
+    format!(
+        "actingd fact_store_load read_ms={} read_budget_ms={} over_ms={} segments=1",
+        overrun.elapsed_ms,
+        overrun.budget_ms,
+        overrun.elapsed_ms.saturating_sub(overrun.budget_ms),
+    )
 }
 
 /// Runs one recovery step and records its milliseconds, whether it succeeds or fails.

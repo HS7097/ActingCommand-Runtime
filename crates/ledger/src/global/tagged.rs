@@ -14,7 +14,7 @@
 //! ([`LedgerTaggedState::overtaken`]).
 
 use super::history::HistorySelection;
-use super::read_work::ReadWork;
+use super::read_work::{LedgerReadOverrun, ReadWork};
 use super::storage::{DurableStorage, EventStore};
 use super::{GlobalLedgerError, GlobalLedgerResult};
 use crate::PersistedEvent;
@@ -50,13 +50,18 @@ pub struct LedgerTaggedState {
     /// `records` has, is the `fact.invalidated` of an older reading and stands after it. Whether that
     /// newer reading has ended meanwhile, by a `fact.invalidated` between the two, is not said here.
     pub overtaken: Vec<LedgerTaggedRecord>,
+    /// Since 0.12.206: how long the read took, when it is the one no budget stops
+    /// (`GlobalLedger::tagged_state`) and took the read budget or longer.
+    pub overrun: Option<LedgerReadOverrun>,
 }
 
 impl<B: DurableStorage> EventStore<B> {
     /// The tagged state under `prefixes`: index rows plus as many point reads of the store, and a few
     /// more for a fact whose latest record is a `fact.invalidated`, whatever the ledger's length. Each
-    /// row counts on `work`; a spent budget answers `ledger_read_budget_exceeded` (#411 A51). A store
-    /// that keeps no index (the test-only segment store) cannot answer.
+    /// row counts on `work`; a spent budget answers `ledger_read_budget_exceeded` (#411 A51). Each row is
+    /// a step of its own for the probe that looks for a stuck writer (§9.1): a start's load has no
+    /// budget that ends it, and is late, not stuck, while its rows go on. A store that keeps no index
+    /// (the test-only segment store) cannot answer.
     pub(super) fn tagged_state(
         &self,
         prefixes: &[String],
@@ -77,6 +82,9 @@ impl<B: DurableStorage> EventStore<B> {
         for row in rows {
             if !work.visit() {
                 return Err(ReadWork::exceeded(operation));
+            }
+            if let Some(progress) = &self.write_failure {
+                progress.moved();
             }
             // LN-5 (LEAN-L §3.3): a point read of the store by the row's sequence, through the
             // sequence key, the record authenticated on its own; no other record is read. A
@@ -143,6 +151,7 @@ impl<B: DurableStorage> EventStore<B> {
             through_sequence,
             records,
             overtaken,
+            overrun: None,
         })
     }
 }

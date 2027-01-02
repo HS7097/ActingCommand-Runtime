@@ -17,9 +17,9 @@ use actingcommand_contract::{
     RuntimeErrorCode, priority_offset_task_id,
 };
 use actingcommand_ledger::{
-    GlobalLedger, GlobalLedgerResult, LedgerCode, LedgerRecordSide, LedgerTaggedRecord,
-    LedgerTransactionWork, PersistedEvent, TransactionStateObservation, TransactionWorkError,
-    instance_fact_state_key,
+    GlobalLedger, GlobalLedgerResult, LedgerCode, LedgerReadOverrun, LedgerRecordSide,
+    LedgerTaggedRecord, LedgerTransactionWork, PersistedEvent, TransactionStateObservation,
+    TransactionWorkError, instance_fact_state_key,
 };
 use actingcommand_policy::{
     CompiledCatalog, EvaluationFacts, EvaluationResources, FactComparand,
@@ -1201,13 +1201,19 @@ impl InstanceFactStore {
     /// Workflow #285: a key's latest record can be the `fact.invalidated` of an older reading, written
     /// after the publication of the newer one (`LedgerTaggedState::overtaken`). Then that publication
     /// is loaded as well, or, when its own `fact.invalidated` lies between the two, that record.
-    pub(crate) fn recover(
+    ///
+    /// Since 0.12.206 the ledger's read budget does not stop the first read of the tagged state of an
+    /// opened ledger (`GlobalLedger::tagged_state`), which this is; `overrun` is set to how long it took
+    /// when that was the budget or longer.
+    pub(crate) fn recover_timed(
         ledger: &GlobalLedger,
         state: Arc<RuntimeStateStore>,
+        overrun: &mut Option<LedgerReadOverrun>,
     ) -> RuntimeHostResult<Self> {
         let tagged = ledger
             .tagged_state(&TAGGED_STATE_PREFIXES)
             .map_err(tagged_state_error)?;
+        *overrun = tagged.overrun;
         let through = tagged.through_sequence;
         let mut records = tagged.records;
         for overtaken in tagged.overtaken {
@@ -1264,6 +1270,15 @@ impl InstanceFactStore {
             }
             _ => self.replay_event(event, ledger),
         }
+    }
+
+    /// Tests: [`Self::recover_timed`] of which nobody asks how long it took.
+    #[cfg(test)]
+    pub(crate) fn recover(
+        ledger: &GlobalLedger,
+        state: Arc<RuntimeStateStore>,
+    ) -> RuntimeHostResult<Self> {
+        Self::recover_timed(ledger, state, &mut None)
     }
 
     /// Workflow #422 LN-2, tests: the store replaying every event of the ledger, as the start

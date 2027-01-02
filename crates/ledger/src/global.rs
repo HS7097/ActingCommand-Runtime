@@ -42,6 +42,7 @@ pub use index::instance_fact_state_key;
 pub use index_read::{LedgerIndexRecord, LedgerIndexRecords, LedgerIndexRole};
 // #411 A51 (R2): the work budget of one read on the writer thread.
 mod read_work;
+pub use read_work::LedgerReadOverrun;
 // Workflow #422 LN-2: the tagged state a start loads (`contracts/ledger-observer.md` §11.5).
 mod tagged;
 pub use capture::{
@@ -3579,6 +3580,12 @@ impl GlobalLedger {
     /// more for a fact whose latest record is a `fact.invalidated`, whatever the ledger's length.
     /// Workflow #285: of such a fact it also has the newer reading that record stands after, if there is
     /// one ([`LedgerTaggedState::overtaken`]).
+    ///
+    /// Since 0.12.206 the first one of an opened ledger has no work budget. It is its start's load of
+    /// the facts, made before anything else waits for the writer, and a slow disk makes that late, not
+    /// failed; how long it took past the budget is [`LedgerTaggedState::overrun`]. Every later one of
+    /// that ledger stops at the budget (`ledger_read_budget_exceeded`), so a running Runtime has none
+    /// without it.
     pub fn tagged_state(&self, prefixes: &[&str]) -> GlobalLedgerResult<LedgerTaggedState> {
         let (response, receiver) = mpsc::sync_channel(1);
         let sender = self.sender.as_ref().ok_or_else(|| {
@@ -4604,6 +4611,9 @@ fn writer_commands<S: LedgerStore>(
     let mut subscribers = Vec::new();
     let mut previous_writer_work = LedgerWriterWorkObservation::default();
     let statistics = store.commit_statistics();
+    // Since 0.12.206: whether the load of the tagged state a start makes is still to come
+    // (`GlobalLedger::tagged_state`). The writer keeps it itself, so no caller can have it back.
+    let mut start_load_due = true;
     #[cfg(any(test, feature = "test-hooks"))]
     let hook_root = store.hook_root();
     loop {
@@ -4991,7 +5001,18 @@ fn writer_commands<S: LedgerStore>(
                 command_observation.replied(response.send(result).is_ok());
             }
             WriterCommand::TaggedState { prefixes, response } => {
-                let result = store.tagged_state(&prefixes, &work);
+                // The start's load goes on past the budget and says how far; every later read of the
+                // kind stops there, as any other read does.
+                let result = if std::mem::take(&mut start_load_due) {
+                    store
+                        .tagged_state(&prefixes, &read_work::ReadWork::unbounded())
+                        .map(|mut state| {
+                            state.overrun = work.overrun();
+                            state
+                        })
+                } else {
+                    store.tagged_state(&prefixes, &work)
+                };
                 read_events = result.as_ref().map_or(0, |state| state.records.len());
                 command_succeeded = result.is_ok();
                 command_observation.replied(response.send(result).is_ok());

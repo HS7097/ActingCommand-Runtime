@@ -1283,6 +1283,9 @@ mod gate_285_r9a;
 // #285 R3 (since 0.12.206): the facts at an earlier position are told from the fact records, the
 // inputs and the types the facts list, the same without the reclaimed ones, or the position is refused.
 mod gate_285_r3;
+// Since 0.12.206: a start's load of the facts goes on past the ledger's read budget, with the facts of
+// one within it, and says so; no later read does, and a missing record stops it as before.
+mod gate_fact_load_budget;
 
 // #285, ledger holds (since 0.12.206): what a person marked to be left is made, listed, let go and
 // taken in by two requests, kept over a restart, and in the frame cleaner's hands by its next round.
