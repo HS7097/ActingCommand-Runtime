@@ -1,0 +1,37 @@
+name: Ledger stress tool
+
+# Workflow #285: builds tools/ledger-stress on demand, in release as production is built, and leaves
+# the program in an artifact of the run. It writes synthetic records into the ledger it is given, so
+# it runs by hand on a marked, isolated copy of a state root and nowhere else (`ledger-stress --help`
+# says how). It is no release and in no installation: windows-remote-build.yml leaves it out.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # Restores the third-party dependency cache of the ledger's tests; this job saves none.
+      - uses: ./.github/actions/rust-setup
+        with:
+          family: heavy
+      - name: Build
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo build --locked --release -p actingcommand-ledger-stress --bin ledger-stress
+          if ($LASTEXITCODE -ne 0) {
+            throw "the build failed with exit code $LASTEXITCODE"
+          }
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ledger-stress-${{ github.sha }}
+          path: target/release/ledger-stress.exe
+          if-no-files-found: error

@@ -1360,3 +1360,41 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_diag_evict::viewed_diag_statement_d_keeps_a_lab_runs_diagnostic_confirmed_or_not",
 ]
 incident = ["viewed diagnostics"]
+
+# The ledger stress tool (Workflow #285; tools/ledger-stress) never runs on a state root a Runtime uses: a directory shaped like a production one, given to both commands that open a ledger, is refused with every name, byte and time of change in it and beside it as it was and no output directory made, when nobody marked it (also with a running owner and an installation record in it), when its marker names another directory, when its marker is not the two lines, when its owner journal is locked, names a running process or cannot be read, when an installation record, one a hand-over kept, an `install` folder or an installation root above it is there, when its database, key or writer lock is missing, and when the output directory lies inside it; a marked copy without an owner, with a closed one or with one whose process is gone is found, unchanged too; the program ends a refusal with exit code 2
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::refusals::a_directory_nobody_marked_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marker_of_another_directory_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marker_that_does_not_say_it_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_with_a_live_owner_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_with_an_installation_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_that_is_no_whole_copy_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_inside_the_copy_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_copy_is_found_without_a_change_to_it",
+    "actingcommand-ledger-stress::gate::refusals::the_program_ends_a_refusal_with_its_own_exit_code",
+]
+incident = []
+
+# The ledger stress tool is in no release and no installation (Workflow #285): the release build names it once, to leave it out, and release.yml, the files shipped as they are and the installer's sources do not name it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::not_shipped::the_release_build_leaves_the_tool_out",
+    "actingcommand-ledger-stress::gate::not_shipped::no_shipped_file_and_no_installer_names_the_tool",
+]
+incident = []
+
+# What the ledger stress tool measures (Workflow #285), on small ledgers: on a clock of the test's own one process sends exactly the records its rate and its fact store make due, sees them committed, has one line for every second, names the table the check reads while it is held in one and the writes go on, asks to be ended once at the kill point, and its page names ledger_events as read to its end; the program ends its own process at work and starts it cold on what that one left, every record the first saw committed is there for the second, the seconds and the curve go on, the same command again does nothing more and another load is refused; of each limit the page says within, crossed and where, or not measured, a run that stopped half way or missed a kill point is not within, and a line its process did not get to end is counted where its lines end and refused anywhere else
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::walk::a_process_writes_at_its_rate_beside_the_check_with_a_line_a_second",
+    "actingcommand-ledger-stress::gate::restart::a_process_ended_at_work_is_followed_by_one_that_goes_on_where_it_was",
+    "actingcommand-ledger-stress::gate::summary::a_curve_at_every_limit_is_within",
+    "actingcommand-ledger-stress::gate::summary::each_limit_is_crossed_by_its_own_quantity_alone_and_says_where",
+    "actingcommand-ledger-stress::gate::summary::a_limit_nothing_was_measured_for_is_not_kept",
+    "actingcommand-ledger-stress::gate::summary::a_line_its_process_did_not_end_is_counted_and_any_other_is_refused",
+]
+incident = []

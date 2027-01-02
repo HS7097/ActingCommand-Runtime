@@ -44,6 +44,7 @@ members = [
     "crates/watchdog",
     "providers/ppocr-onnx-json",
     "tools/actinglab-architecture",
+    "tools/ledger-stress",
     "tools/outcome-guard",
 ]
 resolver = "3"
