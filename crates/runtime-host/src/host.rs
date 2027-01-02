@@ -298,6 +298,12 @@ mod live_input;
 mod live_picture;
 #[cfg(test)]
 pub(crate) use live_picture::{BoundPicture, PressFrame, PressPictureSettings};
+
+// A press on a window's video: the frames the window showed, which of them is too old to press on,
+// and where a frame's pixel is on the device. No request reaches it yet.
+mod live_press;
+#[cfg(test)]
+pub(crate) use live_press::{LateCause, PressFrames, TooLate, VideoRefusal};
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
