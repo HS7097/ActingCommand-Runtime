@@ -643,7 +643,7 @@
       "sample_interval_ms": 30000,
       "stall_after_ms": 720000,
       "stall_read_bytes": 53687091200,
-      "memory_wait_ms": 120000
+      "memory_wait_ms": 30000
     },
     "hold_after_start": true,
     "hot": {
@@ -653,7 +653,7 @@
       "open_margin_ms": 20000
     },
     "guard": {
-      "min_available_memory_mb": 10000,
+      "min_available_memory_mb": 2000,
       "before_next_start_ms": 900000,
       "blocked_windows": [],
       "adb_timeout_ms": 15000

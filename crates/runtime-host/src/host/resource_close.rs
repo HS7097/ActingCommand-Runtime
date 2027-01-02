@@ -1814,8 +1814,8 @@ impl HostShared {
                 self.control_check_skipped_at_start(instance_id)?;
                 continue;
             }
-            if let (_, Some(cooldown_until)) =
-                self.prepare_physical_instance_on_start(&instance_alias, instance_id)?
+            if let Some(cooldown_until) =
+                self.prepare_timed_on_start(&instance_alias, instance_id)?
             {
                 cooling.push((instance_alias, instance_id, cooldown_until));
             }
@@ -1824,9 +1824,24 @@ impl HostShared {
             let wait_ms = cooldown_until.saturating_sub(self.monotonic_ms()?);
             thread::sleep(Duration::from_millis(wait_ms));
             self.check_install_preparation()?;
-            self.prepare_physical_instance_on_start(&instance_alias, instance_id)?;
+            self.prepare_timed_on_start(&instance_alias, instance_id)?;
         }
         Ok(())
+    }
+
+    /// The start's preparation of `instance_id`, its time noted for the start report (since
+    /// 0.12.205, `StartReportTimings::selfchecks`). Returns the monotonic deadline of the takeover
+    /// cooldown that refused its lease, if one did.
+    fn prepare_timed_on_start(
+        &self,
+        instance_alias: &str,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let started = Instant::now();
+        let (_, cooldown_until) =
+            self.prepare_physical_instance_on_start(instance_alias, instance_id)?;
+        self.note_start_selfcheck(instance_alias, elapsed_ms(started))?;
+        Ok(cooldown_until)
     }
 
     /// One start preparation of `instance_id` under its admission guard. Returns its self-check

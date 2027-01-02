@@ -288,6 +288,9 @@ pub use standby::*;
 // their answers keep their bytes: [18, 53].
 // Revision 54 (53 is another slice's): only an `OpenLiveView` with `request.ios_window` opens the
 // window of an iPhone, answered without video. Earlier requests keep their bytes: [18, 54].
+// Revision 55 (53 and 54 are other slices'): the request member `StartReport.with_timings` and the
+// answer member `timings` (`start_report.rs`), which only a request that asks for the start's
+// timings sends and gets. Earlier requests and their answers keep their bytes: [18, 55].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4711,7 +4714,16 @@ pub enum RuntimeOperation {
     /// Reads what the Runtime knows about its own start (Workflow #421 INST-2; #421 deploy
     /// design §4): a general read from memory that reads and records nothing in the ledger. The
     /// answer is `RuntimeResult::StartReport`.
-    StartReport,
+    ///
+    /// Since 0.12.205 (`runtime-client` 55): `with_timings` asks how long each stage of the start
+    /// and each instance's self-check took too ([`StartReportTimings`], the answer's `timings`).
+    /// Absent (false), the request serializes, and is answered, byte for byte as before. A Runtime
+    /// below 55 passes over the member (an internally tagged unit variant) and answers as if it
+    /// were absent, so a client may send it to any Runtime that knows the operation.
+    StartReport {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_timings: bool,
+    },
     ConfigureMonitor {
         instance_alias: String,
         policy: RuntimeMonitorPolicy,
@@ -5374,6 +5386,19 @@ impl RuntimeOperation {
         }
     }
 
+    /// The start report, as every revision sends it (`StartReport` without `with_timings`).
+    pub const fn start_report() -> Self {
+        Self::StartReport {
+            with_timings: false,
+        }
+    }
+
+    /// Since 0.12.205 (`runtime-client` 55): the start report with how long each stage of the start
+    /// and each instance's self-check took.
+    pub const fn start_report_with_timings() -> Self {
+        Self::StartReport { with_timings: true }
+    }
+
     /// The whole read of the Runtime's own facts, as every revision sends it
     /// (`RuntimeFactSnapshot` without `key_prefixes`).
     pub const fn runtime_fact_snapshot() -> Self {
@@ -5452,7 +5477,7 @@ impl RuntimeOperation {
             | Self::RuntimeFactSnapshot { key_prefixes: None }
             | Self::PerformanceStatus { .. }
             | Self::FactRefreshStatus
-            | Self::StartReport
+            | Self::StartReport { .. }
             | Self::DiscoverInstances
             | Self::PollQueuedLease { .. }
             | Self::CancelQueuedLease { .. }
@@ -5977,7 +6002,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::PerformanceStatus { .. } => "RuntimeOperation::PerformanceStatus",
             Self::FactRefreshStatus => "RuntimeOperation::FactRefreshStatus",
             Self::ScheduleExplanation { .. } => "RuntimeOperation::ScheduleExplanation(<redacted>)",
-            Self::StartReport => "RuntimeOperation::StartReport",
+            Self::StartReport { .. } => "RuntimeOperation::StartReport",
             Self::ConfigureMonitor { .. } => "RuntimeOperation::ConfigureMonitor(<redacted>)",
             Self::ClearMonitor { .. } => "RuntimeOperation::ClearMonitor(<redacted>)",
             Self::AcquireLease { .. } => "RuntimeOperation::AcquireLease(<redacted>)",
@@ -8524,6 +8549,11 @@ mod gate_fact_prefix;
 // `ledger_check` (`runtime-client` 43).
 #[cfg(test)]
 mod gate_ledger_check;
+
+// Since 0.12.205: the request member `StartReport.with_timings` and the answer member `timings`
+// (`runtime-client` 55).
+#[cfg(test)]
+mod gate_start_timings;
 
 // Since 0.12.198: the request members `DisplayRuleView.frame_id` and
 // `ScheduleExplanation.with_paused_tasks` and their answers' members (`runtime-client` 45).

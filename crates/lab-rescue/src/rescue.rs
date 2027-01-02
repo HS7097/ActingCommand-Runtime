@@ -898,12 +898,13 @@ struct Alive {
 }
 
 /// The watchdog's `status` of the root, read again every 500 ms until it decides
-/// `watchdog_alive` or `wait_ms` has passed (once without a wait).
-fn read_alive(context: &Context<'_>, wait_ms: Option<u64>) -> Alive {
+/// `watchdog_alive` or `wait_ms` has passed (once without a wait). Since 0.12.205 `asked` says
+/// whether each read asks about the scheduled task too (`Asked::Status`) or not (`Asked::Alive`).
+fn read_alive(context: &Context<'_>, asked: crate::watchdog::Asked, wait_ms: Option<u64>) -> Alive {
     let host = context.host;
     let since = host.now_unix_ms();
     loop {
-        let answered = host.watchdog(crate::watchdog::Asked::Status, &context.location.root);
+        let answered = host.watchdog(asked, &context.location.root);
         let alive = answered.outcome.is(ActingctlCode::WatchdogAlive);
         let waited = host.now_unix_ms().saturating_sub(since);
         if alive || wait_ms.is_none_or(|wait| waited >= wait) {
@@ -938,7 +939,7 @@ fn alive(context: &Context<'_>, params: Params<'_>) -> Exit {
         }
         None => None,
     };
-    let read = read_alive(context, wait_ms);
+    let read = read_alive(context, crate::watchdog::Asked::Status, wait_ms);
     if wait_ms.is_some() && !read.alive {
         let refusal = install::refusal(InstallLocation::Alive, InstallRefusal::RuntimeNotRunning)
             .path(&context.location.root)
@@ -1233,7 +1234,13 @@ fn alive_and_release(
     noted: Map<String, Value>,
     mut steps: Vec<Value>,
 ) -> Result<Vec<Value>, Exit> {
-    let read = read_alive(context, Some(loaded.settings.start_ready_timeout_ms));
+    // Since 0.12.205: whether the Runtime is alive, and nothing of the scheduled task, whose query
+    // may take longer than the start itself.
+    let read = read_alive(
+        context,
+        crate::watchdog::Asked::Alive,
+        Some(loaded.settings.start_ready_timeout_ms),
+    );
     steps.push(step(
         "alive",
         &read.outcome,

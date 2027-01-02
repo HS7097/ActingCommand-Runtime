@@ -15,6 +15,8 @@
 //!   release, `outcome-guard release <version>` (the release build runs it) also needs the
 //!   release's file `released/<version>.json` and, from v0.13.0 on, no pending entry (a
 //!   final of the 0.12 series may carry pending entries; coordinator decision of 2026-10-19);
+//!   since 0.12.205 a release candidate of any version has none either, and the vocabularies
+//!   are asked as the codes and locations are (coordinator ruling of 2027-01-02);
 //! - G7 key table and vocabularies = catalog (A1);
 //! - G8 naming and prefixes (A1);
 //! - G9 the fragments merge, and the released contract holds (A1), the ladder class included

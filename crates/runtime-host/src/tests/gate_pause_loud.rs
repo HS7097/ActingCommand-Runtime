@@ -316,7 +316,7 @@ fn assert_told(host: &RuntimeHost, log: &DaemonLog, registered: InstanceId, told
 // #422 LN-4): `Load` from the value records, or `Seed` (no marker: the history replayed).
 fn tagged_start(host: &RuntimeHost) -> Option<StartReportTaggedState> {
     let mut client = TestClient::connect(host);
-    let request = client.request(RuntimeOperation::StartReport);
+    let request = client.request(RuntimeOperation::start_report());
     let receipt = client.send(&request);
     let Some(RuntimeResult::StartReport { report }) = receipt.result() else {
         panic!("expected the start report: {receipt:?}");

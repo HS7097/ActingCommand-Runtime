@@ -364,9 +364,9 @@ jobs:
       # the commit it releases lacks the release's outcome-code release file
       # contracts/outcome-codes/released/<X.Y.Z>.json (compact form of Workflow #420 S3, written
       # by ci/outcome_release.py in the release PR), holds a settled entry without text or,
-      # from v0.13.0 on, a pending entry (a 0.12.Z final may carry pending entries; coordinator
-      # decision of 2026-10-19). A dry run checks the same; a release candidate (vX.Y.Z-rc.N)
-      # needs only the settled text.
+      # from v0.13.0 on, a pending code, location or vocabulary (a 0.12.Z final may carry pending
+      # entries; coordinator decision of 2026-10-19). A dry run checks the same; a release
+      # candidate (vX.Y.Z-rc.N) of any version needs no file and may hold nothing pending.
       - name: Outcome catalog release gate (G10)
         if: ${{ inputs.release_tag }}
         shell: pwsh

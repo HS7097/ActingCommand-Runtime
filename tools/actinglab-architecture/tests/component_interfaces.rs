@@ -595,6 +595,8 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Only a Status with `with_standby` gets how the instances' standby stands: [18, 53].
 ///   Only `OpenLiveView.request.ios_window` opens an iPhone's window, without video; 53 is
 ///   another slice's: [18, 54].
+///   Only a `StartReport` with `with_timings` gets how long the start took (53 and 54 are other
+///   slices'): [18, 55].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -607,7 +609,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 54]),
+    ("runtime-client", [18, 55]),
     ("runtime-outcomes", [1, 1]),
 ];
 

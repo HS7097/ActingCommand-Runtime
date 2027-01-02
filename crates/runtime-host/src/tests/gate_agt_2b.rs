@@ -454,7 +454,7 @@ fn the_summary_body_holds_the_routine_summary_and_the_days_wakes() {
         ])
     );
     // The Runtime's epoch and start, as its start report says.
-    let reported = bed.receipt(&host, RuntimeOperation::StartReport);
+    let reported = bed.receipt(&host, RuntimeOperation::start_report());
     let Some(RuntimeResult::StartReport { report }) = reported.result() else {
         panic!("a start report: {reported:?}");
     };

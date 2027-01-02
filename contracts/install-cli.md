@@ -877,7 +877,9 @@ they cannot show is `not_evaluated`. A `StartReport` read that fails otherwise (
 not report `runtime_operation_unsupported`) fails the fail-class checks it feeds (`no_seeding`,
 `bindings`, `packs`, `instructions`, `no_dispatch`), never a vacuous pass. Only a failed
 fail-class check acts (the automatic rollback, or `post_check_failed`); `not_evaluated` never
-does.
+does. Since 0.12.205 the row `ready` also shows `timings`, how long each stage of the start and
+each instance's self-check took, as the report of a build of `runtime-client` 55 says it; nothing
+is judged by it.
 
 The `post_check` step's evidence is `{commit, checks, failed}`: every row, and the ids of the
 fail-class checks that failed. A step whose checks pass, and one that begins an automatic rollback

@@ -404,15 +404,14 @@ fn deploy_steps_in_order() {
         Some("other-party")
     );
     assert_eq!(host.runtime.pause_of("neutral.a"), None);
-    // `alive` read the watchdog after the start.
-    assert!(
-        host.log
-            .borrow()
-            .iter()
-            .any(|line| line == "watchdog status"),
-        "{:?}",
-        host.log.borrow()
-    );
+    // `alive` read the watchdog after the start. Since 0.12.205 without the scheduled task, whose
+    // query no step of a deployment makes; the row `alive` still asks about it.
+    let asked = |word: &str| host.log.borrow().iter().any(|line| line == word);
+    assert!(asked("watchdog alive"), "{:?}", host.log.borrow());
+    assert!(!asked("watchdog status"), "{:?}", host.log.borrow());
+    let (alive, _) = rescue_line(&host, &root, "alive", json!({}));
+    assert_eq!(top_code(&alive), "watchdog_alive", "{alive}");
+    assert!(asked("watchdog status"), "{:?}", host.log.borrow());
 }
 
 // The work order's fourth: `actingctl install` answers the coordinator's deploy kit's command

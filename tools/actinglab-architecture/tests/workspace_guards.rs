@@ -2815,6 +2815,246 @@ fn adb_gate_s0_adb_is_started_by_one_function_alone() {
     );
 }
 
+/// Since 0.12.205 (Workflow #374): the flag with which Windows gives a console program no window.
+/// Without it a program that has no console of its own, as the Runtime, the watchdog and the Lab's
+/// server have none, opens one for every child, its output piped or not.
+const NO_WINDOW: &str = "CREATE_NO_WINDOW";
+/// The functions that make adb's command and start nothing; who calls them starts it.
+const ADB_COMMAND_MAKERS: &[(&str, &str)] = &[
+    (
+        "adb_command",
+        "crates/actingcommand-contract/src/adb_child.rs::adb_command",
+    ),
+    (
+        "installation_adb_command",
+        "crates/device/src/adb.rs::installation_adb_command",
+    ),
+];
+const LAB_RUNS_TO_END: &str = "crates/lab-ops/src/child.rs::run_to_end";
+const LAB_RUNS: &str = "crates/lab-ops/src/child.rs::run_captured";
+const LAB_RUNS_ENDING: &str = "crates/lab-ops/src/child.rs::run_captured_ending";
+const LAB_RUN: &str = "crates/lab-ops/src/child.rs::run";
+const LAB_HIDES: &str = "crates/lab-ops/src/child.rs::hide_window";
+const INSTALLER_RUNS: &str = "crates/lab-rescue/src/install/host.rs::run_to_its_end";
+const CHANNEL_RUNS: &str = "crates/agent-forward/src/process.rs::run";
+const DEVICE_SPAWNS: &str = "crates/device/src/adb.rs::spawn_child";
+const DEVICE_HIDES: &str = "crates/device/src/adb.rs::spawn_child_with_flags";
+/// The starts whose own function does not name [`NO_WINDOW`], with the functions each goes through
+/// to the one that does: the first is called by the start, or calls it for the command it makes, and
+/// each calls the next.
+const HIDDEN_FURTHER_ON: &[(&str, &[&str])] = &[
+    (
+        "apps/actinglab-mcp/src/children.rs::Worker::start",
+        &["apps/actinglab-mcp/src/children.rs::hide_window"],
+    ),
+    (
+        "apps/actinglab/src/record_draft.rs::check_config",
+        &[LAB_RUNS_TO_END, LAB_RUN, LAB_HIDES],
+    ),
+    (
+        "apps/actinglab/src/resource_verify/git.rs::Git::command",
+        &[LAB_HIDES],
+    ),
+    (
+        "apps/actinglab/src/standard_pack_cli.rs::GitWorktree::changes_under",
+        &[LAB_HIDES],
+    ),
+    (
+        "crates/agent-forward/src/claude/restore.rs::CompiledHelper::executable",
+        &[CHANNEL_RUNS],
+    ),
+    (
+        "crates/agent-forward/src/claude/restore.rs::CompiledHelper::run",
+        &[CHANNEL_RUNS],
+    ),
+    (
+        "crates/agent-forward/src/dsh.rs::NodeHelper::command",
+        &[
+            "crates/agent-forward/src/dsh.rs::DshForward::run_helper",
+            CHANNEL_RUNS,
+        ],
+    ),
+    (
+        "crates/device/src/adb.rs::Adb::shell_spawn",
+        &[DEVICE_SPAWNS, DEVICE_HIDES],
+    ),
+    (
+        "crates/device/src/adb.rs::run_raw_with_boundary",
+        &[DEVICE_HIDES],
+    ),
+    (
+        "crates/device/src/capture/acib.rs::SystemAcibLauncher::launch",
+        &[DEVICE_SPAWNS, DEVICE_HIDES],
+    ),
+    (
+        "crates/device/src/capture/inputbridge.rs::SystemInputBridgeLauncher::launch",
+        &[DEVICE_SPAWNS, DEVICE_HIDES],
+    ),
+    (
+        "crates/device/src/link_watch.rs::AdbTrackDevices::spawn",
+        &[DEVICE_SPAWNS, DEVICE_HIDES],
+    ),
+    (
+        "crates/device/src/maatouch.rs::MaaTouchBackend::start",
+        &[DEVICE_SPAWNS, DEVICE_HIDES],
+    ),
+    (
+        "crates/device/src/minitouch.rs::MinitouchBackend::start",
+        &[DEVICE_SPAWNS, DEVICE_HIDES],
+    ),
+    ("crates/lab-ops/src/devices.rs::run_acib", &[LAB_HIDES]),
+    ("crates/lab-ops/src/devices.rs::run_adb", &[LAB_HIDES]),
+    (
+        "crates/lab-ops/src/diagnose.rs::SuspensionReport::start",
+        &[LAB_RUNS_ENDING, LAB_RUN, LAB_HIDES],
+    ),
+    (
+        "crates/lab-ops/src/lab_child.rs::Actinglab::command",
+        &[
+            "crates/lab-ops/src/lab_child.rs::Actinglab::call",
+            "crates/lab-ops/src/lab_child.rs::run",
+            LAB_RUNS_TO_END,
+            LAB_RUN,
+            LAB_HIDES,
+        ],
+    ),
+    (
+        "crates/lab-rescue/src/install/host.rs::SystemHost::run_adb_program",
+        &[INSTALLER_RUNS, LAB_RUNS, LAB_RUN, LAB_HIDES],
+    ),
+    (
+        "crates/lab-rescue/src/install/host.rs::SystemHost::run_program",
+        &[INSTALLER_RUNS, LAB_RUNS, LAB_RUN, LAB_HIDES],
+    ),
+    (
+        "crates/lab-rescue/src/install/host.rs::SystemHost::run_program_ending",
+        &[LAB_RUNS_ENDING, LAB_RUN, LAB_HIDES],
+    ),
+];
+/// The starts that give no such flag, each with why it may.
+const SHOWN: &[(&str, &str)] = &[
+    (
+        "apps/adb-gate/src/fake_adb.rs::leave_the_job",
+        "a test helper, which no release holds",
+    ),
+    (
+        "apps/adb-gate/src/fake_adb.rs::start_server",
+        "a test helper, which no release holds",
+    ),
+    (
+        "apps/adb-guard/src/fake_runner.rs::main",
+        "a test helper, which no release holds",
+    ),
+    (
+        "crates/device/src/desktop.rs::start_process",
+        "the emulator's host program, whose own windows are the point; the configuration says on \
+         which desktop they open",
+    ),
+    (
+        "crates/lab/src/env_detection/lock.rs::inspect_system_process",
+        "compiled for a Unix other than Linux alone",
+    ),
+    (
+        "crates/lab/src/env_detection/lock.rs::system_host_identity",
+        "compiled for a Unix other than Linux alone",
+    ),
+];
+
+// Since 0.12.205 (Workflow #374): no program the product starts flashes a console window at whoever
+// uses the machine. Every start of a program in production code names `CREATE_NO_WINDOW` in its own
+// function, or goes to one that does through the functions HIDDEN_FURTHER_ON names, each of which
+// calls the next; the few that need none are listed with why. A start that is none of these, a
+// chain that no longer holds and an entry that starts nothing any more fail here. What WMI starts is
+// hidden by its own start information and is no start of this kind.
+#[test]
+fn every_program_the_product_starts_is_given_no_console_window() {
+    let root = workspace_root();
+    let words = PROGRAM_START_CALLS
+        .iter()
+        .copied()
+        .chain(ADB_COMMAND_MAKERS.iter().map(|(name, _)| *name))
+        .chain([NO_WINDOW])
+        .collect::<Vec<_>>();
+    let facts = shipped_facts_naming(&root, &words);
+    let functions = facts
+        .iter()
+        .flat_map(|source| &source.functions)
+        .collect::<Vec<_>>();
+    let asks_for_adb = |reference: &FunctionReference| {
+        matches!(reference, FunctionReference::Call(path) if path.last().is_some_and(|called| {
+            ADB_COMMAND_MAKERS.iter().any(|(name, _)| name == called)
+        }))
+    };
+    let starts = functions
+        .iter()
+        .filter(|function| {
+            PROGRAM_START_CALLS.iter().any(|call| function.calls(call))
+                || function
+                    .references
+                    .iter()
+                    .any(|(reference, _)| asks_for_adb(reference))
+        })
+        .map(|function| function.site())
+        .filter(|site| !ADB_COMMAND_MAKERS.iter().any(|(_, maker)| maker == site))
+        .collect::<BTreeSet<_>>();
+    // A site may be several functions, one for each system it is compiled for.
+    let hides = |site: &str| {
+        functions
+            .iter()
+            .any(|function| function.site() == site && function.references_target(NO_WINDOW))
+    };
+    let calls = |site: &str, callee: &str| {
+        let name = callee.rsplit("::").next().unwrap_or(callee);
+        functions
+            .iter()
+            .any(|function| function.site() == site && function.calls(name))
+    };
+
+    let mut violations = Vec::new();
+    for start in &starts {
+        if SHOWN.iter().any(|(site, _)| site == start) {
+            continue;
+        }
+        let through: &[&str] = match HIDDEN_FURTHER_ON.iter().find(|(site, _)| site == start) {
+            Some((_, through)) => through,
+            None => &[],
+        };
+        let (Some(first), Some(last)) = (through.first(), through.last()) else {
+            if !hides(start) {
+                violations.push(format!("{start} does not name {NO_WINDOW}"));
+            }
+            continue;
+        };
+        if !calls(start, first) && !calls(first, start) {
+            violations.push(format!("{start} and {first} do not call one another"));
+        }
+        for pair in through.windows(2) {
+            if !calls(pair[0], pair[1]) {
+                violations.push(format!("{start}: {} does not call {}", pair[0], pair[1]));
+            }
+        }
+        if !hides(last) {
+            violations.push(format!("{start}: {last} does not name {NO_WINDOW}"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a program of the product may open a console window; give its start {NO_WINDOW} \
+         (crates/lab-ops/src/child.rs, hide_window), and name the way there in HIDDEN_FURTHER_ON \
+         where another function gives it: {violations:#?}"
+    );
+    let stale = HIDDEN_FURTHER_ON
+        .iter()
+        .map(|(site, _)| *site)
+        .chain(SHOWN.iter().map(|(site, _)| *site))
+        .filter(|site| !starts.contains(*site))
+        .collect::<Vec<_>>();
+    assert!(
+        stale.is_empty(),
+        "these entries start nothing any more: {stale:#?}"
+    );
+}
+
 /// B5 (b): the forensic read chain: the ledger's read-only snapshot module and the forensic
 /// leaf crate.
 const FORENSIC_READ_CHAIN: &[&str] = &[

@@ -663,7 +663,7 @@ tests = [
 ]
 incident = ["#378 A8"]
 
-# Workflow #378 A8b (model-378 §9 G10, §5.2, §5.3, review L14): outcome guard G10. A settled catalog entry has its text written (description, and for a code common_causes and handling, never empty or TBD); the v0.12.0 release has its snapshot contracts/outcome-codes/released/0.12.0.json in the release-snapshot shape; a release X.Y.Z without released/X.Y.Z.json, and from v0.13.0 on a release with a pending entry, fails `outcome-guard release`, which the exact-SHA build runs before it publishes a release; a final of the 0.12 series (v0.12.1) with its snapshot passes with pending entries (Alice 2026-10-19: the 0.12 series releases plain Z versions; the coordinator's decision of that day moves the boundary from v0.12.1 to v0.13.0); the release half is shown on a fixture of one settled code and one settled location, so it holds once the catalog has no pending entry left; a retired entry still pending fails the release as an active one does, and a pending vocabulary is not this gate's (contract key O5, the next free key of the outcome-guard rows after O4)
+# Workflow #378 A8b (model-378 §9 G10, §5.2, §5.3, review L14): outcome guard G10. A settled catalog entry has its text written (description, and for a code common_causes and handling, never empty or TBD); the v0.12.0 release has its snapshot contracts/outcome-codes/released/0.12.0.json in the release-snapshot shape; a release X.Y.Z without released/X.Y.Z.json, and from v0.13.0 on a release with a pending entry, fails `outcome-guard release`, which the exact-SHA build runs before it publishes a release; a final of the 0.12 series (v0.12.1) with its snapshot passes with pending entries (Alice 2026-10-19: the 0.12 series releases plain Z versions; the coordinator's decision of that day moves the boundary from v0.12.1 to v0.13.0); the release half is shown on a fixture of one settled code and one settled location, so it holds once the catalog has no pending entry left; a retired entry still pending fails the release as an active one does; since 0.12.205 (the coordinator's ruling of 2027-01-02) a pending vocabulary fails it too, one without a review does not, and a release candidate of any version, v0.12.205-rc.1 among them, fails with a pending code, location or vocabulary and needs no release file (contract key O5, the next free key of the outcome-guard rows after O4)
 [[gate]]
 key = "O5"
 coverage = "Y"
@@ -673,7 +673,8 @@ tests = [
     "actingcommand-outcome-guard::guard::gate_g10_a_release_needs_its_snapshot_and_v0130_needs_every_entry_settled",
     "actingcommand-outcome-guard::guard::gate_g10_a_final_v0121_release_passes_with_pending_entries",
     "actingcommand-outcome-guard::guard::gate_g10_a_retired_entry_still_pending_fails_the_release",
-    "actingcommand-outcome-guard::guard::gate_g10_a_pending_vocabulary_is_not_the_release_gate_s",
+    "actingcommand-outcome-guard::guard::gate_g10_a_pending_vocabulary_fails_the_release_as_a_code_does",
+    "actingcommand-outcome-guard::guard::gate_g10_a_release_candidate_fails_with_a_pending_entry_whatever_its_version",
     "actingcommand-outcome-guard::guard::gate_g10_the_release_build_runs_the_release_gate_before_it_publishes",
 ]
 incident = ["#378 A8b"]
@@ -1295,6 +1296,15 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# How long a start took, the contract's half (Workflow #374, since 0.12.205; runtime-client 55; contracts/runtime-interface.md, StartReport), no Runtime and no clock. A StartReport that does not ask is the text of every revision before, and a reader of those passes over with_timings of one that does (k1). A report without timings is byte for byte the one of before; one with them reads back as it was, a stage that has not ended left out, and is refused with a total that is not its stages' sum, with an instance twice and with an alias that is none (k2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_start_timings::start_timings_k1_a_request_that_does_not_ask_keeps_its_bytes_and_one_that_does_is_read_as_it",
+    "actingcommand-contract::lib::runtime::gate_start_timings::start_timings_k2_the_answer_carries_them_only_when_they_are_there_and_they_hold_together",
+]
+incident = ["#374"]
+
 # A realtime takeover handed over (0.12.196; runtime-client 44; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action hand_over is one word, reads back and judges one judgement of 40 000 ms (h1); an answer without run_out is written as before, one with it holds together only beside the one judgement of a resume that did not find the battle over before it pressed, of the reason takeover.running_out, a deadline and the battle's application first, reads back and never falls short, handed_over_unresumed saying where the resume did and handed_over_unwatched where nothing looks at the battle (h2); its receipt is completed with the success code alone, or with the host's warning as that code's cause, always where the resume fell short or nothing looks at the battle and never where nothing was replaced, and a resume that fell short with the holds standing fails its request (h3). Adapted: every answer a test writes out names run_out none (gate_realtime_press, the host's gate_realtime_s2, actinglab's gate_realtime_s4 and gate_realtime_s5), asserting what it did
 [[gate]]
 coverage = "Y"
@@ -1581,6 +1591,22 @@ tests = [
     "actingcommand-actinglab-architecture::workspace_guards::adb_gate_s0_adb_is_started_by_one_function_alone",
 ]
 incident = ["another program's adb stops the shared server"]
+
+# No program the product starts opens a console window (Workflow #374, since 0.12.205): every start of a program in production code names CREATE_NO_WINDOW in its own function, or goes to one that does through named functions each of which calls the next; the emulator's host program, the test helpers and what is compiled for another Unix alone are listed with why. A start that is none of these, a way there that no longer holds and an entry that starts nothing any more are red. Red before: the Lab's runs of adb and of the iOS bridge, its two runs of git and the package publication's two of PowerShell
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab-architecture::workspace_guards::every_program_the_product_starts_is_given_no_console_window",
+]
+incident = ["#374"]
+
+# The install section's defaults as the defaults file ships them (contracts/runtime-config.md, "The install section"), since 0.12.205 2000 MB for the memory guard and 30000 ms for a start's wait for it; a value out of range and an unknown member are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::install::tests::inst1_it_14_the_install_section_defaults_apply_and_bad_members_are_refused",
+]
+incident = ["#374"]
 
 # gate_color_evidence: the evidence of the two color judgements (`ledger` 19; the coordinator's rulings of 12-26, question 1; contracts/component-interfaces.md, the ledger row of revision 19; contracts/task-diagnostic-stream.md, the `target` row), shape and reader only, no writer: a target row without `color_share` and `color_compare` is byte for byte the literal a Runtime of revision 18 writes and reads back to itself (c1); a row with the share, with the comparison in luma and with the one per channel reads back typed and writes the same bytes (c2); in each a member too many, a member of the other measure and a missing one are refused, and an unknown measure (c3).
 [[gate]]

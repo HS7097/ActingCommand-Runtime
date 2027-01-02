@@ -325,12 +325,29 @@ impl Failure {
 /// then `daemon` is `{online: false, error}` and there is no `instances` member at all, since no
 /// answer is not an empty system (nor a `catalog`; `config_generation` is then empty). `envelope`
 /// writes an outcome inside a block (the watchdog's) as the side writes one.
+///
+/// Since 0.12.205 the watchdog's block is read after every read of the Runtime: it asks Task
+/// Scheduler through a PowerShell, which may take tens of seconds, and none of them is `deadline`'s,
+/// which bounds the reads of the Runtime.
 pub fn read(
     client: Result<&RuntimeClient, Value>,
     request: &OverviewRequest,
     place: &Place<'_>,
     deadline: Instant,
     envelope: &dyn Fn(&Outcome) -> Value,
+) -> Result<Overview, Failure> {
+    read_with(client, request, place, deadline, &|| {
+        watchdog_block(place, envelope)
+    })
+}
+
+/// [`read`], its watchdog block read by `watchdog`.
+fn read_with(
+    client: Result<&RuntimeClient, Value>,
+    request: &OverviewRequest,
+    place: &Place<'_>,
+    deadline: Instant,
+    watchdog: &dyn Fn() -> Value,
 ) -> Result<Overview, Failure> {
     let sections = request.sections;
     let mut warnings = Vec::new();
@@ -343,9 +360,6 @@ pub fn read(
         .contains(Section::ConfigGeneration)
         .then(|| selected_config(place, &mut warnings))
         .flatten();
-    let watchdog = sections
-        .contains(Section::Watchdog)
-        .then(|| watchdog_block(place, envelope));
     let lab_tool = sections.contains(Section::LabTool).then(|| {
         let present = place
             .install_root
@@ -369,7 +383,11 @@ pub fn read(
                     .contains(Section::ConfigGeneration)
                     .then(|| config_generation_block(None, selected.as_ref(), &mut warnings)),
             );
-            insert(&mut result, Section::Watchdog, watchdog);
+            insert(
+                &mut result,
+                Section::Watchdog,
+                sections.contains(Section::Watchdog).then(watchdog),
+            );
             return Ok(Overview { result, warnings });
         }
     };
@@ -544,7 +562,12 @@ pub fn read(
             .contains(Section::ConfigGeneration)
             .then(|| config_generation_block(facts.as_ref(), selected.as_ref(), &mut warnings)),
     );
-    insert(&mut result, Section::Watchdog, watchdog);
+    // Its place among the blocks; it is read below, once the Runtime is asked nothing more.
+    insert(
+        &mut result,
+        Section::Watchdog,
+        sections.contains(Section::Watchdog).then_some(Value::Null),
+    );
     insert(
         &mut result,
         Section::AdbGate,
@@ -572,6 +595,11 @@ pub fn read(
             }
         }
     }
+    insert(
+        &mut result,
+        Section::Watchdog,
+        sections.contains(Section::Watchdog).then(watchdog),
+    );
     if incomplete {
         result.insert("incomplete".to_owned(), json!(true));
     }
@@ -1937,6 +1965,10 @@ pub(crate) fn parse_refusal(arguments: &[OsString]) -> Option<Outcome> {
 // configuration fact, which the overview's one fact read asks for by the instances' prefix.
 #[cfg(test)]
 mod gate_515_instance_facts;
+
+// Since 0.12.205: the watchdog's block is read after every read of the Runtime.
+#[cfg(test)]
+mod watchdog_last_tests;
 
 #[cfg(test)]
 mod tests {

@@ -869,7 +869,7 @@ impl RuntimeOperation {
             Self::PerformanceStatus { .. } => Kind::PerformanceStatus,
             Self::FactRefreshStatus => Kind::FactRefreshStatus,
             Self::ScheduleExplanation { .. } => Kind::ScheduleExplanation,
-            Self::StartReport => Kind::StartReport,
+            Self::StartReport { .. } => Kind::StartReport,
             Self::ConfigureMonitor { .. } => Kind::ConfigureMonitor,
             Self::ClearMonitor { .. } => Kind::ClearMonitor,
             Self::AcquireLease { .. } => Kind::AcquireLease,

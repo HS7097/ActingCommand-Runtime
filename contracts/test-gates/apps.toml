@@ -723,10 +723,11 @@ incident = ["#429 R-15a"]
 # Conditional handset group binding: revision 52 joins them; the refused row gives R* [18, 52].
 # Status with the instances' standby: revision 53 joins them; the refused row gives R* [18, 53].
 # An iPhone's window: revision 54 joins them; the refused row gives R* [18, 54].
+# A start's timings: revision 55 joins them (53 and 54 are other slices'); the refused row gives R* [18, 55].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_54",
+    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_55",
     "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused",
 ]
 incident = ["#429 R-0b"]
@@ -2551,10 +2552,11 @@ incident = ["#479 F-2"]
 # Conditional handset group binding: the update from [18, 51] and rollback pass; the refused row gives I [18, 52].
 # Status with the instances' standby: the update from [18, 52] and rollback pass; the refused row gives I [18, 53].
 # An iPhone's window: the update from [18, 52] and rollback pass; the refused row gives I [18, 54].
+# A start's timings: the update from [18, 52] and rollback pass; the refused row gives I [18, 55].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so",
+    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_55_and_its_rows_say_so",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets_next",
     "actingcommand-lab-ops::lib::gate_480_pg2e::pg2e_an_overview_row_passes_the_pauses_mode_and_what_is_in_its_way",
@@ -4845,3 +4847,31 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t11_another_partys_pause_is_neither_taken_nor_ended",
 ]
 incident = ["#513"]
+
+# The watchdog's query of the scheduled task holds nobody else up (Workflow #374, since 0.12.205; contracts/runtime-watchdog.md, "Task"): the status's task section says how long its query took whichever way it ended and the overview's block repeats it; the overview reads that block after every read of the Runtime, so its seconds are none of theirs, in the place it always had; a deployment's check that the Runtime is alive reads a status that asks nothing of the task, the row alive still does. No real scheduler, no device, no wait.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-watchdog::lib::tests::the_task_section_and_the_overviews_block_say_how_long_the_query_took",
+    "actingcommand-watchdog::lib::tests::an_alive_answer_asks_nothing_of_the_scheduled_task",
+    "actingcommand-lab-ops::lib::overview::watchdog_last_tests::the_watchdogs_block_is_read_after_every_read_of_the_runtime",
+    "actingcommand-lab-rescue::lib::install::gate_434_lab3::deploy_steps_in_order",
+]
+incident = ["#374"]
+
+# The post-start checks' row ready shows how long the start took as the Runtime's report says it (Workflow #374, since 0.12.205, runtime-client 55; contracts/install-cli.md, "The post-start checks"), judged by nothing, and has no such member where the report has none.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_4_each_post_start_check_passes_and_fails",
+]
+incident = ["#374"]
+
+# A start no longer waits for free memory a small machine never has (since 0.12.205, the owner's ruling that available memory is no gate; contracts/runtime-config.md, install.guard.min_available_memory_mb 2000 and install.start.memory_wait_ms 30000, 10000 and 120000 before): on the fake clock a machine with 5 000 MB available starts at once with no wait noted, one with 1 000 MB is refused after the 30 s; before a stop the running Runtime's working set still counts as available, and the start still waits for pages that come back (f_6).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_3_start_refuses_low_memory_reaches_readiness_and_leaves_a_timed_out_start_running",
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_f_6_memory_counts_the_runtime_waits_at_the_start_and_its_ack_is_the_stops_only",
+]
+incident = ["#374"]

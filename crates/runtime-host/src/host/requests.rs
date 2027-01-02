@@ -375,7 +375,7 @@ impl HostShared {
             ),
             // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own
             // start, a general read from memory that records nothing.
-            RuntimeOperation::StartReport => self.start_report_read(),
+            RuntimeOperation::StartReport { with_timings } => self.start_report_read(*with_timings),
             RuntimeOperation::RuntimeFactSnapshot { key_prefixes } => {
                 // Workflow #429 R-4 (register §1.239): with the settings' version now, read with
                 // the snapshot under the settings' gate. FACT-PREFIX (`runtime-client` 27): with

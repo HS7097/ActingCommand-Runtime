@@ -569,7 +569,11 @@ times retain their wall time and offset in round-trip format; an absent time or 
 zero OLE date is null. A missing task is the attention outcome `watchdog_task_missing`,
 one that is disabled or differs `watchdog_task_mismatch` (with the `names` of what
 differs); a query that failed is `watchdog_misconfigured` in `attention`, and the
-section carries it as `error`.
+section carries it as `error`. Since 0.12.205 the section also says how long the query took,
+`query_ms`, whichever way it ended (the overview's `watchdog` block repeats it as
+`task_query_ms`): a slow PowerShell or scheduler shows there and nowhere else in the report.
+The checks of a deployment that the Runtime is alive do not ask about the task at all: the
+report they read has no `task` and none of its attention outcomes.
 
 `uninstall` ends a tick in flight (`schtasks /End`; a start it already issued keeps
 running), deletes the task (`schtasks /Delete /F`), then waits up to the start window plus
