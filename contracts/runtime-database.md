@@ -76,6 +76,16 @@ types, but no `CHECK` constraint; `open_existing(root, true)`, which `ledger-mai
 damaged (SQLite's texts, a tree's table or index named, and whether the check ran to its end) or
 stopped ([ledger-maintenance.md](ledger-maintenance.md), "The structure of the whole file").
 
+**How large the file is** (since 0.12.205). `RuntimeDatabase::file_usage(operation)` is how large the
+database is while the Runtime runs: the lengths of its file and of its write-ahead log's, as the file system
+answers them, and its page size, pages and free pages, which SQLite keeps in the database's first page. It
+opens a read-only connection of its own (`read_snapshot_connection`) for one short read transaction, so it
+waits for no commit and none waits for it, and it reads that page and the schema's alone: as many for a file
+of a hundred gigabytes as for an empty one. A length that cannot be read is `state_database_inspect_failed`,
+a failed statement `database_maintenance_sql_failed`, both of the caller's operation. The Runtime reads it
+for what its `status` shows ([capacity-admission.md](capacity-admission.md), "How much is stored and how
+long the disk lasts"); `ledger-maintenance usage` measures a stopped root by `open_existing_for_usage`.
+
 State database construction preserves this order:
 
 1. Validate the bootstrap seed length (16–1024 bytes), create and validate the root.

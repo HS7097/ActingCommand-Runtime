@@ -82,6 +82,7 @@ An example with the shipped values:
 A rule is `{id, on: {kinds, codes?, at_minute_of_day?, utc_offset_minutes?}, instances, to,
 cooldown_ms, daily_cap}`. `id` is 1 to 64 bytes of letters, digits, `_` and `-`. `kinds` come from
 the closed list `ladder_exhausted`, `instance_fenced`, `run_failed`, `daily_summary`,
+`storage_low` (#285 S12, since 0.12.205; `actingd-config` revision 82),
 `delivery_test` and (HELD, not built yet; Workflow #438 HELD-2) `task_held`; these are
 configuration words, not the ledger's `AgentWakeKind`. A Runtime before HELD-2 refuses a rule that
 names `task_held` (`agent_wake_config_invalid`, `kind_unknown`), so the word raises `actingd-config`
@@ -141,8 +142,10 @@ counts it (`delivery.queue_capacity`); the worker then says it once (`agent_wake
 the host's shared state, so a record committed during the start, before the worker's thread runs,
 waits for it. Candidates live in memory: a crash loses those not yet made rows.
 
-**The first triggers.** A candidate needs an instance link, except a held record (HELD, not built
-yet): a planning signal is appended with the system links and no instance link, so its instance is
+**The first triggers.** A candidate needs an instance link, except a warning about the disk
+(`storage_low`, since 0.12.205), which is the machine's and of no instance: it wakes a rule that names
+the kind whatever the rule's `instances` covers, and its row, body and message name no instance; and
+except a held record (HELD, not built yet): a planning signal is appended with the system links and no instance link, so its instance is
 the registered instance whose alias the record's `instance_id` names, and a record whose alias no
 registered instance has is no candidate (dropped, not counted; never a failure, #419).
 
@@ -151,6 +154,7 @@ registered instance has is no candidate (dropped, not counted; never a failure, 
 | `ladder_exhausted` | the end (`recovery_ladder_finished`, `exhausted`) of a ladder a trigger started, with `recovery_ladder_exhausted` | 阶梯用尽 | an interrupted ladder (its code is `recovery_ladder_interrupted`), a person's drill (tagged `drill`), a plan drill (`planned`) |
 | `instance_fenced` | `runtime.failed` with `instance_resources_fence_awaiting_person`: a fence began to wait for a person | 实例隔离 | `instance_resources_fenced`, the code of a fence's own record and of the failure of work that met it |
 | `run_failed` | a run's failed terminal (`task.failed`, `terminal_committed`), by the run's failure code (a relayed spelling the catalog does not register is its `raw_code`) | 运行失败 | a code no rule lists; another writer's `task.failed`, which is no terminal |
+| `storage_low` (#285 S12, since 0.12.205) | `runtime.lifecycle_observed` with `capacity_free_low` or `capacity_days_low`: the free space is below its line, or lasts for too few days ([capacity-admission.md](capacity-admission.md), "How much is stored and how long the disk lasts"). Each is recorded again once a day while it holds (`storage.warn_repeat_ms`), and each record is a candidate | 空间不足 | their ends (`capacity_free_recovered`, `capacity_days_recovered`) and `capacity_usage_unreadable` |
 | `task_held` (HELD, not built yet; HELD-2) | a held record: `policy.planning_signal_observed` of kind `goal_missed` whose outcome is `task_held` ([scheduling/README.md](scheduling/README.md), "Held records") | 任务滞留 | its end (`task_held_ended`), and every other planning signal |
 
 The worker's own codes (`agent_wake_*`) and `agent_budget_exhausted` are never candidates, so a
@@ -207,7 +211,8 @@ candidates wait in the queue.
 **The body of an automatic wake** carries `rule`, `instance_alias`, `trigger` (the record's type, id,
 sequence and links, its outcome codes only) and `related`, and `next_reads`: for a failed run first
 `ac_get_run` with the run's request id, then `ac_events` with the instance and `after_sequence` just
-before the burst's first record. For a held record (HELD, not built yet): first `ac_schedule` with
+before the burst's first record. For a `storage_low`: first `ac_status` with the section `storage`, then
+`ac_events` with no instance. For a held record (HELD, not built yet): first `ac_schedule` with
 the instance (the not-run explanation of that instance, whose row carries the hold's
 `since_unix_ms`), then `ac_events` with `event_types` `["policy.planning_signal_observed"]` and
 `after_sequence` just before the burst's first record and no instance, since a planning signal has
@@ -274,7 +279,7 @@ ActingCommand to <channel>
 - Line 1 is fixed apart from the channel, and a channel name cannot forge it: it has no control
   character. There is one `\n`, no blank line, no footer.
 - Kind words: `ladder_exhausted` 阶梯用尽, `instance_fenced` 实例隔离, `run_failed` 运行失败,
-  `daily_summary` 今日汇总, `delivery_test` 发送测试, and (HELD, not built yet) `task_held` 任务滞留,
+  `daily_summary` 今日汇总, `storage_low` 空间不足, `delivery_test` 发送测试, and (HELD, not built yet) `task_held` 任务滞留,
   four characters as the others, so the floor of every channel is unchanged. A build before HELD-2
   that meets an open row of kind `task_held` (after a rollback) closes it `failed` with the problem
   `kind_unknown`, loudly (`agent_wake_delivery_failed`). A wake with no instance omits the alias:

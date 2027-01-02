@@ -1269,6 +1269,10 @@ writer keeps no frame facts and answers no frame view.
   `kept_unknown`. A kept frame's removal takes its use lock try-only, opens the file for
   deletion only, removes it and its lock, then removes its leaf and its date folder when
   they are empty, never recursively: a folder that is not empty, or is held, stays.
+- **How large the store is** (#285 S12, since 0.12.205). The pass start's walk of the live store and its
+  listing of `kept\` carry each file's size with its name, so the pass sums them as it goes and hands the
+  sum with its time to the Runtime's storage reading ([capacity-admission.md](capacity-admission.md), "How
+  much is stored and how long the disk lasts"). Nobody else walks the store for it.
 - **Diagnostic JSON objects of ended runs** (`actingd-config` revision 50). The top-level key
   `frame_retention_diagnostic_max_age_days` (`1..=3650`, settable) has **no default
   anywhere**: while neither the configuration file names it nor an instruction sets it, the

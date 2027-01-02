@@ -1554,7 +1554,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `scrub_progress_interval_ms` | 600 000 | ms | how often at most the scrub records how far its pass is, which is what the next open may read twice (0.12.196 below); `60000..=86400000` | SCRUB-1227, 0.12.196 |
 | `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.196 below); never before a day after a whole-file check fell due; `1..=365` | SCRUB-1227, 0.12.196 |
 | `scrub_whole_file_check_wal_limit_bytes` | 16 GiB | integer | the write-ahead log's limit while the whole-file check reads a table: above it the check gives that table's read snapshot back, and `wal_over_limit_ms` watches it in place of `wal_limit_bytes`, below which it may not lie (0.12.200 below); `16777216..=68719476736` | SCRUB-1228, 0.12.200 |
-| `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
+| `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds`, `host.storage` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
 - `settable` as fixed by AO-1: `flush_lag_warn_ms`, `probe_interval_ms`, `probe_sample_keys` and
@@ -2092,9 +2092,10 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   `host.state_root_installation` in Workflow #453 S11 (0.12.60; the claim of the state root by an
   installation, mirrored once, [state-root-installation.md](state-root-installation.md)),
   `host.start_pause_applied` in Workflow #453 S2 (0.12.60; the entries whose first-start pause was
-  applied, [scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start"), and
+  applied, [scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start"),
   `host.realtime_holds` in Realtime S2 (0.12.181; the takeovers declared realtime,
-  [runtime-fact-store.md](runtime-fact-store.md));
+  [runtime-fact-store.md](runtime-fact-store.md)), and `host.storage` in #285 S12 (0.12.205; how much
+  is stored, [runtime-fact-store.md](runtime-fact-store.md));
   `host.pack_registry.` joins `tag.reobserve_prefixes` (Workflow #389 §6.5); `config.selection`
   (#387), `config.catalog` (MCP-9a) and `config.start` (Workflow #454, 0.12.59: what a start
   found, recorded by every start, [runtime-fact-store.md](runtime-fact-store.md)) fall under the

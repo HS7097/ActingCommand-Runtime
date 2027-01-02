@@ -35,6 +35,8 @@ use std::sync::PoisonError;
 /// How long after the start the first reading is: the start's own work is over, and the frame
 /// cleaner's first walk has been made.
 const FIRST_READING_MS: u64 = 60_000;
+/// How far apart two tries are while the section that says it does not read.
+const UNREAD_INTERVAL_MS: u64 = 30 * 60 * 1_000;
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 /// The growth is measured over the last day, and while there is no reading that old, over no less
 /// than this: a start's work or one busy hour is no day's growth.
@@ -506,14 +508,14 @@ impl HostShared {
     }
 
     fn watch_storage_at(&self, monotonic_ms: u64) -> RuntimeHostResult<()> {
-        let lines = self.storage_settings()?;
-        if !self
-            .storage_watch
-            .take_due(monotonic_ms, lines.sample_interval_ms)
-        {
+        let lines = self.storage_settings();
+        let interval_ms = lines
+            .as_ref()
+            .map_or(UNREAD_INTERVAL_MS, |lines| lines.sample_interval_ms);
+        if !self.storage_watch.take_due(monotonic_ms, interval_ms) {
             return Ok(());
         }
-        match self.read_storage(&lines) {
+        match lines.and_then(|lines| self.read_storage(&lines)) {
             Err(error) if !error.is_fatal() => {
                 self.fatal.report_warning(&error.outcome());
                 Ok(())
@@ -522,15 +524,16 @@ impl HostShared {
         }
     }
 
-    /// The `storage` section in effect.
+    /// The `storage` section in effect. One that does not read passed no check, which cannot be; it
+    /// costs the readings and never the Runtime.
     fn storage_settings(&self) -> RuntimeHostResult<StorageConfig> {
         lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
             .storage()
             .map_err(|failure| {
-                RuntimeHostError::fatal(
+                RuntimeHostError::request(
                     failure.failure_code(),
                     ConfigHostLocation::ReadRuntimeConfig,
-                    RuntimeErrorCode::RuntimeHalted,
+                    RuntimeErrorCode::InvalidRequest,
                 )
                 .with_outcome_values(|outcome| failure.with_values(outcome))
             })

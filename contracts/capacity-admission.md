@@ -131,6 +131,52 @@ consecutive failure, and recovery through existing monitor events. Low-space
 transitions use the existing performance pressure family. Capacity remains
 recoverable in the same loop; Ledger failures remain fatal.
 
+**How much is stored and how long the disk lasts** (#285 S12, since 0.12.205). The gate
+above speaks when the disk is almost full. This says early that it will be: a reading a
+minute after the start and then every `storage.sample_interval_ms`
+([runtime-config.md](runtime-config.md), "The `storage` section"), recorded as the runtime
+fact `host.storage` ([runtime-fact-store.md](runtime-fact-store.md)) and shown by the Lab's
+`status` as its block `storage`. **It only tells: nothing is deleted, cleared, stopped or
+refused for it.** What each number is and what it costs, however long the history:
+
+| Number | Where from | Cost |
+|---|---|---|
+| `free_bytes`, of the volume the state root lies on | the last capacity sample above | none of its own |
+| `database_bytes`, `log_bytes`: the lengths of the database file and of its write-ahead log's | the file system | two lookups |
+| `database_free_bytes`: the pages of the file that hold nothing and are used again before it grows | two fields of the database's first page | that page and the schema's ([runtime-database.md](runtime-database.md), "How large the file is") |
+| `materials_bytes`, `materials_files`: every file below `artifacts\` and the kept frames below `kept\` | summed by the walk the frame cleaner makes at each pass start anyway, ten minutes apart at least ([ledger-store.md](ledger-store.md), "Frame cleaner"); `materials_counted_at_unix_ms` is when | none of its own: a reading walks no folder and waits for no walk |
+
+- **Not counted**: the log is its largest use since the start, cut back only by a clean stop,
+  so it is in no growth. Spilled frames, recordings of the Lab and everything outside the
+  state root are in none of the numbers but `free_bytes`. `archive_bytes` and
+  `migration_peak_bytes` are `null` in the Lab's block: names kept for what later slices of
+  #285 take out of the database, and for the room that needs.
+- **The growth** (`growth_bytes_per_day`, since `growth_since_unix_ms`; it can be negative) is
+  that of the database file and, where they lie on the same volume, of the materials, from the
+  newest reading that is a day old. While there is none that old it is from the oldest there is,
+  and absent while that is less than six hours ago: a start or one busy hour is no day's growth.
+  Readings older than two days count no more. **`days_left`** is `free_bytes` divided by it,
+  absent while nothing grows: an estimate that other programs on the volume and a busier day
+  shorten.
+- **Two lines** warn: `free_bytes` below `storage.free_warn_bytes` (`capacity_free_low`), and
+  `days_left` below `storage.days_left_warn` (`capacity_days_low`, with the numbers it was judged
+  by). Each is said as it is crossed and again each `storage.warn_repeat_ms` while it holds, with
+  how long it has held (`elapsed_ms`); once the number is a tenth past its line again, nothing
+  grows any more or the line is set to 0, one info says so (`capacity_free_recovered`,
+  `capacity_days_recovered`). A number that is not known starts nothing and ends nothing. What was
+  said is kept in the fact, so a restart neither repeats a warning nor forgets one. A database that
+  cannot be read is one warning until it is read again (`capacity_usage_unreadable`, its cause the
+  database's failure), and leaves only its own numbers out.
+- Each is one `runtime.lifecycle_observed` record with system links in the phase
+  `device_state_observed`, severity by its code, and one line of the daemon's log; none is a
+  `runtime.failed`, which without an instance would end every fact that lists that type in its
+  `invalidate_on`. A rule of `agent_wake` that names `storage_low` sends the two warnings to its
+  channel ([agent-wake.md](agent-wake.md)).
+- **The defaults.** 32 GiB is twice what the write-ahead log alone may take while a large table is
+  checked (`ledger_observer.scrub_whole_file_check_wal_limit_bytes`, 16 GiB): once for that, once to
+  act in. Thirty days, because a day's growth is easily half or twice the next one's, so thirty days
+  by the estimate are two weeks at the least, time to find a place for the data.
+
 In `start_with_provider`, startup preflight follows successful Ledger construction
 and precedes Provider assembly. `start` passes a Provider that its caller has
 already constructed. Preflight returns the same performance owner used by the existing thread. A
