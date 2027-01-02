@@ -680,40 +680,70 @@ fn ln2_d_a_reading_whose_forerunners_end_was_written_after_it_is_loaded() {
     }
 }
 
-// The load reads nothing a reclaiming may take (`contracts/ledger-maintenance.md`, `start_read_log`): the
-// last publication before an adjustment's `fact.invalidated` is another key's, which has a later one, so
-// it is looked at and not counted among the records the start needs; the reading it finds is.
-#[test]
-fn ln2_e_a_start_counts_no_publication_it_only_looked_at_among_those_it_needs() {
-    let mut fixture = Fixture::formal();
-    let one = (ONE, fixture.instance());
-    let keys = ["resource.alpha"];
-    let base = published(&fixture, 20, one, &keys, "alpha", Vec::new());
-    let adjusted = fixture.step_finished(40, one.1).sequence();
-    let looked_at = published(&fixture, 50, one, &["env.beta"], "beta-1", Vec::new());
-    fixture.invalidate_adjusted(60, ONE, keys[0], base, adjusted);
-    let listed = vec![EventType::TaskStepFinished];
-    published(&fixture, 120, one, &["env.beta"], "beta-2", listed);
-    fixture.step_finished(140, one.1);
-    let needed = published(&fixture, 150, one, &["env.beta"], "beta-3", Vec::new());
-    fixture.persist_pending(160, &["env.beta"]);
-
+// The store as a start loads it, and the sequences of the records the load read, as
+// `ledger_observer.start_read_log_path` tells them. What a fixture reads is kept from this call on, so
+// it is asked once of each.
+pub(super) fn loaded_reading(fixture: &Fixture) -> (FactStoreView, BTreeSet<u64>) {
     fixture.database.keep_read_rows();
     let loaded = InstanceFactStore::recover(&fixture.ledger, Arc::clone(&fixture.state))
         .expect("the tagged load")
         .view_for_test();
-    let read = fixture
+    let rows = fixture
         .database
         .read_rows()
         .expect("the rows read are kept");
-    let counted = |sequence: u64| {
-        let at = usize::try_from(sequence - 1).expect("a small ledger");
-        read.get(at / 8)
-            .is_some_and(|byte| byte & (1 << (at % 8)) != 0)
-    };
-    assert_eq!(key_of(&loaded, "env.beta").len(), 1, "{loaded:?}");
-    assert!(counted(needed), "the reading the start found");
-    assert!(!counted(looked_at), "the one it found to be another key's");
+    let read = (1_u64..)
+        .zip(
+            rows.iter()
+                .flat_map(|byte| (0..8).map(move |bit| byte & (1 << bit) != 0)),
+        )
+        .filter_map(|(sequence, read)| read.then_some(sequence))
+        .collect();
+    (loaded, read)
+}
+
+// A start says of every publication it looks at that it read it (`contracts/ledger-observer.md` §15,
+// `start_read_log_path`): of the newer reading it finds before a `fact.invalidated`, and of the one it
+// finds to be another key's, which has a later one since. Before an adjustment's `fact.invalidated` it
+// looks at none, and the last publication there, another key's too, is not read.
+#[test]
+fn ln2_e_a_start_counts_each_publication_it_looks_at_and_looks_at_none_before_an_adjustments_end() {
+    let mut fixture = Fixture::formal();
+    let one = (ONE, fixture.instance());
+    let listed = || vec![EventType::TaskStepFinished];
+    let keys = ["resource.alpha"];
+    let base = published(&fixture, 20, one, &keys, "alpha", Vec::new());
+    let adjusted = fixture.step_finished(40, one.1).sequence();
+    let passed_over = published(&fixture, 50, one, &["env.beta"], "beta-1", Vec::new());
+    fixture.invalidate_adjusted(60, ONE, keys[0], base, adjusted);
+
+    published(&fixture, 70, one, &["env.gamma"], "gamma", listed());
+    fixture.step_finished(80, one.1);
+    let looked_at = published(&fixture, 90, one, &["env.delta"], "delta-1", Vec::new());
+    fixture.persist_pending(100, &["env.gamma"]);
+    published(&fixture, 110, one, &["env.delta"], "delta-2", Vec::new());
+
+    published(&fixture, 120, one, &["env.beta"], "beta-2", listed());
+    fixture.step_finished(140, one.1);
+    let needed = published(&fixture, 150, one, &["env.beta"], "beta-3", Vec::new());
+    fixture.persist_pending(160, &["env.beta"]);
+
+    let (loaded, read) = loaded_reading(&fixture);
+    let active = loaded
+        .active
+        .iter()
+        .map(|active| active.record.source_snapshot_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(active, ["beta-3", "delta-2"]);
+    assert!(read.contains(&needed), "the reading the start found");
+    assert!(
+        read.contains(&looked_at),
+        "the one it found to be another key's"
+    );
+    assert!(
+        !read.contains(&passed_over),
+        "the one before an adjustment's `fact.invalidated`"
+    );
     fixture.ledger.close().expect("close");
 }
 

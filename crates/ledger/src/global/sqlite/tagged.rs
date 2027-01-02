@@ -8,7 +8,7 @@ use super::super::GlobalLedgerResult;
 use super::super::index::instance_fact_state_key;
 use super::super::tagged::StateIndexRow;
 use super::point_read::{RECORD_OF_EVENT, first_value, sequence};
-use super::{RowReader, SqlValue, decode, encode, sql_error, views};
+use super::{RowReader, SqlValue, decode, encode, sequence_discontinuity, sql_error, views};
 use crate::codes::LedgerLocation;
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use actingcommand_contract::{EventPayload, EventType, FactInvalidationEventData, FactPayload};
@@ -51,12 +51,12 @@ pub(super) fn state_index_rows(
 /// The sequence of the newer reading of the fact `key` that its latest record hides, `ended` at
 /// `invalidated_at` (`DurableStorage::overtaken_publication`).
 ///
-/// A newer one was written after what ended the older reading, and no other publication between it and
-/// `ended`, so only the last `fact.published` between the two can be it. Mostly there is none, and no
-/// record is read. Where what ended the older reading was reclaimed, the last one before `ended` is
-/// looked at: one that is gone itself was no key's last, and so not this key's either. For the same
-/// reason a start does not need one that does not publish the key, and the log of the records it read
-/// (`ledger_observer.start_read_log_path`) does not count it.
+/// Every publication first writes each `fact.invalidated` that is due, so at most one lies between what
+/// ended the older reading and `ended`, and the newer reading can only be in that one: the last
+/// `fact.published` between the two. Mostly there is none, and no record is read. Where what ended the
+/// older reading was reclaimed, the last one before `ended` is looked at: one that is gone itself was no
+/// key's last, and so not this key's either. What ends by an adjustment is not asked about: of other
+/// keys any number can lie there.
 pub(super) fn overtaken_publication(
     database: &RuntimeDatabase,
     key: &str,
@@ -75,9 +75,8 @@ pub(super) fn overtaken_publication(
         return Ok(None);
     };
     let mut reader = RowReader::new(database, &connection, None);
-    reader.noted = false;
     let mut newer = false;
-    reader.read_chunks(
+    let read = reader.read_chunks(
         &[],
         published.saturating_sub(1),
         published,
@@ -92,5 +91,11 @@ pub(super) fn overtaken_publication(
             Ok(true)
         },
     )?;
+    // The type index names it, so its row must be there: that it is not says nothing of the key.
+    if read != published {
+        return Err(
+            sequence_discontinuity().with_detail(format!("sequence={published} key={key:?}"))
+        );
+    }
     Ok(newer.then_some(published))
 }

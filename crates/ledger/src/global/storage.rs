@@ -300,7 +300,7 @@ pub(super) trait DurableStorage: Send + 'static {
     /// `fact.published` that holds a newer reading of the fact `key` than `ended`, the
     /// `fact.invalidated` at `invalidated_at`, names, and stands before it; `None` when that one names
     /// the newest. Asked of the keys of [`Self::state_index_rows`] alone, so never of a store that keeps
-    /// no index.
+    /// no index, and never of an adjustment's `ended`, which always names the newest.
     fn overtaken_publication(
         &self,
         _key: &str,

@@ -31,11 +31,14 @@
 //!   plan's watermark on the new database tells the facts the old one told, and a start loads the same
 //!   from both. Of the facts through it a mark keeps one from among those that go, and two readings were
 //!   published between what ended the one before them and its `fact.invalidated`, one of which comes
-//!   after the watermark.
+//!   after the watermark. One step ends a reading and by its own record one it adjusted, and a reading of
+//!   another key, which goes, stands between the step and both `fact.invalidated`: of all that goes the
+//!   start on the old database reads that one alone, and the one on the new database loads the same
+//!   without it.
 
 use super::super::gate_285_r3::{ONE, TWO, ends, loaded, published, snapshots, told};
 use super::super::gate_285_r6::{change, changed, lab};
-use super::super::gate_422_ln2::{BASE_MS, Fixture};
+use super::super::gate_422_ln2::{BASE_MS, Fixture, loaded_reading};
 use super::*;
 use crate::{
     LEDGER_RECLAIM_BUILD_FILE, LEDGER_RECLAIM_WRITTEN_FILE, LedgerReclaimBuildReceipt,
@@ -718,8 +721,18 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     published(&fixture, 70, one, &["env.beta"], "beta-2", Vec::new());
     gone.push(fixture.step_finished(80, two.1).sequence());
     fixture.persist_pending(90, &["env.beta"]);
+    // A step ends one reading and adjusts another, and a reading of a third key, which a later one
+    // replaces, comes before the `fact.invalidated` of both: a start looks at it for the first alone.
+    let keys = ["resource.zeta"];
+    let adjusted = published(&fixture, 91, one, &keys, "zeta", Vec::new());
+    published(&fixture, 92, one, &["env.epsilon"], "epsilon", ends());
+    let step = fixture.step_finished(93, one.1).sequence();
+    let looked_at = published(&fixture, 94, two, &["env.gamma"], "gamma-0", Vec::new());
+    gone.extend([step, looked_at]);
+    fixture.invalidate_adjusted(95, ONE, keys[0], adjusted, step);
+    fixture.persist_pending(96, &["env.epsilon"]);
     // A reading of the other application, which ends after the watermark.
-    published(&fixture, 95, two, &["env.gamma"], "gamma-1", ends());
+    published(&fixture, 97, two, &["env.gamma"], "gamma-1", ends());
     // And another new reading, at the watermark: the `fact.invalidated` of the old one comes after it.
     gone.push(published(
         &fixture,
@@ -766,7 +779,13 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
             })
             .collect::<Vec<_>>()
     };
-    let (before, load) = (told_by(&source), loaded(&source));
+    let before = told_by(&source);
+    let (load, read) = loaded_reading(&source);
+    let read_and_gone = gone.iter().filter(|sequence| read.contains(*sequence));
+    assert!(
+        read_and_gone.eq([&looked_at]),
+        "what the start read of {gone:?}: {read:?}"
+    );
     let at_the_watermark = ["seed", "beta-2", "delta-2", "gamma-1"];
     assert_eq!(snapshots(&source, kept_from), at_the_watermark);
     let head = source.ledger.latest_sequence().expect("the head");
@@ -840,6 +859,7 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     for ((position, before), after) in positions.iter().zip(&before).zip(&after) {
         assert_eq!(after, before, "at {position}");
     }
+    // And so does a start, which has neither the step here nor the record the other looked at after it.
     assert_eq!(loaded(&rebuilt), load);
     let refused = told(&rebuilt, kept_from - 1).expect_err("before the watermark nothing is told");
     assert_eq!(refused.code(), "fact_history_reclaimed");

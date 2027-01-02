@@ -4467,8 +4467,7 @@ struct RowReader<'a> {
     /// Workflow #285 R2: what tells a reclaimed record from a lost one.
     reclaimed: Reclaimed<'a>,
     /// Workflow #285 R4: whether what it reads is something a Runtime needs, which the log of the
-    /// rows read counts; the background check's readers read every row there is and say no, and so
-    /// does the look at the publication before the end of a fact (`tagged::overtaken_publication`).
+    /// rows read counts; the background check's readers read every row there is and say no.
     noted: bool,
 }
 
