@@ -114,6 +114,26 @@ fn sample() -> Fixture {
     fixture
 }
 
+/// A ledger of records as they are written, whose columns nobody set: those of a start long gone, and the
+/// starts of the two latest owners, of which everything stays.
+fn as_written() -> Fixture {
+    let mut book = Book::new();
+    let owner = book.owner();
+    book.measured(owner);
+    book.start(AT_MS);
+    for _ in 0..50 {
+        book.measured(owner);
+        book.published("fixture_level");
+        book.neutral(AT_MS);
+    }
+    let owner = book.owner();
+    book.observed(owner, AT_MS);
+    book.start(AT_MS);
+    let line = book.starts_again();
+    book.append();
+    book.closed(line)
+}
+
 fn with(
     fixture: &Fixture,
     (plan, plan_sha256): (LedgerReclaimPlan, String),
@@ -447,19 +467,7 @@ fn r4_a_a_new_database_has_everything_but_the_plans_records_and_passes_every_che
 
 #[test]
 fn r4_b_a_runtimes_writer_opens_the_new_database_and_goes_on_in_it() {
-    // Records as they are written, whose columns nobody set.
-    let mut book = Book::new();
-    let owner = book.owner();
-    book.measured(owner);
-    book.start(AT_MS);
-    for _ in 0..50 {
-        book.measured(owner);
-        book.published("fixture_level");
-        book.neutral(AT_MS);
-    }
-    let line = book.starts_again();
-    book.append();
-    let fixture = book.closed(line);
+    let fixture = as_written();
     let written = written(&fixture, fixture.plan());
     assert!(written.built.removed.records >= 90, "{:?}", written.built);
     let comparison = written.compared(&fixture, written.folder.path(), &side(&fixture), None);
@@ -1071,19 +1079,8 @@ fn there_and_gone(new: &Connection) -> Sums {
 #[test]
 fn r4_h_the_usage_tally_has_of_every_segment_what_is_there_and_what_went() {
     use LedgerReclaimCheck as Check;
-    // Records as they are written, in three segments, each of which the writer counted whole.
-    let mut book = Book::new();
-    let owner = book.owner();
-    book.measured(owner);
-    book.start(AT_MS);
-    for _ in 0..50 {
-        book.measured(owner);
-        book.published("fixture_level");
-        book.neutral(AT_MS);
-    }
-    let line = book.starts_again();
-    book.append();
-    let fixture = book.closed(line);
+    // Three segments, each of which the writer counted whole.
+    let fixture = as_written();
     let plan = fixture.plan();
     assert!((129..=192).contains(&plan.head_sequence), "{plan:?}");
     // Of the first it has nothing, as of what a build before the tally wrote, and of the second a
