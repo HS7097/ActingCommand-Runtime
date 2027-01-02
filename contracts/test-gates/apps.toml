@@ -254,6 +254,15 @@ tests = [
 ]
 incident = ["#285 R4"]
 
+# `actingd ledger-maintenance reclaim-swap`, `reclaim-undo` and `reclaim-restore` (Workflow #285 R5, since 0.12.206; contracts/ledger-maintenance.md, "Putting the new database in its place", "Putting the old one back", "Writing reclaimed records back"): each takes the same two files as reclaim-plan; on a real closed root, with the database a reclaim-build wrote, the reports say what was put where and whether this run did it, a refused undo lists the record that would be lost as `records`, and a restore of a record that is there writes nothing (a1); how the comparison of a build came out is a line of its own with the checks that did not pass (a2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_285_reclaim_plan::r5_a1_the_commands_of_a_swap_take_their_two_files_and_report_what_was_put_where",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_285_reclaim_plan::r5_a2_how_a_comparison_came_out_is_a_line_of_its_own",
+]
+incident = ["#285 R5"]
+
 # request-shutdown --wait waits for the exact owner epoch's close and its process's exit; another epoch's close never counts, and past its time it is shutdown_wait_timeout with the last state seen (Workflow #382 A-1 G11, injected poller and clock). Workflow #434 LAB-7: the wait is lab-ops' `shutdown_wait`, which the Lab's `shutdown --wait` runs; its three tests moved there from actingctl
 [[gate]]
 key = "18"

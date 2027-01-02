@@ -241,6 +241,9 @@ pub(in crate::global) fn since(
     listed: usize,
     watch: &Arc<LedgerReclaimWatch>,
 ) -> GlobalLedgerResult<Option<LedgerReclaimSince>> {
+    if watch.asks_to_stop() {
+        return Ok(None);
+    }
     let sql_failed = |error| sql_error(error, UNDO.location());
     let mut connection = database.connection(UNDO.location())?;
     stoppable(&connection, watch).map_err(sql_failed)?;

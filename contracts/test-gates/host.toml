@@ -2831,6 +2831,22 @@ tests = [
 ]
 incident = ["#285 R4"]
 
+# `ledger-maintenance reclaim-swap`, `reclaim-undo` and `reclaim-restore` (Workflow #285 R5, since 0.12.206; contracts/ledger-maintenance.md, "Putting the new database in its place", "Putting the old one back", "Writing reclaimed records back"), through RuntimeHost on roots real Runtimes wrote, no clock read: a database that passed takes the old one's place, which lies byte for byte in its folder, a Runtime goes on in it and the whole ledger verifies, and asked again nothing moves (h1); cut between its two moves it leaves a root no Runtime starts on and none fills, and the same request goes on from there or the undo takes it back (h2); without a whole build.json, with any check missing in it, with a source, a plan, a head, a count or a digest that is another, with the old file written to, something in the new one's log, a changed byte, another format, another root's key, a dump that waits or a Runtime that ran on the old one since, it is refused with its word and no file moves (h3); a log that holds something is refused, and merged once when asked (h4); after a start and a close the old database comes back byte for byte and a Runtime starts on it with the newer owner journal, also where the undo was cut (h5); facts published since refuse the undo and are listed (h6); what went is written back from the old database, which is only read, after a stop and a broken row too (h7); files as no step leaves them, a marked copy, folders within the root and a running Runtime are refused (h8); how a comparison came out is told while the structure may still be checked, a stop then answers with what was found, and a root that went on is refused before anything is compared (h9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h1_a_database_that_passed_takes_the_place_and_a_runtime_goes_on_in_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h2_a_swap_cut_between_its_two_moves_goes_on_or_is_taken_back",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h3_what_is_asked_before_a_file_is_moved_refuses_what_it_is_there_for",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h4_a_log_that_holds_something_is_merged_once_and_only_when_asked",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h5_after_a_start_the_old_database_is_put_back_and_starts_again",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h6_what_may_not_be_lost_keeps_the_new_database_and_is_listed",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h7_what_went_is_written_back_into_the_new_database",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h8_files_as_no_step_leaves_them_and_a_running_runtime_are_refused",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::gate_285_reclaim_swap::r5_h9_a_comparison_that_did_not_pass_is_told_at_once",
+]
+incident = ["#285 R5"]
+
 # Workflow #386 SR-4a3 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a3; frozen scheduling model v1.4.2 §5.2a, §5.3 rule 3, C-3, rows T17, T17b, T17c, T46; contracts/scheduling-blackout.md, "Complete silence"; register §1.189): inside a blackout the ladders of a task failure, a daemon-start preparation and a person's self-check are dropped, never queued (recovery_ladder_suppressed blackout until the end), and so is a ladder claim waiting for the key when it starts; the self-check itself runs; a climbing ladder starts no rung whose time limit plus quiet_margin_ms reaches the next blackout and ends with the same suppression, its key released; the startup package waits queued inside a blackout or when its deadline would reach the next one, and runs at the end; the monitor probe takes no frame and records nothing; an autostart claim inside a blackout gets no key and no Start, the same configuration outside one starts at once, and the first round after the end starts it once; a direct run and a Lab operation pass
 [[gate]]
 coverage = "Y"

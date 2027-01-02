@@ -26,6 +26,10 @@ use super::*;
 use actingcommand_runtime_database::{DATABASE_FILE, INTEGRITY_KEY_FILE, RebuildSettings};
 use std::path::Path;
 
+// Workflow #285 R5: records written back into such a database, and what it says of itself.
+#[path = "gate_285_r5.rs"]
+mod gate_285_r5;
+
 /// When the records were reclaimed.
 const WRITTEN_MS: u64 = NOW_MS + 1;
 // The runs of the sample, whose ids the frame cleaner's answers decode: one that succeeded, one that

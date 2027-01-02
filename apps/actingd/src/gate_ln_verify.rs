@@ -23,19 +23,24 @@ const SALT: &str = "0123456789abcdef";
 
 /// A closed formal root: a Runtime without instances started on it and closed.
 pub(super) fn closed_root(root: &Path) {
+    ran_on(root, |_| {});
+}
+
+/// A Runtime without instances started on `root`, did `work` and closed.
+pub(super) fn ran_on(root: &Path, work: impl FnOnce(&RuntimeHost)) {
     let provider = ExecutionBackendRegistry::from_assembly(ProviderAssembly {
         instances: Vec::new(),
         vision: None,
         discovery: None,
     })
     .expect("a registry without instances");
-    RuntimeHost::start(
+    let host = RuntimeHost::start(
         RuntimeHostConfig::new(root, SALT.as_bytes()).with_frame_cleaner_held_for_test(),
         Arc::new(provider),
     )
-    .expect("runtime host")
-    .close()
-    .expect("close the runtime host");
+    .expect("runtime host");
+    work(&host);
+    host.close().expect("close the runtime host");
 }
 
 /// The configuration file of `state_root`, with `extra`'s members, in `directory`.

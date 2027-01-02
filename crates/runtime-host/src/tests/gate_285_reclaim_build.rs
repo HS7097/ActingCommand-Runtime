@@ -44,6 +44,10 @@ use actingcommand_runtime_config::ledger_observer::{
 };
 use actingcommand_runtime_database::INTEGRITY_KEY_FILE;
 
+// Workflow #285 R5: such a database in the place of the old one, and back.
+#[path = "gate_285_reclaim_swap.rs"]
+mod gate_285_reclaim_swap;
+
 const BUILD_SCHEMA: &str = "actingcommand.ledger-reclaim-build-request.v1";
 const OPERATION: actingcommand_contract::outcome::Location =
     DatabaseLocation::OpenExistingDatabase.location();

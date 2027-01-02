@@ -718,7 +718,10 @@ impl Work<'_> {
         error: LedgerMaintenanceFailure,
     ) -> LedgerMaintenanceFailure {
         let mut refused = self.refused(name, &error.cause);
-        refused.outcome = refused.outcome.caused_by(error.outcome);
+        // A fatal one sits under no refusal; its text is on the developer line either way.
+        if !error.outcome.holds_fatal() {
+            refused.outcome = refused.outcome.caused_by(error.outcome);
+        }
         refused
     }
 

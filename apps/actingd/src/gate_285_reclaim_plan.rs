@@ -2,17 +2,22 @@
 
 // `actingd ledger-maintenance reclaim-plan` (Workflow #285 R1; `contracts/ledger-maintenance.md`, "What
 // a reclaim would let go"): its two arguments and no other, its report on a real closed root, and when
-// a running plan says how far it is. And `reclaim-build` (Workflow #285 R4) by such a plan.
+// a running plan says how far it is. And `reclaim-build` (Workflow #285 R4) by such a plan, and the three
+// commands of a swap (Workflow #285 R5) with what it wrote.
 
-use super::gate_ln_verify::{closed_root, config_file};
-use super::ledger_maintenance::{ReclaimLines, SCHEMA_VERSION, judged_line};
+use super::gate_ln_verify::{closed_root, config_file, ran_on};
+use super::ledger_maintenance::{ReclaimLines, SCHEMA_VERSION, compared_line, judged_line};
 use super::{ActingdError, Reported, codes::ActingdCode, report_line};
 use actingcommand_contract::outcome::Detail;
+use actingcommand_contract::{FactContent, FactRecord, FactScope, FactValue};
+use actingcommand_ledger::{LedgerReclaimAmount, LedgerReclaimCheck};
 use actingcommand_runtime_host::{
-    LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimStartLine,
+    LedgerReclaimComparison, LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimProgress,
+    LedgerReclaimStartLine,
 };
 use serde_json::{Value, json};
 use std::ffi::{OsStr, OsString};
+use std::path::Path;
 use tempfile::TempDir;
 
 fn reclaim_plan(options: &[&OsStr]) -> Result<Reported, ActingdError> {
@@ -231,6 +236,192 @@ fn r4_a1_reclaim_build_takes_the_same_two_files_and_reports_the_new_database() {
                 " planned_records=90 now_records=0 least_records=81 start_line=1 owner_epochs=70 contained_settlement=60 planning_checkpoint=unknown fact_snapshot=80 frame_index_whole=true dump_waits=false\n"
             ),
         "{line}"
+    );
+}
+
+/// The report of `command` with `config` and the request `members`, which is written to `desk`.
+fn asked(desk: &Path, config: &Path, command: &str, members: &Value) -> Value {
+    let request = desk.join(format!("{command}.json"));
+    std::fs::write(&request, members.to_string()).expect("the request file");
+    let options = [
+        OsStr::new("--config"),
+        config.as_os_str(),
+        OsStr::new("--request"),
+        request.as_os_str(),
+    ];
+    report(reclaim(command, &options))
+}
+
+// Workflow #285 R5 (the same contract, "Putting the new database in its place", "Putting the old one
+// back", "Writing reclaimed records back").
+#[test]
+fn r5_a1_the_commands_of_a_swap_take_their_two_files_and_report_what_was_put_where() {
+    let temp = TempDir::new().expect("tempdir");
+    let state_root = temp.path().join("state");
+    std::fs::create_dir(&state_root).expect("the state root");
+    // The second start of a root writes what later ones find: the one after the swap is no such start.
+    for _ in 0..3 {
+        closed_root(&state_root);
+    }
+    let config = config_file(temp.path(), &state_root, json!({}));
+    for command in ["reclaim-swap", "reclaim-undo", "reclaim-restore"] {
+        let refused = reclaim(command, &[OsStr::new("--config"), config.as_os_str()])
+            .expect_err("it wants both files");
+        assert_eq!(
+            refused.outcome().code().as_str(),
+            "maintenance_option_invalid",
+            "{command}"
+        );
+    }
+    let done =
+        |command: &str, members: &Value| asked(temp.path(), config.as_path(), command, members);
+    let (plan, new, retired) = (
+        temp.path().join("plan"),
+        temp.path().join("new"),
+        temp.path().join("retired"),
+    );
+    let no_frames = ["artifacts", "kept"];
+    let planned = done(
+        "reclaim-plan",
+        &json!({
+            "schema": "actingcommand.ledger-reclaim-plan-request.v1",
+            "out_dir": plan,
+            "profile": "developer",
+            "no_frames_in": no_frames,
+        }),
+    );
+    let built = done(
+        "reclaim-build",
+        &json!({
+            "schema": "actingcommand.ledger-reclaim-build-request.v1",
+            "plan_dir": plan,
+            "plan_sha256": planned["plan_sha256"],
+            "out_dir": new,
+            "no_frames_in": no_frames,
+        }),
+    );
+    assert_eq!(built["qualified"], true, "{built}");
+
+    let swap = json!({
+        "schema": "actingcommand.ledger-reclaim-swap-request.v1",
+        "new_dir": new,
+        "retired_dir": retired,
+    });
+    let undo = json!({
+        "schema": "actingcommand.ledger-reclaim-undo-request.v1",
+        "new_dir": new,
+        "retired_dir": retired,
+    });
+    let swapped = done("reclaim-swap", &swap);
+    assert_eq!(
+        swapped["outcome"]["code"], "ledger_maintenance_completed",
+        "{swapped}"
+    );
+    assert_eq!(swapped["status"], "reclaim-swap-sqlite");
+    assert_eq!(
+        (
+            &swapped["activated"],
+            &swapped["merged_wal"],
+            &swapped["plan_sha256"],
+            &swapped["head_sequence"]
+        ),
+        (
+            &json!(true),
+            &json!(false),
+            &planned["plan_sha256"],
+            &built["head_sequence"]
+        )
+    );
+    assert!(swapped.get("records_since").is_none());
+    assert_eq!(done("reclaim-swap", &swap)["activated"], false);
+
+    // Nothing was written since; and then a fact was.
+    let undone = done("reclaim-undo", &undo);
+    assert_eq!(undone["status"], "reclaim-undo-sqlite", "{undone}");
+    assert_eq!(
+        (&undone["activated"], &undone["records_since"]),
+        (&json!(true), &json!(0))
+    );
+    assert_eq!(done("reclaim-swap", &swap)["activated"], true);
+    ran_on(&state_root, |host| {
+        host.publish_fact(FactRecord {
+            scope: FactScope::Server {
+                server_id: "fixture-server".to_owned(),
+            },
+            key: "env.reclaim_fixture".to_owned(),
+            content: FactContent::Inline {
+                value: FactValue::Boolean(true),
+            },
+            observed_at_unix_ms: 1_000,
+            expires_at_unix_ms: None,
+            ttl_policy: None,
+            confidence_milli: 1_000,
+            source_detector: "detector.fixture".to_owned(),
+            source_snapshot_id: "snapshot:reclaim-1".to_owned(),
+            schema_version: "fact.v1".to_owned(),
+            resource_bundle_hash: "a".repeat(64),
+            invalidate_on: Vec::new(),
+        })
+        .expect("publish a fact");
+    });
+    let refused = done("reclaim-undo", &undo);
+    assert_eq!(
+        refused["outcome"]["code"], "ledger_reclaim_undo_refused",
+        "{refused}"
+    );
+    assert_eq!(refused["outcome"]["values"]["count"], 1);
+    assert_eq!(refused["activated"], false);
+    let listed = refused["records"].as_array().expect("which one it is");
+    assert_eq!(listed.len(), 1, "{refused}");
+    assert_eq!(listed[0]["event_type"], "fact.published");
+    assert_eq!(
+        listed[0]["sequence"],
+        refused["outcome"]["values"]["ledger_sequence"]
+    );
+
+    let old = retired.join(swapped["retired"].as_str().expect("the old one's folder"));
+    let restored = done(
+        "reclaim-restore",
+        &json!({
+            "schema": "actingcommand.ledger-reclaim-restore-request.v1",
+            "old_dir": old,
+            "sequences": [1],
+        }),
+    );
+    assert_eq!(restored["status"], "reclaim-restore-sqlite", "{restored}");
+    assert_eq!(
+        (&restored["activated"], &restored["there_already"]),
+        (&json!(false), &json!(1))
+    );
+    assert_eq!(restored["restored"], json!({"records": 0, "bytes": 0}));
+}
+
+#[test]
+fn r5_a2_how_a_comparison_came_out_is_a_line_of_its_own() {
+    let mut comparison = LedgerReclaimComparison {
+        checks: Vec::new(),
+        head_sequence: 9,
+        head_sha256: None,
+        left: LedgerReclaimAmount::default(),
+        removed: LedgerReclaimAmount::default(),
+    };
+    comparison.add(LedgerReclaimCheck::HeadSame, None);
+    let passed = compared_line(&comparison);
+    assert!(
+        passed.starts_with("INFO actingd: ledger-maintenance reclaim-build ")
+            && passed.ends_with(" passed=true checks_not_passed=none\n"),
+        "{passed}"
+    );
+    for check in [
+        LedgerReclaimCheck::FramesSame,
+        LedgerReclaimCheck::StartsSame,
+    ] {
+        comparison.add(check, Some("fixture".to_owned()));
+    }
+    let failed = compared_line(&comparison);
+    assert!(
+        failed.ends_with(" passed=false checks_not_passed=frames_same,starts_same\n"),
+        "{failed}"
     );
 }
 
