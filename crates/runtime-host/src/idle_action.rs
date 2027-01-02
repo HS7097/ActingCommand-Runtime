@@ -299,9 +299,18 @@
 //! work. And a move tried again from a front one before it left down names the member that one had
 //! stopped, so that a failure brings it back too. Without the key nothing here holds or decides
 //! anything.
+//!
+//! Workflow #526 standby read (`runtime-client` revision 54; `contracts/runtime-config.md`, "Reading the
+//! standby state"): a status that asks for it is answered what this planner holds of an instance's
+//! standby ([`IdlePlanner::standby_shown`]). It reads and decides nothing. Two things are kept for it
+//! alone: whether a rest at home got there (`LeftOn::Home`), and the plan the last check read
+//! ([`IdlePlanner::note_device_plan`]), so that a status takes no lock of the scheduler's.
 
 use crate::codes::{IdleHold, IdleWakeCause};
-use actingcommand_contract::InstanceId;
+use actingcommand_contract::{
+    InstanceId, InstanceStandby, StandbyDevice, StandbyMoveSetAside, StandbyPackageSetAside,
+    StandbyPlace, StandbyPlan, StandbyRest,
+};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1012,6 +1021,9 @@ struct InstanceIdle {
     /// Workflow #526 rest here: the quiet time of the device told to rest on the instance, and the
     /// hold of its last failed move.
     here: HereWatch,
+    /// Workflow #526 standby read: the plan of the instance's device as its last check read it
+    /// ([`IdlePlanner::note_device_plan`]). Only [`IdlePlanner::standby_shown`] reads it.
+    plan_read: Option<StandbyPlan>,
 }
 
 impl InstanceIdle {
@@ -1031,6 +1043,37 @@ impl InstanceIdle {
             rest_watch: RestWatch::new(),
             standby: StandbyWatch::new(),
             here: HereWatch::new(),
+            plan_read: None,
+        }
+    }
+
+    /// Workflow #526 standby read: whether the instance rests at `now_unix_ms`, and on what, as its
+    /// phase and its last rest say it. A look ends an idle stretch but moves nothing, so an active
+    /// instance still on the screen its standby package left it on (`StandbyWatch::stands`) rests
+    /// there. It changes nothing.
+    fn rest_shown(&self, now_unix_ms: u64) -> StandbyRest {
+        match self.phase {
+            Phase::Fronting => StandbyRest::Moving,
+            Phase::Resting => StandbyRest::Resting {
+                place: place_shown(self.standby.resting_on.as_deref()),
+            },
+            Phase::Rested => match &self.standby.left_on {
+                Some(LeftOn::Home { arrived: true }) => StandbyRest::Rested {
+                    place: place_shown(None),
+                },
+                Some(LeftOn::Standby { package_id, .. }) => StandbyRest::Rested {
+                    place: place_shown(Some(package_id)),
+                },
+                Some(LeftOn::Home { arrived: false }) | None => StandbyRest::Missed,
+            },
+            Phase::Active if self.standby.stands(now_unix_ms) => StandbyRest::Rested {
+                place: place_shown(self.standby.designated.as_deref()),
+            },
+            Phase::Active
+            | Phase::Acting { .. }
+            | Phase::Idle { .. }
+            | Phase::Woken { .. }
+            | Phase::Failed => StandbyRest::NotResting,
         }
     }
 
@@ -1095,11 +1138,22 @@ struct StandbyWatch {
     set_aside: Option<SetAside>,
 }
 
+/// Workflow #526 standby read: what a rest runs, as a status says it: the standby package
+/// `package_id`, else the game's return-home package.
+fn place_shown(package_id: Option<&str>) -> StandbyPlace {
+    package_id.map_or(StandbyPlace::ReturnHome, |package_id| {
+        StandbyPlace::Standby {
+            package_id: package_id.to_owned(),
+        }
+    })
+}
+
 /// Workflow #526 standby: where a rest left an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LeftOn {
-    /// The return-home package ran, whatever its end, or could not.
-    Home,
+    /// The return-home package ran, whatever its end, or could not. Workflow #526 standby read:
+    /// `arrived`, it ran to its end, which decides nothing: only a status reads it.
+    Home { arrived: bool },
     /// The standby package `package_id` ran to its end, `acts` counting its own run.
     Standby { package_id: String, acts: u64 },
 }
@@ -1162,6 +1216,18 @@ impl HereWatch {
             stopped: None,
         }
     }
+
+    /// Workflow #526 standby read: the move of the device while it is held back at `now_unix_ms`, as
+    /// [`IdlePlanner::rest_here`] holds it: up to the end of its hold, or, given up, until the
+    /// device's next work, with no time; none otherwise.
+    fn set_aside_shown(&self, now_unix_ms: u64) -> Option<StandbyMoveSetAside> {
+        let aside = self.set_aside?;
+        let given_up = self.failed >= MOVES_FAILED_PER_STRETCH;
+        (given_up || now_unix_ms <= aside.until_unix_ms).then_some(StandbyMoveSetAside {
+            failures: aside.failures,
+            until_unix_ms: (!given_up).then_some(aside.until_unix_ms),
+        })
+    }
 }
 
 /// Workflow #526 rest here: what the one record of a move set aside says
@@ -1217,8 +1283,21 @@ impl StandbyWatch {
             Some(LeftOn::Standby { package_id, acts }) => {
                 *acts == self.acts && self.wanted(now_unix_ms) == Some(package_id.as_str())
             }
-            Some(LeftOn::Home) | None => false,
+            Some(LeftOn::Home { .. }) | None => false,
         }
+    }
+
+    /// Workflow #526 standby read: the standby package in effect while its hold lasts at
+    /// `now_unix_ms`, as [`Self::wanted`] reads it; none otherwise.
+    fn set_aside_shown(&self, now_unix_ms: u64) -> Option<StandbyPackageSetAside> {
+        let aside = self
+            .set_aside
+            .filter(|aside| now_unix_ms <= aside.until_unix_ms)?;
+        Some(StandbyPackageSetAside {
+            package_id: self.designated.clone()?,
+            failures: aside.failures,
+            until_unix_ms: aside.until_unix_ms,
+        })
     }
 }
 
@@ -1842,7 +1921,7 @@ impl IdlePlanner {
         }
         let elsewhere = match &standby.left_on {
             None => false,
-            Some(LeftOn::Home) => standby.wanted(now_unix_ms).is_some(),
+            Some(LeftOn::Home { .. }) => standby.wanted(now_unix_ms).is_some(),
             Some(LeftOn::Standby { package_id, .. }) => {
                 standby.wanted(now_unix_ms) != Some(package_id.as_str())
             }
@@ -1850,6 +1929,46 @@ impl IdlePlanner {
         if elsewhere {
             entry.phase = Phase::Active;
             entry.rest_watch.decided = false;
+        }
+    }
+
+    /// Workflow #526 standby read: `plan`, the plan of the device of `alias` as the check that
+    /// follows finds it (its own alone on its device, [`device_plan`] of a device of several, none
+    /// before the first evaluation), kept for [`Self::standby_shown`]. It decides nothing; an
+    /// instance [`Self::designate`] was not told of keeps none.
+    pub(crate) fn note_device_plan(&mut self, alias: &str, plan: Option<IdlePlan>) {
+        if let Some(entry) = self.instances.get_mut(alias) {
+            entry.plan_read = plan.map(|plan| StandbyPlan {
+                evaluated_at_unix_ms: plan.evaluated_at_unix_ms,
+                next_work_unix_ms: plan.next_work_unix_ms(),
+            });
+        }
+    }
+
+    /// Workflow #526 standby read (`contracts/runtime-config.md`, "Reading the standby state"): what a
+    /// status that asks for it says of `alias` at `now_unix_ms`, whose device of several is told to
+    /// rest on `rests_on` (none: on no member): whether it rests and on what, its standby package set
+    /// aside, the plan its last check read, and the move of its device held back. It changes nothing.
+    pub(crate) fn standby_shown(
+        &self,
+        alias: &str,
+        rests_on: Option<&str>,
+        now_unix_ms: u64,
+    ) -> InstanceStandby {
+        let entry = self.instances.get(alias);
+        InstanceStandby {
+            rest: entry.map_or(StandbyRest::NotResting, |entry| {
+                entry.rest_shown(now_unix_ms)
+            }),
+            set_aside: entry.and_then(|entry| entry.standby.set_aside_shown(now_unix_ms)),
+            plan: entry.and_then(|entry| entry.plan_read),
+            device: rests_on.map(|member| StandbyDevice {
+                rests_on: member.to_owned(),
+                set_aside: self
+                    .instances
+                    .get(member)
+                    .and_then(|entry| entry.here.set_aside_shown(now_unix_ms)),
+            }),
         }
     }
 
@@ -2195,11 +2314,14 @@ impl IdlePlanner {
             // IDLE-2: a rest, whatever its end, is the stretch's one rest; it owes no wake and is
             // not tried again before work holds the instance. Workflow #526 standby: at home; one on
             // a standby package is told with `standby_left` or `standby_failed`, and one the host
-            // could tell neither way left it nowhere known.
+            // could tell neither way left it nowhere known. Workflow #526 standby read: whether it
+            // got home is kept for the status alone.
             Phase::Resting => {
                 entry.phase = Phase::Rested;
                 entry.standby.left_on = match entry.standby.resting_on.take() {
-                    None => Some(LeftOn::Home),
+                    None => Some(LeftOn::Home {
+                        arrived: end == IdleEnd::Done,
+                    }),
                     Some(_) => None,
                 };
             }

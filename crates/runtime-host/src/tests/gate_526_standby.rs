@@ -29,7 +29,10 @@ use super::*;
 use crate::codes::{IdleCode, IdleLocation};
 use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView, StandbySetAside};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{ConfigSettingChange, RuntimeLifecyclePhase, StandardPackRegistry};
+use actingcommand_contract::{
+    ConfigSettingChange, InstanceStandby, RuntimeInstanceStatus, RuntimeLifecyclePhase,
+    StandardPackRegistry, StandbyPackageSetAside, StandbyPlace, StandbyPlan, StandbyRest,
+};
 use actingcommand_execution_kernel::StandbyRoot;
 use actingcommand_runtime_config::{IdleAction, IdleConfig, instance_key};
 use serde_json::{Value, json};
@@ -306,6 +309,140 @@ fn sb_p4_a_pause_leaves_a_row_of_failures_as_it_was_and_a_cleared_key_ends_it() 
     );
 }
 
+/// The last screen of the standby package `package_id`, as a status names it.
+fn screen_of(package_id: &str) -> StandbyPlace {
+    StandbyPlace::Standby {
+        package_id: package_id.to_owned(),
+    }
+}
+
+/// How a rest of [`NODE`] at home ends without getting there, by its name.
+type Miss = (&'static str, fn(&mut IdlePlanner));
+
+// r1 (Workflow #526 standby read), the planner's half: what a status is told of every state. Resting and
+// rested name the package, the return-home one while the named one is set aside, which is said with its
+// failures up to and with its hold's end. A look moves nothing, so the instance still rests; an act ends
+// it. A rest at home that did not get there, and a stretch a handset gave up, are missed, not rested,
+// while the planner holds both for the stretch's rest as before. The plan is the one noted last, a
+// reading counted as work, work due already at its evaluation.
+#[test]
+fn sb_r1_a_status_is_told_each_state_of_a_rest_and_its_set_aside_package() {
+    let mut planned = Planned::default();
+    let shown = |planned: &Planned, now: u64| -> InstanceStandby {
+        planned.planner.standby_shown(NODE, None, now)
+    };
+    let resting = |place: StandbyPlace| StandbyRest::Resting { place };
+    let rested = |place: StandbyPlace| StandbyRest::Rested { place };
+    assert_eq!(
+        shown(&planned, T0),
+        InstanceStandby {
+            rest: StandbyRest::NotResting,
+            set_aside: None,
+            plan: None,
+            device: None,
+        },
+        "no check yet"
+    );
+
+    assert_eq!(planned.check(Some(STANDBY), T0, false), on(STANDBY));
+    assert_eq!(shown(&planned, T0).rest, resting(screen_of(STANDBY)));
+    planned.left();
+    assert_eq!(shown(&planned, T0).rest, rested(screen_of(STANDBY)));
+    let mut now = T0 + MINUTE_MS;
+    assert_eq!(planned.check(Some(STANDBY), now, true), None);
+    assert!(!planned.planner.rested(NODE), "the look ends the stretch");
+    assert_eq!(
+        shown(&planned, now).rest,
+        rested(screen_of(STANDBY)),
+        "and moves nothing"
+    );
+    planned.acts += 1;
+    now += MINUTE_MS;
+    assert_eq!(planned.check(Some(STANDBY), now, true), None);
+    assert_eq!(shown(&planned, now).rest, StandbyRest::NotResting, "an act");
+
+    now += MINUTE_MS;
+    assert_eq!(planned.check(Some(STANDBY), now, false), on(STANDBY));
+    assert!(planned.failed(now).is_some());
+    let until = now + HOLD_MS;
+    let held = Some(StandbyPackageSetAside {
+        package_id: STANDBY.to_owned(),
+        failures: 1,
+        until_unix_ms: until,
+    });
+    let aside = shown(&planned, now);
+    assert_eq!(
+        (aside.rest, aside.set_aside),
+        (StandbyRest::NotResting, held.clone())
+    );
+    now += 1_000;
+    assert_eq!(planned.check(Some(STANDBY), now, false), HOME);
+    assert_eq!(
+        shown(&planned, now).rest,
+        resting(StandbyPlace::ReturnHome),
+        "at home meanwhile"
+    );
+    planned.acts += 1;
+    planned.planner.finished(NODE, IdleEnd::Done);
+    let at_home = shown(&planned, until);
+    assert_eq!(
+        (at_home.rest, at_home.set_aside),
+        (rested(StandbyPlace::ReturnHome), held)
+    );
+    assert_eq!(shown(&planned, until + 1).set_aside, None, "tried again");
+
+    // Two rests that did not get there.
+    let misses: [Miss; 2] = [
+        ("its run failed", |planner: &mut IdlePlanner| {
+            planner.finished(NODE, IdleEnd::NotPerformed);
+        }),
+        ("the handset could not rest", |planner: &mut IdlePlanner| {
+            planner.rest_forgone(NODE);
+        }),
+    ];
+    for (why, miss) in misses {
+        now += MINUTE_MS;
+        assert_eq!(planned.check(None, now, true), None);
+        assert_eq!(
+            shown(&planned, now).rest,
+            StandbyRest::NotResting,
+            "{why}: work began a stretch"
+        );
+        now += MINUTE_MS;
+        assert_eq!(planned.check(None, now, false), HOME, "{why}");
+        miss(&mut planned.planner);
+        now += MINUTE_MS;
+        assert_eq!(planned.check(None, now, false), None, "{why}: none later");
+        assert!(planned.planner.rested(NODE), "{why}: the stretch's rest");
+        assert_eq!(shown(&planned, now).rest, StandbyRest::Missed, "{why}");
+    }
+
+    let plan = |due_now: bool, next_wake: Option<u64>, reading_due: Option<u64>| IdlePlan {
+        evaluated_at_unix_ms: T0,
+        due_now,
+        next_wake_unix_ms: next_wake,
+        reading_due_unix_ms: reading_due,
+    };
+    let (sooner, later) = (T0 + MINUTE_MS, T0 + DAY_MS);
+    for (noted, next_work_unix_ms) in [
+        (plan(false, Some(later), None), Some(later)),
+        (plan(false, Some(later), Some(sooner)), Some(sooner)),
+        (plan(true, Some(later), None), Some(T0)),
+        (plan(false, None, None), None),
+    ] {
+        planned.planner.note_device_plan(NODE, Some(noted));
+        assert_eq!(
+            shown(&planned, now).plan,
+            Some(StandbyPlan {
+                evaluated_at_unix_ms: T0,
+                next_work_unix_ms,
+            })
+        );
+    }
+    planned.planner.note_device_plan(NODE, None);
+    assert_eq!(shown(&planned, now).plan, None, "no evaluation yet");
+}
+
 // ---- The host.
 
 /// A package that brings an instance home from `away` and from `done`.
@@ -426,6 +563,29 @@ pub(super) fn told(
 
 pub(super) fn text<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
     outcome.value(key).and_then(Value::as_str)
+}
+
+/// The instances of the status `operation` reads.
+fn instances_read(host: &RuntimeHost, operation: RuntimeOperation) -> Vec<RuntimeInstanceStatus> {
+    let receipt = send(host, operation, 5_271);
+    let Some(RuntimeResult::Status { status }) = receipt.result() else {
+        panic!("a status: {receipt:?}");
+    };
+    status.instances().to_vec()
+}
+
+/// Workflow #526 standby read: how the standby of every instance stands, by alias, as a status that
+/// asks for it answers.
+pub(super) fn standby_read(host: &RuntimeHost) -> BTreeMap<String, InstanceStandby> {
+    instances_read(host, RuntimeOperation::status_with_standby(false, false))
+        .iter()
+        .map(|instance| {
+            (
+                instance.instance_alias().to_owned(),
+                instance.standby().expect("it was asked for").clone(),
+            )
+        })
+        .collect()
 }
 
 /// A record of a standby package set aside: the package, why, the failures in a row and when it is
@@ -552,6 +712,13 @@ impl Bench {
 
     fn acts(&self) -> u64 {
         self.host.standby_for_test(X_ALIAS).expect("X's acts").1
+    }
+
+    /// How X's standby stands, as a status says it.
+    fn shown(&self) -> InstanceStandby {
+        standby_read(&self.host)
+            .remove(X_ALIAS)
+            .expect("X in the status")
     }
 
     fn outcomes(&self, after: u64) -> Vec<String> {
@@ -1062,6 +1229,126 @@ fn sb_l5_the_labs_list_and_the_refusal_of_an_instruction_are_one_judgement() {
     fs::write(control, b"{").expect("a control that does not read");
     agree(SECOND, Some("package_unreadable"));
     bench.close();
+}
+
+// r2 (Workflow #526 standby read), through the host: a status that asks says X resting while its package
+// holds the device, rested on it after, and X's next work by the plan the check read. One that does not
+// ask has no such member, and its instances are, byte for byte, those of the one that asks without it.
+#[test]
+fn sb_r2_a_status_that_asks_says_where_an_instance_rests_and_no_other_does() {
+    let bench = Bench::new(Some(STANDBY));
+    assert_eq!(bench.shown().rest, StandbyRest::NotResting);
+    bench.show(MENU, DONE);
+    let (on_key, reached) = mpsc::channel();
+    let (read, go_on) = mpsc::channel::<()>();
+    bench
+        .host
+        .run_on_idle_rest_key_for_test(Box::new(move || {
+            on_key.send(()).expect("the test waits for the rest");
+            go_on.recv_timeout(GATE_WAIT).expect("the status was read");
+        }))
+        .expect("the hook on the rest's key");
+    bench.check();
+    reached.recv_timeout(GATE_WAIT).expect("the rest's key");
+    assert_eq!(
+        bench.shown().rest,
+        StandbyRest::Resting {
+            place: screen_of(STANDBY)
+        }
+    );
+    read.send(()).expect("the rest waits for the test");
+    bench.await_rest(1);
+    let rested = StandbyRest::Rested {
+        place: screen_of(STANDBY),
+    };
+    assert_eq!(bench.shown().rest, rested);
+
+    let plain = instances_read(&bench.host, RuntimeOperation::status());
+    assert!(plain.iter().all(|instance| instance.standby().is_none()));
+    let asked = instances_read(
+        &bench.host,
+        RuntimeOperation::status_with_standby(true, true),
+    )
+    .into_iter()
+    .map(|instance| {
+        assert!(instance.standby().is_some(), "every instance has its own");
+        instance.with_standby(None)
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(
+        serde_json::to_string(&plain).expect("the instances"),
+        serde_json::to_string(&asked).expect("the instances")
+    );
+
+    // The lease sweep's own check, which here has no evaluation to read, may come between the two.
+    let plan = (0..100)
+        .find_map(|_| {
+            bench.check();
+            bench.shown().plan
+        })
+        .expect("the plan the check read");
+    assert_eq!(
+        plan.next_work_unix_ms,
+        Some(plan.evaluated_at_unix_ms + DAY_MS)
+    );
+    assert_eq!(bench.shown().rest, rested, "still there");
+    bench.close();
+}
+
+// r3 (Workflow #526 standby read), through the host: a standby package whose run fails is said set aside
+// until the time its record names, and not after it. The rest at home that follows is said rested at home
+// where its run got there, and missed where that run fails too, which the planner counts alike.
+#[test]
+fn sb_r3_a_status_says_a_package_set_aside_and_a_rest_at_home_that_did_not_get_there() {
+    for home_fails in [false, true] {
+        let bench = Bench::new(Some(STANDBY));
+        let break_package = |package_id: &str| {
+            let control = bench
+                .root
+                .path()
+                .join("packages/neutral")
+                .join(package_id)
+                .join("control.json");
+            assert!(control.is_file(), "{package_id}");
+            fs::write(&control, b"{}").expect("break the package");
+        };
+        break_package(STANDBY);
+        bench.show(AWAY, MENU);
+        let before = head(&bench.host);
+        bench.check();
+        bench.await_rest(1);
+        let until = set_aside(&bench.host, bench.x, before)[0].3;
+        let held = Some(StandbyPackageSetAside {
+            package_id: STANDBY.to_owned(),
+            failures: 1,
+            until_unix_ms: until,
+        });
+        let shown = bench.shown();
+        assert_eq!(
+            (shown.rest, shown.set_aside),
+            (StandbyRest::NotResting, held.clone())
+        );
+
+        if home_fails {
+            break_package(RETURN_HOME);
+        }
+        bench.check();
+        bench.await_rest(2);
+        assert!(bench.rested(), "the stretch's rest, whatever its end");
+        bench.clock.set_unix_ms(until);
+        let shown = bench.shown();
+        let rest = if home_fails {
+            StandbyRest::Missed
+        } else {
+            StandbyRest::Rested {
+                place: StandbyPlace::ReturnHome,
+            }
+        };
+        assert_eq!((shown.rest, shown.set_aside), (rest, held));
+        bench.clock.set_unix_ms(until + 1);
+        assert_eq!(bench.shown().set_aside, None);
+        bench.close();
+    }
 }
 
 // h7: a handset whose screen went dark after the reading its rest was decided on, under

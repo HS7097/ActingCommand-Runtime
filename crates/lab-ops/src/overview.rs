@@ -83,6 +83,13 @@
 //! the time it was recorded (`observed_at_unix_ms`). Absent where the Runtime keeps no gate, which is
 //! while the adb server is on adb's own port. MCP cuts `refused` before anything else and never the
 //! rest. The gate's own answer, asked now, is the `watchdog` block's `adb_gate`.
+//!
+//! Workflow #526 standby read (since 0.12.205; `runtime-client` 54; `contracts/runtime-config.md`,
+//! "Reading the standby state"): each instance row carries `standby`, whether the idle instance rests
+//! and on what, a standby package set aside, the next work and the member its device is told to rest
+//! on: the member of the block's one Status read, which asks it (`Status.with_standby`) only of a
+//! Runtime whose manifest in the program root declares `runtime-client` 54 or later. MCP cuts it
+//! last of the row blocks.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -125,6 +132,8 @@ const READ_RESERVE: Duration = Duration::from_secs(1);
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 /// An instance row's not-running row (Workflow #386 SR-6b, MCP-19b).
 const NOT_RUNNING: &str = "not_running";
+/// An instance row's standby (Workflow #526 standby read).
+const STANDBY: &str = "standby";
 
 /// The blocks `--sections` / `sections` names (command table §4.9). `daemon` and `incomplete`
 /// are always answered and are not among them; a slice that adds a block adds its name here and
@@ -362,9 +371,19 @@ pub fn read(
         }
     };
     // FGBG-1: `emulator_host.pending_move` is asked only of a Runtime whose manifest declares it.
-    let status = if sections.contains(Section::EmulatorHost)
-        && asks_pending_move(place, sections.contains(Section::Install), &mut warnings)
-    {
+    // Workflow #526 standby read: so is the rows' `standby`, and by no process that prints for the
+    // console, whose reader may refuse a member it does not know.
+    let with_standby = sections.contains(Section::Instances) && FOR_THE_CONSOLE.get().is_none();
+    let revision = if with_standby || sections.contains(Section::EmulatorHost) {
+        client_revision(place, sections.contains(Section::Install), &mut warnings)
+    } else {
+        None
+    };
+    let declares = |since: u64| revision.is_some_and(|max| max >= since);
+    let pending_move = sections.contains(Section::EmulatorHost) && declares(PENDING_MOVE_REVISION);
+    let status = if with_standby && declares(STANDBY_REVISION) {
+        client.status_with_standby(pending_move, false)
+    } else if pending_move {
         client.status_with_pending_move()
     } else {
         client.status()
@@ -1234,6 +1253,11 @@ pub(crate) fn instance_row(
     if let Some(activity) = instance.activity() {
         row.insert("activity".to_owned(), json!(activity));
     }
+    // Workflow #526 standby read: how the instance's standby stands, the status member as the
+    // Runtime answers it; absent where the status did not ask it.
+    if let Some(standby) = instance.standby() {
+        row.insert(STANDBY.to_owned(), json!(standby));
+    }
     // Workflow #390 九处-1 (board #390 comment 6095942731, item 1; corrected ruling 4): whether the
     // instance's emulator runs, as the Runtime last read it, with the time of that reading;
     // `{state: unknown}` without one. Always answered and never cut.
@@ -1499,24 +1523,25 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
 /// FGBG-1: the `runtime-client` revision from which a Runtime answers `emulator_host.pending_move`
 /// to a `Status` that asks it (`with_pending_move`).
 const PENDING_MOVE_REVISION: u64 = 25;
+/// Workflow #526 standby read: the `runtime-client` revision from which a Runtime answers the
+/// instances' `standby` to a `Status` that asks it (`with_standby`).
+const STANDBY_REVISION: u64 = 54;
 /// The schema of a component interface declaration (`contracts/component-interfaces.md`).
 const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
 
 /// FGBG-1, as Workflow #392 reads a Runtime's revisions before it asks `DisplayRuleView` (the
-/// Runtime itself carries no revision a client could read): whether the Runtime of `place`
-/// answers `pending_move`, its program root's `runtime\BUILD-MANIFEST.json` declaring
-/// `runtime-client` [`PENDING_MOVE_REVISION`] or later under `interfaces`. Without a program root
-/// or that manifest, no: the status is read as before. A manifest that cannot be read is taken as
-/// one that declares less, and is said (`install_build_manifest_unreadable`) unless the install
-/// block of the same overview says it already (`said`).
-fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> bool {
-    let Some(manifest) = place
+/// Runtime itself carries no revision a client could read): the last `runtime-client` revision the
+/// Runtime of `place` answers, as its program root's `runtime\BUILD-MANIFEST.json` declares it
+/// under `interfaces`, which says whether `pending_move` ([`PENDING_MOVE_REVISION`]) and the rows'
+/// `standby` ([`STANDBY_REVISION`]) may be asked. Without a program root or that manifest, none:
+/// the status is read as before. A manifest that cannot be read is taken as one that declares
+/// none, and is said (`install_build_manifest_unreadable`) unless the install block of the same
+/// overview says it already (`said`).
+fn client_revision(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> Option<u64> {
+    let manifest = place
         .root
         .map(|root| root.join("runtime").join("BUILD-MANIFEST.json"))
-        .filter(|manifest| manifest.is_file())
-    else {
-        return false;
-    };
+        .filter(|manifest| manifest.is_file())?;
     let document = read_bounded(&manifest, MAX_MANIFEST_BYTES).and_then(|bytes| {
         serde_json::from_slice::<Value>(&bytes).map_err(|error| {
             Outcome::new(ContractCode::ForeignDataError)
@@ -1527,15 +1552,12 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
     });
     match document {
         Ok(document) => {
-            let interfaces = document.get("interfaces");
+            let interfaces = document.get("interfaces").filter(|interfaces| {
+                interfaces.get("schema_version").and_then(Value::as_str) == Some(INTERFACES_SCHEMA)
+            })?;
             interfaces
-                .and_then(|interfaces| interfaces.get("schema_version"))
-                .and_then(Value::as_str)
-                == Some(INTERFACES_SCHEMA)
-                && interfaces
-                    .and_then(|interfaces| interfaces.pointer("/speaks/runtime-client/1"))
-                    .and_then(Value::as_u64)
-                    .is_some_and(|max| max >= PENDING_MOVE_REVISION)
+                .pointer("/speaks/runtime-client/1")
+                .and_then(Value::as_u64)
         }
         Err(cause) => {
             if !said {
@@ -1545,7 +1567,7 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
                         .caused_by(cause),
                 ));
             }
-            false
+            None
         }
     }
 }
@@ -1572,9 +1594,9 @@ const CUT_BLOCKS: [&str; 8] = [
     "config_generation",
 ];
 /// Then each instance row's `run`, from the last row back, then each row's `monitor`, the same
-/// way, then each row's `foreground` (Workflow #389 MCP-5b registers it last of the row blocks: it
-/// is the smallest); then `install.build`.
-const CUT_ROW_BLOCKS: [&str; 3] = ["run", "monitor", "foreground"];
+/// way, then each row's `foreground` (Workflow #389 MCP-5b: it is the smallest of the three), then
+/// each row's `standby` (Workflow #526 standby read); then `install.build`.
+const CUT_ROW_BLOCKS: [&str; 4] = ["run", "monitor", "foreground", STANDBY];
 /// #422 OV-24K: last of all, what the fact refresh waits for: its rows are the warnings an
 /// operator needs (`fact_refresh_unbound`, …), so it outlasts every less urgent block.
 const CUT_LAST: &str = "fact_refresh";
@@ -1594,8 +1616,9 @@ pub fn within_budget(mut result: Value, budget: Option<&Budget<'_>>) -> Value {
 
 /// Cuts `result`, an overview answer, one block at a time in the order of the MCP-0 command table
 /// §4.9 until `fits` takes it: `adb_gate.refused` (since 0.12.197), then the top-level blocks of
-/// [`CUT_BLOCKS`], then each instance row's `run` from the last row back, then each row's `monitor` the same way, then each row's
-/// `foreground` (MCP-5b), then `install.build`, then `fact_refresh` (#422 OV-24K: its warnings
+/// [`CUT_BLOCKS`], then each instance row's `run` from the last row back, then each row's `monitor`
+/// the same way, then each row's `foreground` (MCP-5b), then each row's `standby` (Workflow #526
+/// standby read), then `install.build`, then `fact_refresh` (#422 OV-24K: its warnings
 /// outlast every less urgent block). Each cut block leaves `<block>_truncated: true` where it was,
 /// and `truncated` lists the JSON pointer of every cut block in the order it was cut (#422
 /// OV-24K). The daemon, the global pause, each row's identity, `emulator_state` (Workflow #390
@@ -2538,6 +2561,111 @@ mod tests {
             json!({"kind": "reconnect", "since_unix_ms": 2_000})
         );
         assert_eq!(instance_row(&instance(), None).get("activity"), None);
+    }
+
+    // Workflow #526 standby read: a row shows how its instance's standby stands, as the status that asked
+    // answers it, and has no member where the status did not ask. The manifest of the program root says
+    // whether it may be asked: the last `runtime-client` revision it declares, none without one, without
+    // a program root or with a declaration of another schema, and none with the one warning for a manifest
+    // that does not read. An answer that is too long loses it after every other block of its row.
+    #[test]
+    fn standby_read_an_overview_row_shows_the_standby_the_status_answered_and_asks_by_the_manifest()
+    {
+        use actingcommand_contract::{
+            InstanceStandby, StandbyPackageSetAside, StandbyPlace, StandbyPlan, StandbyRest,
+        };
+        let issuer = IdentifierIssuer::new().expect("identifier issuer");
+        let plain = RuntimeInstanceStatus::new(
+            "neutral.instance",
+            mint_instance(&issuer),
+            false,
+            0,
+            false,
+            false,
+            false,
+        )
+        .expect("instance status");
+        assert_eq!(instance_row(&plain, None).get("standby"), None);
+        let asked = plain.with_standby(Some(InstanceStandby {
+            rest: StandbyRest::Rested {
+                place: StandbyPlace::ReturnHome,
+            },
+            set_aside: Some(StandbyPackageSetAside {
+                package_id: "neutral.standby".to_owned(),
+                failures: 1,
+                until_unix_ms: 5_000,
+            }),
+            plan: Some(StandbyPlan {
+                evaluated_at_unix_ms: 1_000,
+                next_work_unix_ms: Some(9_000),
+            }),
+            device: None,
+        }));
+        let row = instance_row(&asked, None);
+        assert_eq!(
+            row["standby"],
+            json!({
+                "rest": {"state": "rested", "place": {"kind": "return_home"}},
+                "set_aside": {"package_id": "neutral.standby", "failures": 1, "until_unix_ms": 5_000},
+                "plan": {"evaluated_at_unix_ms": 1_000, "next_work_unix_ms": 9_000},
+            })
+        );
+        let mut answer = json!({"instances": [row]});
+        answer["instances"][0]["foreground"] = json!({"package": "neutral.application"});
+        cut_to_fit(&mut answer, |cut| {
+            cut["instances"][0].get("standby").is_none()
+        });
+        assert_eq!(
+            answer["truncated"],
+            json!(["/instances/0/foreground", "/instances/0/standby"])
+        );
+        assert_eq!(answer["instances"][0]["standby_truncated"], json!(true));
+
+        let base = TempDir::new().expect("tempdir");
+        let root = Some(base.path());
+        let place = |root| Place {
+            root,
+            install_root: None,
+            state_root: None,
+        };
+        let mut warnings = Vec::new();
+        assert_eq!(client_revision(&place(None), false, &mut warnings), None);
+        assert_eq!(client_revision(&place(root), false, &mut warnings), None);
+        let manifest = base.path().join("runtime").join("BUILD-MANIFEST.json");
+        fs::create_dir_all(manifest.parent().expect("its folder")).expect("make the folder");
+        let declares = |schema: &str, max: u64| {
+            json!({"interfaces": {"schema_version": schema, "speaks": {"runtime-client": [18, max]}}})
+                .to_string()
+        };
+        for (text, revision) in [
+            (declares(INTERFACES_SCHEMA, 53), Some(53)),
+            (
+                declares(INTERFACES_SCHEMA, STANDBY_REVISION),
+                Some(STANDBY_REVISION),
+            ),
+            (declares("another.schema", STANDBY_REVISION), None),
+            ("{}".to_owned(), None),
+        ] {
+            fs::write(&manifest, &text).expect("the build manifest");
+            assert_eq!(
+                client_revision(&place(root), false, &mut warnings),
+                revision,
+                "{text}"
+            );
+        }
+        assert!(outcomes(&warnings).is_empty());
+        fs::write(&manifest, b"not JSON").expect("the build manifest");
+        assert_eq!(client_revision(&place(root), true, &mut warnings), None);
+        assert!(outcomes(&warnings).is_empty(), "the install block says it");
+        assert_eq!(client_revision(&place(root), false, &mut warnings), None);
+        let said = outcomes(&warnings);
+        assert!(
+            matches!(
+                said.as_slice(),
+                [warning] if warning.is(ActingctlCode::InstallBuildManifestUnreadable)
+            ),
+            "{said:?}"
+        );
     }
 
     // Since 0.12.197: `status` shows how the adb gate stands as the Runtime recorded it, each member in

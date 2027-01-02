@@ -1481,6 +1481,15 @@ tests = [
 ]
 incident = ["PAUSE-EXPIRY"]
 
+# Workflow #526 standby read (since 0.12.205; runtime-client 54; contracts/runtime-config.md, "Reading the standby state"; contracts/component-interfaces.md, the runtime-client row of revision 54), the contract: every Status of revision 52 encodes to the bytes it had and with_standby false is omitted, the standby is asked beside the pending move and the pause deadlines in any combination, and a status of two instances without it is, as text, the members of before and no other (sr_c1); each word of rest and place, the standby package and the move set aside, the latter with and without a time, and a plan with and without next work have their own wire form and read back, and an unknown word, an unknown member, a rest without its place and a standby without its rest are refused (sr_c2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_526_standby_read::sr_c1_a_status_that_does_not_ask_is_byte_for_byte_what_it_was",
+    "actingcommand-contract::lib::runtime::gate_526_standby_read::sr_c2_each_state_of_a_standby_has_its_own_wire_form",
+]
+incident = ["#526 standby read"]
+
 # Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; runtime-client 29; contracts/runtime-fact-store.md, "Configuration manifest"; contracts/component-interfaces.md, the runtime-client row of revision 29), the contract: a per-instance key's fact section is its instance's instance.<instance id> (a member with dots too), every other key's its section, and the instance's fact key is config.parameters.instance.<instance id> under the one prefix config.parameters.instance. (i1); a manifest of 12 instances of 25 rows each passes its check though their rows together pass a record's bound, its fact sections are the 12 instances' and the sections' and none is instance, and it yields 12 instance facts of 25 rows each passing the record check, each its own instance's rows alone in manifest order (i2); a row of an instance's fact has, field by field, the members {key, value, source, settable} of the row before the split, key the whole key (i3); 256 rows of one instance pass, 257 are config_manifest_parameters_too_many and their fact runtime_fact_record_list_too_large (i4); a record list past its row bound is refused with fact_key, count 257 and limit_count 256, a row past the field bound with count 65 and limit_count 64, a record within both bounds adds nothing and another refusal is left as it is (i5)
 [[gate]]
 coverage = "Y"

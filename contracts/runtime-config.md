@@ -2552,6 +2552,37 @@ over, first. The conditions, what is never touched and what a failure does are
 [device-group.md](device-group.md)'s, "The member the device rests on". Clear the key before going
 back to a Runtime before 0.12.193.
 
+### Reading the standby state
+
+Workflow #526 standby read, since 0.12.205 (`runtime-client` revision 54). A `Status` with
+`with_standby: true` answers `standby` on every instance, on any channel. Send it only to a Runtime
+whose manifest includes 54; without it the request and the answer are those of before, byte for byte.
+
+| Member | Value | Absent |
+|---|---|---|
+| `rest` | `{state, place?}`, whether the instance rests now (below) | never |
+| `set_aside` | `{package_id, failures, until_unix_ms}`: the standby package the instance names is set aside after `failures` rests on it in a row did not complete; up to that time its rests go home | while none is set aside |
+| `plan` | `{evaluated_at_unix_ms, next_work_unix_ms?}`: the scheduler's plan as the latest idle check read it, and when the next work is due, a task or a fact reading. Of a device of several, the earliest over the instance and every other member a rest reads (not one that is paused, nor one nothing can be dispatched on). Work due already gives `evaluated_at_unix_ms`; `next_work_unix_ms` is absent while none with a time is planned | before the first evaluation the idle check read, and for an instance it does not look at |
+| `device` | `{rests_on, set_aside?}`: the alias of the member the device is told to rest on, the same on every member's row; `set_aside` `{failures, until_unix_ms?}` while the move to it is held back after `failures` moves in a row failed or met a dark or locked screen, without the time once it is given up until the device's next work | for a device told nothing, and for an instance alone on its device |
+
+`rest.state` is one of:
+
+- `not_resting`: in use, or free and not rested yet, or its `idle.action` closed the application or
+  stopped the emulator.
+- `moving`: the device is being moved to this member, the one it is told to rest on. It rests next.
+- `resting`: a rest is under way, its package waiting for the device or running; `place` says on what.
+- `rested`: the rest's package ran to its end and left the instance on `place`.
+- `missed`: the one rest of this idle stretch is spent and did not get there (its package did not run to
+  its end, none was declared, or the handset could not rest). None is tried before the next work.
+
+`place` is `{"kind": "return_home"}`, the game's home, or `{"kind": "standby", "package_id": …}`, the
+standby package's last screen: the words `idle_action` has for them in the records.
+
+It is what the Runtime holds in memory, at most about a second behind, and nothing is read from the
+device for it: `rested` says where the Runtime left the instance. It does not see a person's own touches,
+and a rest at home goes on being `rested` after a press no idle check met. A start knows of no rest. The
+Lab's `status` (and `ac_status`) shows the member on each instance row.
+
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 
 Workflow #392 DA-4b-D (Alice's ruling 69 of 2026-10-26: 「只有安全区适配不做，但是需要留出来声明式的安全区接口，
