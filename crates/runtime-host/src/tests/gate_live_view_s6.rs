@@ -4243,7 +4243,7 @@ fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_t
     let window = managed.window(managed.console);
     let call = |action| managed.command(window.view_id, action);
     let end = || host.active_lease_end_for_test(ALIAS).expect("the lease");
-    let now = || managed.clock.monotonic_ms();
+    let ms = || managed.clock.monotonic_ms();
     // The next refresh of a console that sends them on a timer, with the picture it answers.
     let refreshed = |control_id: RequestId| {
         managed.clock.advance(STEP_MS);
@@ -4253,9 +4253,9 @@ fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_t
     // Refreshes until `until`, each renewing the grant; the last one's picture.
     let renewed_until = |control_id: RequestId, until: u64| {
         let mut frame = None;
-        while now() < until {
+        while ms() < until {
             frame = Some(refreshed(control_id));
-            assert_eq!(end(), Some(now() + GRANT_MS), "the refresh at {} ms", now());
+            assert_eq!(end(), Some(ms() + GRANT_MS), "the refresh at {} ms", ms());
         }
         frame.expect("a refresh")
     };
@@ -4263,7 +4263,7 @@ fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_t
     let runs_out = |control_id: RequestId| {
         let last = end();
         refreshed(control_id);
-        assert_eq!(end(), last, "the refresh at {} ms", now());
+        assert_eq!(end(), last, "the refresh at {} ms", ms());
         managed.clock.advance(GRANT_MS - STEP_MS);
         assert_refused(
             &call(Control::Poll { control_id }),
@@ -4279,15 +4279,15 @@ fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_t
 
     // No gesture at all: five minutes from the grant.
     let control_id = held(&call(Control::TakeOver {}));
-    let granted = now();
+    let granted = ms();
     renewed_until(control_id, granted + ALONE_MS - STEP_MS);
     runs_out(control_id);
-    assert_eq!(now(), granted + ALONE_MS + GRANT_MS - STEP_MS);
+    assert_eq!(ms(), granted + ALONE_MS + GRANT_MS - STEP_MS);
 
     // Counted from the next grant, then from the gesture: past five minutes from that grant the
     // refreshes still renew it, and five minutes from the gesture they no longer do.
     let control_id = held(&call(Control::TakeOver {}));
-    let gesture_at = now() + GESTURE_MS;
+    let gesture_at = ms() + GESTURE_MS;
     let frame = renewed_until(control_id, gesture_at);
     let input = call(on_frame(frame, Gesture::Tap { x: 1, y: 1 }));
     assert!(
