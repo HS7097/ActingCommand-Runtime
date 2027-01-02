@@ -1547,6 +1547,10 @@ incident = ["#515 FOCUS-READ"]
 # Revision 54: ios_window is on the wire only when true (c1), needs window_for and a lease of 20000
 # at least (c2), and alone lets a window answer work and acib_screen_capture, which alone may say
 # phone_unchecked, on the wire only when true (c3).
+# Revision 57: take_over_video, press and presence round-trip, a press names no picture's id, and the
+# five actions before them keep their bytes (c1); a press is bounded as an input is (c2); it answers
+# pressed with its own input's terminal and the word of its picture, a presence present, and neither
+# answers another action (c3).
 # Since 0.12.205 the Lab's row live-view control sends all but the status too, and it alone
 # LiveViewControl, which no row sent before (l1).
 [[gate]]

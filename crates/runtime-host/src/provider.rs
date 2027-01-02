@@ -1046,6 +1046,19 @@ impl ExecutionBackendEntry {
         self.endpoint().acipb_idle_timeout
     }
 
+    /// Since 0.12.206: what the paired Nemu input keeps of its command's time for the final lift, by
+    /// the two times its session is opened with; `None` for another touch.
+    fn nemu_lift_reserve(&self) -> Option<Duration> {
+        let endpoint = self.endpoint();
+        let input = &endpoint.input;
+        (input.requested == TouchBackendChoice::NemuIpc).then(|| {
+            input
+                .maatouch_config
+                .shutdown_timeout
+                .min(input.adb_config.command_timeout)
+        })
+    }
+
     /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The input"): the
     /// input of an iOS handset bound by its key (`binding`), opened after one read-only `acib
     /// hid-probe`, sharing the entry's touch state. An unbound one is refused as every unbound
@@ -2892,6 +2905,16 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     fn acipb_idle_timeout(&self, instance_alias: &str) -> Option<Duration> {
         match &*self.registered(instance_alias)? {
             RegistryEntry::Real(entry) => entry.acipb_idle_timeout(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => None,
+        }
+    }
+
+    /// Since 0.12.206: how much of its command's time a real entry's Nemu input keeps for the final
+    /// lift, from memory; `None` for another touch and for a fixture.
+    fn nemu_lift_reserve(&self, instance_alias: &str) -> Option<Duration> {
+        match &*self.registered(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.nemu_lift_reserve(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
         }

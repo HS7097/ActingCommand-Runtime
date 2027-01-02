@@ -236,6 +236,23 @@ struct WindowRead {
     result: OnceLock<TargetReading>,
 }
 
+/// What a check of the target of a window found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetCheck {
+    /// The device the window was opened on, running.
+    Same,
+    /// Another one, or none that can be told to be the same.
+    NotSame,
+    /// Nothing was asked: another window's check of the same device is under way.
+    UnderWay,
+}
+
+impl From<bool> for TargetCheck {
+    fn from(same: bool) -> Self {
+        if same { Self::Same } else { Self::NotSame }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum TargetReading {
     Same,
@@ -688,6 +705,16 @@ impl HostShared {
         instance_id: InstanceId,
         alias: &str,
     ) -> RuntimeHostResult<bool> {
+        Ok(self.check_control_target(instance_id, alias)? == TargetCheck::Same)
+    }
+
+    /// [`Self::confirm_window_target`] for a control that can come back to it: it tells a check it
+    /// could not begin from a device that is another one.
+    pub(super) fn check_control_target(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<TargetCheck> {
         self.check_window_target(instance_id, alias, None)
     }
 
@@ -696,35 +723,39 @@ impl HostShared {
         instance_id: InstanceId,
         alias: &str,
         viewing: Option<&ViewDisplay>,
-    ) -> RuntimeHostResult<bool> {
+    ) -> RuntimeHostResult<TargetCheck> {
         let Some(device) = self.known_display(instance_id) else {
-            return Ok(false);
+            return Ok(TargetCheck::NotSame);
         };
         let read = {
             let registry = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?;
             let Some(current) = registry.get(&instance_id) else {
-                return Ok(false);
+                return Ok(TargetCheck::NotSame);
             };
             let Some(endpoint) = current.bound_adb_endpoint() else {
-                return Ok(false);
+                return Ok(TargetCheck::NotSame);
             };
             if current.instance_alias != alias || current.unresolved_emulator().is_some() {
-                return Ok(false);
+                return Ok(TargetCheck::NotSame);
             }
             if endpoint.discovered_binding().is_none() {
-                return Ok(endpoint.handset().is_none_or(HandsetEndpoint::is_bound));
+                return Ok(endpoint
+                    .handset()
+                    .is_none_or(HandsetEndpoint::is_bound)
+                    .into());
             }
             let mut state = device.state();
-            if state.controls != 0
-                || !state.awaiting_binding.is_empty()
-                || state.checking().is_some()
-            {
-                return Ok(false);
+            if state.controls != 0 || !state.awaiting_binding.is_empty() {
+                return Ok(TargetCheck::NotSame);
+            }
+            if state.checking().is_some() {
+                return Ok(TargetCheck::UnderWay);
             }
             state.begin_check(&current.window_registration, endpoint, None)
         };
         let result = self.read_window_emulator(alias, &read)?;
         self.accept_window_read(instance_id, alias, &device, &read, result, viewing)
+            .map(TargetCheck::from)
     }
 
     /// The status and name rule of `emulator_name.rs`, read-only: confirm a different name
@@ -1434,6 +1465,7 @@ impl HostShared {
                     return Ok(false);
                 }
                 self.check_window_target(display.instance_id, &display.alias, Some(display))
+                    .map(|check| check == TargetCheck::Same)
             });
             if !matches!(confirmed, Ok(true))
                 || display.window_revoked()

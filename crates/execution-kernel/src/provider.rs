@@ -2507,6 +2507,14 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         None
     }
 
+    /// Since 0.12.206: how much of its command's time the instance's Nemu input keeps for the final
+    /// lift. A gesture that does not leave it that much fails on the device and closes the session,
+    /// so the host refuses such a one of a window before it is sent. Reads memory only. `None` for an
+    /// instance whose touch is another one, and for providers without one.
+    fn nemu_lift_reserve(&self, _instance_alias: &str) -> Option<Duration> {
+        None
+    }
+
     /// Re-runs the provider's instance discovery on demand and reports what it finds. Binds,
     /// rebinds and registers nothing and opens no device session. Providers without an
     /// instance-discovery surface keep this typed refusal.

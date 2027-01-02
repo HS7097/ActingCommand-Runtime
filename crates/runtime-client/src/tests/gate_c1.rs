@@ -297,6 +297,10 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             ..actingcommand_contract::LiveViewRequest::default()
         },
     };
+    // The open of a backend, its cleanup, and the emulator's name read twice.
+    let on_the_grant = backend_open * 2
+        + io
+        + 2 * (actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT + Duration::from_secs(1));
     for (row, operation, expected) in [
         ("window open", open(false), io),
         // Revision 54: the Runtime looks at an iPhone before its window opens.
@@ -307,9 +311,37 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
         ),
         ("window takeover", window(Action::TakeOver {}), backend_open),
         (
+            "window presence",
+            window(Action::Presence { control_id }),
+            backend_open,
+        ),
+        // Revision 57: the grant of control on the video checks the emulator and opens the touch,
+        // whichever of the two meets it. A receipt that came later than this would end the connection.
+        (
+            "window takeover on the video",
+            window(Action::TakeOverVideo {}),
+            on_the_grant,
+        ),
+        (
             "window poll",
             window(Action::Poll { control_id }),
-            backend_open,
+            on_the_grant,
+        ),
+        (
+            "window press on the video",
+            window(Action::Press {
+                control_id,
+                frame_seq: 3,
+                geometry_seq: 1,
+                gesture: LiveViewGesture::Swipe {
+                    from_x: 8,
+                    from_y: 9,
+                    to_x: 10,
+                    to_y: 11,
+                    duration_ms: 650,
+                },
+            }),
+            on_the_grant + Duration::from_millis(650),
         ),
         (
             "window release",
@@ -324,9 +356,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
         (
             "window refresh with the longer emulator check",
             window(Action::Refresh { control_id }),
-            backend_open * 2
-                + io
-                + 2 * (actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT + Duration::from_secs(1)),
+            on_the_grant,
         ),
         (
             "window gesture",

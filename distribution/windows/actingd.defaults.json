@@ -712,7 +712,19 @@
       "hold_ms": 120000,
       "refreshes_alone_ms": 300000,
       "picture_max_age_ms": 3000,
-      "ios_picture_max_age_ms": 10000
+      "ios_picture_max_age_ms": 10000,
+      "presence_alone_ms": 300000,
+      "video_max_lag_ms": 3000,
+      "video_quiet_ms": 3000,
+      "video_lag_window_ms": 600000,
+      "changed_gesture_max_ms": 3000,
+      "picture_keep_ms": 3000,
+      "picture_fine_ms": 600,
+      "picture_fine_step_ms": 50,
+      "picture_coarse_step_ms": 200,
+      "picture_after_ms": 400,
+      "picture_queue_max": 8,
+      "picture_stop_within_ms": 5000
     }
   },
   "artifact_store": {

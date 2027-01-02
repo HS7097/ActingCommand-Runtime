@@ -39,11 +39,14 @@
 //! the ledger's own does, as everywhere.
 
 use super::*;
+#[cfg(test)]
+use crate::codes::LiveViewPressPictureFate;
 use crate::codes::{LiveViewCode, LiveViewPictureAbsence};
 use actingcommand_contract::{ArtifactPinReason, os_error_outcome};
 use actingcommand_device::{
     LiveStream, LiveStreamPicture, LiveStreamWait, PixelFormat, encode_png_fast,
 };
+use actingcommand_runtime_config::LiveViewControlSettings;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::PoisonError;
 
@@ -52,9 +55,10 @@ const CONTROL: ContractLocation = ContractLocation::LiveViewControl;
 /// was shown a moment ago, so the older ones are never asked for again.
 const KNOWN_FRAMES: usize = 16;
 
-/// How the pictures of a window's presses are taken and stored. The defaults are written here alone.
+/// How the pictures of a window's presses are taken and stored: `live_view.control.picture_after_ms`,
+/// `picture_queue_max` and `picture_stop_within_ms` as the window read them when it opened. There is
+/// one queue, so the last two are those of the window pressed in last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct PressPictureSettings {
     /// How long after the press the later picture is taken; 0 takes none.
     pub(crate) after_ms: u64,
@@ -64,20 +68,27 @@ pub(crate) struct PressPictureSettings {
     pub(crate) stop_within_ms: u64,
 }
 
+impl PressPictureSettings {
+    pub(crate) const fn of(control: &LiveViewControlSettings) -> Self {
+        Self {
+            after_ms: control.picture_after_ms,
+            queue_max: control.picture_queue_max as usize,
+            stop_within_ms: control.picture_stop_within_ms,
+        }
+    }
+}
+
+/// Tests: what the shipped defaults file says.
+#[cfg(test)]
 impl Default for PressPictureSettings {
     fn default() -> Self {
-        Self {
-            after_ms: 400,
-            queue_max: 8,
-            stop_within_ms: 5_000,
-        }
+        Self::of(&live_video::shipped_control_settings())
     }
 }
 
 /// A frame of a window's video: the picture itself, shared and never copied, with its number in the
 /// stream and its time, and its two numbers in the window.
 #[derive(Clone)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct PressFrame {
     pub(crate) stream: LiveStream,
     pub(crate) picture: Arc<LiveStreamPicture>,
@@ -97,7 +108,6 @@ pub(crate) struct PressLinks {
 impl PressLinks {
     /// The press `request` made on `device` under `token`; `action` is its input's, which only the
     /// later picture names.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn of(
         request: &ValidatedRuntimeRequest<'_>,
         device: InstanceId,
@@ -125,10 +135,14 @@ pub(crate) struct BoundPicture {
     place: Option<Place>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl BoundPicture {
     pub(crate) const fn frame_id(&self) -> FrameId {
         *self.frame_id.transport()
+    }
+
+    /// Whether an earlier press on the frame had its picture stored, or has it waiting.
+    pub(crate) const fn shared(&self) -> bool {
+        self.place.is_none()
     }
 
     /// The frame that was taken, which may be another than the one the window named.
@@ -238,7 +252,8 @@ struct PictureQueue {
     work: VecDeque<Work>,
     /// The places taken, by pictures bound, waiting and being stored.
     places: usize,
-    settings: PressPictureSettings,
+    /// Of the window pressed in last; `None` before any press, when there is nothing to store.
+    settings: Option<PressPictureSettings>,
     devices: BTreeMap<InstanceId, DevicePictures>,
     thread: Option<JoinHandle<RuntimeHostResult<()>>>,
     /// Set by the Runtime's stop: until when what waits is still stored. Nothing new is bound, no
@@ -248,7 +263,9 @@ struct PictureQueue {
 
 impl PictureQueue {
     fn take_place(&mut self) -> bool {
-        let free = self.places < self.settings.queue_max;
+        let free = self
+            .settings
+            .is_some_and(|settings| self.places < settings.queue_max);
         if free {
             self.places += 1;
         }
@@ -288,7 +305,6 @@ impl HostShared {
     /// taken now if it was not due yet, then `frame` gets the identity the press's intent names.
     /// The word instead says why there is no picture of it; the press goes on all the same. Nothing
     /// is waited for, not even the capacity gate's answer ([`Self::capacity_known_closed`]).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn bind_press_picture(
         &self,
         device: InstanceId,
@@ -303,7 +319,7 @@ impl HostShared {
             .mint_frame_id()
             .map_err(|_| runtime_identifier_error())?;
         let mut queue = self.live_pictures.queue();
-        queue.settings = settings;
+        queue.settings = Some(settings);
         if self.take_after_picture(&mut queue, device, now.unix_ms)? {
             self.live_pictures.changed.notify_all();
         }
@@ -335,7 +351,6 @@ impl HostShared {
     /// or an admission under way holds the monitor's lock over the disks and the ledger, and no press
     /// waits for it: the gate then counts as open here, and the thread that stores the picture asks it
     /// before it writes anything.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn capacity_known_closed(&self) -> RuntimeHostResult<bool> {
         match self.performance.try_lock() {
             Ok(performance) => performance.capacity_gate_closed(),
@@ -348,7 +363,6 @@ impl HostShared {
     /// an earlier press on the frame had it stored. Whoever wrote the intent calls it whatever becomes
     /// of the press: a frame the ledger names and never heard of again reads as if the Runtime had
     /// been killed. Without an intent `bound` is dropped instead.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn store_press_picture(
         &self,
         bound: BoundPicture,
@@ -411,7 +425,6 @@ impl HostShared {
     /// The input of the press `links` (with its action) is committed: the newest picture of `stream`
     /// is stored for it once the settings' time has passed, when it is newer than `above`, the
     /// stream's newest number as the finger came down.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn expect_after_picture(
         &self,
         links: PressLinks,
@@ -430,7 +443,7 @@ impl HostShared {
             let (absence, cause) = stopping();
             return self.record_after_absence(&links, absence, Some(cause));
         }
-        queue.settings = settings;
+        queue.settings = Some(settings);
         self.take_after_picture(&mut queue, device, now.unix_ms)?;
         queue.devices.entry(device).or_default().after = Some(AfterPress {
             links,
@@ -443,7 +456,6 @@ impl HostShared {
 
     /// The control of `device` ended: a later picture not due yet is taken now, and the frames of its
     /// video are let go. What waits to be stored is stored.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn end_press_pictures(&self, device: InstanceId) -> RuntimeHostResult<()> {
         let now = self.runtime_clock_sample()?;
         let mut queue = self.live_pictures.queue();
@@ -462,7 +474,7 @@ impl HostShared {
         let now = self.monotonic_ms();
         let thread = {
             let mut queue = self.live_pictures.queue();
-            let within = queue.settings.stop_within_ms;
+            let within = queue.settings.map_or(0, |settings| settings.stop_within_ms);
             // The thread has to end whatever the clock says, which it reads and answers for itself.
             queue.stop_by_monotonic_ms = Some(now.map_or(0, |now| now.saturating_add(within)));
             queue.thread.take()
@@ -882,9 +894,21 @@ impl RuntimeHost {
     /// which every tap these tests send wrote its intent, before the input's answer is looked at.
     pub(crate) fn press_on_video_for_test(
         &self,
+        sent_as: (&RuntimeRequest, &LeaseToken, ConnectionId),
+        frame: &PressFrame,
+        settings: PressPictureSettings,
+    ) -> RuntimeHostResult<Result<FrameId, LiveViewPictureAbsence>> {
+        self.press_with_picture_for_test(sent_as, frame, settings, true)
+    }
+
+    /// [`Self::press_on_video_for_test`], and with `on_video` unset an input that is no press on a
+    /// window's video, whose own picture is recorded behind its intent all the same.
+    pub(crate) fn press_with_picture_for_test(
+        &self,
         (request, token, connection): (&RuntimeRequest, &LeaseToken, ConnectionId),
         frame: &PressFrame,
         settings: PressPictureSettings,
+        on_video: bool,
     ) -> RuntimeHostResult<Result<FrameId, LiveViewPictureAbsence>> {
         let shared = self.shared_ref(CONTROL)?;
         let request = request.validate().expect("a valid request");
@@ -909,8 +933,40 @@ impl RuntimeHost {
                 ..input::RuntimeInputContext::default()
             },
         );
+        // A reader knows a press by the record of what it was made on, wherever that lies: here behind
+        // the picture, of a window's press before it.
+        let (width, height) = frame.picture.size();
+        let fate = match &bound {
+            Ok(bound) if bound.shared() => LiveViewPressPictureFate::Shared,
+            Ok(_) => LiveViewPressPictureFate::Bound,
+            Err(LiveViewPictureAbsence::Capacity) => LiveViewPressPictureFate::Capacity,
+            Err(_) => LiveViewPressPictureFate::Busy,
+        };
+        let mapped = Outcome::new(LiveViewCode::PressMapped)
+            .operation(CONTROL)
+            .frame_seq(frame.frame_seq)
+            .geometry_seq(frame.geometry_seq)
+            .source_seq(frame.picture.sequence())
+            .image_width(width)
+            .image_height(height)
+            .video_width(width)
+            .video_height(height)
+            .screen_width(width)
+            .screen_height(height)
+            .crop_left(0_u32)
+            .crop_top(0_u32)
+            .press_points([live_video::point_record(((1, 1), (1, 1)))])
+            .frame_age_ms(0_u64)
+            .live_view_press_picture(fate);
+        let links = PressLinks::of(&request, device, token, None);
         if let Ok(bound) = bound {
-            shared.store_press_picture(bound, PressLinks::of(&request, device, token, None))?;
+            shared.store_press_picture(bound, links.clone())?;
+        }
+        if on_video {
+            shared.append_lifecycle_observed(
+                RuntimeLifecyclePhase::DeviceStateObserved { outcome: mapped },
+                links.events,
+            )?;
         }
         let (sent, _) = sent.map_err(|failure| *failure.error)?;
         let RuntimeResult::InputCommitted { action_id } = sent.result else {

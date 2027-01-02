@@ -27618,12 +27618,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
-      "description": "The window and its control request do not identify the same live binding on this connection.",
-      "common_causes": "The view is an ordinary preview, the connection or target changed, the window ended or the control id is not current.",
-      "handling": "Disable input. Check the fixed target and the window on its original connection. Never carry a control id across a reconnect or a change of target."
+      "description": "The window and its control request do not identify the same live binding on this connection, or the request is none of the kind of control the window has.",
+      "common_causes": "The view is an ordinary preview, the connection or target changed, the window ended or the control id is not current. Since 0.12.206 also an action of the other kind of control: refresh or input under take_over_video, press or presence under take_over; that one leaves the control as it is.",
+      "handling": "Disable input. Check the fixed target and the window on its original connection. Never carry a control id across a reconnect or a change of target. A poll tells whether the window still holds the device."
     },
     "live_view_control_busy": {
       "category": "error",
@@ -27638,12 +27638,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
       "description": "The device group or this window already has an operation that prevents the requested control step.",
-      "common_causes": "Another takeover owns or is waiting for the group, a handoff is incomplete or an operation on this control is still in progress.",
-      "handling": "Keep input disabled. Let the outstanding operation finish. For a queued takeover, poll its existing control id instead of submitting another takeover."
+      "common_causes": "Another takeover owns or is waiting for the group, a handoff is incomplete or an operation on this control is still in progress. Since 0.12.206 a press on the live video also meets another work's look at the device, or that work's failure, which closed the device's session under it: nothing was pressed then, the window keeps the device, and the next press opens the session again.",
+      "handling": "Keep input disabled. Let the outstanding operation finish. For a queued takeover, poll its existing control id instead of submitting another takeover. After a refused press on the live video the person can press again."
     },
     "live_view_control_unavailable": {
       "category": "error",
@@ -27738,12 +27738,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
-      "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there.",
-      "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities.",
-      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route."
+      "description": "The Runtime cannot verify a shared display for capture and input or does not support the requested gesture there. Since 0.12.206 also, for a control on a window's live video: the device's touch does not read the screen it presses on, so the Runtime cannot tell where a press would land.",
+      "common_causes": "The configured capture and input backends do not form a supported pair or the requested gesture is absent from the granted capabilities. On the live video, the touch is neither nemu_ipc nor an Android handset's acipb, as in an iPhone's window, or it was changed to such a one under the control; how the pictures are captured does not matter there.",
+      "handling": "Use the window for viewing only when the pair is unsupported. Offer only gestures the current grant allows; do not substitute another input route. After a refused take_over_video try take_over, which works on single pictures; after a refused press release the control first."
     },
     "live_view_control_point_outside": {
       "category": "error",
@@ -27758,12 +27758,119 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
-      "description": "A gesture point falls outside the image of the refreshed control frame.",
+      "description": "A gesture point falls outside the image of the refreshed control frame or, for a press on the live video, of the frame it names.",
       "common_causes": "The point includes a window border, padding or a scaling offset, or one endpoint of a swipe lies beyond the picture.",
-      "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height; do not clamp them to the edge."
+      "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height. Do not clamp a point of a refreshed frame to the edge; of a swipe on the live video the end may be taken to the edge the finger left the picture over."
+    },
+    "live_view_control_geometry_changed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "live_view_geometry_part": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "A press on a window's live video was for another screen than the device has now; live_view_geometry_part says in what. Nothing was pressed, and the window keeps the device.",
+      "common_causes": "The phone was turned, or an application turned the screen or changed its size, after the frame was shown or between two presses.",
+      "handling": "For sequence and size wait until the window shows a frame with a newer geometry_seq, but for a second or two at most: a screen that turned for a moment and back brings none, and the next press is checked anew. For rotation nothing newer comes: press again at once. Never send the old gesture again by itself; the person chooses the point anew."
+    },
+    "live_view_control_video_late": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "live_view_late_cause": "required",
+        "limit_ms": "required",
+        "elapsed_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "A press on a window's live video was made on a frame too old to press on; live_view_late_cause says what made it so, elapsed_ms by how much and limit_ms what is allowed. Nothing was pressed, and the window keeps the device.",
+      "common_causes": "The computer is busy and the video falls behind the device (behind), the screen changed before the person pressed (superseded), or it changed while the person held or dragged for long (gesture). Superseded is also a press on the frame that stood there when the video was gone for a while, once another video came. A device whose clock stood while it slept sends pictures that seem late for a while after it woke.",
+      "handling": "For behind, wait for the video to catch up. For superseded, look at the window again and press anew. For gesture, hold or drag for less than limit_ms, or on a screen that stands still. If every press is refused behind although the video moves, close the window and open it again; that helps only where no other window, preview or task keeps the same video open, and otherwise the refusals end once the picture stands still for live_view.control.video_quiet_ms. The limits are live_view.control.video_max_lag_ms and live_view.control.changed_gesture_max_ms."
+    },
+    "live_view_control_video_unusable": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "live_view_video_problem": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "A press on a window's live video found no video to press on; live_view_video_problem says what is missing. Nothing was pressed, and the window keeps the device.",
+      "common_causes": "The video's stream ended or is being opened again, the host is too busy to show video, or the device's resolution was changed while the window was open.",
+      "handling": "Wait until the window's status is live and a new frame came. If it does not come back, release the control and take the device over with take_over, which works on single pictures."
+    },
+    "live_view_control_other_display": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The application's touches land on another display than the device's main one, which is the one the video shows, or on one the device did not name. Nothing was pressed. A takeover on the video is not granted for it; a press that met it leaves the window the device.",
+      "common_causes": "The emulator keeps the application on a display of its own, or the phone shows it on a second screen.",
+      "handling": "Use take_over, which shows and presses the application's own display picture by picture; after a refused press release the control first."
+    },
+    "live_view_control_gesture_too_long": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "required_ms": "required",
+        "limit_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The device's touch cannot make a gesture as long as this one, required_ms long, whatever the screen does; limit_ms is the longest it can. Nothing was pressed, and the window keeps the device. Most are refused before any input is recorded; one that an emulator's command turns out too short for only on the way is refused just before the finger, as an input that was not performed.",
+      "common_causes": "A hold of nine seconds or more on a phone, whose touch ends a session it hears nothing from for that long, or a gesture on an emulator nearly as long as its input command may take.",
+      "handling": "Hold or drag for less than limit_ms. On a phone a drag may be as long as a gesture can be, since it moves all the time. On an emulator the limit follows the instance's command_timeout_ms."
     },
     "live_view_phone_unready": {
       "category": "error",
@@ -27908,6 +28015,39 @@
       "description": "A video stream the Runtime had opened only for the console's live views was closed, or failed to open, and count of its resources could not be confirmed gone. They are the stream's server process on this host, its adb port forward, or an adb command of the open. The application named by alias is not fenced and its work goes on. This is a line in the daemon log only.",
       "common_causes": "adb did not answer while the stream was being opened or closed, or the server process did not end in time.",
       "handling": "A single line needs nothing. The Runtime tries the server process and the forward again before the next stream of that application, which it does not open while either is left, and also when the application is removed and at shutdown. An adb command that did not end is counted once and cannot be tried again. If the line repeats, check that adb on this host answers. The shutdown's final line for an application follows the last try: what is left then holds only a process on this host or a local port, and can be ended by hand once the Runtime is down."
+    },
+    "live_view_press_mapped": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "frame_seq": "required",
+        "geometry_seq": "required",
+        "source_seq": "required",
+        "image_width": "required",
+        "image_height": "required",
+        "video_width": "required",
+        "video_height": "required",
+        "screen_width": "required",
+        "screen_height": "required",
+        "crop_left": "required",
+        "crop_top": "required",
+        "press_points": "required",
+        "frame_age_ms": "required",
+        "live_view_press_picture": "required",
+        "picture_frame_seq": "optional",
+        "video_lag_ms": "optional",
+        "superseded_ms": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "What a press on a window's live video was made on and where it was sent: the frame it named, that frame's place on the device's screen, each point of the gesture in the frame and on the device, how late the frame was, and what became of its picture. It is one runtime.lifecycle_observed record under the request and the action of the press, written behind the input's intent and before the press. Whether the press was made is told by its own input records.",
+      "common_causes": "A person pressed in a window that holds the device on its live video.",
+      "handling": "Nothing to do. To see why a press landed where it did, compare press_points with the picture the input's intent names; that picture carries the time of the press, and frame_age_ms says how long it had been on the screen by then. superseded_ms says that the screen had changed already when the gesture began. Without a picture, live_view_press_picture says why."
     },
     "live_view_press_after_absent": {
       "category": "info",

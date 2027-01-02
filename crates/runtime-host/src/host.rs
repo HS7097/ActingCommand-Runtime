@@ -300,10 +300,12 @@ mod live_picture;
 pub(crate) use live_picture::{BoundPicture, PressFrame, PressPictureSettings};
 
 // A press on a window's video: the frames the window showed, which of them is too old to press on,
-// and where a frame's pixel is on the device. No request reaches it yet.
+// and where a frame's pixel is on the device.
 mod live_press;
 #[cfg(test)]
 pub(crate) use live_press::{LateCause, PressFrames, TooLate, VideoRefusal};
+// Its control: the device's screen read before the first press, and each press on its way to the device.
+mod live_video;
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;
@@ -2831,6 +2833,8 @@ impl RuntimeHost {
             rung_step_check_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             renewal_refusal_for_test: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            aimed_press_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             contained_settlement_unrecorded_for_test: config
                 .contained_settlement_unrecorded_for_test,
@@ -8977,6 +8981,10 @@ struct HostShared {
     /// scheduler's place.
     #[cfg(test)]
     renewal_refusal_for_test: Arc<Mutex<Option<SchedulerError>>>,
+    /// Since 0.12.206, test only: the hook the next press on a window's live video runs once when it
+    /// was aimed, before anything of it is bound, written or sent (`HostShared::send_window_press`).
+    #[cfg(test)]
+    aimed_press_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// #411 A65 (Codex's counterexample on #420), test only: see
     /// [`RuntimeHostConfig::with_contained_settlement_unrecorded_for_test`].
     #[cfg(test)]

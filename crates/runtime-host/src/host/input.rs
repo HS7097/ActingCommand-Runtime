@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::lease::HostClaim;
-use super::live_input::LiveInput;
+use super::live_input::{LiveBasis, LiveInput};
 use super::resource_fence::UnconfirmedResources;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
@@ -296,10 +296,16 @@ impl HostShared {
         // backends"): a handset whose touch is ACIPB presses only on the screen of a frame the
         // Runtime committed, and only what its session takes. An input it does not perform is
         // denied here, before its intent, nothing sent, on a code of no ladder class
-        // (`acipb_admission`).
+        // (`acipb_admission`). Since 0.12.206 a press on a window's live video rests on no frame but on
+        // the screen its touch read, which bounds its points and its plan the same way.
+        let on_screen = live.as_ref().and_then(LiveInput::video_press).is_some();
+        let screen = live
+            .as_ref()
+            .and_then(LiveInput::video_press)
+            .map(|press| (press.screen().width, press.screen().height))
+            .or(input_frame.map(|frame| (frame.width, frame.height)));
         if self.touch_is_acipb(&resolved.instance_alias)?
-            && let Some(problem) =
-                self.acipb_admission(&resolved.instance_alias, action, input_frame)?
+            && let Some(problem) = self.acipb_admission(&resolved.instance_alias, action, screen)?
         {
             return Err(RequestFailure::request(
                 acipb_input_refusal(problem, resolved.instance_id()),
@@ -354,6 +360,7 @@ impl HostShared {
         }
         if nemu_support == Some(actingcommand_device::NemuInputSupport::InFrame)
             && input_frame.is_none()
+            && !on_screen
         {
             return Err(RequestFailure::request(
                 RuntimeHostError::request(
@@ -504,6 +511,16 @@ impl HostShared {
             self.events.fingerprinter(),
             plan,
             || {
+                // Since 0.12.206: the intent of a press on a window's video names a picture. It is
+                // stored whatever comes of the press, and what the press was made on is recorded.
+                if let Some(press) = live.as_ref().and_then(LiveInput::video_press)
+                    && let Err(error) = press.intent_written(self, lifecycle_links.clone())
+                {
+                    return CriticalActionReport::Failed {
+                        error: ActionFailure::poison(error),
+                        effect: EffectDisposition::NotPerformed,
+                    };
+                }
                 // The ledger may have taken time to commit the intent. A revoked
                 // window cannot start a write even if its lease still exists.
                 if let Some(window) = &live
@@ -551,11 +568,19 @@ impl HostShared {
                     }
                 };
                 let check = input_check.map(|check| check.fenced(Arc::clone(&witness)));
-                let backend_result = match &live {
-                    Some(window) => execution.input_on_control_frame(
-                        &window.frame.producer,
+                let backend_result = match live.as_ref().map(|window| (window, &window.basis)) {
+                    Some((window, LiveBasis::Picture(frame))) => execution.input_on_control_frame(
+                        &frame.producer,
                         action_for_worker,
-                        window.frame.reference,
+                        frame.reference,
+                        window.fenced(Arc::clone(&witness), check),
+                        witness,
+                        registration,
+                    ),
+                    Some((window, LiveBasis::Screen(press))) => execution.input_on_screen(
+                        press.reader(),
+                        action_for_worker,
+                        press.screen(),
                         window.fenced(Arc::clone(&witness), check),
                         witness,
                         registration,
@@ -684,7 +709,7 @@ impl HostShared {
                                             && no_press == Some(actingcommand_device::AcipbNoPress::Gesture)
                                             && failure.problem.landing() == actingcommand_device::AcipbLanding::FrameStale =>
                                         {
-                                            Some(super::live_input::press_refusal(&error))
+                                            live.as_ref().map(|window| window.refusal(&error))
                                         }
                                         Some(failure)
                                             if refused_unsent
@@ -698,10 +723,9 @@ impl HostShared {
                                         _ if refused_unsent
                                             && error.failure_context().input_unsupported() =>
                                         {
-                                            Some(if live.is_some() {
-                                                super::live_input::press_refusal(&error)
-                                            } else {
-                                                input_capability_refusal()
+                                            Some(match &live {
+                                                Some(window) => window.refusal(&error),
+                                                None => input_capability_refusal(),
                                             })
                                         }
                                         _ => None,
@@ -961,8 +985,9 @@ impl HostShared {
 
     /// Workflow #515 ACIPB-WIRE fix round 1 (`contracts/device-binding.md`, "The ACIPB backends"):
     /// the cause an instance whose touch is ACIPB refuses `action` for at its admission, before
-    /// anything is written or sent: a coordinate input that names no frame (`frame_missing`); one
-    /// whose point lies outside its frame (`point_outside`) or whose plan's longest gap between two
+    /// anything is written or sent: a coordinate input that rests on no screen, of no frame it names
+    /// and of no window's press (`frame_missing`); one whose point lies outside that screen, `screen`
+    /// wide and high (`point_outside`) or whose plan's longest gap between two
     /// frames is not under the idle time of the touch's last open less one second
     /// (`plan_unusable`; with no open yet, the session's own check refuses it the same way); a key
     /// other than the back key (`key_unsupported`); a text (`text_unsupported`). `None` lets the
@@ -971,7 +996,7 @@ impl HostShared {
         &self,
         alias: &str,
         action: &InputAction,
-        frame: Option<actingcommand_contract::InputFrameReference>,
+        screen: Option<(u32, u32)>,
     ) -> Result<Option<actingcommand_device::AcipbProblem>, RequestFailure> {
         use actingcommand_device::{AcipbProblem, InputBridgeGesture};
         if let InputAction::Text { .. } = action {
@@ -985,7 +1010,7 @@ impl HostShared {
         if !super::foreground::coordinate_input(action) {
             return Ok(None);
         }
-        let Some(frame) = frame else {
+        let Some((width, height)) = screen else {
             return Ok(Some(AcipbProblem::FrameMissing));
         };
         let gesture = match PreparedInputAction::try_from(action.clone()) {
@@ -1015,8 +1040,8 @@ impl HostShared {
         let idle_timeout = self.execution()?.acipb_idle_timeout(alias);
         Ok(actingcommand_device::acipb_gesture_refusal(
             &gesture,
-            frame.width,
-            frame.height,
+            width,
+            height,
             idle_timeout,
         ))
     }

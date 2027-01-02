@@ -3165,7 +3165,9 @@ and 4) five more, `display_stream.*`: the stream the Runtime manages for the vie
 keeps its revision. Since 0.12.206 (`actingd-config` revision 84) four more, `control.*`: how long a
 window that took the device over keeps it, and how old a picture a person may act on
 ([live-view.md](live-view.md), "Window control"); a file that does not name `control` keeps its
-revision.
+revision. Revision 86 of the same release adds twelve to them, of control on the window's live video
+itself ([live-view.md](live-view.md), "Control on the live video"): `control.presence_alone_ms` and
+all that follow it in the table.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
@@ -3177,10 +3179,22 @@ revision.
 | `live_view.display_stream.max_fps` | integer `1..=60`: the most frames a second it encodes | `60` | yes |
 | `live_view.display_stream.retry_ms` | milliseconds `1000..=3600000`: how long after a stream that did not open or stopped by itself the next is tried, never before | `30000` | yes |
 | `live_view.display_stream.linger_ms` | milliseconds `0..=600000`: how long ordinary previews keep the stream after they stop using it | `5000` | yes |
-| `live_view.control.hold_ms` | milliseconds `10000..=1800000`: how long a window that takes the device over has it, from the grant and again from each renewal | `120000` | yes |
+| `live_view.control.hold_ms` | milliseconds `60000..=1800000`: how long a window that takes the device over has it, from the grant and again from each renewal | `120000` | yes |
 | `live_view.control.refreshes_alone_ms` | milliseconds `0..=3600000`: how long refreshes alone go on renewing that, counted from the grant or from the last gesture on a current picture; 0: they never do | `300000` | yes |
 | `live_view.control.picture_max_age_ms` | milliseconds `500..=30000`: how old the picture of an emulator or an Android handset may be as the gesture on it starts | `3000` | yes |
 | `live_view.control.ios_picture_max_age_ms` | milliseconds `4000..=60000`: how old an iPhone's picture may be as the finger lands on it; a gesture's command starts at least 3 seconds before that age, so nothing at or below 3 seconds could ever press | `10000` | yes |
+| `live_view.control.presence_alone_ms` | milliseconds `0..=3600000`: how long the word that somebody is there (`presence`) goes on renewing the hold with no press, counted from the grant or from the last press; 0: it never does | `300000` | yes |
+| `live_view.control.video_max_lag_ms` | milliseconds `200..=30000`: the longest the device's screen may have been another one than the frame pressed on as the gesture began, and the furthest the video may be behind the device; a press past it is refused | `3000` | yes |
+| `live_view.control.video_quiet_ms` | milliseconds `200..=30000`: the longest the video must have sent nothing before the lag of the last picture, which the screen stands still on, counts no more; one that came late by less waits only as long as it was late | `3000` | yes |
+| `live_view.control.video_lag_window_ms` | milliseconds `10000..=3600000`: how far back the fastest picture is looked for from which the lag of the others is counted | `600000` | yes |
+| `live_view.control.changed_gesture_max_ms` | milliseconds `0..=60000`: the longest gesture still played on a screen that changed since the frame it was made on; while the screen did not change there is no such bound | `3000` | yes |
+| `live_view.control.picture_keep_ms` | milliseconds `0..=10000`: for how long after it left the window a frame of the video is kept for the picture of a press; 0 keeps the newest alone | `3000` | yes |
+| `live_view.control.picture_fine_ms` | milliseconds `0..=3000`: for how much of that time the frames are kept close together | `600` | yes |
+| `live_view.control.picture_fine_step_ms` | milliseconds `10..=1000`: how far apart they lie in that time | `50` | yes |
+| `live_view.control.picture_coarse_step_ms` | milliseconds `20..=2000`: how far apart they lie before it | `200` | yes |
+| `live_view.control.picture_after_ms` | milliseconds `0..=5000`: how long after a press the picture after it is taken; 0 takes none | `400` | yes |
+| `live_view.control.picture_queue_max` | integer `1..=32`: the most pictures of presses that wait to be stored, of all windows together; the windows opened with different values go by the one pressed on last | `8` | yes |
+| `live_view.control.picture_stop_within_ms` | milliseconds `0..=9000`: how long the Runtime's stop goes on storing them; what is left then is recorded as not stored | `5000` | yes |
 
 - A read-only video window (`OpenLiveView.request.window_for`, `runtime-client` 47) asks for
   a stream independently of `instances`. It shares the device's stream and does not start or
@@ -3189,8 +3203,14 @@ revision.
   is: besides its range it is above `scheduler.maximum_client_heartbeat_interval_ms` and at most
   1 800 seconds plus that interval, as `recovery_ladder.hold.claim_ttl_ms` is, or it is refused
   `section_check`. A refresh or a gesture renews only once less than half of it is left, so what is
-  started then has to end within half of it: with an iPhone, whose first refresh also looks for the
-  phone and at its screen, keep it at a minute or more.
+  started then has to end within half of it. Hence its least, a minute: an iPhone's first refresh also
+  looks for the phone and at its screen, and a ledger that is slow to take the records of a grant or a
+  hand-over must not outlast the lease they are about.
+- **The frames kept** (`control.picture_keep_ms`, `picture_fine_ms`, `picture_fine_step_ms`,
+  `picture_coarse_step_ms`) are 120 a window at most, or `picture_keep_ms` is refused
+  `section_check`: the fine time divided by its step, the rest of the time by the other, each rounded
+  up, and three. Each is a whole picture of the video in memory, 1.4 MB at 1280 x 720 and 5 MB at
+  2800 x 1272, and only while a window holds the device on its video; the defaults keep 27.
 - **Read at each `OpenLiveView`**: a view keeps the values it opened with, for every takeover of it
   too; an instruction applies to the views opened after it. A managed stream is opened with the
   values of the view that had it opened, and shared as it is by the device's other views. No
