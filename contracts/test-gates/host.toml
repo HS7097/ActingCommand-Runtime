@@ -2761,6 +2761,14 @@ tests = [
 ]
 incident = ["#285 R2"]
 
+# Every answer a run is shown by says what was reclaimed of its records (#285 R9a, since 0.12.206; contracts/ledger-observer.md section 11.12), on a real Runtime host over a closed formal root: on the root of format 2 no answer of runs, run show or run evidence names it; on the same root of format 3 with rows of four of its six runs, in the three states and one that does not read, each of the three answers about such a run has it, the unreadable one its code, and the rest of every answer, and every answer about the two other runs, is the one of before. runs says it read by the run index, on the console's entry and run by run, and the console's own QueryRuns only where it asks
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_r9a::r9a_every_answer_about_a_run_says_what_was_reclaimed_of_it_and_no_other_does",
+]
+incident = ["#285 R9a"]
+
 # `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
 [[gate]]
 coverage = "Y"

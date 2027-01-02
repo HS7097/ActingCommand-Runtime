@@ -254,5 +254,7 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         // Lab rows'.
         Kind::LedgerHold => "ledger_hold",
         Kind::LedgerHoldView => "ledger_hold_view",
+        // Workflow #285: the contract's name of the request, the client's and the host's.
+        Kind::ReclaimedRuns => "reclaimed_runs",
     }
 }

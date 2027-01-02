@@ -535,6 +535,35 @@ impl HostShared {
         })
     }
 
+    /// Workflow #285 R9a (`runtime-client` 58; `contracts/ledger-observer.md` §11.12): of `runs`, those
+    /// the ledger says some records of were reclaimed (`GlobalLedger::reclaimed_runs`, read apart from
+    /// the writer). A run whose own row does not read is in the answer with the code of why; a read that
+    /// fails as a whole fails this request alone, with the ledger's code. Records nothing.
+    pub(super) fn reclaimed_runs(
+        &self,
+        runs: &[actingcommand_contract::RunId],
+    ) -> Result<OperationSuccess, RequestFailure> {
+        let runs = self.ledger.reclaimed_runs(runs).map_err(|error| {
+            RequestFailure::request(
+                RuntimeHostError::relayed_request(
+                    error.code(),
+                    ContractLocation::ReclaimedRuns.as_str(),
+                    RuntimeErrorCode::RuntimeUnavailable,
+                ),
+                RuntimeReceiptState::Failed,
+                None,
+            )
+        })?;
+        Ok(OperationSuccess {
+            state: RuntimeReceiptState::Completed,
+            terminal: None,
+            result: RuntimeResult::ReclaimedRunsRead {
+                view: actingcommand_contract::ReclaimedRunsView { runs },
+            },
+            failure_outcome: None,
+        })
+    }
+
     /// The `Status` answer of a request that came on `channel`. Workflow #511 HOSTDESK-1: after
     /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]); FGBG-1:
     /// with `pending_move` when the request asked it (`with_pending_move`). Workflow #526 standby

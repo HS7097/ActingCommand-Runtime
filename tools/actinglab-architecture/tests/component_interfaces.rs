@@ -613,6 +613,8 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Only a `StartReport` with `with_timings` gets how long the start took (53 and 54 are other
 ///   slices'): [18, 55].
 ///   Only a client of 56 sends `LedgerHold` and `LedgerHoldView`: [18, 56].
+///   Only a client of 58 (57 is another slice's) sends `ReclaimedRuns` and
+///   `QueryRuns.with_reclaimed`: [18, 58].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -625,7 +627,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 56]),
+    ("runtime-client", [18, 58]),
     ("runtime-outcomes", [1, 1]),
 ];
 

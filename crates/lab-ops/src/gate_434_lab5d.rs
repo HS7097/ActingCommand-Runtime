@@ -188,6 +188,7 @@ fn evidence() -> Evidence {
         steps,
         final_: json!({"page": "neutral/page"}),
         overlay: None,
+        reclaimed: None,
         from_step: 0,
         limit: 20,
         detail: StepDetail::Full,

@@ -1469,6 +1469,14 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
   about how the retention records fit together.
 - Each of these members is left out of a receipt when there is nothing to say, so the receipts of a
   ledger with every record are what they were.
+- **What is said of a run** (R9a). The Lab's `runs`, `run show` and `run evidence` put `reclaimed` beside
+  what they read of a run that `ledger_reclaimed_runs` has a row of, and `QueryRuns` does in a row it is
+  asked it of ([runtime-interface.md](runtime-interface.md), "What was reclaimed of some runs"): each
+  class with its state, how many records (those chosen while it is `marked`, those taken out once it is
+  `done` or `partial`) and when the row was written. Without it nothing of the run was reclaimed, and
+  what it lacks was never recorded. A row that does not read is said there,
+  `ledger_reclaimed_run_unreadable`, and a table that cannot be read by its failure's code; neither fails
+  the answer. A ledger of format 2 is asked its format's number alone.
 - **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
   their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 
@@ -2329,6 +2337,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_table_deferred` | warning | no | `operation`, `check_table`, `count`, `limit_count`, `check_tables_left` | A table put off in a row (§15), 0.12.205 |
 | `ledger_check_estimate_failed` | warning | no | `operation`, `check_table`, the cause linked | The estimate before a table (§15), 0.12.205 |
 | `ledger_reclaimed_unreadable` | warning | no | `operation`, `ledger_sequence`, `count` | Reclaimed records (§11.12), 0.12.206 |
+| `ledger_reclaimed_run_unreadable` | warning (never a record: the `unread_code` of a run's `reclaimed`) | no | | Reclaimed records (§11.12), 0.12.206 |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

@@ -505,6 +505,7 @@ fn request(since: u64, until: Option<u64>) -> QueryRunsRequest {
         dispatch: None,
         task_prefix: None,
         package_prefix: None,
+        with_reclaimed: false,
     }
 }
 

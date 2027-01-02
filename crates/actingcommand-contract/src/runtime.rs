@@ -63,6 +63,10 @@ pub use start_report::*;
 // #422 P32 B-1 (since 0.12.27): the request and the result of `QueryRuns`, served from B-3.
 mod query_runs;
 pub use query_runs::*;
+// Workflow #285 (since 0.12.206; `runtime-client` 58): what the ledger says of the reclaiming of a
+// run's records, in a `QueryRuns` row that is asked for it and as the answer of `ReclaimedRuns`.
+mod reclaimed_runs;
+pub use reclaimed_runs::*;
 // Workflow #429 R-0 (register §1.213, since 0.12.30): the player workbench's wire shapes.
 mod workbench;
 use std::net::{IpAddr, SocketAddr};
@@ -294,6 +298,10 @@ pub use standby::*;
 // Revision 56 (Workflow #285, since 0.12.206): the request kinds `LedgerHold` and `LedgerHoldView` with
 // their results `LedgerHoldChanged` and `LedgerHoldsRead` (`ledger_hold.rs`), which no client of 55
 // sends. Earlier requests and their answers keep their bytes: [18, 56].
+// Revision 58 (57 is another slice's; Workflow #285, since 0.12.206): the request kind `ReclaimedRuns`
+// with its result `ReclaimedRunsRead`, and the request member `QueryRuns.with_reclaimed` with the row
+// member `reclaimed` (`reclaimed_runs.rs`), which only a page that asks for it gets. Earlier requests
+// and their answers keep their bytes: [18, 58].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -5330,6 +5338,16 @@ pub enum RuntimeOperation {
     /// Reads every ledger hold (`LedgerHoldView`): a general read from memory that records nothing;
     /// on the UI list.
     LedgerHoldView,
+    // Workflow #285 (since 0.12.206; `runtime-client` 58; `reclaimed_runs.rs`): a request no client of
+    // revision 57 sends.
+    /// Reads what the ledger says of the reclaiming of the records of `runs`, 1 to
+    /// [`MAX_RECLAIMED_RUNS`] of them, each once (`ReclaimedRuns`): which class of them was taken out
+    /// because its look-back is over, how many and when. A reader that has read a run asks it
+    /// afterwards, and so knows what is missing by plan from what was never recorded. A general read
+    /// that records nothing; on the UI list.
+    ReclaimedRuns {
+        runs: Vec<RunId>,
+    },
 }
 
 impl RuntimeOperation {
@@ -5515,6 +5533,15 @@ impl RuntimeOperation {
             // Workflow #468 S4b: the request as its contract type checks it, a refusal
             // `invalid_query_runs`.
             Self::QueryRuns { request } => request.validate().map_err(RuntimeContractError::from),
+            // Workflow #285: 1 to `MAX_RECLAIMED_RUNS` runs, each once, else `invalid_arguments`. A run
+            // the ledger has no record of is one nothing is said of.
+            Self::ReclaimedRuns { runs } => {
+                if reclaimed_runs::reclaimed_runs_valid(runs) {
+                    Ok(())
+                } else {
+                    Err(RuntimeContractError::new(SharedCode::InvalidArguments))
+                }
+            }
             // Realtime S2: the alias, the hold's reason and the action's own shape (a step's
             // `run_ms`, a press's input and `run_ms`, `invalid_realtime_control`); what only the
             // Runtime knows (the hold, the declaration) is the host's.
@@ -6134,6 +6161,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::LiftTaskPause { .. } => "RuntimeOperation::LiftTaskPause(<redacted>)",
             Self::LedgerHold { .. } => "RuntimeOperation::LedgerHold(<redacted>)",
             Self::LedgerHoldView => "RuntimeOperation::LedgerHoldView",
+            Self::ReclaimedRuns { .. } => "RuntimeOperation::ReclaimedRuns(<runs>)",
         })
     }
 }
@@ -7189,6 +7217,11 @@ pub enum RuntimeResult {
     /// Workflow #285 (`runtime-client` 56): `LedgerHoldView`: every ledger hold.
     LedgerHoldsRead {
         view: crate::LedgerHoldView,
+    },
+    /// Workflow #285 (`runtime-client` 58): `ReclaimedRuns`: of the runs named, those of whose records
+    /// some were reclaimed.
+    ReclaimedRunsRead {
+        view: ReclaimedRunsView,
     },
 }
 

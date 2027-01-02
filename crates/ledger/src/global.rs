@@ -2729,6 +2729,17 @@ impl GlobalLedger {
         sqlite::point_read::run_span(self.point_read_database()?, run_id)
     }
 
+    /// Workflow #285 R9a (since 0.12.206; `contracts/ledger-observer.md` §11.12): of `runs`, those the
+    /// ledger says some records of were reclaimed, in their order, with which, how many and when. Of a
+    /// ledger that has every record only its format's number is read. A run whose row does not read is
+    /// answered with the code of why. As [`Self::sequence_at`] otherwise.
+    pub fn reclaimed_runs(
+        &self,
+        runs: &[actingcommand_contract::RunId],
+    ) -> GlobalLedgerResult<Vec<actingcommand_contract::ReclaimedRun>> {
+        sqlite::reclaimed_runs::of_runs(self.point_read_database()?, runs)
+    }
+
     /// This writer's database, for its point reads.
     fn point_read_database(
         &self,

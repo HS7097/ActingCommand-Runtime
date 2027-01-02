@@ -1574,6 +1574,7 @@ impl RuntimeLink for SystemRuntime {
                     dispatch: None,
                     task_prefix: None,
                     package_prefix: None,
+                    with_reclaimed: false,
                 })
                 .map_err(|error| error.outcome())?;
             let found_every = seen.examine(runners, &page.rows);

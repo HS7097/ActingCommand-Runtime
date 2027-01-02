@@ -238,6 +238,8 @@ crate::outcome_codes! {
         // and the holds read.
         LedgerHoldCompleted => "request_ledger_hold_completed": success / none,
         LedgerHoldViewCompleted => "request_ledger_hold_view_completed": success / none,
+        // Workflow #285 (since 0.12.206; `runtime-client` 58): what was reclaimed of some runs' records.
+        ReclaimedRunsCompleted => "request_reclaimed_runs_completed": success / none,
     }
 }
 
@@ -1534,6 +1536,9 @@ crate::outcome_locations! {
         /// Workflow #285 (since 0.12.206; `runtime-client` 56): a `LedgerHoldView`, the read of every
         /// hold.
         LedgerHoldView => "ledger_hold_view",
+        /// Workflow #285 (since 0.12.206; `runtime-client` 58): a `ReclaimedRuns`, the read of what was
+        /// reclaimed of some runs' records, as the client's request and the host's handling of it.
+        ReclaimedRuns => "reclaimed_runs",
         WriteStateDocument => "write_state_document",
         InstanceDiscoveryUnsupported => "instance_discovery_unsupported",
         ApplicationForegroundUnsupported => "application_foreground_unsupported",

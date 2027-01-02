@@ -545,6 +545,7 @@ fn request() -> QueryRunsRequest {
         dispatch: Some(RunDispatch::Scheduled),
         task_prefix: Some("neutral.routine.".to_owned()),
         package_prefix: Some("neutral.".to_owned()),
+        with_reclaimed: false,
     }
 }
 
@@ -564,6 +565,7 @@ fn page() -> QueryRunsPage {
             terminal_unix_ms: fold.terminal().map(|(_, timestamp)| timestamp),
             settled: listing.settled(),
             opened_in_window: listing.opened(),
+            reclaimed: None,
         }],
         snapshot_ledger_position: 500,
         next: Some(QueryRunsCursor {

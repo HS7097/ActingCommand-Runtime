@@ -188,6 +188,7 @@
 // An iPhone's window for a console that can show one: the same floor, from [18, 52] to [18, 54].
 // A start's timings in the start report: the same floor, from [18, 52] to [18, 55].
 // The ledger holds: the same floor, from [18, 55] to [18, 56].
+// What was reclaimed of a run's records: the same floor, from [18, 56] to [18, 58].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -258,22 +259,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 56]));
+fn pg2e_the_build_declares_runtime_client_18_to_58_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 58]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(56).contains("declares [18, 56]"),
-        "the row of revision 56 states the range"
+        client_row(58).contains("declares [18, 58]"),
+        "the row of revision 58 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build that keeps no ledger hold.
-    let previous = with_client([18, 55]);
+    // The build that says nothing of a run's reclaimed records.
+    let previous = with_client([18, 56]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -314,7 +315,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 56]},
+                {"party": "I", "source": "declaration", "range": [18, 58]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

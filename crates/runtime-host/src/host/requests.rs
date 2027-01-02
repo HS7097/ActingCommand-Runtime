@@ -1119,6 +1119,9 @@ impl HostShared {
                 self.ledger_hold(validated, action, connection_id)
             }
             RuntimeOperation::LedgerHoldView => self.ledger_hold_view(),
+            // Workflow #285 (`runtime-client` 58; `read_events.rs`): what the ledger says of the
+            // reclaiming of some runs' records, recording nothing.
+            RuntimeOperation::ReclaimedRuns { runs } => self.reclaimed_runs(runs),
         }
     }
 }

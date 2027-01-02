@@ -72,7 +72,7 @@ fn unreadable() -> GlobalLedgerError {
 
 /// `read` in one read transaction on a connection of its own to `database`; its failure is its
 /// caller's, never the Runtime's.
-fn reading<T>(
+pub(super) fn reading<T>(
     database: &RuntimeDatabase,
     read: impl FnOnce(&Connection) -> GlobalLedgerResult<T>,
 ) -> GlobalLedgerResult<T> {

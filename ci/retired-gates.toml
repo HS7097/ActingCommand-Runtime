@@ -5172,6 +5172,21 @@ ruling = "Workflow #285, ledger holds (contracts/component-interfaces.md, runtim
 reason = "Renamed for the declared range [18, 56] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so, in the same apps.toml row."
 
+# What was reclaimed of a run's records (runtime-client [18, 58]; 57 is another slice's).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_56"
+ruling = "Workflow #285 R9a (contracts/component-interfaces.md, runtime-client revision 58: ReclaimedRuns, QueryRuns.with_reclaimed)"
+reason = "Renamed for the declared range [18, 58]; the previous console [18, 56] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_58, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so"
+ruling = "Workflow #285 R9a (contracts/component-interfaces.md, runtime-client revision 58: ReclaimedRuns, QueryRuns.with_reclaimed)"
+reason = "Renamed for the declared range [18, 58] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_58_and_its_rows_say_so, in the same apps.toml row."
+
 # The release gate asks the vocabularies too (since 0.12.205).
 [[retired]]
 fragment = "contract"

@@ -1684,6 +1684,16 @@ tests = [
 ]
 incident = []
 
+# Workflow #285 R9a, the wire (0.12.206; runtime-client 58; contracts/ledger-observer.md section 11.12): what was reclaimed of a run keeps its members and its words in the three states and both classes, with and without the code of a row that did not read, and one that says nothing, a class twice, an unknown member and an unknown word are refused (c1); ReclaimedRuns and its answer go there and back, 1 to 100 runs, each once, on the UI list, and an answer about a run not asked about, or a run twice, is none (c2); a QueryRuns request that does not ask keeps its bytes (c3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::reclaimed_runs::gate_285_r9a::r9a_c1_what_is_said_of_a_run_keeps_its_members_and_its_words",
+    "actingcommand-contract::lib::runtime::reclaimed_runs::gate_285_r9a::r9a_c2_the_request_and_its_answer_go_there_and_back",
+    "actingcommand-contract::lib::runtime::reclaimed_runs::gate_285_r9a::r9a_c3_a_question_that_does_not_ask_has_no_member_more",
+]
+incident = ["#285 R9a"]
+
 # #531 capture timing, the contract's half (0.12.205; contracts/performance-timing-signals.md, "The parts of an acquisition"): what a capture measures of its own parts raises no revision of the ledger. A capture.completed is byte for byte the literal the build before wrote, as its one constructor with a measured acquisition writes it and as it reads back (c1), and one that names the parts does not decode, so none can be written without a new revision (c2). That the build declares ledger [3, 21] is gate_503_factr's k (host.toml, #503 FACT-R)
 [[gate]]
 coverage = "Y"

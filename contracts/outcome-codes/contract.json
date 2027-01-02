@@ -19325,6 +19325,20 @@
       "description": "The Runtime answered every ledger hold from memory, recording nothing.",
       "common_causes": "A client listed the holds or exported them.",
       "handling": "No action is needed. Where unread_rows is not 0, another build wrote those holds: each keeps what this one can read of it, and a release of its name takes it away."
+    },
+    "request_reclaimed_runs_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The Runtime answered what was reclaimed of the records of the runs asked about, that is taken out of the ledger because their look-back is over, recording nothing.",
+      "common_causes": "A client that shows runs asked whether what they lack was taken out or never recorded.",
+      "handling": "No action is needed. A run that is not in the answer lost nothing so. Where a run has an unread_code, whether a class it does not name was taken out is not known."
     }
   },
   "locations": {
@@ -19947,6 +19961,14 @@
       "status": "active",
       "since": "0.12.206",
       "description": "The LedgerHoldView request: every ledger hold read from the Runtime's facts in memory."
+    },
+    "reclaimed_runs": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The ReclaimedRuns request: what the ledger says of the reclaiming of some runs' records, from checking that the Runtime serves it to reading the answer."
     }
   }
 }
