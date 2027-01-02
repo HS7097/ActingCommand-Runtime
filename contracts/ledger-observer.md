@@ -1475,6 +1475,11 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
 - **The facts at an earlier position** (Workflow #285 R3) are told from the position
   `facts_before_sequence` names on, and refused before it; how is in
   [instance-fact-store.md](instance-fact-store.md), "History without some records".
+- **What no reclaiming may take for them**, however old it is: the `fact.invalidated` that a tombstone
+  of the State names (`projection_entries`, namespace `fact.tombstone.v1`), which the fact store reads
+  wherever it meets the tombstone, at a start and at a publication too, and stops the Runtime without;
+  and an input's result (`input.committed`, `input.failed`), for the input boundaries are made of all
+  of them.
 - **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
   their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 

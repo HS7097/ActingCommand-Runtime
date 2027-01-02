@@ -7,9 +7,9 @@
 //   format 3 the position its state names, 0 while it names none; a state without its row is a failed
 //   read, not fatal;
 // - (b) on which side of a position a record lies: a stored one by its own sequence, in both formats; a
-//   reclaimed one where only one side has reclaimed records, across segments too; where both have some,
-//   where neither has any and where a row that cannot be trusted stands for one of them, as little as is
-//   known is said.
+//   reclaimed one where only one side has reclaimed records, across segments too; where both have some
+//   and where a row that cannot be trusted stands for one of them, as little as is known is said; where
+//   neither has any the record was lost, a failed read, not fatal, with the code of that damage.
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep. In tests a segment is 64 records.
 
@@ -106,11 +106,12 @@ fn r3_b_a_record_lies_on_the_side_its_sequence_or_the_reclaimed_ones_tell() {
         .mint_event_id()
         .expect("event id")
         .transport();
+    let lost = ledger
+        .record_side(&made_up, (20, 30), 25)
+        .expect_err("the record is neither there nor reclaimed");
     assert_eq!(
-        ledger
-            .record_side(&made_up, (20, 30), 25)
-            .expect("the record's side"),
-        Unknown
+        (lost.code(), lost.operation(), lost.is_fatal()),
+        ("sequence_discontinuity", "ledger_point_read", false)
     );
 
     // Nothing is known of the third segment: a record may be gone wherever it reaches.

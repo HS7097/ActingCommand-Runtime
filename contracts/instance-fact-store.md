@@ -210,19 +210,28 @@ type. In a ledger that has every record the answer is the one a replay of all of
 records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trigger or a publication:
 
 - A `fact.invalidated` stands for itself: it drops the record it names, whether its trigger is there
-  or not. When the publication it names is gone, the key has no reading, unless the active record of
-  the key is known to be the newer one.
-- A record still active at the position is looked up by its State tombstone when it lists a type that
-  can be reclaimed. Had its trigger come by then, and only the `fact.invalidated` later, it is dropped.
-  That is told by the trigger where it is there, by two publications between the position and the
-  `fact.invalidated` (a publication first writes what was dropped before it, so the trigger came after
-  them), or by the reclaimed sequences lying on one side of the position alone.
+  or not. Through `facts_before_sequence` the publication it names may be gone. The key then has no
+  reading, unless another record of it is active that is known to be the newer one: published after
+  the trigger, or with nothing reclaimed between it and the `fact.invalidated`.
+- A snapshot that was replaced can be published again. Where the earlier of two publications of one
+  snapshot lies through `facts_before_sequence`, the record between them may be gone: the later one
+  replaces the earlier, also one that a trigger has dropped meanwhile, and a `fact.invalidated` of the
+  later one, when that is gone too, drops the earlier. Anywhere else such a pair stops the Runtime as
+  before.
+- A record still active at the position is looked up by its State tombstone when it lists any type but
+  the two input results, whether that type can be reclaimed today or not. Had its trigger come by then,
+  and only the `fact.invalidated` later, it is dropped. That is told by the trigger where it is there,
+  by two publications between the position and the `fact.invalidated` (a publication first writes what
+  was dropped before it, so the trigger came after them), or by the reclaimed sequences lying on one
+  side of the position alone.
 - A position whose facts cannot be told is refused `fact_history_reclaimed`, which names in
   `ledger_sequence` a position to ask from: one before `facts_before_sequence`, and one where the
-  trigger of such a record is gone and nothing says on which side of the position it lay. Only what
-  asked is refused; no reading is guessed, and the Runtime goes on.
+  trigger of such a record is gone and nothing says on which side of the position it lay. A trigger
+  that is neither there nor reclaimed was lost: that is damage, and the position is refused
+  `sequence_discontinuity`. Only what asked is refused; no reading is guessed, and the Runtime goes on.
 
-The start's load needs nothing that is reclaimed: the latest record of each key is always kept.
+The start's load needs nothing that is reclaimed: the latest record of each key is always kept, and so
+is the `fact.invalidated` of every State tombstone.
 
 ## Policy instance facts
 

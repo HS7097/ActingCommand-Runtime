@@ -2744,8 +2744,9 @@ impl GlobalLedger {
     }
 
     /// Workflow #285 R3: on which side of `position` the record `event_id` lies, or lay before it was
-    /// reclaimed, when it is known to lie between two others, whose sequences are `between`. As
-    /// [`Self::sequence_at`] otherwise.
+    /// reclaimed, when it is known to lie between two others, whose sequences are `between`. One that is
+    /// not there although nothing between them was reclaimed is `sequence_discontinuity`, which fails
+    /// this read alone. As [`Self::sequence_at`] otherwise.
     pub fn record_side(
         &self,
         event_id: &EventId,

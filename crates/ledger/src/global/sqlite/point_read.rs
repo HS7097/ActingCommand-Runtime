@@ -15,8 +15,9 @@
 //!   application one of its records names.
 //! - **A record that may be gone** ([`record_side`], Workflow #285 R3, `contracts/ledger-observer.md`
 //!   §11.12) is looked up by its event id. One that is not there was reclaimed; on which side of a
-//!   sequence it lay then follows when only one side has reclaimed records. From where on the facts can
-//!   be told in such a ledger is one value of its state ([`facts_kept_from`]).
+//!   sequence it lay then follows when only one side has reclaimed records. Where neither side has one
+//!   the record was lost, which is damage. From where on the facts can be told in such a ledger is one
+//!   value of its state ([`facts_kept_from`]).
 //!
 //! No record is authenticated here: what is read decides what is left where it is, or whether a fact is
 //! told at an earlier position. No failure of these reads is fatal.
@@ -87,7 +88,7 @@ pub enum LedgerRecordSide {
     Through,
     /// After it.
     After,
-    /// The record is gone, and nothing tells on which side it lay.
+    /// The record was reclaimed, as records on both sides were: nothing tells on which it lay.
     Unknown,
 }
 
@@ -244,7 +245,8 @@ pub(in crate::global) fn facts_kept_from(
 }
 
 /// On which side of `position` the record `event_id` of `database` lies, which lies between the
-/// records `after` and `before` (`GlobalLedger::record_side`).
+/// records `after` and `before` (`GlobalLedger::record_side`). `sequence_discontinuity` when it is not
+/// there and none between them is recorded as reclaimed.
 pub(in crate::global) fn record_side(
     database: &RuntimeDatabase,
     event_id: &EventId,
@@ -263,11 +265,12 @@ pub(in crate::global) fn record_side(
         let mut reclaimed = Reclaimed::of(database, connection);
         let through = reclaimed.any((after.saturating_add(1), position))?;
         let later = reclaimed.any((position.saturating_add(1), before.saturating_sub(1)))?;
-        Ok(match (through, later) {
-            (true, false) => LedgerRecordSide::Through,
-            (false, true) => LedgerRecordSide::After,
-            (true, true) | (false, false) => LedgerRecordSide::Unknown,
-        })
+        match (through, later) {
+            (true, false) => Ok(LedgerRecordSide::Through),
+            (false, true) => Ok(LedgerRecordSide::After),
+            (true, true) => Ok(LedgerRecordSide::Unknown),
+            (false, false) => Err(failure(LedgerCode::SequenceDiscontinuity.code(), OPERATION)),
+        }
     })
 }
 

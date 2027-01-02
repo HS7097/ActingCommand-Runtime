@@ -9,7 +9,6 @@ use crate::recovery_read::{
 use crate::{RuntimeHostError, RuntimeHostResult};
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::{Code, Location};
-use actingcommand_contract::retention_class::RetentionClass;
 use actingcommand_contract::{
     EventActor, EventId, EventPayload, EventQuery, EventType, FactContent,
     FactInvalidationEventData, FactPayload, FactPublishedPayload, FactRecord,
@@ -558,12 +557,13 @@ fn reclaimed_read_error(error: &actingcommand_ledger::GlobalLedgerError) -> Runt
     .with_native_detail(format!("{error}; detail={:?}", error.detail()))
 }
 
-/// Workflow #285 R3: whether a ledger may be without records of `event_type` whose look-back is over,
-/// by the one rule a reclaiming goes by. An input's never are, so a boundary is always whole.
-fn may_be_reclaimed(event_type: EventType) -> bool {
+/// Workflow #285 R3: whether `event_type` is an input's result, of which no reclaiming takes a record
+/// (`contracts/ledger-observer.md` §11.12): a boundary is always whole. Of no other type is that said
+/// here: what a reclaiming takes of it may change, and what an earlier one took stays gone.
+fn is_input_result(event_type: EventType) -> bool {
     matches!(
-        RetentionClass::of(event_type, false),
-        RetentionClass::Steps | RetentionClass::Observations
+        event_type,
+        EventType::InputCommitted | EventType::InputFailed
     )
 }
 
@@ -684,6 +684,8 @@ fn persisted_tombstone(
     else {
         return Ok(None);
     };
+    // Workflow #285 R3: no reclaiming takes this record, however old it is
+    // (`contracts/ledger-observer.md` §11.12): without it the read below stops the Runtime.
     let original = original_at(ledger, entry.ledger_sequence())?;
     state
         .verify_fact_projection_entry(&entry, &original)
@@ -720,6 +722,13 @@ struct HistoricalFactProjection {
     kept_from: Option<u64>,
     /// By key, the snapshot that was replaced last: the one a publication found active.
     replaced: BTreeMap<FactIdentity, String>,
+    /// Workflow #285 R3: the snapshots published through `kept_from` that a trigger dropped here and
+    /// whose own `fact.invalidated` was not read: a later record of the key may be gone, and the
+    /// trigger have dropped that one.
+    supposed: BTreeSet<HistoricalInvalidationIdentity>,
+    /// Workflow #285 R3: by key, the last `fact.invalidated` through `kept_from` that names another
+    /// snapshot than the record active there, until [`Self::settle`] tells which is the newer.
+    unsettled: BTreeMap<FactIdentity, InvalidationTombstone>,
 }
 
 impl HistoricalFactProjection {
@@ -746,13 +755,28 @@ impl HistoricalFactProjection {
             kept_from,
             ..Self::default()
         };
-        for event in events {
+        let (through, after) = events.split_at(
+            events.partition_point(|event| event.sequence() <= kept_from.unwrap_or_default()),
+        );
+        for event in through {
+            history.replay(event)?;
+        }
+        history.settle(ledger)?;
+        for event in after {
             history.replay(event)?;
         }
         if kept_from.is_some() {
             history.drop_by_reclaimed_triggers(ledger, state, position)?;
         }
         Ok(history)
+    }
+
+    /// Workflow #285 R3: whether the record of a key that followed its publication at `sequence` may be
+    /// gone: through `kept_from` only the latest of each key is sure to be there. What does not fit
+    /// such a publication is no damage then, as it is in a ledger with every record.
+    fn next_may_be_gone(&self, sequence: u64) -> bool {
+        self.kept_from
+            .is_some_and(|kept_from| sequence <= kept_from)
     }
 
     fn replay(&mut self, event: &PersistedEvent) -> RuntimeHostResult<()> {
@@ -782,9 +806,7 @@ impl HistoricalFactProjection {
             EventPayload::Fact(FactPayload::Invalidated(payload)) => {
                 let data = payload.invalidation();
                 if let Some(kept_from) = self.kept_from {
-                    // At 0 no publication is gone, so one that is missing proves nothing either.
-                    let after_kept_from = kept_from > 0 && event.sequence() > kept_from;
-                    return self.take_invalidation(data, after_kept_from);
+                    return self.take_invalidation(data, event.sequence(), kept_from);
                 }
                 let identity = (
                     (data.scope.clone(), data.key.clone()),
@@ -853,32 +875,39 @@ impl HistoricalFactProjection {
             )
         })?;
         let identity = (record.scope.clone(), record.key.clone());
-        if self
-            .invalidated
-            .contains_key(&(identity.clone(), record.source_snapshot_id.clone()))
-        {
-            return Err(fact_fatal(
-                HostCode::FactSourceSnapshotRepublished,
-                HostLocation::ProjectFactHistory,
-            ));
+        let snapshot = (identity.clone(), record.source_snapshot_id.clone());
+        if self.invalidated.contains_key(&snapshot) {
+            // Workflow #285 R3: a snapshot that ended is never published again. What a trigger dropped
+            // here by supposition had been replaced by then: it dropped the record that is gone.
+            if !self.supposed.remove(&snapshot) {
+                return Err(fact_fatal(
+                    HostCode::FactSourceSnapshotRepublished,
+                    HostLocation::ProjectFactHistory,
+                ));
+            }
+            self.invalidated.remove(&snapshot);
         }
-        if let Some((existing, _, existing_event_id)) = self.active.get(&identity)
+        if let Some((existing, existing_sequence, existing_event_id)) = self.active.get(&identity)
             && existing.source_snapshot_id == record.source_snapshot_id
         {
-            if existing != &record || existing_event_id != &event_id {
+            if existing == &record && existing_event_id == &event_id {
+                return Ok(());
+            }
+            // Workflow #285 R3: between two publications of one snapshot another record of the key was
+            // active. Where that may be gone, this one replaces the earlier as it did that other.
+            if !self.next_may_be_gone(*existing_sequence) {
                 return Err(fact_fatal(
                     HostCode::FactSourceSnapshotIdentityConflict,
                     HostLocation::ProjectFactHistory,
                 ));
             }
-            return Ok(());
         }
         // Workflow #498: what the ledger holds is replayed up to what one snapshot can hold per
         // scope; a publication never took more (a store before 0.12.76 held 256 in all). Workflow
         // #285 R3: where not every fact record is kept, one may still stand here whose end is gone,
         // until the latest record of its key.
         if !self.active.contains_key(&identity)
-            && self.kept_from.is_none_or(|kept_from| sequence > kept_from)
+            && !self.next_may_be_gone(sequence)
             && scope_fact_count(&self.active, &identity.0)
                 >= actingcommand_contract::MAX_FACT_RECORDS
         {
@@ -887,6 +916,7 @@ impl HistoricalFactProjection {
                 HostLocation::ProjectFactHistory,
             ));
         }
+        self.unsettled.remove(&identity);
         if let Some((replaced, _, _)) = self
             .active
             .insert(identity.clone(), (record, sequence, event_id))
@@ -896,33 +926,75 @@ impl HistoricalFactProjection {
         Ok(())
     }
 
-    /// Workflow #285 R3: a `fact.invalidated` of a ledger that may be without the trigger it names and,
-    /// unless it is `after_kept_from`, without the publication it names. It stands for itself:
+    /// Workflow #285 R3: the `fact.invalidated` at `sequence` of a ledger that may be without the
+    /// trigger it names and, through `kept_from`, without the publication it names. It stands for
+    /// itself:
     /// - the record it names is dropped. Another trigger may have dropped it here already, which came
-    ///   later than the one that is gone; this record says which was the first;
-    /// - another active record of the key stays when it is the newer one: the named one was seen before
-    ///   it, or is gone although every fact record from here on and the latest of each key before are
-    ///   kept;
-    /// - otherwise nothing tells which of the two is the newer, and the key has no reading.
+    ///   later than the one that is gone; this record says which was the first. Through `kept_from`
+    ///   the active record can be an earlier publication of the snapshot, which need not list the
+    ///   trigger: that one was replaced, and the later one is gone;
+    /// - another active record of the key stays after `kept_from`: every fact record from there on and
+    ///   the latest of each key before are there, so it is the newer one. Through `kept_from` it may
+    ///   be an older one, which [`Self::settle`] tells.
     fn take_invalidation(
         &mut self,
         data: &FactInvalidationEventData,
-        after_kept_from: bool,
+        sequence: u64,
+        kept_from: u64,
     ) -> RuntimeHostResult<()> {
         let identity = (data.scope.clone(), data.key.clone());
         let named = (identity.clone(), data.source_snapshot_id.clone());
-        if let Some((active, _, _)) = self.active.get(&identity) {
+        if let Some((active, published, _)) = self.active.get(&identity) {
             if active.source_snapshot_id == data.source_snapshot_id {
-                return self.invalidate(data.clone());
+                if !self.next_may_be_gone(*published) {
+                    return self.invalidate(data.clone());
+                }
+                self.drop_record(&identity);
+            } else if kept_from == 0 {
+                // No publication is gone, so one that is missing proves nothing either.
+                if !self.invalidated.contains_key(&named)
+                    && self.replaced.get(&identity) != Some(&data.source_snapshot_id)
+                {
+                    self.drop_record(&identity);
+                }
+            } else if sequence <= kept_from {
+                self.unsettled.insert(
+                    identity,
+                    InvalidationTombstone {
+                        data: data.clone(),
+                        sequence,
+                    },
+                );
             }
-            if !after_kept_from
-                && !self.invalidated.contains_key(&named)
-                && self.replaced.get(&identity) != Some(&data.source_snapshot_id)
-            {
+        }
+        self.supposed.remove(&named);
+        self.invalidated.insert(named, data.clone());
+        Ok(())
+    }
+
+    /// Workflow #285 R3: the facts at `kept_from`, once every record through it was replayed: whether
+    /// the active record of a key whose last `fact.invalidated` names another one is the newer of the
+    /// two. It is when it was published after the trigger, until which the named one was active. Where
+    /// the trigger is gone, it is when no record after the active one and before the
+    /// `fact.invalidated` is gone: a later publication of the named snapshot would be. Otherwise the
+    /// key has no reading. That a publication of that snapshot was seen before the active record
+    /// proves nothing: a snapshot that was replaced can be published again.
+    fn settle(&mut self, ledger: &GlobalLedger) -> RuntimeHostResult<()> {
+        for (identity, named) in std::mem::take(&mut self.unsettled) {
+            let Some((_, published, _)) = self.active.get(&identity) else {
+                continue;
+            };
+            let side = ledger
+                .record_side(
+                    &named.data.invalidated_by_event_id,
+                    (0, named.sequence),
+                    *published,
+                )
+                .map_err(|error| reclaimed_read_error(&error))?;
+            if side != LedgerRecordSide::Through {
                 self.drop_record(&identity);
             }
         }
-        self.invalidated.insert(named, data.clone());
         Ok(())
     }
 
@@ -930,7 +1002,8 @@ impl HistoricalFactProjection {
     /// whose `fact.invalidated` was written only after it, so that nothing read through `position` says
     /// so. Their State tombstones name that record and the trigger, and the ledger tells on which side
     /// of `position` the trigger lay; where it cannot, neither answer is known and the position is
-    /// refused.
+    /// refused. Every record that lists another type than the input results is looked up, whatever a
+    /// reclaiming takes today: a trigger that is there tells its side itself.
     fn drop_by_reclaimed_triggers(
         &mut self,
         ledger: &GlobalLedger,
@@ -939,10 +1012,10 @@ impl HistoricalFactProjection {
     ) -> RuntimeHostResult<()> {
         let mut dropped = Vec::new();
         for (identity, (record, published, _)) in &self.active {
-            if !record
+            if record
                 .invalidate_on
                 .iter()
-                .any(|event_type| may_be_reclaimed(*event_type))
+                .all(|event_type| is_input_result(*event_type))
             {
                 continue;
             }
@@ -957,9 +1030,9 @@ impl HistoricalFactProjection {
                 continue;
             };
             // An adjustment's and an expiry reclamation's trigger drops nothing: the record it names
-            // applies where it stands. A trigger whose type is never reclaimed was read.
+            // applies where it stands. An input that dropped the record was read.
             let trigger = tombstone.data.invalidated_by_event_type;
-            if !record.invalidate_on.contains(&trigger) || !may_be_reclaimed(trigger) {
+            if !record.invalidate_on.contains(&trigger) || is_input_result(trigger) {
                 continue;
             }
             match trigger_side(ledger, *published, &tombstone, position)? {
@@ -994,7 +1067,7 @@ impl HistoricalFactProjection {
             }
             return Ok(());
         }
-        let (active, _, _) = self.active.get(&identity).ok_or_else(|| {
+        let (active, published, _) = self.active.get(&identity).ok_or_else(|| {
             fact_fatal(
                 HostCode::FactInvalidationTargetMissing,
                 HostLocation::ProjectFactHistory,
@@ -1011,6 +1084,9 @@ impl HistoricalFactProjection {
                 SharedCode::FactInvalidationTargetMismatch,
                 HostLocation::ProjectFactHistory,
             ));
+        }
+        if self.next_may_be_gone(*published) {
+            self.supposed.insert(invalidation_identity.clone());
         }
         self.drop_record(&identity);
         self.invalidated.insert(invalidation_identity, data);
