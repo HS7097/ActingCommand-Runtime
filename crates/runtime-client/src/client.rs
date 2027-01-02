@@ -1737,7 +1737,9 @@ impl RuntimeClient {
     /// `paused_tasks`): each with the dispatch that paused it, why, and since when, whatever gate the
     /// latest evaluation stopped at. An answer without the list, or whose list names another
     /// instance, is an unexpected result. Send it only to a Runtime whose manifest declares
-    /// `runtime-client` 45 or later: an earlier one cannot decode the request and ends the connection.
+    /// `runtime-client` 45 or later: an earlier one cannot decode the request and ends the connection,
+    /// which this call reports as `runtime_operation_unsupported` once the same Runtime answers a new
+    /// one (since 0.12.205); the client goes on over that one.
     pub fn schedule_explanation_with_paused_tasks(
         &self,
         instance: Option<&str>,
@@ -1753,14 +1755,23 @@ impl RuntimeClient {
         with_paused_tasks: bool,
     ) -> RuntimeClientResult<actingcommand_contract::RuntimeScheduleExplanation> {
         const OPERATION: Location = ClientLocation::RuntimeScheduleExplanation.location();
-        match self.execute(
-            OPERATION,
-            RuntimeOperation::ScheduleExplanation {
-                instance: instance.map(str::to_owned),
-                candidates,
-                with_paused_tasks,
-            },
-        )? {
+        let operation = RuntimeOperation::ScheduleExplanation {
+            instance: instance.map(str::to_owned),
+            candidates,
+            with_paused_tasks,
+        };
+        // Only a request with the member can meet a Runtime that does not decode it.
+        let result = if with_paused_tasks {
+            match self.send_or_dropped(OPERATION, operation)? {
+                SentOutcome::Answered(result) => *result,
+                SentOutcome::Dropped(error) => {
+                    return Err(self.unsupported_after_drop(OPERATION, error));
+                }
+            }
+        } else {
+            self.execute(OPERATION, operation)?
+        };
+        match result {
             RuntimeResult::ScheduleExplanation { explanation }
                 if explanation.paused_tasks.is_some() == with_paused_tasks
                     && instance.is_none_or(|wanted| {

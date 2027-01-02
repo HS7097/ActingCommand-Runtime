@@ -58,11 +58,14 @@
 //! holds is read of the running Runtime (`ScheduleExplanation` with `with_paused_tasks`, a request
 //! of its own, without candidate rows, so that a long list of those cannot take it along), and the
 //! `actingd suspended` child only adds the detail: what it alone knows of each pause, and its other
-//! lists. A report that did not come, or not whole, leaves the diagnosis complete and answers
+//! lists. Where the child's report read its two lists of pauses, `suspended` is the report's alone:
+//! the Runtime measures no package and holds on to pauses a changed one has lifted. A report that did
+//! not come, or not whole, leaves the diagnosis complete and answers
 //! `suspended_detail_incomplete: true` with the lists it left out (`suspended_detail_missing`); the
 //! diagnosis is `incomplete` for its sections only ([`Section`], `suspended` among them) and its
-//! warnings. A Runtime that does not answer the request ([`PAUSED_TASKS_REVISION`]) is not asked:
-//! the rows are then the report's, as before, and without a whole report `suspended` is incomplete.
+//! warnings. A Runtime that does not answer the request ([`PAUSED_TASKS_REVISION`]) is not asked, and
+//! one that ends the connection at it counts as not asked: the rows are then the report's, as before,
+//! and without a whole report `suspended` is incomplete.
 //! A diagnosis that fails before it reads the report ends the child ([`SuspensionReport::end_for`]).
 
 // Workflow #434 LAB-5D: the caller's answer budget, by its module's path: `Budget` here is the
@@ -543,11 +546,13 @@ impl Unfinished {
 /// reads the deadline cut or that failed answers `<section>_incomplete` with its warning while
 /// the others answer (`Section`); only the status read that resolves `instance` fails the whole
 /// diagnosis. The bounded sections come first and the run sections last, so that the window's
-/// run listing, the read whose size grows with the window, cannot leave the others unread: since
-/// 0.12.205 the tasks a pause holds (`paused_tasks`, one read of the Runtime's memory), the
-/// errors page (one page), `failures_grouped`, `not_run` (two reads of the Runtime's memory),
-/// then the run listing, read once for both `runs` and `runs_grouped` (`window_runs`). Every
-/// QueryEvents page asks for no run recovery: no part of a diagnosis reads it.
+/// run listing, the read whose size grows with the window, cannot leave the others unread: the
+/// errors page (one page), `failures_grouped`, since 0.12.205 the tasks a pause holds
+/// (`paused_tasks`, one read of the Runtime's memory), `not_run` (two reads of the Runtime's
+/// memory), then the run listing, read once for both `runs` and `runs_grouped` (`window_runs`).
+/// The two that read the policy's memory wait for it while the Runtime evaluates, and an answer
+/// that does not come in time ends the connection for every later read: the ledger's pages are in
+/// hand by then. Every QueryEvents page asks for no run recovery: no part of a diagnosis reads it.
 ///
 /// Since 0.12.205: a diagnosis that fails ends `report`'s child before it returns
 /// ([`SuspensionReport::end_for`]).
@@ -700,7 +705,6 @@ fn read_sections(
         task_id,
         ..EventQuery::default()
     };
-    let paused = paused_tasks(client, asked, alias, budget, &mut unfinished);
     let page = errors_page(client, &query, budget, &mut unfinished)?;
     let failures = failure_records(
         client,
@@ -711,6 +715,8 @@ fn read_sections(
         budget,
         &mut unfinished,
     )?;
+    // After the ledger's pages, which need no lock of the policy's ([`read`]).
+    let paused = paused_tasks(client, asked, alias, budget, &mut unfinished);
     // Workflow #386 SR-6b, MCP-19b (register §1.144 M19B-4): the deferred rows of the latest
     // policy evaluation, of the diagnosed instance or of every one, at most the configured bound
     // per instance; a failed read leaves only a warning. #422 QR-2b: read before the run
@@ -761,8 +767,8 @@ fn read_sections(
 enum Paused {
     /// Its list, of the diagnosed instance or of every one.
     Listed(SchedulePausedTasks),
-    /// It does not answer the request, or whether it does could not be learnt, and why: only the
-    /// report can say.
+    /// It does not answer the request (its manifest says so, or it ended the connection at it and
+    /// answers a new one), or whether it does could not be learnt, and why: only the report can say.
     NotAsked(Outcome),
     /// The deadline came first, or the read failed: [`Section::Suspended`] is unfinished.
     Unread,
@@ -793,6 +799,11 @@ fn paused_tasks(
         }) => Paused::Listed(paused),
         // runtime-client refuses an answer without the list; one all the same says nothing.
         Ok(_) => Paused::NotAsked(paused_tasks_unsupported()),
+        // The manifest is newer than the Runtime that runs: it ended the connection, and the reads
+        // that follow go over the new one.
+        Err(error) if error.code() == ClientCode::RuntimeOperationUnsupported.code() => {
+            Paused::NotAsked(error.outcome())
+        }
         Err(error) => {
             unfinished.failed(&[Section::Suspended], error);
             Paused::Unread
@@ -800,34 +811,37 @@ fn paused_tasks(
     }
 }
 
-/// Since 0.12.205: `suspended`, and how many pauses the Runtime holds when it listed fewer and no
-/// whole report lists the rest. The report's rows come first, as it gives them; then a row of each
-/// pause the Runtime holds that the report lists neither there nor under `lift` ([`paused_row`]):
-/// every one without a report, one that came after the report's read beside it.
+/// Since 0.12.205: `suspended`, and how many pauses the Runtime holds when the rows are the Runtime's
+/// and it listed fewer.
 ///
-/// The Runtime's list decides whether `suspended` is complete. Where it was not asked the report's
-/// rows do, as before: without a whole report [`Section::Suspended`] is unfinished, with the reason
-/// it was not asked as the warning.
+/// Where the report read its two lists of pauses ([`SuspensionRows::pauses_read`]), its rows are the
+/// answer and the Runtime's list adds none. That list holds on to a pause a changed package has
+/// lifted until a run of the pair succeeds or fails again, and it and the ledger are read at two
+/// times, so a pause only the Runtime lists may be over. Else the rows are the Runtime's
+/// ([`paused_row`]), less a pause the report lists under `lift`, and a list cut at its bound leaves
+/// [`Section::Suspended`] unfinished.
+///
+/// Where the Runtime was not asked the rows are the report's, as before: without a whole report
+/// [`Section::Suspended`] is unfinished, with the reason it was not asked as the warning.
 fn suspended_rows(
     paused: Paused,
     report: &SuspensionRows,
     unfinished: &mut Unfinished,
 ) -> (Vec<Value>, Option<u32>) {
-    let mut rows = report.suspended.clone();
     let paused = match paused {
+        Paused::Listed(_) if report.pauses_read => return (report.suspended.clone(), None),
         Paused::Listed(paused) => paused,
         Paused::NotAsked(why) => {
             if report.missing.is_some() {
                 unfinished.refused(&[Section::Suspended], why);
             }
-            return (rows, None);
+            return (report.suspended.clone(), None);
         }
-        Paused::Unread => return (rows, None),
+        Paused::Unread => return (report.suspended.clone(), None),
     };
-    let listed = report
-        .suspended
+    let lifted = report
+        .lift
         .iter()
-        .chain(&report.lift)
         .filter_map(|row| {
             Some((
                 row.get("instance_id")?.as_str()?,
@@ -836,21 +850,19 @@ fn suspended_rows(
             ))
         })
         .collect::<BTreeSet<_>>();
-    rows.extend(
-        paused
-            .tasks
-            .iter()
-            .filter(|task| {
-                !listed.contains(&(
-                    task.instance_alias.as_str(),
-                    task.task_id.as_str(),
-                    task.decision_id.as_str(),
-                ))
-            })
-            .map(paused_row),
-    );
-    let cut = usize::try_from(paused.tasks_total).is_ok_and(|total| total > paused.tasks.len());
-    if cut && report.missing.is_some() {
+    let rows = paused
+        .tasks
+        .iter()
+        .filter(|task| {
+            !lifted.contains(&(
+                task.instance_alias.as_str(),
+                task.task_id.as_str(),
+                task.decision_id.as_str(),
+            ))
+        })
+        .map(paused_row)
+        .collect();
+    if usize::try_from(paused.tasks_total).is_ok_and(|total| total > paused.tasks.len()) {
         unfinished.sections.push(Section::Suspended);
         return (rows, Some(paused.tasks_total));
     }
@@ -1676,11 +1688,11 @@ pub struct Diagnosis {
     pub snapshot: u64,
     pub continuable: bool,
     pub repeating: Vec<Value>,
-    /// Since 0.12.205: the report's rows, then a row of each pause the running Runtime holds that
-    /// the report does not list.
+    /// Since 0.12.205: the report's rows where it read its lists of pauses, else a row of each pause
+    /// the running Runtime holds.
     pub suspended: Vec<Value>,
-    /// Since 0.12.205: how many pauses the Runtime holds, when it listed fewer (its bound) and no
-    /// whole report lists the rest.
+    /// Since 0.12.205: how many pauses the Runtime holds, when the rows are its own and it listed
+    /// fewer (its bound).
     pub suspended_total: Option<u32>,
     /// Since 0.12.205: `None` with a whole report; else the lists of this diagnosis it left out,
     /// rendered `suspended_detail_incomplete: true` and `suspended_detail_missing`. It leaves the
@@ -1994,6 +2006,9 @@ struct SuspensionRows {
     /// Since 0.12.205: `None` for a whole report; else the lists of a diagnosis it left out
     /// ([`missing_lists`]; every one of [`REPORT_LISTS`] without a report).
     missing: Option<Vec<&'static str>>,
+    /// Since 0.12.205: whether the report read both lists a pause is in, `suspended` and `lifted`
+    /// ([`pauses_read`]).
+    pauses_read: bool,
     suspended: Vec<Value>,
     packs: Vec<Value>,
     remedies: Vec<Value>,
@@ -2015,6 +2030,7 @@ impl SuspensionRows {
     fn without_rows(status: Map<String, Value>, outcome: Outcome) -> Self {
         Self {
             missing: Some(REPORT_LISTS.iter().map(|(name, _)| *name).collect()),
+            pauses_read: false,
             suspended: Vec::new(),
             packs: Vec::new(),
             remedies: Vec::new(),
@@ -2031,31 +2047,55 @@ impl SuspensionRows {
     }
 }
 
-/// Since 0.12.205: what a report `actingd suspended` printed left out. `None` for a whole one: it
-/// holds every list, and its ledger read did not run out of its deadline (RL-1c fix 1, #411 H1: the
-/// warning `ledger_read_incomplete`). Else the lists of a diagnosis it has no rows of: each one it
-/// does not hold as a list, and every one but its warnings when the read stopped before the records
-/// were read (`through_sequence` `null`). None is named when the read only left parts of rows out (a
-/// run's `step` and `frames`, or the daemon's start).
-fn missing_lists(document: &Value) -> Option<Vec<&'static str>> {
-    let cut = document
+/// Whether the report's ledger read ran out of its deadline (RL-1c fix 1, #411 H1: the warning
+/// `ledger_read_incomplete`).
+fn read_cut(document: &Value) -> bool {
+    document
         .get("warnings")
         .and_then(Value::as_array)
         .is_some_and(|warnings| {
             warnings
                 .iter()
                 .any(|warning| warning == "ledger_read_incomplete")
-        });
-    let unread = cut && document.get("through_sequence").is_none_or(Value::is_null);
+        })
+}
+
+/// Since 0.12.205: whether the report holds its list `member` and read it to its end. A list it did
+/// not finish is `null` or absent, and `[]` says that it read it and there is none; but where the
+/// read stopped before the records were read (`through_sequence` `null`) it read no list, though
+/// each is there, empty.
+fn list_read(document: &Value, member: &str) -> bool {
+    let nothing_read =
+        read_cut(document) && document.get("through_sequence").is_none_or(Value::is_null);
+    !nothing_read && document.get(member).is_some_and(Value::is_array)
+}
+
+/// Since 0.12.205: whether the report read both lists a pause is in: the one still held
+/// (`suspended`) and the one lifted (`lifted`), so that a pause in neither is none.
+fn pauses_read(document: &Value) -> bool {
+    list_read(document, "suspended") && list_read(document, "lifted")
+}
+
+/// Since 0.12.205: what a report `actingd suspended` printed left out. `None` for a whole one: it
+/// read every list ([`list_read`]), and its ledger read did not run out of its deadline
+/// ([`read_cut`]). Else the lists of a diagnosis it did not read; its warnings are not read of the
+/// ledger and are named only where it does not hold them. None is named when the read only left
+/// parts of rows out (a run's `step` and `frames`, or the daemon's start), or `suspended` alone,
+/// whose rows are then the Runtime's.
+fn missing_lists(document: &Value) -> Option<Vec<&'static str>> {
     let missing = REPORT_LISTS
         .iter()
         .filter(|(name, member)| {
-            (unread && *name != REPORT_WARNINGS)
-                || !document.get(*member).is_some_and(Value::is_array)
+            if *name == REPORT_WARNINGS {
+                !document.get(*member).is_some_and(Value::is_array)
+            } else {
+                !list_read(document, member)
+            }
         })
         .map(|(name, _)| *name)
         .collect::<Vec<_>>();
-    (cut || !missing.is_empty()).then_some(missing)
+    let whole = missing.is_empty() && list_read(document, "suspended") && !read_cut(document);
+    (!whole).then_some(missing)
 }
 
 /// The data members of a report status: `{status}`, and `exit_code` once the child exited.
@@ -2431,6 +2471,7 @@ impl SuspensionReport {
         };
         SuspensionRows {
             missing: missing_lists(&document),
+            pauses_read: pauses_read(&document),
             suspended: rows("suspended"),
             packs: pack_rows(&document, instance),
             remedies: remedy_rows(&document, instance),

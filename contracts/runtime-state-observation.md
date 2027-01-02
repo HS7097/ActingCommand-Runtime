@@ -230,10 +230,12 @@ not register. Every QueryEvents page of a diagnosis (the errors page, the failur
 listing, the runs' status, the dispatch intents and relayed terminals) asks for no run
 recovery (`without_run_recovery`, [global-ledger-query.md](global-ledger-query.md)): no part
 of a diagnosis reads the groups. Every section reads only before the call's deadline (MCP's
-call budget less the second it keeps back, the CLI's 24 s), in this order: who is paused (below,
-since 0.12.205), the errors page,
-`failures_grouped`, `not_run`, then the listing, `runs` and `runs_grouped`, so that the
-listing, the read that grows with the window, cannot leave the others unread. A section the
+call budget less the second it keeps back, the CLI's 24 s), in this order: the errors page,
+`failures_grouped`, who is paused (below, since 0.12.205), `not_run`, then the listing, `runs`
+and `runs_grouped`, so that the
+listing, the read that grows with the window, cannot leave the others unread. Who is paused and
+`not_run` wait while the Runtime evaluates its policy; an answer that does not come within the
+client's socket timeout ends the connection for every read after it. A section the
 deadline cut, or whose read failed, answers `<section>_incomplete: true` (`suspended`, `runs`,
 `errors_page`, `runs_grouped`, `failures_grouped`; an errors page not read has no rows) with
 the warning `call_budget_exhausted` naming it (`member`) or the read's failure, and the
@@ -250,27 +252,35 @@ restart pages (up to four) and its lease pages (up to two).
 `not_run`'s, whose answer grows with the rules and is refused whole past one frame. The `actingd
 suspended` child still runs beside it and only adds the detail ([policy-suspension.md](policy-suspension.md),
 "What a client reads" and "`actingd suspended`").
-- With its whole report the answer is what it was: each pause is the report's row, a pair a changed
-  package lifts is under `lift` alone, and a pause the Runtime holds that the report does not list,
-  one that came after the report's read, is a row after them.
-- Without it, each pause is a row of what the Runtime keeps, its members where the report's row has
+- Where its report read both lists a pause is in, `suspended` and `lifted`, the rows are the report's
+  alone, as before: a pair a changed package lifts is under `lift` alone, and the Runtime's list adds
+  no row. That list holds on to a pause a changed package has lifted until a run of the pair succeeds
+  or fails again (one a condition ended is neither), so a pause only the Runtime lists may be over.
+- Else each pause is a row of what the Runtime keeps, its members where the report's row has
   them: `task_id`, `instance_id` (the alias), `failure` with its `code` alone, `pause_cause`, `paused`
   with `decision_id` and `observed_at_unix_ms`, and `in_catalog`. Such a row has no `step`, `package`,
-  `frames` or `lifts_when`, and a pair a changed package lifts is among them: the Runtime measures
-  no package.
+  `frames` or `lifts_when`, and **a pair a changed package has lifted may be among them**: the Runtime
+  measures no package. Only one the report lists under `lift` is left out.
 - A report that did not come (`suspended_report` says why), or not whole, answers
   `suspended_detail_incomplete: true` and `suspended_detail_missing`, the names of the lists it left
   out: `packs`, `remedies`, `reruns`, `lift`, `repeating`, `report_warnings`, `clock_slots`, `held`. An
-  empty list named there was not read; it does not say there is none. `[]` says that only parts of
+  empty list named there was not read; it does not say there is none. In the report itself a list it
+  did not finish is `null` or absent, and so named; one that is `[]` was read, and there is none
+  (but in a report whose `through_sequence` is `null` with `ledger_read_incomplete` no list was
+  read). `suspended_detail_missing` `[]` says that only parts of
   rows were left out (a run's `step` and `frames`, the daemon's start; `report_warnings` has
-  `ledger_read_incomplete`). **Neither makes the diagnosis `incomplete`**, which its sections and its
-  warnings alone decide: what the Runtime did not answer.
-- The Runtime's list ends at 256 pauses: where it holds more and no whole report lists them,
+  `ledger_read_incomplete`), or the report's own `suspended`, whose rows are then the Runtime's.
+  **Neither makes the diagnosis `incomplete`**, which its sections and its
+  warnings alone decide: what the Runtime did not answer. So `incomplete` absent does not say that
+  `held`, `remedies`, `packs` and the others were read: see `suspended_detail_missing` before them.
+- The Runtime's list ends at 256 pauses: where the rows are its own and it holds more,
   `suspended_total` counts them all and `suspended_incomplete` is `true`.
 - A Runtime whose manifest in the program root does not declare `runtime-client` 45 is not asked. Its
   rows are the report's alone, and without a whole report `suspended_incomplete` and `incomplete` are
   `true`, with why it was not asked as the warning (`runtime_operation_unsupported`, or why its
-  revisions could not be learnt).
+  revisions could not be learnt). One that declares 45 and still ends the connection at the request (a
+  manifest newer than the Runtime that runs) counts as not asked, `runtime_operation_unsupported`: the
+  client connects anew once, and the reads after it go over the new connection.
 - A diagnosis that fails before it reads the report (no Runtime reached, no such instance) ends the
   child first and waits until it has ended.
 

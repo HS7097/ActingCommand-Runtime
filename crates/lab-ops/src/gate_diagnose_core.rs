@@ -264,15 +264,22 @@ fn no_runs(request: &RuntimeRequest) -> ScriptedAnswer {
     )
 }
 
-/// `connection`, then the other reads of a diagnosis, each answered whole and without a row: the
-/// errors page, the three types of `failures_grouped`, the candidates and the bound of `not_run`,
-/// and the window's runs. `candidates` answers the explanation that asks for the candidate rows.
+/// The reads of a diagnosis before it asks for the pauses, each answered whole and without a row: the
+/// errors page and the three types of `failures_grouped`.
+fn up_to_the_pauses() -> ScriptedConnection {
+    (0..4).fold(ScriptedConnection::new(), |connection, _| {
+        connection.request(no_events)
+    })
+}
+
+/// `connection`, then the reads of a diagnosis after the pauses, each answered whole and without a
+/// row: the candidates and the bound of `not_run`, and the window's runs. `candidates` answers the
+/// explanation that asks for the candidate rows.
 fn then_the_rest(
     connection: ScriptedConnection,
     candidates: fn(&RuntimeRequest) -> ScriptedAnswer,
 ) -> ScriptedConnection {
-    (0..4)
-        .fold(connection, |connection, _| connection.request(no_events))
+    connection
         .request(candidates)
         .request(not_run_bound)
         .request(no_runs)
@@ -287,7 +294,7 @@ fn no_candidates(request: &RuntimeRequest) -> ScriptedAnswer {
 fn whole_runtime(tasks: Vec<SchedulePausedTask>) -> ScriptedConnection {
     let total = u32::try_from(tasks.len()).expect("a small list");
     then_the_rest(
-        ScriptedConnection::new().request(holding(tasks, total)),
+        up_to_the_pauses().request(holding(tasks, total)),
         no_candidates,
     )
 }
@@ -309,8 +316,17 @@ fn diagnosed(
     child: impl FnOnce(&Path) -> Result<Captured, ChildFailure>,
     script: ScriptedConnection,
 ) -> Diagnosed {
+    diagnosed_over(root, child, vec![script])
+}
+
+/// [`diagnosed`] on a Runtime of the connections `script`, one after the other.
+fn diagnosed_over(
+    root: &TempDir,
+    child: impl FnOnce(&Path) -> Result<Captured, ChildFailure>,
+    script: Vec<ScriptedConnection>,
+) -> Diagnosed {
     let state = TempDir::new().expect("tempdir");
-    let runtime = ScriptedRuntime::start(state.path(), |_| vec![script]);
+    let runtime = ScriptedRuntime::start(state.path(), |_| script);
     let ended = child(state.path());
     let clock = StandsStill::here();
     let (diagnosis, query) = diagnose::read_over(
@@ -328,9 +344,10 @@ fn diagnosed(
         record.unscripted.is_empty(),
         "a connection beyond the call's"
     );
-    let explanations = record.connections[0]
-        .requests
+    let explanations = record
+        .connections
         .iter()
+        .flat_map(|connection| &connection.requests)
         .map(|request| request.operation())
         .filter(|operation| matches!(operation, RuntimeOperation::ScheduleExplanation { .. }))
         .map(|operation| serde_json::to_value(operation).expect("the request encodes"))
@@ -384,6 +401,16 @@ fn marks(answer: &Value) -> Vec<&str> {
         .filter(|name| {
             name.ends_with("incomplete") || name.ends_with("_missing") || *name == "suspended_total"
         })
+        .collect()
+}
+
+/// The tasks of the rows of `answer`'s `suspended`, in their order.
+fn paused_ids(answer: &Value) -> Vec<&str> {
+    answer["suspended"]
+        .as_array()
+        .expect("the rows")
+        .iter()
+        .map(|row| row["task_id"].as_str().expect("a row names its task"))
         .collect()
 }
 
@@ -457,11 +484,13 @@ fn diagnose_core_t1_a_late_child_leaves_the_runtimes_rows_and_names_the_lists_it
     );
 }
 
-// t2. The child brings its whole report in time: the answer is the one of before, member for member.
-// The pair the report lists as paused is its row, with its detail and only once; the one a changed
-// package lifts stays under `lift` alone, though the Runtime, which measures no package, still holds
-// it. A pause the Runtime holds and the report does not know, one that came after the report's read,
-// is a row after the report's: the pair paused anew by another dispatch too.
+// t2. The child brings its whole report in time: the answer is the one of before, member for member,
+// whatever else the Runtime holds. The pair the report lists as paused is its row, with its detail
+// and only once; the one a changed package lifts stays under `lift` alone, though the Runtime, which
+// measures no package, still holds it. So do the three the Runtime may hold beside them: a pause a
+// changed package lifted whose rerun ended by a condition (the report lists it nowhere, the Runtime
+// holds it until a run of the pair succeeds or fails), and an earlier pause of each pair the report
+// lists.
 #[test]
 fn diagnose_core_t2_a_child_in_time_answers_what_it_answered_before() {
     let root = program_root(Some(&declaring(45)));
@@ -485,29 +514,20 @@ fn diagnose_core_t2_a_child_in_time_answers_what_it_answered_before() {
         "runs_grouped": [],
         "failures_grouped": []
     });
-    let same = diagnosed(&root, in_time, whole_runtime(both_pauses()));
-    assert_eq!(same.answer, whole, "{:#}", same.answer);
-    assert!(same.warnings.is_empty(), "{:?}", same.warnings);
-
-    let newer = diagnosed(
-        &root,
-        in_time,
-        whole_runtime(vec![
-            pause(ALIAS, "neutral.newer", "decision:newer"),
-            pause(ALIAS, "neutral.paused", "decision:paused"),
-            pause(OTHER, "neutral.changed", "decision:changed-again"),
-        ]),
-    );
-    let rows = newer.answer["suspended"].as_array().expect("the rows");
-    assert_eq!(rows.len(), 3, "{:#}", newer.answer);
-    assert_eq!(rows[0], before["suspended"][0], "{:#}", newer.answer);
-    assert_eq!(rows[1]["task_id"], json!("neutral.newer"));
-    assert_eq!(rows[2]["task_id"], json!("neutral.changed"));
-    assert_eq!(
-        rows[2]["paused"]["decision_id"],
-        json!("decision:changed-again")
-    );
-    assert!(marks(&newer.answer).is_empty(), "{:#}", newer.answer);
+    let held_on_to = vec![
+        pause(ALIAS, "neutral.let_go", "decision:let_go"),
+        pause(ALIAS, "neutral.paused", "decision:paused-earlier"),
+        pause(OTHER, "neutral.changed", "decision:changed-earlier"),
+    ];
+    for (case, pauses) in [("the same", both_pauses()), ("held on to", held_on_to)] {
+        let diagnosed = diagnosed(&root, in_time, whole_runtime(pauses));
+        assert_eq!(diagnosed.answer, whole, "{case}: {:#}", diagnosed.answer);
+        assert!(
+            diagnosed.warnings.is_empty(),
+            "{case}: {:?}",
+            diagnosed.warnings
+        );
+    }
 }
 
 // t3. What the Runtime did not answer decides `incomplete`. Its refusal of the pauses names
@@ -517,7 +537,7 @@ fn diagnose_core_t2_a_child_in_time_answers_what_it_answered_before() {
 #[test]
 fn diagnose_core_t3_what_the_runtime_did_not_answer_is_what_is_incomplete() {
     let root = program_root(Some(&declaring(45)));
-    let refused = || then_the_rest(ScriptedConnection::new().request(denied), no_candidates);
+    let refused = || then_the_rest(up_to_the_pauses().request(denied), no_candidates);
     let without = diagnosed(&root, late, refused());
     let answer = &without.answer;
     assert_eq!(answer["suspended"], json!([]), "{answer:#}");
@@ -573,7 +593,7 @@ fn diagnose_core_t3_what_the_runtime_did_not_answer_is_what_is_incomplete() {
         &root,
         late,
         then_the_rest(
-            ScriptedConnection::new().request(holding(both_pauses(), 2)),
+            up_to_the_pauses().request(holding(both_pauses(), 2)),
             denied,
         ),
     );
@@ -691,7 +711,7 @@ fn status_of(owner_epoch: OwnerEpoch) -> RuntimeControlPlaneStatus {
 // and the warning says why the Runtime was not asked.
 #[test]
 fn diagnose_core_t5_an_older_runtime_is_not_asked_and_the_child_decides_as_before() {
-    let unasked = || then_the_rest(ScriptedConnection::new(), no_candidates);
+    let unasked = || then_the_rest(up_to_the_pauses(), no_candidates);
     let cut = |state_root: &Path| {
         let mut document = report(state_root);
         document["warnings"] = json!(["ledger_read_incomplete"]);
@@ -740,10 +760,12 @@ fn diagnose_core_t5_an_older_runtime_is_not_asked_and_the_child_decides_as_befor
 }
 
 // t6. A report that came without all of it names what is missing and leaves the diagnosis complete.
-// One whose ledger read stopped before its records were read names every list but its warnings; one
-// whose read only left parts of rows out names none; one that holds no list under a member names
-// that one alone. The Runtime's own list cut at its bound is another matter: `suspended` is then
-// incomplete with the Runtime's total, unless a whole report lists every pause.
+// One whose ledger read stopped before its records were read names every list but its warnings, and
+// the rows are the Runtime's; one whose read only left parts of rows out names none, and one that
+// holds no list under another member names that one alone: both read their lists of pauses, so the
+// rows are the report's and the pause a changed package lifts is no row. The Runtime's own list cut
+// at its bound is another matter: `suspended` is then incomplete with the Runtime's total, unless the
+// report's rows are the answer.
 #[test]
 fn diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_its_total() {
     let root = program_root(Some(&declaring(45)));
@@ -779,21 +801,24 @@ fn diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_i
         .into_iter()
         .filter(|list| *list != "report_warnings")
         .collect::<Vec<_>>();
-    for (case, diagnosed, missing) in [
+    for (case, diagnosed, missing, paused) in [
         (
             "unread",
             diagnosed(&root, unread, whole_runtime(both_pauses())),
             json!(all_but_warnings),
+            json!(["neutral.paused", "neutral.changed"]),
         ),
         (
             "rows in part",
             diagnosed(&root, rows_in_part, whole_runtime(both_pauses())),
             json!([]),
+            json!(["neutral.paused"]),
         ),
         (
             "one list gone",
             diagnosed(&root, one_list_gone, whole_runtime(both_pauses())),
             json!(["held"]),
+            json!(["neutral.paused"]),
         ),
     ] {
         let answer = &diagnosed.answer;
@@ -801,6 +826,7 @@ fn diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_i
             answer["suspended_detail_missing"], missing,
             "{case}: {answer:#}"
         );
+        assert_eq!(json!(paused_ids(answer)), paused, "{case}: {answer:#}");
         assert_eq!(
             answer["suspended_detail_incomplete"],
             json!(true),
@@ -812,12 +838,6 @@ fn diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_i
             "{case}: {:?}",
             diagnosed.warnings
         );
-        let paused = answer["suspended"]
-            .as_array()
-            .expect("the rows")
-            .iter()
-            .any(|row| row["task_id"] == json!("neutral.paused"));
-        assert!(paused, "{case}: the pause is listed: {answer:#}");
     }
 
     let past_the_bound = || {
@@ -831,7 +851,7 @@ fn diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_i
             })
             .collect();
         then_the_rest(
-            ScriptedConnection::new().request(holding(tasks, 257)),
+            up_to_the_pauses().request(holding(tasks, 257)),
             no_candidates,
         )
     };
@@ -843,4 +863,179 @@ fn diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_i
     assert_eq!(answer["incomplete"], json!(true));
     let listed = diagnosed(&root, in_time, past_the_bound());
     assert!(marks(&listed.answer).is_empty(), "{:?}", listed.warnings);
+}
+
+// t7. What `null` and `[]` say in a report whose ledger read ran out of its deadline after it began.
+// A list it did not finish is `null`, or absent, and is named; one that is there and empty was read
+// and is not. Each list is the one and the other in turn. Who is paused follows the two lists a pause
+// is in: the report's row where both were read, the Runtime's rows (they have `in_catalog`) where
+// `lifted` was not. A report that left out `suspended` alone names no list, and the rows are the
+// Runtime's less the pause it has under `lift`. One that read both and found none says that nothing is
+// paused, whatever the Runtime holds on to.
+#[test]
+fn diagnose_core_t7_a_list_the_report_did_not_finish_is_named_and_an_empty_one_is_not() {
+    /// Each list by its name in the answer and the report's member, in the answer's order.
+    const LISTS: [(&str, &str); 7] = [
+        ("packs", "packs"),
+        ("remedies", "remedies"),
+        ("reruns", "reruns"),
+        ("lift", "lifted"),
+        ("repeating", "repeating"),
+        ("clock_slots", "clock_slots"),
+        ("held", "held"),
+    ];
+    let root = program_root(Some(&declaring(45)));
+    for (case, absent) in [("null", false), ("absent", true)] {
+        for unfinished in [0, 1] {
+            let in_part = |state_root: &Path| {
+                let mut document = report(state_root);
+                document["warnings"] = json!(["ledger_read_incomplete"]);
+                for (index, (_, member)) in LISTS.iter().enumerate() {
+                    if index % 2 != unfinished {
+                        document[*member] = json!([]);
+                    } else if absent {
+                        document
+                            .as_object_mut()
+                            .expect("a report is an object")
+                            .remove(*member);
+                    } else {
+                        document[*member] = Value::Null;
+                    }
+                }
+                printed(&document)
+            };
+            let diagnosed = diagnosed(&root, in_part, whole_runtime(both_pauses()));
+            let answer = &diagnosed.answer;
+            let named = LISTS
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| index % 2 == unfinished)
+                .map(|(_, (name, _))| *name)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                answer["suspended_detail_missing"],
+                json!(named),
+                "{case}: {answer:#}"
+            );
+            assert!(answer.get("incomplete").is_none(), "{case}: {answer:#}");
+            let lifted_read = !named.contains(&"lift");
+            let paused: &[&str] = if lifted_read {
+                &["neutral.paused"]
+            } else {
+                &["neutral.paused", "neutral.changed"]
+            };
+            assert_eq!(paused_ids(answer), paused, "{case}: {answer:#}");
+            assert_eq!(
+                answer["suspended"][0].get("in_catalog").is_none(),
+                lifted_read,
+                "{case}: {answer:#}"
+            );
+        }
+    }
+
+    let own_rows_unread = diagnosed(
+        &root,
+        |state_root: &Path| {
+            let mut document = report(state_root);
+            document["suspended"] = Value::Null;
+            printed(&document)
+        },
+        whole_runtime(both_pauses()),
+    );
+    let answer = &own_rows_unread.answer;
+    assert_eq!(paused_ids(answer), ["neutral.paused"], "{answer:#}");
+    assert_eq!(answer["suspended"][0]["in_catalog"], json!(true));
+    assert_eq!(answer["suspended_detail_incomplete"], json!(true));
+    assert_eq!(answer["suspended_detail_missing"], json!([]), "{answer:#}");
+
+    let none_paused = diagnosed(
+        &root,
+        |state_root: &Path| {
+            let mut document = report(state_root);
+            document["suspended"] = json!([]);
+            document["lifted"] = json!([]);
+            printed(&document)
+        },
+        whole_runtime(both_pauses()),
+    );
+    let answer = &none_paused.answer;
+    assert_eq!(answer["suspended"], json!([]), "{answer:#}");
+    assert!(marks(answer).is_empty(), "{answer:#}");
+}
+
+// t8. A Runtime older than its manifest: it declares `runtime-client` 45, cannot decode the request
+// for the pauses and ends the connection at it. The client connects anew, and every later read goes
+// over the new connection, the pauses asked once. They count as not asked: with the child's whole
+// report nothing is incomplete and nothing is warned of, and without one `suspended` alone is
+// incomplete, with `runtime_operation_unsupported` as the warning. Where the new connection reaches
+// another Runtime every later read fails, and the errors page and `failures_grouped`, read before the
+// pauses were asked, are in hand.
+#[test]
+fn diagnose_core_t8_a_runtime_that_ends_the_connection_at_the_pauses_costs_them_alone() {
+    let root = program_root(Some(&declaring(45)));
+    let ended = || up_to_the_pauses().request(|_| ScriptedAnswer::Close);
+    let older = || {
+        vec![
+            ended(),
+            then_the_rest(ScriptedConnection::new(), no_candidates),
+        ]
+    };
+
+    let whole = diagnosed_over(&root, in_time, older());
+    assert_eq!(
+        whole.answer["suspended"],
+        report(Path::new("neutral"))["suspended"],
+        "{:#}",
+        whole.answer
+    );
+    assert!(marks(&whole.answer).is_empty(), "{:#}", whole.answer);
+    assert!(whole.warnings.is_empty(), "{:?}", whole.warnings);
+    assert_eq!(
+        whole.explanations,
+        [asked_for_pauses(), asked_for_candidates()]
+    );
+
+    let without = diagnosed_over(&root, late, older());
+    let mut marked = marks(&without.answer);
+    marked.sort_unstable();
+    assert_eq!(
+        marked,
+        [
+            "incomplete",
+            "suspended_detail_incomplete",
+            "suspended_detail_missing",
+            "suspended_incomplete"
+        ],
+        "{:#}",
+        without.answer
+    );
+    assert_eq!(without.answer["not_run"], json!([]), "{:#}", without.answer);
+    assert_eq!(without.warnings, ["runtime_operation_unsupported"]);
+
+    let other = *IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_owner_epoch()
+        .expect("another owner epoch")
+        .transport();
+    let lost = diagnosed_over(
+        &root,
+        late,
+        vec![ended(), ScriptedConnection::in_other_epoch(other)],
+    );
+    let mut marked = marks(&lost.answer);
+    marked.sort_unstable();
+    assert_eq!(
+        marked,
+        [
+            "incomplete",
+            "runs_grouped_incomplete",
+            "runs_incomplete",
+            "suspended_detail_incomplete",
+            "suspended_detail_missing",
+            "suspended_incomplete"
+        ],
+        "neither the errors page nor failures_grouped: {:#}",
+        lost.answer
+    );
+    assert!(lost.answer.get("not_run").is_none(), "{:#}", lost.answer);
 }
