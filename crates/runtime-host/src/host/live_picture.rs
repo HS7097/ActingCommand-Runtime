@@ -16,7 +16,8 @@
 //! **What the ledger holds.** Five records a picture, all under the press's own request:
 //! `capture.requested`, `artifact.created`, `artifact.verified`, `artifact.pin_recorded` (without it
 //! the frame cleaner never takes the file) and `capture.completed`. Only the later picture's name the
-//! press's action, by which a reader knows it from the earlier one. A picture that was bound and not
+//! press's action (but for the pin, which names none), by which a reader knows it from the earlier
+//! one. A picture that was bound and not
 //! stored has a `capture.failed` instead of the last. A later picture there is none of is one
 //! `live_view_press_after_absent`. A Runtime that is killed leaves an intent that names a frame of
 //! which the ledger says nothing more: whether it was stored is then not known.

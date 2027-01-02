@@ -236,7 +236,8 @@ fn absence(event: &PersistedEvent) -> Option<&str> {
         .and_then(serde_json::Value::as_str)
 }
 
-/// The one frame and the one action every record of `events` names.
+/// The one frame and the one action every record of `events` names; a pin names no action, whatever
+/// the records of what it pins do.
 fn named(events: &[PersistedEvent]) -> (Option<FrameId>, Option<ActionId>) {
     let links = |event: &PersistedEvent| {
         (
@@ -245,7 +246,14 @@ fn named(events: &[PersistedEvent]) -> (Option<FrameId>, Option<ActionId>) {
         )
     };
     let first = links(&events[0]);
-    assert!(events.iter().all(|event| links(event) == first));
+    for event in events {
+        let expected = if event.event_type() == EventType::ArtifactPinRecorded {
+            (first.0, None)
+        } else {
+            first
+        };
+        assert_eq!(links(event), expected, "{:?}", event.event_type());
+    }
     first
 }
 
