@@ -7936,7 +7936,7 @@
           "description": "The shutdown command answered an errcode envelope with errcode not 0 (mumu_manager_control_errcode)."
         },
         "launch_error": {
-          "description": "info reported launch_err_code not 0 (mumu_manager_launch_error)."
+          "description": "info reported launch_err_code not 0 (mumu_manager_launch_error). Since 0.12.205 no Stop gives it."
         },
         "wait_timeout": {
           "description": "The readiness wait for the stopped state expired (mumu_manager_wait_timeout)."
@@ -13746,7 +13746,7 @@
           "description": "The Runtime accepted the takeover, but the device was still with somebody else when the row's wait_seconds were over. The row neither shortens the other's work nor waits on."
         },
         "tap_not_offered": {
-          "description": "The window holds the device, and the capabilities the Runtime answered with the hold do not include a tap."
+          "description": "The window holds the device, and the capabilities the Runtime answered with the hold do not include a tap. No Runtime so far answers so: one without a usable pair of capture and input refuses the takeover with live_view_control_unsupported, which the row passes on."
         },
         "frame_not_shown": {
           "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it."
