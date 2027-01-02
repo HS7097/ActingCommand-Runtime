@@ -1874,7 +1874,8 @@ window, takes control, refreshes, taps once and hands the device back.
   `press.state` is `unknown`, and `press.request_id` finds its records (`events --request`).
 - **The hand-back is the close.** Whatever came, the window is closed once; `handed_back` says whether
   the Runtime confirmed it. After a lost receipt the connection sends nothing more (`close_failed`),
-  and the Runtime returns the device when it ends with the row.
+  and the Runtime returns the device when it ends with the row. A `close_failed` of
+  `live_view_unknown` is a window that had ended by itself, which holds nothing either.
 - **Answered**, numbers, ids and end states only, never an image: `takeover`, `frame`, `press`,
   `taps_sent`, `handed_back` and the close's counts (the operation table's `output`). Success,
   `lab_operation_completed`, is a tap the Runtime committed and a window it closed. Only a Runtime

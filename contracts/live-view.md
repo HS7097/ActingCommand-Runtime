@@ -404,8 +404,7 @@ showing a frame adds no record and gives no authority to act on it.
   (`ac_live_view_control`) opens, renews and closes a device window and sends the instructions of
   "Window control" above, one tap at its caller's point
   ([lab-two-entries.md](lab-two-entries.md) §9.3, "A probe of a window's control"). Since 0.12.183
-  `live-view probe`
-  (`ac_live_view_probe`) sends all four, and no other row does: it opens a view of a device, reads
+  `live-view probe` (`ac_live_view_probe`) sends all four: it opens a view of a device, reads
   its surface for some seconds without copying a picture, renews it each third of its lease and
   closes it, answering numbers and words only ([lab-two-entries.md](lab-two-entries.md) §9.3, "A
   live view probe"; the coordinator's rulings of 12-20 on the probe). Since S2 each completes with
