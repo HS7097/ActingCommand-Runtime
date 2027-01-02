@@ -5268,8 +5268,9 @@ pub(crate) fn agent_words(
 }
 
 /// The rescue module's answer of a row actinglab's parser gave, located from this process: the
-/// root of the running program ([`actingcommand_lab_ops::locate::locate`]). Since 0.12.200 a program
-/// of an A/B installation is refused before any row, `new` too (`locate::refuse_ab_process`).
+/// root of the running program ([`actingcommand_lab_ops::locate::locate`]; since 0.12.205 three rows
+/// go on where that finds none, `install::recover::location`). Since 0.12.200 a program of an A/B
+/// installation is refused before any row, `new` too (`locate::refuse_ab_process`).
 pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator) -> Answered {
     if let Err(refused) = locate::refuse_ab_process(InstallLocation::Status) {
         return Answered::Line(cli_line::failure(&refused, None));
@@ -5294,7 +5295,12 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
             return answered;
         }
     }
-    match actingcommand_lab_ops::locate::locate() {
+    // Since 0.12.205: `undo`, `op resume` and `op status` also find the root of an operation that stopped
+    // while the configuration or the manifest was away (`install::recover`).
+    let host = SystemHost::of(Some(initiator));
+    match locate::this_program()
+        .and_then(|program| install::recover::location(&host, name, &program))
+    {
         Ok(location) => answer(name, params, &location, initiator),
         Err(outcome) => Answered::Line(cli_line::failure(&outcome, None)),
     }

@@ -8,8 +8,9 @@
 //! Before anything changes: the file is read (`--sha`, when given, must be its SHA-256) and the
 //! live build's check-config (`--install-root <root>`) must pass it. Then, while a Runtime runs:
 //! the hold and its guards (they report, never refuse), the formal close, the swap (the file
-//! staged as `actingd.config.json.new-<ms>.part`, the live file kept as
-//! `actingd.config.json.prev-<ms>`, the part renamed in and its SHA-256 checked), the start and
+//! staged as `actingd.config.json.new-<ms>.part`, a copy of the live file kept as
+//! `actingd.config.json.prev-<ms>` and the part renamed over it, so that its path never goes without
+//! a file (since 0.12.205, `super::update::swap_step`), its SHA-256 checked), the start and
 //! its post-start checks (the `config` check against the new file); the operation ends with the
 //! hold kept, and the module reads `alive` and releases it (`crate::rescue`). Without a running
 //! Runtime only the swap runs; the next start reads the new file.
@@ -981,25 +982,29 @@ pub(crate) fn is_cold(operation: &Operation<'_>) -> bool {
 
 /// Workflow #453 S3 fix 1: the state root and the writer lock's wait (`install.lock_wait_ms`) the
 /// undo of a cold `config_replace` `operation` judges by: from the live configuration, or, when
-/// there is none (a swap stopped between its two renames), from the file the swap kept it as (the
-/// input `backup`), so that the undo still puts that file back. A file that cannot be read refuses
-/// `config_unreadable` of `command`, an `install` section that does not read
-/// `install_section_invalid`.
+/// there is none (a swap or an undo of a build before 0.12.205, stopped between its two renames),
+/// from the copy the swap kept of it, so that the undo still puts that file back;
+/// `super::recover::settle` reads it so too. Since 0.12.205 that copy is the one the swap's intent
+/// names below the root as it lies now: the input `backup` names it where the root lay when the
+/// operation began. A file that cannot be read refuses `config_unreadable` of `command`, an `install`
+/// section that does not read `install_section_invalid`.
 pub(crate) fn stopped_target(
     paths: &Paths,
     operation: &Operation<'_>,
     command: InstallLocation,
 ) -> Result<(PathBuf, u64), Outcome> {
     let live = paths.config();
-    let path = if live.exists() {
-        live
-    } else {
-        operation
-            .journal()
-            .inputs
-            .get(BACKUP_INPUT)
-            .and_then(Value::as_str)
-            .map_or(live, PathBuf::from)
+    let swap = operation
+        .journal()
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::SwapFile && step.target == CONFIG_FILE);
+    let path = match swap {
+        Some(swap) if !live.exists() => operation
+            .intent::<SwapIntent>(swap.n)?
+            .old
+            .map_or(live, |old| paths.step(&old)),
+        _ => live,
     };
     let unreadable = || super::refusal(command, InstallRefusal::ConfigUnreadable).path(&path);
     let config = files::read_json::<Value>(&path).map_err(|cause| unreadable().caused_by(cause))?;
@@ -1407,13 +1412,7 @@ pub(crate) fn swap_again(operation: &Operation<'_>, n: usize) -> Result<(), Outc
     let command = operation.journal().kind.location();
     let intent = operation.intent::<SwapIntent>(n)?;
     let dst = paths.step(&intent.dst);
-    super::update::swap(
-        command,
-        &dst,
-        &paths.step(&intent.part),
-        intent.old.as_deref().map(|old| paths.step(old)),
-        || Ok(()),
-    )?;
+    super::update::swap_step(command, paths, &intent, || Ok(()))?;
     if file_is(&dst, Some(intent.sha256.as_str())) {
         Ok(())
     } else {
@@ -1870,7 +1869,9 @@ fn file_record(path: &Path, expected: Option<&str>) -> Record {
 
 /// Workflow #479 INST-H: the done swap `intent` put back as it was before the operation. Fix round
 /// 1: its path never goes without a file: the file there (the operation's version) is copied to its
-/// part again when the part is gone, then the kept file (`old`, the version from before) is renamed
+/// part again when the part is gone (since 0.12.205 whole before it has that name,
+/// [`files::write_copy`]: a stop in its write leaves no half of a part, which every later run would
+/// refuse), then the kept file (`old`, the version from before) is renamed
 /// over it in one replacing rename. A swap that added a file where there was none has its file
 /// renamed over its part (the same bytes), leaving no file there, as before the operation. Then the
 /// part must hold the swap's SHA-256 and the path the replaced file's (no file there when the swap
@@ -1895,7 +1896,7 @@ fn unswap(command: InstallLocation, paths: &Paths, intent: &SwapIntent) -> Resul
                         return Err(refused(&dst));
                     }
                     if !part.exists() {
-                        files::copy_file(&dst, &part)?;
+                        files::write_copy(&part, &files::read_all(&dst)?)?;
                     }
                     if !file_is(&part, Some(intent.sha256.as_str())) {
                         return Err(refused(&part));

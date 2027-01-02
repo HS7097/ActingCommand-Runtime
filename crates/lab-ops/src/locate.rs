@@ -27,6 +27,11 @@
 //! `install_command_refused`, a state root that cannot be told `install_state_root_unresolved` with
 //! the configuration as `config_path` and what kept it unknown.
 //!
+//! Since 0.12.205 the rescue module's `undo`, `op resume` and `op status` go on from there when an
+//! operation stopped while it changed the configuration or the manifest and the file is not at its
+//! path ([`folder_of_place`]; `contracts/install-cli.md`, "Stopped while a file is replaced"); every
+//! other row answers as above.
+//!
 //! Workflow #434 LAB-5F (§8.3; the coordinator's ruling of 2026-11-10 on #434, point 15): the
 //! same places say whether the authoring module is installed ([`authoring_module_from`]), which
 //! since LAB-5F fix 2 (the coordinator's ruling of 2026-11-11) decides only whether its operations
@@ -130,7 +135,7 @@ pub fn locate() -> Result<Location, Outcome> {
 }
 
 /// This process's program, its path canonical; one of an A/B installation is refused.
-fn this_program() -> Result<PathBuf, Outcome> {
+pub fn this_program() -> Result<PathBuf, Outcome> {
     refuse_ab_process(InstallLocation::Status)?;
     std::env::current_exe()
         .and_then(fs::canonicalize)
@@ -263,9 +268,24 @@ pub fn root_of_place(program: &Path) -> Result<Option<PathBuf>, Outcome> {
     Ok(installed_root(program))
 }
 
+/// Since 0.12.205: the folder a program at `program` would have as its install root by the folders it
+/// lies in alone, whether or not `runtime\BUILD-MANIFEST.json` is there; `None` for a place no
+/// installed program has, and a program of an A/B installation is refused ([`refuse_ab_program`]). It
+/// is no answer to where a program acts: the rescue module asks it for a root whose unfinished
+/// operation says why the manifest is not there.
+pub fn folder_of_place(program: &Path) -> Result<Option<PathBuf>, Outcome> {
+    refuse_ab_program(InstallLocation::Status, program)?;
+    Ok(root_folder(program))
+}
+
 /// The install root a program at `program` belongs to by its place alone: a kept build's root,
 /// or a single-location root; `None` for any other place.
 fn installed_root(program: &Path) -> Option<PathBuf> {
+    root_folder(program).filter(|root| root.join(RUNTIME_DIRECTORY).join(BUILD_MANIFEST).is_file())
+}
+
+/// The folder [`installed_root`] holds to the Runtime member's manifest.
+fn root_folder(program: &Path) -> Option<PathBuf> {
     let directory = program.parent()?;
     if directory.file_name() != Some(OsStr::new(RUNTIME_DIRECTORY))
         && directory.file_name() != Some(OsStr::new(TOOLS_DIRECTORY))
@@ -273,20 +293,14 @@ fn installed_root(program: &Path) -> Option<PathBuf> {
         return None;
     }
     let above = directory.parent()?;
-    let installed = |root: &Path| {
-        root.join(RUNTIME_DIRECTORY)
-            .join(BUILD_MANIFEST)
-            .is_file()
-            .then(|| root.to_path_buf())
-    };
     if let Some(builds) = above.parent()
         && builds.file_name() == Some(OsStr::new(BUILDS_DIRECTORY))
         && let Some(install) = builds.parent()
         && install.file_name() == Some(OsStr::new(INSTALL_DIRECTORY))
     {
-        return installed(install.parent()?);
+        return install.parent().map(Path::to_path_buf);
     }
-    installed(above)
+    Some(above.to_path_buf())
 }
 
 /// The absolute `state_root` of the configuration file `config`, else

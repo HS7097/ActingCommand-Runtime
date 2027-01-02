@@ -238,7 +238,10 @@ pub(crate) fn leftovers(words: &[&str], host: &dyn Host) -> Result<Answer, Outco
 }
 
 /// `install status --root <root> [--operation <id>] [--check-rollback]`. Since 0.12.200 a root of the
-/// A/B layout, whose `layout` was `ab` here, is refused as every other command refuses it.
+/// A/B layout, whose `layout` was `ab` here, is refused as every other command refuses it. Since
+/// 0.12.205, only while an operation is unfinished, also `stopped_at` and `next`
+/// (`super::recover::stand`); a configuration or a manifest that is not there keeps nothing else from
+/// being answered.
 pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
     const STATUS: InstallLocation = InstallLocation::Status;
     let flags = Flags::parse_by(words, &STATUS_FLAGS)?;
@@ -256,9 +259,11 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
             return Err(journal::state_invalid(STATUS, paths.state(), Some(cause)));
         }
     };
+    let mut stopped = None;
     let unfinished = match state::read_current(&paths) {
         CurrentState::None => Value::Null,
         CurrentState::Unfinished(current) => {
+            stopped = Some(current.operation_id.clone());
             serde_json::to_value(current).map_err(|error| files::json_failure(&error))?
         }
         CurrentState::Unreadable(cause) => {
@@ -333,7 +338,12 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
     // (`<file>.old-<ms>`): their clients reconnect to use the live build. LAB-DECOUPLE fix 1: and the
     // Lab's programs and ledger readers (`plan::LAB_IMAGES`) still running on one, a resident
     // `actinglab serve --stdio` among them, which goes on with the build before until it ends.
-    let (on_old_images, lab_on_old_images) = match host.processes_under(&paths.root) {
+    let images = host.processes_under(&paths.root);
+    // Since 0.12.205: of an unfinished operation, where it stands and what goes on from there.
+    let stands = stopped.map(|operation_id| {
+        super::recover::stand(host, &paths, &operation_id, images.as_deref().ok())
+    });
+    let (on_old_images, lab_on_old_images) = match images {
         Ok(images) => {
             let mcp = images
                 .iter()
@@ -379,6 +389,12 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
     // names them; absent when there is none.
     if let Some(state) = state.as_ref().filter(|state| !state.without.is_empty()) {
         answer = answer.with("without", &state.without)?;
+    }
+    if let Some((stopped_at, next)) = stands {
+        answer = answer.with("stopped_at", stopped_at)?;
+        if let Some(next) = next {
+            answer = answer.with("next", next)?;
+        }
     }
     if let Some(operation_id) = flags.value("--operation") {
         let operation = Operation::load(host, &paths, operation_id, STATUS)

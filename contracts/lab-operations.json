@@ -3884,7 +3884,7 @@
         {"name": "state_root_installation", "form": "switch", "type": "boolean", "required": false, "note": "#453 S12: also answer state_root {path, installation}, the configured state root and its installation state as the live build's check-config reports it, which starts that program; off by default (no process is started); left out while an installer operation is unfinished"}
       ],
       "help": "Reads the installation's state of this root, or one installer operation's progress.",
-      "output": "the installation's state, or one operation's progress; without, the parts of a build this root does without ([mcp]), only when there is one",
+      "output": "the installation's state, or one operation's progress; without, the parts of a build this root does without ([mcp]), only when there is one; of an unfinished operation also stopped_at, where it stands, and next, what goes on from there",
       "writes": false,
       "irreversible": false,
       "runtime": "offline",

@@ -5,7 +5,8 @@
 //! writer lock, recomputes the plan under it (a different `plan_id` refuses `plan_changed`),
 //! evaluates a rollback's gate again, reads S0, then journals its steps: the ledger verification
 //! when the `ledger` ranges differ, each changed file staged as `<dst>.new-<ms>.part`, swapped
-//! (`tools\` first, a replaced file kept as `<dst>.old-<ms>`), every manifest file verified in
+//! (`tools\` first, a replaced file kept as `<dst>.old-<ms>`; since 0.12.205 a build manifest and the
+//! configuration stay at their path the whole time, [`swap_step`]), every manifest file verified in
 //! place, and the state recorded. Unchanged files are never touched; nothing is deleted but by
 //! the `prune` step that ends an update that succeeded (#503 INST-KEEP, `super::keep`).
 //!
@@ -1250,7 +1251,6 @@ pub(crate) fn run(
                     .intent(n)
                     .map_err(|cause| operation.interrupted(cause))?;
                 let dst = paths.step(&intent.dst);
-                let part = paths.step(&intent.part);
                 if unstarted || !holds(&dst, &intent.sha256) {
                     if let Err(cause) =
                         super::instance_change::check_device_hold(&operation, loaded)
@@ -1278,13 +1278,9 @@ pub(crate) fn run(
                         && verify_tree_after(operation.journal(), n);
                     let host = operation.host();
                     let operation_id = operation.id().to_owned();
-                    let swapped = swap(
-                        command,
-                        &dst,
-                        &part,
-                        intent.old.as_deref().map(|old| paths.step(old)),
-                        || host.between_renames(&operation_id, n),
-                    )
+                    let swapped = swap_step(command, &paths, &intent, || {
+                        host.between_renames(&operation_id, n)
+                    })
                     .and_then(|()| {
                         if verified_later || holds(&dst, &intent.sha256) {
                             Ok(())
@@ -1357,6 +1353,59 @@ fn stays(
         outcome: plan::with_notes(operation.interrupted(refusal), notes),
         text: None,
     }
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "Stopped while a file is replaced"): whether a file a
+/// swap replaces stays at its path the whole time: the root's configuration, and the build manifests,
+/// by which every row finds the root. `dst` is as the swap's intent names it, relative to the root.
+pub(crate) fn stays_in_place(dst: &str) -> bool {
+    dst == state::CONFIG_FILE || is_manifest(dst)
+}
+
+/// The swap `intent` names: [`swap_in_place`] of a replaced file that [`stays_in_place`], else
+/// [`swap`]. `between` runs once the file replaced is kept and the part is not in yet.
+pub(crate) fn swap_step(
+    command: InstallLocation,
+    paths: &Paths,
+    intent: &SwapIntent,
+    between: impl FnOnce() -> Result<(), Outcome>,
+) -> Result<(), Outcome> {
+    let dst = paths.step(&intent.dst);
+    let part = paths.step(&intent.part);
+    match intent.old.as_deref().map(|old| paths.step(old)) {
+        Some(old) if stays_in_place(&intent.dst) => {
+            swap_in_place(command, &dst, &part, &old, between)
+        }
+        old => swap(command, &dst, &part, old, between),
+    }
+}
+
+/// Since 0.12.205: swaps `part` in at `dst` with a copy of the file there kept as `old` first, whole
+/// before it has its name ([`files::write_copy`]), then the part renamed over `dst` in one replacing
+/// rename, so that a stop anywhere leaves a file at `dst`: the one before or the new one. Each half is
+/// done only when it is missing. What is replaced is what the copy holds: another file at `dst` by
+/// then, or another hand's file at `old`, is `build_invalid` of `command` naming `dst`, which stays.
+/// Without a part nothing is done, and the caller's look at `dst` says so.
+fn swap_in_place(
+    command: InstallLocation,
+    dst: &Path,
+    part: &Path,
+    old: &Path,
+    between: impl FnOnce() -> Result<(), Outcome>,
+) -> Result<(), Outcome> {
+    if !part.exists() {
+        return Ok(());
+    }
+    if dst.exists() {
+        if !old.exists() {
+            files::write_copy(old, &files::read_all(dst)?)?;
+        }
+        between()?;
+        if files::read_all(old)? != files::read_all(dst)? {
+            return Err(super::refusal(command, InstallRefusal::BuildInvalid).path(dst));
+        }
+    }
+    files::rename(part, dst)
 }
 
 /// Swaps `part` in at `dst`: a file at `dst` that is not yet the new one is renamed `old` first
