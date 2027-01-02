@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 46] = [
+pub static READ_HERE: [Reads; 49] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -206,6 +206,9 @@ pub static READ_HERE: [Reads; 46] = [
     reads("standby", &["instance", "all"]),
     reads("standby set", &["instance", "package", "expected_version"]),
     reads("standby clear", &["instance", "expected_version"]),
+    // Workflow #526 rest here (since 0.12.205): the application a shared device rests on.
+    reads("standby here set", &["instance", "expected_version"]),
+    reads("standby here clear", &["instance", "expected_version"]),
     // Since 0.12.200: the standby packages of a game root, without a Runtime.
     reads("standby packages", &["root"]),
     // #517 TAKEOVER: an application taken over until a deadline, and handed back by its takeover
@@ -214,11 +217,14 @@ pub static READ_HERE: [Reads; 46] = [
     reads("takeover", &["instance", "minutes", "mode"]),
     reads("handback", &["instance", "takeover"]),
     reads("takeover mode", &["instance", "takeover", "mode"]),
-    // The console's live view, the Lab's probe: one view of a device read for some seconds.
+    // The console's live view, the Lab's probe: one view of a device read for some seconds; since
+    // 0.12.205 also a device window's, and the control of one: taken, refreshed, tapped once at the
+    // caller's point and handed back.
     reads(
         "live-view probe",
-        &["instance", "seconds", "max_fps", "edge"],
+        &["instance", "seconds", "max_fps", "edge", "window"],
     ),
+    reads("live-view control", &["instance", "x", "y", "wait_seconds"]),
     // Workflow #467 RPT-1: the problem report of the errors view; RPT-2: or of one run, by its
     // id.
     reads(

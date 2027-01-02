@@ -29,6 +29,8 @@
 // - hot6_b11: the registry itself replaces the entry it holds, and no other.
 // - hot6_b12: a task that waits, or is set aside, for its runs that kept failing on the phone before does so
 //   no more on the new one, as after a restart; A's go on.
+// - hot6_b13 (since 0.12.205): a request asked for the phone before taps there or nowhere, never on the new
+//   one.
 
 use super::super::super::gate_369_s6c::{pause, send};
 use super::super::super::gate_398_rd1b::{handset_registration, last_availability};
@@ -987,11 +989,59 @@ fn hot6_b8_an_ios_handset_is_bound_prepared_and_let_go_without_a_watch() {
     wait_until(GATE_WAIT, || running.availability().0);
     running.watched(&[]);
 
+    // A window opened on the phone (0.12.205; while work holds it, so that nothing is asked of it) goes
+    // with its binding, as an Android handset's does.
+    #[cfg(windows)]
+    let (watcher, window) = {
+        use crate::tests::gate_live_view_s2::{connection, longest_lease, open_of};
+
+        let watcher = IdentifierIssuer::new().expect("the window's client");
+        let mut granted = None;
+        wait_until(GATE_WAIT, || {
+            let holder = watcher.mint_holder_id().expect("holder");
+            let (held, _, _) = ask(host, RuntimeOperation::acquire_lease(B, holder));
+            if let Some(RuntimeResult::LeaseGranted { token }) = held.result() {
+                granted = Some(token.clone());
+            }
+            granted.is_some()
+        });
+        let window = open_of(
+            host,
+            &watcher,
+            connection(5_135),
+            B,
+            actingcommand_contract::LiveViewRequest {
+                window_for: Some(b),
+                ios_window: true,
+                ..longest_lease()
+            },
+        );
+        let token = granted.expect("the lease on B");
+        let (released, _, _) = ask(host, RuntimeOperation::ReleaseLease { token });
+        assert_eq!(
+            released.state(),
+            RuntimeReceiptState::Completed,
+            "{released:?}"
+        );
+        (watcher, window)
+    };
+
     // The preparation lets its lease go after it wrote what it found: refused until then, asked again.
     wait_until(GATE_WAIT, || {
         let (receipt, _, _) = running.ask_to_bind(To::NoIphone);
         receipt.state() == RuntimeReceiptState::Completed
     });
+    #[cfg(windows)]
+    assert_eq!(
+        crate::tests::gate_live_view_s2::status_of(
+            host,
+            &watcher,
+            crate::tests::gate_live_view_s2::connection(5_135),
+            window.view_id,
+        )
+        .end,
+        Some(actingcommand_contract::LiveViewEnd::InstanceRemoved)
+    );
     assert_eq!(is_bound(), Some(ContractFactValue::Boolean(false)));
     assert_eq!(running.availability(), unavailable(UNBOUND));
     assert_eq!(running.opened(), (0, 0));
@@ -1168,5 +1218,67 @@ fn hot6_b12_a_task_that_failed_on_the_phone_before_waits_no_more_on_the_new_one(
 
     running.binds(To::Other);
     assert_eq!([held(A), held(B)], [waits, [None, None]]);
+    running.host.close().expect("close the host");
+}
+
+// (13) Since 0.12.205. A client asks B's lease while B's session closes for another phone, so that it waits in
+// the queue as the change looks there again: `instance_not_quiet`, B bound as it was, its entry and its watch
+// with it; the client's turn comes and its one tap goes to the phone before. Asked again, the change is made
+// while another request of the client, which named B before it, has not met the queue yet: that one is denied,
+// waits for nothing and taps nowhere. Goes red when a request asked for one phone taps on the other, and when
+// a refusal that comes so late lets the phone go.
+#[test]
+fn hot6_b13_no_request_asked_for_one_phone_taps_on_the_other() {
+    let running = Running::start(To::One);
+    let (host, b) = (&running.host, running.ids[1]);
+    list(host, &[(B, DeviceLinkState::Device)]);
+    let client = Tapper {
+        host,
+        alias: B,
+        id: b,
+        connection: 5721,
+    };
+    *running.table.to.lock().expect("the binding") = To::Other;
+    let change = || {
+        let (receipt, outcome, _) = apply(host, IN_USE, None);
+        (receipt, outcome)
+    };
+    // How often B was tapped, its entry replaced and its binding recorded.
+    let tapped = || {
+        (
+            running.states[1].input_count.load(Ordering::Acquire),
+            running.replaced(),
+            running.bound_devices().len(),
+        )
+    };
+
+    let (asked, (receipt, outcome)) = client.asks_during_the_close(change);
+    assert_eq!(asked.state(), RuntimeReceiptState::Queued, "{asked:?}");
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
+    assert_eq!(
+        problem(outcome),
+        InstanceChangeProblem::InstanceNotQuiet.as_str()
+    );
+    assert_eq!(tapped(), (0, 0, 1), "nothing changed");
+    running.watched(&[B]);
+    assert_eq!(running.opened(), (1, 0));
+    assert!(client.taps_in_turn(&asked), "its turn comes");
+    assert_eq!(tapped(), (1, 0, 1), "on the phone before");
+
+    let (asked, (receipt, outcome)) = client.asks_before(change);
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
+    assert_asked_too_late(host, &asked, "B bound anew");
+    assert!(!client.taps_in_turn(&asked));
+    assert_eq!(
+        host.instance_claims_for_test(B).expect("B's claims"),
+        (None, Vec::new())
+    );
+    assert_eq!(tapped(), (1, 1, 2), "none on the phone after");
+    assert!(host.fatal_error().expect("runtime health").is_none());
     running.host.close().expect("close the host");
 }

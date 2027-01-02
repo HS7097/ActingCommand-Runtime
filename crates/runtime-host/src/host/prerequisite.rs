@@ -471,6 +471,9 @@ fn gate_layer(
     let required_pages = package.gate_entry_pages().ok_or_else(|| {
         ContainedTaskRunError::task(SharedCode::ContainedTaskEntryPagesMissing.as_str())
     })?;
+    if layer == 0 {
+        runtime.first_entry_pages = Some(required_pages.clone());
+    }
     let initial = package
         .recognize_gate_entry(runtime)
         .map_err(|error| fail_recognition(runtime, gate, layer == 0, error))?;

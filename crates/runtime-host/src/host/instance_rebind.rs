@@ -25,10 +25,15 @@
 //!   to no phone had nothing open that could be left. Nothing is waited for and nothing changed. The
 //!   handset need not be paused, and a pause it is under without a deadline stays as it is.
 //! - **A window's separate Android stream** must be closed before the binding can change. Keep
-//!   the display hold across replacement so neither an opening nor a retry can switch phones.
+//!   the display hold across replacement so neither an opening nor a retry can switch phones. An
+//!   iPhone's window (since 0.12.205) has no stream, and its pin and its control go the same way.
 //! - **The session** it keeps is closed under the guard, on a dedicated lease, as a changed application's
 //!   is (`HostShared::close_before_application`). A close lease refused, and a close that leaves its
-//!   resources unconfirmed, which fences the handset as the current rules say, refuse the change.
+//!   resources unconfirmed, which fences the handset as the current rules say, refuse the change. Since
+//!   0.12.205 what waits for the phone is looked at once more after the close, and the registration of the
+//!   phone before sealed with that look (`HostShared::seal_registrations`): a request that joined the queue
+//!   meanwhile refuses the change and is served on the phone before, its session opened again; one that
+//!   comes later on the word of the registration before is denied and never reaches the phone it has now.
 //! - **The records**: its `runtime.instance_bound`, then the configuration facts, as a start of the files
 //!   writes them. No record kind is new. From the first record on a failure is the Runtime's own (fatal):
 //!   it stops, and its next start reads the same two files, which were in place before the apply was
@@ -55,6 +60,7 @@
 mod group;
 mod guarded;
 
+use super::device_membership::LastLook;
 use super::display_stream::DisplayHold;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_edit::EDIT_ADMISSION_WAIT;
@@ -209,10 +215,20 @@ impl HostShared {
                     return Err(refuse(refused));
                 }
             };
-        if let Some(expected) = expected
-            && let Some(refused) =
+        // The last look: what does not refuse here has the registration of the phone before sealed.
+        let waiting = match expected {
+            Some(expected) => {
                 self.finish_binding_checks(&plan, expected, links.is_none(), &admission)?
-        {
+            }
+            None => self.seal_registrations(
+                self.device_key(plan.instance_id),
+                &plan.alias,
+                &[plan.instance_id],
+                LastLook::Registration,
+                false,
+            )?,
+        };
+        if let Some(refused) = waiting {
             drop(config_gate);
             drop(admission);
             return Err(refuse(refused));
@@ -415,18 +431,15 @@ impl HostShared {
         let Some(links) = links else {
             return Ok(Ok((checked, facts, None)));
         };
-        let display = (plan.system == DeviceSystem::Android)
-            .then(|| self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop));
-        if let Some(held) = &display {
-            let kernel = self.execution()?;
-            if !held.closed()
-                || self
-                    .device_aliases(plan.instance_id)?
-                    .iter()
-                    .any(|alias| kernel.display_stream_left(alias) != 0)
-            {
-                return Ok(Err(not_quiet(&plan.alias)));
-            }
+        let display = self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop);
+        let kernel = self.execution()?;
+        if !display.closed()
+            || self
+                .device_aliases(plan.instance_id)?
+                .iter()
+                .any(|alias| kernel.display_stream_left(alias) != 0)
+        {
+            return Ok(Err(not_quiet(&plan.alias)));
         }
         if let Some(refused) = self.close_before_application(
             (plan.instance_id, &plan.alias),
@@ -447,7 +460,7 @@ impl HostShared {
                 ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
             ))));
         }
-        Ok(Ok((checked, facts, display)))
+        Ok(Ok((checked, facts, Some(display))))
     }
 
     /// Module documentation ("Nobody has the phone"): what stands in the way of `plan`'s change, whose

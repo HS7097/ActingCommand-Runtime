@@ -33,24 +33,40 @@
 //!   mapped or read is `lab_live_view_surface_unreadable` with the step and the system's code
 //!   (item 12). A view the header shows `ended` is answered as it is, its end word in `end`, and
 //!   neither renewed nor closed.
+//! - **A device window** (`--window`, since 0.12.205; `contracts/live-view.md`, "Read-only video
+//!   windows"): the same read of the view a console's separate window opens, its `OpenLiveView` with
+//!   `window_for` the application's id, on a connection of its own. It asks the device for a video
+//!   stream and waits in `paused` until the first picture. Only asked of a Runtime whose install
+//!   root's manifest declares `runtime-client` [`WINDOW_REVISION`] or later ([`window_served`]).
+//!   Without `--window` every request and the answer are what they were.
+//!
+//! The row beside it, `live-view control`, takes control of such a window and taps once ([`control`]).
+
+pub mod control;
 
 use crate::cli_line::{self, Exit};
 use crate::codes::{ActingctlCode, LiveViewProbeStep};
 use crate::instance_selector::{self, SelectorMiss};
+use crate::runtime_facts;
+use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    DEFAULT_LIVE_VIEW_TTL_MS, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason, LiveViewOpened,
-    LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState, LiveViewStatusEntry,
+    DEFAULT_LIVE_VIEW_TTL_MS, FrameId, InstanceId, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason,
+    LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState,
+    LiveViewStatusEntry,
 };
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
+use actingcommand_runtime_client::{ClientCode, RuntimeClient, RuntimeClientError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::{Duration, Instant};
 use surface::Surface;
 
 /// The row.
 pub const ROW: &str = "live-view probe";
+/// The `runtime-client` revision from which a Runtime opens a device window (`window_for`).
+pub const WINDOW_REVISION: u64 = 47;
 /// `seconds`: the fewest, the most and the default (the coordinator's rulings of 12-20 on the
 /// probe, item 11).
 pub const MIN_SECONDS: u64 = 1;
@@ -69,25 +85,77 @@ pub const RENEW_EVERY_MS: u64 = DEFAULT_LIVE_VIEW_TTL_MS / 3;
 const MS_PER_SECOND: u64 = 1_000;
 
 /// What the row was asked: the seconds it reads, and the rate and the edge of its view (`None`: the
-/// request's own default).
+/// request's own default); `window`: a device window instead of an ordinary preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asked {
     pub seconds: u64,
     pub max_fps: Option<u32>,
     pub edge: Option<LiveViewEdge>,
+    pub window: bool,
 }
 
 impl Asked {
-    /// The request `OpenLiveView` carries: the rate and the edge asked, the request's own default
-    /// for each not asked, and the default lease, which the probe renews each third of the way.
-    pub fn request(self) -> LiveViewRequest {
+    /// The request `OpenLiveView` carries for the application `instance`: the rate and the edge
+    /// asked, the request's own default for each not asked, and the default lease, which the probe
+    /// renews each third of the way; for a window, `instance` too.
+    pub fn request(self, instance: InstanceId) -> LiveViewRequest {
         let default = LiveViewRequest::default();
         LiveViewRequest {
             edge: self.edge.unwrap_or(default.edge),
             max_fps: self.max_fps.unwrap_or(default.max_fps),
             ttl_ms: DEFAULT_LIVE_VIEW_TTL_MS,
-            window_for: None,
+            window_for: self.window.then_some(instance),
+            ios_window: false,
         }
+    }
+}
+
+/// Whether the Runtime of the install root `root` opens a device window ([`served_from`],
+/// [`WINDOW_REVISION`]).
+pub fn window_served(root: Option<&Path>) -> Result<(), Failure> {
+    served_from(
+        root,
+        WINDOW_REVISION,
+        ContractLocation::LiveViewOpen,
+        "the install root's Runtime does not declare runtime-client 47 or later, which opens a \
+         device window: update the Runtime, or probe an ordinary preview without --window",
+    )
+}
+
+/// Whether the `runtime\BUILD-MANIFEST.json` of the install root `root` declares `runtime-client`
+/// `revision` or later (`runtime_facts::runtime_client_max`; the Runtime itself carries no revision
+/// a client could read, and an earlier one ends the connection at the request). Any other root is
+/// refused before anything is sent, as `task_lift::lift_served` refuses it:
+/// `runtime_operation_unsupported` with the operation `asked`, caused by `install_root_unresolved`
+/// without a root and by `install_build_manifest_unreadable` when the manifest cannot be read.
+fn served_from(
+    root: Option<&Path>,
+    revision: u64,
+    asked: ContractLocation,
+    text: &str,
+) -> Result<(), Failure> {
+    let unsupported =
+        || Outcome::new(ClientCode::RuntimeOperationUnsupported).operation(asked.location());
+    let refused = |outcome: Outcome| Failure {
+        outcome,
+        text: Some(text.to_owned()),
+        answer: None,
+    };
+    let Some(root) = root else {
+        return Err(refused(
+            unsupported().caused_by(Outcome::new(ActingctlCode::InstallRootUnresolved)),
+        ));
+    };
+    match runtime_facts::runtime_client_max(root) {
+        Ok(Some(max)) if max >= revision => Ok(()),
+        Ok(_) => Err(refused(unsupported())),
+        Err(cause) => Err(refused(
+            unsupported().caused_by(
+                Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
+                    .path(runtime_facts::manifest_of(root))
+                    .caused_by(cause),
+            ),
+        )),
     }
 }
 
@@ -153,19 +221,18 @@ impl Failure {
 /// `asked.seconds` by `clock`, the view closed. The answer: `{instance, view_id, read_ms,
 /// frames_seen, fps_milli, sizes, session_aliases, states, fps_cap, fps_cap_reason, source,
 /// capture_backend, frames_delivered, frames_dropped, heartbeat_max_gap_ms, torn_reads,
-/// surface_bytes, renewals, end?, view?}`: numbers and words, never a pixel.
+/// surface_bytes, renewals, end?, view?}`: numbers and words, never a pixel; of a device window also
+/// `window: true`. A window needs `client` to be a connection of its own: a receipt it loses ends
+/// every further use of it.
 pub fn probe(
     client: &RuntimeClient,
     selector: &str,
     asked: Asked,
     clock: &dyn ProbeClock,
 ) -> Result<Map<String, Value>, Failure> {
-    let status = client.status().map_err(|error| Failure::runtime(&error))?;
-    let alias = instance_selector::select(status.instances(), selector)
-        .map(|instance| instance.instance_alias().to_owned())
-        .map_err(|miss| missed(miss, selector))?;
+    let (alias, instance) = resolved(client, selector)?;
     let opened = client
-        .open_live_view(&alias, asked.request())
+        .open_live_view(&alias, asked.request(instance))
         .map_err(|error| Failure::runtime(&error))?;
     // The surface is given up (unmapped) once the read ends, before anything else is sent.
     let watched = Surface::open(&opened.surface.name)
@@ -186,9 +253,10 @@ pub fn probe(
             return Err(failure);
         }
     };
+    let answer_of = |tally: &Tally, view| answered(&alias, &opened, asked.window, tally, view);
     // A view that ended by itself is neither renewed nor closed: its end is the answer's.
     if tally.end.is_some() {
-        return answered(&alias, &opened, &tally, None);
+        return answer_of(&tally, None);
     }
     let view = match client.live_view_status(Some(opened.view_id)) {
         Ok(read) => read
@@ -205,10 +273,10 @@ pub fn probe(
         Ok(closed) => {
             tally.frames_delivered = closed.frames_delivered;
             tally.frames_dropped = closed.frames_dropped;
-            answered(&alias, &opened, &tally, view)
+            answer_of(&tally, view)
         }
         Err(error) => {
-            let answer = answered(&alias, &opened, &tally, view)?;
+            let answer = answer_of(&tally, view)?;
             Err(Failure {
                 answer: Some(answer),
                 ..Failure::runtime(&error)
@@ -324,11 +392,14 @@ enum HeaderBeat {
 }
 
 /// The members of one frame the probe counts: its number, its picture's size and the device's,
-/// and the application whose session took it.
+/// and the application whose session took it. Its geometry's number and the capture's id tell the
+/// frame a refresh answered ([`control`]).
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 struct FrameSeen {
+    frame_id: Option<FrameId>,
     frame_seq: u64,
+    geometry_seq: u64,
     width: u32,
     height: u32,
     device_width: u32,
@@ -372,6 +443,14 @@ fn unreadable(alias: &str, failed: Unreadable) -> Failure {
         )),
         answer: None,
     }
+}
+
+/// The alias and the id of the application `selector` names, after one `Status` read.
+fn resolved(client: &RuntimeClient, selector: &str) -> Result<(String, InstanceId), Failure> {
+    let status = client.status().map_err(|error| Failure::runtime(&error))?;
+    instance_selector::select(status.instances(), selector)
+        .map(|instance| (instance.instance_alias().to_owned(), instance.instance_id()))
+        .map_err(|miss| missed(miss, selector))
 }
 
 /// An instance selector that names no instance, or more than one.
@@ -590,6 +669,8 @@ struct StateSpan {
 #[derive(Debug, Serialize)]
 struct Answer<Backend> {
     instance: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<bool>,
     view_id: u64,
     read_ms: u64,
     frames_seen: u64,
@@ -614,15 +695,18 @@ struct Answer<Backend> {
 }
 
 /// The answer's members for `alias`'s view `opened`, as `tally` counted it, with the Runtime's own
-/// read of it (`view`) when there is one.
+/// read of it (`view`) when there is one; `window` whether the view is a device window, which the
+/// answer then says.
 fn answered(
     alias: &str,
     opened: &LiveViewOpened,
+    window: bool,
     tally: &Tally,
     view: Option<LiveViewStatusEntry>,
 ) -> Result<Map<String, Value>, Failure> {
     let answer = Answer {
         instance: alias.to_owned(),
+        window: window.then_some(true),
         view_id: opened.view_id,
         read_ms: tally.read_ms(),
         frames_seen: tally.frames_seen,
@@ -664,7 +748,12 @@ fn answered(
         end: tally.end,
         view,
     };
-    match serde_json::to_value(&answer) {
+    encoded(&answer)
+}
+
+/// The members of a row's `answer`.
+fn encoded(answer: &impl Serialize) -> Result<Map<String, Value>, Failure> {
+    match serde_json::to_value(answer) {
         Ok(Value::Object(members)) => Ok(members),
         _ => Err(Failure {
             outcome: Outcome::new(ActingctlCode::ActingctlOutputFailed),
@@ -722,7 +811,9 @@ mod surface {
                 Ok(MetaRead::Frame(read)) => {
                     let read = *read;
                     Ok(FrameBeat::Read(FrameSeen {
+                        frame_id: read.meta.frame_id,
                         frame_seq: read.frame_seq,
+                        geometry_seq: read.geometry_seq,
                         width: read.meta.image.width(),
                         height: read.meta.image.height(),
                         device_width: read.meta.device.width(),

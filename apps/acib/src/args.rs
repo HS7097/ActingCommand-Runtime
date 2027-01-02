@@ -9,7 +9,7 @@
 //! acib images      <device>                                [--timeout-ms <ms>]
 //! acib apps        <device> --contains <text> [--max-matching <m>] [--timeout-ms <ms>]
 //! acib screenshot  <device> --out <file|-> [--via <way>]   [--timeout-ms <ms>]
-//! acib orientation <device> [--via <reader>]               [--timeout-ms <ms>]
+//! acib orientation <device> [--via <reader>] [--usb-only]  [--timeout-ms <ms>]
 //! acib running     <device> --bundle <id>                  [--timeout-ms <ms>]
 //! acib launch      <device> --bundle <id> [--relaunch] [--via <launcher>] [--timeout-ms <ms>]
 //! acib stop        <device> --bundle <id> [--via appservice] [--signal <signal>] [--wait-ms <ms>]
@@ -84,8 +84,9 @@
 //! `--device-key`, either of `--device-key` and `--key-salt-env` without the other, a key or a
 //! variable name that cannot be one, a bundle identifier that cannot be one, an option the
 //! command does not take.
-//! `--usb-only` requires the key and salt variable on `hid-probe` or `stream`, never
-//! a mux number or `--leave-on`. Only `stream --usb-only` takes `--verify-decode`.
+//! `--usb-only` requires the key and salt variable on `hid-probe`, `stream`, `orientation` or one of
+//! the four gestures ([`USB_ONLY_COMMANDS`]), never a mux number or `--leave-on`. Only
+//! `stream --usb-only` takes `--verify-decode`.
 
 use crate::answer::{CommandName, Expected, Reader, ServiceWay, Signal, StopWay, Way};
 use crate::gesture::{self, StreamWays, Streams, TouchOptions, TouchRequest};
@@ -112,6 +113,17 @@ pub const STANDARD_OUTPUT: &str = "-";
 const RELAUNCH: &str = "--relaunch";
 /// (ACIB-WAYS) The flag of `stream` that leaves the stream on; it takes no value.
 const LEAVE_ON: &str = "--leave-on";
+/// The commands that take `--usb-only`, a flag without a value: the two that read or show the screen
+/// stream, and (since 0.12.205) the read before a gesture and the gestures.
+const USB_ONLY_COMMANDS: [&str; 7] = [
+    "hid-probe",
+    "stream",
+    "orientation",
+    "tap",
+    "long-tap",
+    "swipe",
+    "drag",
+];
 /// How long `probe` waits for each way when `--wait-ms` does not say.
 pub const DEFAULT_WAIT_MS: u64 = 4_000;
 /// (ACIB-3d) How long `stop` waits for the answers to its kill requests, of a way that asks for
@@ -488,7 +500,7 @@ pub fn parse(arguments: &[String]) -> Option<Invocation> {
             continue;
         }
         if option == "--usb-only" {
-            if options.usb_only || !matches!(command.as_str(), "hid-probe" | "stream") {
+            if options.usb_only || !USB_ONLY_COMMANDS.contains(&command.as_str()) {
                 return None;
             }
             options.usb_only = true;
@@ -2855,6 +2867,41 @@ mod tests {
             line[0] = "release";
             assert!(request(&line).is_none());
         }
+        // Since 0.12.205 the read before a gesture and the four gestures take it too: of a phone
+        // named by its key, once, and nothing else of their line changes.
+        let keyed = [
+            "--device-key",
+            VECTOR_KEY,
+            "--key-salt-env",
+            SALT_VARIABLE,
+            "--frame",
+            "750x1334",
+            "--orientation",
+            "portrait",
+        ];
+        for gesture in &gestures {
+            let line = with(gesture, &keyed);
+            let over_usb = with(&line, &["--usb-only"]);
+            assert!(!request(&line).unwrap().target().unwrap().usb_only());
+            assert!(request(&over_usb).unwrap().target().unwrap().usb_only());
+            assert_eq!(ways_of(&over_usb), ways_of(&line));
+            assert!(request(&with(&over_usb, &["--usb-only"])).is_none());
+            assert!(request(&with(&with(gesture, &frame), &["--usb-only"])).is_none());
+        }
+        let orientation = [
+            "orientation",
+            "--via",
+            "springboard",
+            "--usb-only",
+            "--device-key",
+            VECTOR_KEY,
+            "--key-salt-env",
+            SALT_VARIABLE,
+        ];
+        assert!(request(&orientation).unwrap().target().unwrap().usb_only());
+        assert!(request(&["orientation", "--device", "4", "--usb-only"]).is_none());
+        let screenshot = with(&["screenshot", "--out", "-"], &orientation[3..]);
+        assert!(request(&screenshot).is_none());
         assert_eq!(
             request(&["stream", "--device", "4"]),
             Some(Request::Stream {

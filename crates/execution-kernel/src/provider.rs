@@ -2083,6 +2083,10 @@ pub struct ProviderDiscoveredInstance {
     /// Present while `running`; otherwise only when reported.
     pub adb_port: Option<u16>,
     pub running: bool,
+    /// Since 0.12.205: the vendor's tool denies that Android started although its own state says that
+    /// the start finished and gives an ADB port
+    /// (`actingcommand_device::DiscoveredMumuInstance::denied_although_started`); `running` is false.
+    pub denied_although_started: bool,
     pub android_version: Option<String>,
 }
 
@@ -2282,13 +2286,15 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
     /// input"): read-only, the orientation of the interface of the instance's iOS handset for a
     /// frame of `width` x `height`, the one the coordinate input about to be sent was decided on;
-    /// what is in front is not asked. Opens no device session. Providers without an iOS handset
-    /// keep this refusal.
+    /// what is in front is not asked. Since 0.12.205 an input of a person's window asks it of a
+    /// phone listed over USB alone (`usb_only`). Opens no device session. Providers without an iOS
+    /// handset keep this refusal.
     fn observe_ios_orientation(
         &self,
         _instance_alias: &str,
         _width: u32,
         _height: u32,
+        _usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         Err(DeviceError::transient(
             "iOS orientation observation unsupported by this provider",
@@ -2308,6 +2314,47 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     ) -> DeviceResult<actingcommand_device::IosFront> {
         Err(DeviceError::transient(
             "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
+    /// Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-binding.md`, "An iOS handset", "The
+    /// application in front"): read-only, whether the instance's assigned application is in front of
+    /// its iOS handset, of either shape: the read [`Self::observe_foreground_application`] makes of
+    /// such a handset, in the device layer's own answers, so that an application that is not in front
+    /// is told from no answer. Opens no device session. Providers without an iOS handset keep this
+    /// refusal.
+    fn observe_ios_application_front(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        Err(DeviceError::transient(
+            "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): read-only, whether the
+    /// instance's iOS handset is plugged into this host now, and the number of that connection. It
+    /// asks this host's device service alone and opens no device session. Providers without an iOS
+    /// handset keep this refusal.
+    fn observe_ios_cable(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosCable> {
+        Err(DeviceError::transient(
+            "iOS cable observation unsupported by this provider",
+        ))
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): read-only, whether the
+    /// instance's iOS handset streams its screen now; whose stream it is, the phone does not tell.
+    /// Nothing is started or stopped and no device session is opened. Providers without an iOS
+    /// handset keep this refusal.
+    fn observe_ios_screen_stream(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        Err(DeviceError::transient(
+            "iOS screen stream observation unsupported by this provider",
         ))
     }
 
@@ -2352,12 +2399,37 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
-    /// Since 0.12.200: the name the emulator under the instance's number has now, from one
-    /// [`Self::read_instance_state`], for a caller that needs nothing else of it; `None` when the
-    /// answer names none.
-    fn read_instance_name(&self, instance_alias: &str) -> DeviceResult<Option<String>> {
+    /// Since 0.12.200: which emulator is under the instance's number now, by the name in the answer
+    /// (`None` when it names none), from one [`Self::read_instance_state`] made for that alone;
+    /// since 0.12.205 the whole answer, which a start also asks whether that emulator is up.
+    fn read_instance_identity(&self, instance_alias: &str) -> DeviceResult<InstanceState> {
         self.read_instance_state(instance_alias)
-            .map(|state| state.instance_name)
+    }
+
+    /// Since 0.12.205 (`contracts/emulator-control.md`, "A status that contradicts itself"): one ADB
+    /// probe of a discovery-bound instance at `adb_port`, the port its vendor's tool reports, whether
+    /// or not the instance is bound to it: [`Self::probe_adb_baseline_until`]'s `ensure_device`, by
+    /// the same deadline and stop. `Ok` means adbd answered there. Binds nothing and opens no device
+    /// session. Providers without an instance-control surface keep this typed refusal.
+    fn probe_reported_adb_until(
+        &self,
+        _instance_alias: &str,
+        _adb_port: u16,
+        _deadline: std::time::Instant,
+        _stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        Err(
+            DeviceError::fatal("reported ADB port probe unsupported by this provider")
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    ExecutionKernelLocation::EmulatorControlSupport,
+                )
+                .with_diagnostic_context(
+                    "execution_backend_provider",
+                    ContractLocation::ReadInstanceState,
+                    DeviceErrorSensitivity::Sensitive,
+                ),
+        )
     }
 
     /// Completes or reverts the discovery binding of an instance after emulator control:

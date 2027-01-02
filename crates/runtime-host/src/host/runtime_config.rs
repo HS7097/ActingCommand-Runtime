@@ -724,13 +724,15 @@ impl HostShared {
             ConfigHostLocation::ConfigureSettings,
         )?
         .values()
-        .map(|registered| (registered.instance_id, registered.instance_alias.clone()))
+        .cloned()
         .collect::<Vec<_>>();
-        for (instance_id, instance_alias) in registered {
-            if identity_text(&instance_id, ConfigHostLocation::ConfigureSettings)? == instance {
+        for named in registered {
+            if identity_text(&named.instance_id, ConfigHostLocation::ConfigureSettings)? == instance
+            {
                 return Ok(Some(super::backend_switch::BackendSwitchPlan {
-                    instance_id,
-                    instance_alias,
+                    instance_id: named.instance_id,
+                    instance_alias: named.instance_alias.clone(),
+                    named,
                     from,
                     to,
                 }));

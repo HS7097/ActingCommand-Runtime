@@ -15,6 +15,8 @@
 //!   release, `outcome-guard release <version>` (the release build runs it) also needs the
 //!   release's file `released/<version>.json` and, from v0.13.0 on, no pending entry (a
 //!   final of the 0.12 series may carry pending entries; coordinator decision of 2026-10-19);
+//!   since 0.12.205 a release candidate of any version has none either, and the vocabularies
+//!   are asked as the codes and locations are (coordinator ruling of 2027-01-02);
 //! - G7 key table and vocabularies = catalog (A1);
 //! - G8 naming and prefixes (A1);
 //! - G9 the fragments merge, and the released contract holds (A1), the ladder class included
@@ -764,6 +766,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         item: Some("fence_behind"),
         checks: &[Check::G5],
         reason: "standing: devices bind and devices unbind tell a binding the Runtime refused for a fence, which its next start takes, from one refused while somebody has the phone (Workflow #513 hot slice 6; contracts/device-binding.md, \"Choosing a device\"), by a code of the runtime host, which lab-ops does not depend on; this one function spells it",
+    },
+    AllowEntry {
+        path: "crates/lab-ops/src/live_view_probe/control.rs",
+        item: Some("frame_stale"),
+        checks: &[Check::G5],
+        reason: "standing: live-view control sends a refresh once more, before its one tap, only when the Runtime refused it for the age of its frame (contracts/lab-two-entries.md section 9.3, \"A probe of a window's control\"), a code of the runtime host, which lab-ops does not depend on; this one function spells it",
     },
     AllowEntry {
         path: "crates/runtime-client/src/client.rs",

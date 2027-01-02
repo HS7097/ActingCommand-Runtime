@@ -590,6 +590,7 @@ impl ExecutionBackendProvider for FakeProvider {
                 adb_host: adb_port.map(|_| "127.0.0.1".to_owned()),
                 adb_port,
                 running: adb_port.is_some(),
+                denied_although_started: false,
                 android_version: None,
             }],
         })

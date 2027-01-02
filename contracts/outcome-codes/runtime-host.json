@@ -6907,16 +6907,18 @@
       "layer": "host",
       "uncertain": true,
       "values": {
+        "launch_error_code": "optional",
+        "elapsed_ms": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "An emulator start reached the running state and its reported ADB port was bound, but adbd on that port did not answer within the ADB wait, or a shutdown request ended the wait. The launch was made and the emulator most likely runs; whether the instance becomes usable is not confirmed. No connection preparation, device.connected fact or startup package follows, and the binding keeps the reported port. A restart whose Stop was confirmed fails with this code as it stands.",
+      "description": "An emulator start reached the running state and its reported ADB port was bound, but adbd on that port did not answer within the ADB wait, or a shutdown request ended the wait. The launch was made and the emulator most likely runs; whether the instance becomes usable is not confirmed. No connection preparation, device.connected fact or startup package follows, and the binding keeps the reported port. A restart whose Stop was confirmed fails with this code as it stands. launch_error_code is there when MuMuManager still carried a launch error for the instance although it said that the start finished; elapsed_ms is then the whole time the start was waited for.",
       "common_causes": "adbd inside the emulator came up slowly after MuMuManager reported the instance running, or the host's adb could not connect to the reported port.",
       "handling": "Do not send another start or restart blindly: the emulator was already launched. Read the raw_text of the foreign_other_error link for the port, the time waited, whether a shutdown ended the wait and the last ADB error. Then run a self-check (actinglab emu selfcheck): it reads the emulator's status and, once ADB answers, prepares the instance without another start. The emulator watch does the same by itself while emulator_control.watch_enabled is true and no pause holds the instance. Start or restart only when that check finds the emulator stopped or ADB still silent."
     },
@@ -6975,17 +6977,18 @@
         "process_started": "optional",
         "stage": "optional",
         "device_category": "optional",
+        "launch_error_code": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A MuMuManager start or stop of an emulator instance failed for a reason other than an expired readiness wait. Unless MuMuManager could not be run at all, the command was sent and whether it still took effect is not confirmed. On the receipt, stage names the step that failed and device_category its kind; the ledger's runtime.failed record carries device_category but keeps its lifecycle stage in stage, and names the step in its diagnostic detail. As a caused_by link it is no failure of its own: under emulator_control_timeout_settled the step counted as done, and under emulator_restart_stop_failed or emulator_restart_start_failed it names the failed phase and carries neither value.",
-      "common_causes": "MuMuManager could not be run, did not answer within its time bound, exited with an error (exit_code) or answered an error envelope; the instance reported a launch error; or a status read during a stop was refused.",
+      "description": "A MuMuManager start or stop of an emulator instance failed for a reason other than an expired readiness wait. One such reason is still reported only when that wait has expired: MuMuManager's own launch time-out (launch_error_code) does not end a start's wait, since the emulator may come up after it, and fails the start at the end of the wait, elapsed_ms being the whole time. Unless MuMuManager could not be run at all, the command was sent and whether it still took effect is not confirmed. On the receipt, stage names the step that failed and device_category its kind; the ledger's runtime.failed record carries device_category but keeps its lifecycle stage in stage, and names the step in its diagnostic detail. As a caused_by link it is no failure of its own: under emulator_control_timeout_settled the step counted as done, and under emulator_restart_stop_failed or emulator_restart_start_failed it names the failed phase and carries neither value.",
+      "common_causes": "MuMuManager could not be run, did not answer within its time bound, exited with an error (exit_code) or answered an error envelope; a started instance reported a launch error (launch_error_code, MuMuManager's own), which for MuMuManager's own launch time-out fails the start only when the instance had not come up by the end of its readiness wait; or a status read during a stop was refused.",
       "handling": "Do not send the start or stop again blindly. Read stage, exit_code and the raw_text of the foreign_mumu_manager_error or foreign_other_error link: with an exit_code, or with the stage mumu_manager_timeout, the command was sent and may have worked. Then read the instance's present state (actinglab emu selfcheck reads the emulator's status). If the wanted state holds, send nothing more; otherwise correct what the link names and send the control once. Under emulator_control_timeout_settled there is nothing to do."
     },
     "emulator_control_instance_unconfirmed": {
@@ -24339,6 +24342,26 @@
       "common_causes": "A placement, memory or ordering constraint blocked the pre-stop check.",
       "handling": "Review the linked gate reason and remaining ladder results. Resolve the constraint before relying on another restart."
     },
+    "recovery_rung_skipped_not_in_front": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "Recovery skipped the return-home rung on a device that several applications share, because the instance's own application was not in front. The return-home package was not run and nothing was pressed. The recovery looks before every run of the package, one after a wait too.",
+      "common_causes": "Another application of the device took its turn before the recovery got the device, or a person opened one while the recovery waited. A device that does not say what is in front is read the same way until the recovery has seen the application in front, or has restarted it, while it holds the device.",
+      "handling": "None for the skip itself: the climb goes on to its next rung. An application restart after this one stops the other applications and starts the instance's own; read its result. A climb with no such rung left ends exhausted with this code as its cause."
+    },
     "recovery_emulator_start_hand_off_refused": {
       "category": "warning",
       "ladder_class": "none",
@@ -25065,6 +25088,30 @@
       "description": "An emulator status or name read failed or was inconclusive. At check_emulator_name the host could not confirm the name and keeps its previous conclusion. A failed read alone establishes neither that the emulator stopped nor that its identity changed.",
       "common_causes": "The provider failed to answer during a check, watch or control operation, a reply lacked a name, or the follow-up read could neither confirm a different name nor establish the expected one.",
       "handling": "Check the enclosing operation and obtain a fresh process and endpoint reading. Do not start another emulator because a read failed."
+    },
+    "emulator_status_contradictory": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "launch_error_code": "required",
+        "adb_port": "required",
+        "running": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The emulator's vendor tool says that the Android of the instance's emulator has not started and still carries the launch error launch_error_code, while its own state says that the start finished and it gives adb_port. The Runtime asked ADB at that port. running true: ADB answered, and the emulator is taken as running and used as any other. running false: ADB did not answer, and the emulator is taken as not running, as the tool says; the caused_by link is ADB's failure. Recorded once for as long as the tool goes on so and ADB's answer stays the same.",
+      "common_causes": "The launch took longer than the vendor tool's own bound, so the tool noted a launch time-out, but the emulator came up afterwards. The tool keeps that error until the emulator is next shut down.",
+      "handling": "With running true there is nothing to do: work goes on, and a normal stop and start at a quiet moment clears the tool's error. With running false, look at the emulator: its start may still be going on or it may hang; the watch asks ADB again at every poll and uses the emulator once it answers, and it starts no second one. Restart the emulator only when it stays so."
     },
     "emulator_name_mismatch": {
       "category": "error",
@@ -27699,6 +27746,30 @@
       "description": "A gesture point falls outside the image of the refreshed control frame.",
       "common_causes": "The point includes a window border, padding or a scaling offset, or one endpoint of a swipe lies beyond the picture.",
       "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height; do not clamp them to the edge."
+    },
+    "live_view_phone_unready": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "live_view_phone_state": "required",
+        "ios_front_problem": "optional",
+        "acib_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The iPhone of alias was looked at and is not as its window needs it; live_view_phone_state says what of it. At live_view_open no window opened. At live_view_control the controller's refresh or gesture was not carried out and the control was given back, except for unread: a look without an answer leaves the control where it is. Nothing was sent to the phone's screen. A pause or a run of the application is not touched.",
+      "common_causes": "The cable is out or was out meanwhile, or the phone is reached over the network alone. For screen_streamed: another program on this or another computer streams the phone's screen, or a Runtime that was killed in the middle of a gesture left its stream on the phone.",
+      "handling": "Read live_view_phone_state. For not_on_usb and plugged_again plug the phone in, unlock it and take control again. For screen_streamed end the program that streams the screen; if there is none, the next gesture of a run of this application, or a safe reset of it, stops every stream of the phone. For stream_unknown and unread see ios_front_problem and acib_problem where present, check that the phone is unlocked and trusted, then try again; under control after unread, refresh. A look that could not be ended fences the instance instead (instance_resources_fenced, caused by this code) and waits for a person: run its self-check."
     },
     "live_view_surface_mapped": {
       "category": "info",

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #526 standby (since 0.12.193; `contracts/lab-two-entries.md` §9.3, "The standby
-//! package"): the MCP face of the core rows `standby`, `standby set`, `standby clear` and (since
-//! 0.12.200) `standby packages`. The tools this build generates from the operation table it embeds: no
-//! Runtime, no child, no clock.
+//! package"): the MCP face of the core rows `standby`, `standby set`, `standby clear`, (since
+//! 0.12.200) `standby packages` and (since 0.12.205) `standby here set` and `standby here clear`. The
+//! tools this build generates from the operation table it embeds: no Runtime, no child, no clock.
 //!
 //! - `sb_l4_the_tools_have_the_rows_names_and_parameters`: each row is offered as the tool of its name
 //!   in the core module's list, its input schema has exactly the row's parameters in their order, no
 //!   other member, and requires what the row requires; `standby` and `standby packages` read only and
-//!   are served by a `serve` child, which reads packages; the two that write are served in this
+//!   are served by a `serve` child, which reads packages; the four that write are served in this
 //!   process and are not destructive.
 
 use crate::tools::{self, Catalog, Listing, Serving};
@@ -30,7 +30,7 @@ fn sb_l4_the_tools_have_the_rows_names_and_parameters() {
     let table = table::operation_table().expect("the operation table this build embeds reads");
     let catalog = Catalog::of(&table).expect("the table's tools are generated");
     let listed = catalog.listed(&Listing::Named(vec![OperationModule::Core]), &unrooted);
-    let rows: [(&str, &str, Serving, Names, Names); 4] = [
+    let rows: [(&str, &str, Serving, Names, Names); 6] = [
         (
             "standby",
             "ac_standby",
@@ -48,6 +48,20 @@ fn sb_l4_the_tools_have_the_rows_names_and_parameters() {
         (
             "standby clear",
             "ac_standby_clear",
+            Serving::Core,
+            &["instance", "expected_version"],
+            &["instance"],
+        ),
+        (
+            "standby here set",
+            "ac_standby_here_set",
+            Serving::Core,
+            &["instance", "expected_version"],
+            &["instance"],
+        ),
+        (
+            "standby here clear",
+            "ac_standby_here_clear",
             Serving::Core,
             &["instance", "expected_version"],
             &["instance"],

@@ -207,7 +207,9 @@ fn whole_answer(request: &str) -> Option<String> {
     let list = |rows: &str| format!("OKAY{:04x}{rows}", rows.len());
     match request {
         "host:version" => Some("OKAY00040029".to_owned()),
-        "host:devices" => Some(list("127.0.0.1:16384\tdevice\n127.0.0.1:16416\tdevice\n")),
+        "host:devices" => Some(list(
+            "127.0.0.1:16384\tdevice\n127.0.0.1:16416\tdevice\nworkstation:16384\tdevice\n",
+        )),
         "host:list-forward" => Some(list("127.0.0.1:16384 tcp:41234 localabstract:tool\n")),
         // The port it bound, behind its length.
         _ if request.contains(":forward:") => Some("OKAYOKAY000541234".to_owned()),

@@ -22,6 +22,9 @@ mod tests {
     // EMU-BIND A and C (0.12.28): a Start's failed `info` read is no observation yet, and a
     // failure carries the failing read's own text.
     mod gate_emu_bind;
+    // Since 0.12.205: a launch that passed the vendor tool's own bound and came up, or never did,
+    // and a Stop whose answers still carry that launch's code.
+    mod gate_emu_start_timeout;
     // Workflow #511 HOSTDESK-1 (0.12.114): where a host program runs, read through a fake
     // desktop system.
     mod gate_511_hostdesk1;

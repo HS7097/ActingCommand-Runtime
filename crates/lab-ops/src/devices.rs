@@ -276,10 +276,10 @@ pub enum AdbRun {
 /// (`adb_gate.server_port`), started as every adb child is
 /// (`actingcommand_contract::adb_child`).
 pub fn run_adb(adb: &Path, server_port: u16) -> AdbRun {
-    match adb_command(adb, server_port)
-        .args(["devices", "-l"])
-        .output()
-    {
+    let mut command = adb_command(adb, server_port);
+    command.args(["devices", "-l"]);
+    crate::child::hide_window(&mut command);
+    match command.output() {
         Err(error) => AdbRun::NotStarted(error),
         Ok(output) if output.status.success() => {
             AdbRun::Printed(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -441,6 +441,7 @@ pub fn run_acib(acib: &Path, call: &AcibCall) -> AcibRun {
     for (name, value) in &call.environment {
         command.env(name, value);
     }
+    crate::child::hide_window(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return AcibRun::NotStarted(error),

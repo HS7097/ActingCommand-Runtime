@@ -372,6 +372,7 @@ impl RuntimeHost {
                     HostCode::InstanceEntryBlocked.code(),
                 ),
                 since_unix_ms,
+                cause: None,
             },
         )
     }

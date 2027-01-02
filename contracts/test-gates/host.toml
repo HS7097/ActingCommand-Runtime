@@ -5993,6 +5993,7 @@ tests = [
 incident = ["#479 F-3a"]
 
 # Workflow #485 START-1 (0.12.75; register §1.489; brief rd-1119/brief-485-start-settle-bounded.md and the coordinator's ruling B): each epoch written in-process by a host on a manual Runtime clock and closed, then started again on the same state root. The records the next start writes for the epoch's runs, compared with what 0.12.74 writes for the same ledger (pinned on that code first): a run left during its entry check (two task.evidence_indexed facts, no package admitted) and a run whose lease expired before the end (package admitted, run started) each get task.terminal_intent then task.cancelled (contained_task_recovered_after_restart) and no lease record; both in one epoch with a finished run are settled in the order of their first records and the finished run gets nothing. Then, on the settlement that reads the runs of the range from the ledger's link rows and the finished runs by type alone: the payload records it reads (the host's count, actingd contained_settlement) are the same with and without a page's worth of the finished run's own records and as many client actions (records of no run), one run finished and one read (1); an epoch whose one run is finished reads that run's terminal and package admission and nothing else (3); on a scripted clock actingd start_stages names every stage, its members add up to total_ms exactly, a stage not ended prints - and the first stage ended counts from the origin (4); a host's start that reached readiness ended every stage but the daemon's and its members add up to its total. No clock read in the gate file
+# Workflow #374 (since 0.12.205, runtime-client 55): the start report says those stages under the line's names, their sum, and one self-check row for the instance the start checked and none for the one its discovery left without an emulator, to a request that asks; to one that does not, the same report without that member (5).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -6003,6 +6004,7 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_485_start1::start1_an_epoch_without_an_unfinished_run_reads_next_to_nothing",
     "actingcommand-runtime-host::lib::tests::gate_485_start1::start1_the_start_log_names_every_stage_and_the_stages_add_up_to_the_whole",
     "actingcommand-runtime-host::lib::tests::gate_485_start1::start1_a_start_that_reached_readiness_ended_every_stage_after_the_daemons",
+    "actingcommand-runtime-host::lib::tests::gate_485_start1::start1_the_start_report_says_the_stages_and_the_self_checks_only_to_who_asks",
 ]
 incident = ["#485", "START-1"]
 
@@ -8183,7 +8185,7 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
-# The adb gate, S3 (since 0.12.197; contracts/runtime-config.md, "What the Runtime records of the gate"), on a gate of the test's own. The section: by default the gate checks registration, enforces it on managed devices and lists nobody; the start's read and the watchdog's agree; an invalid registration switch, a mode that is none, a list or an entry that is none, an unknown or missing member, a relative path, a broken digest, an adb, a program listed twice and one past sixty-four are config_value_invalid naming the key. The host's watch: an instruction that changes the mode, registration switch or list is told the gate by the very next tick, another key asks nothing, and a gate started anew has the rules in effect at the next look; each thing the gate did and each first refusal is one record by its own code and severity, a device_state_observed observation without an instance and never a runtime.failed, the warnings in the daemon's log too, a refusal's public form with the code, the severity, the reason and the request and without the program, the same program from another place none, what was lost one when it is first heard of and one an hour while the gate's tables are full, when the row says that its counts are not whole; the digest of a refused program is taken by the list as the record writes it; who is refused again is one record an hour, those let through by observe by a code of their own, twenty apart and the others together; a gate that does not answer, has not its port or not its server is one record once it lasted half a minute and again when it comes back; how it stands, including the registration switch, is one row, which a count alone does not record anew, and behind it who was refused last is a row each, with the path and the digest as the list takes them, the last one first, one refused again one row with a later time and count, the one refused longest ago gone past twenty, somebody new recorded at once and the rest with the counts; without a gate, as on adb's own port, nothing is asked or recorded and an earlier row is recorded empty; the watch asks by itself and ends with the Runtime. The separate registration channel answers from live bindings, including a paused instance, a changed emulator port and a rebound handset; an unresolved binding is unknown. A lost line gives one warning and a fresh line takes over without opening any device
+# The adb gate, S3 (since 0.12.197; contracts/runtime-config.md, "What the Runtime records of the gate"), on a gate of the test's own. The section: by default the gate checks registration, enforces it on managed devices and lists nobody; the start's read and the watchdog's agree; an invalid registration switch, a mode that is none, a list or an entry that is none, an unknown or missing member, a relative path, a broken digest, an adb, a program listed twice and one past sixty-four are config_value_invalid naming the key. The host's watch: an instruction that changes the mode, registration switch or list is told the gate by the very next tick, another key asks nothing, and a gate started anew has the rules in effect at the next look; each thing the gate did and each first refusal is one record by its own code and severity, a device_state_observed observation without an instance and never a runtime.failed, the warnings in the daemon's log too, a refusal's public form with the code, the severity, the reason and the request and without the program, the same program from another place none, what was lost one when it is first heard of and one an hour while the gate's tables are full, when the row says that its counts are not whole; the digest of a refused program is taken by the list as the record writes it; who is refused again is one record an hour, those let through by observe by a code of their own, twenty apart and the others together; a gate that does not answer, has not its port or not its server is one record once it lasted half a minute and again when it comes back; how it stands, including the registration switch, is one row, which a count alone does not record anew, and behind it who was refused last is a row each, with the path and the digest as the list takes them, the last one first, one refused again one row with a later time and count, the one refused longest ago gone past twenty, somebody new recorded at once and the rest with the counts; without a gate, as on adb's own port, nothing is asked or recorded and an earlier row is recorded empty; the watch asks by itself and ends with the Runtime. The separate registration channel answers from live bindings, including a paused instance, a changed emulator port and a rebound handset; an emulator whose state is unknown leaves its port unknown and a phone as it is. A lost line gives one warning and a fresh line takes over without opening any device
 [[gate]]
 coverage = "Y"
 tests = [
@@ -8210,6 +8212,24 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_programs_server_that_was_left_is_recorded_and_shown_for_as_long_as_it_stands",
     "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_program_whose_server_is_ended_over_and_over_is_one_record_and_then_one_an_hour",
     "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs",
+]
+incident = ["another program's adb stops the shared server"]
+
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), what the Runtime answers the gate of one target. While one emulator cannot be placed (its entry unresolved, its state unknown, or on without a port) a managed phone on USB is managed and another one unmanaged, and every target that may be a port of this machine is unknown, an address elsewhere too; beside a placed emulator its own port is managed and another unmanaged; an instance without any endpoint still leaves an unmanaged phone unknown. A registered set another thread holds is waited for and answers once it is let go; held on, the answer is unknown after a wait below a tenth of a second
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::an_emulator_that_cannot_be_placed_leaves_phones_on_usb_decided",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_question_waits_for_the_registered_set_and_never_for_long",
+]
+incident = ["another program's adb stops the shared server"]
+
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), what the Runtime answers the gate of a managed device's port. Every spelling of this machine's own address with the port of a managed emulator is that emulator, managed; another host's name, a dotted one and an address of a network, IPv4 or IPv6, with that port are unknown, and so they are of a managed device at an address elsewhere; a target on a port no managed device has and another phone on USB are unmanaged. While another emulator is under an instance's number every target that may be a port of this machine is unknown, whatever that number reads, another instance's port stays managed and a phone on USB unmanaged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_managed_devices_port_is_not_let_through_under_another_name_of_a_host",
+    "actingcommand-runtime-host::lib::tests::gate_emulator_name::emulator_name_15_the_adb_gate_is_told_that_no_port_is_known_to_be_another_ones",
 ]
 incident = ["another program's adb stops the shared server"]
 
@@ -8299,6 +8319,18 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_stored::a_ladder_recognises_the_entry_page_under_the_stored_row",
     "actingcommand-runtime-host::lib::tests::gate_522_stored::a_ladder_without_its_frames_row_compares_nothing_and_holds",
     "actingcommand-runtime-host::lib::tests::gate_522_stored::the_three_readers_leave_the_fact_byte_for_byte",
+]
+incident = ["#522"]
+
+# Workflow #522, since 0.12.205 (contracts/display-adapter.md section 15, "A first frame that gives no factor"; contracts/device-binding.md, "A portrait frame at the entry"): a dispatched run whose first frame gives its calibrated instance no factor (the marks hidden, as a home page left alone hides its buttons) fails at its entry as on a page no package knows, caused by the refusal, and nothing counts against its rule; the ladder's return-home package measures on its own first frame and only then presses; where that gives none either its run keeps the refusal's code and the climb goes on at once to the application's restart, whose wait measures; a climb no frame of which gives a factor ends exhausted, each run saying why and so the one warning that tells a person, with no press, no text read and no factor stored on a game root that declares what such runs do on a screen no page is recognised on; a run whose first frame gives one runs as before; and an upright first frame on an Android handset is no page known, its entry check recorded as one that matched no page.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_the_return_home_package_measures_what_the_run_could_not",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_the_startup_package_measures_after_the_restart_where_the_way_home_could_not",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_an_exhausted_climb_says_why_at_every_run_and_presses_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_a_run_whose_first_frame_gives_a_factor_runs_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_522_self_recover::self_recover_an_upright_first_frame_on_an_android_handset_is_no_page_known",
 ]
 incident = ["#522"]
 
@@ -8754,6 +8786,62 @@ tests = [
 ]
 incident = ["live view S6", "#513 emulator renumbered"]
 
+# gate_live_view_s6, 0.12.205 (host): Workflow #535, when a window may control the device and for
+# how long (contracts/live-view.md, "Window control"; no new code, no configuration key, no
+# interface revision), on the same host with a fake ACIPB phone and the manual clock. A hold with a
+# deadline refuses the window as before; beside takeover.running_out it takes the device, refreshes
+# and taps, the pause the same byte for byte; a look at the battle that comes due waits while the
+# window holds the device and comes once it is closed, and the pause whose deadline passes under a
+# second window ends once that one is released (h27). Behind a run the wait is the run's lease end
+# and host_claims.run_end_grace_ms, follows a renewal of it and outlasts the queue's own minute;
+# meanwhile a refresh and a gesture, of an earlier control or of this one, are refused, the run's
+# lease is as it was and the phone was given nothing; the run over, the window has the device (h28).
+# With half of the grant left a refresh writes no renewal, with less a poll and the view's renewal
+# write none and a refresh and a gesture one each, of the same lease; a gesture on a used picture
+# none; a lease time after the last act the grant ends; under another client's lease the window is
+# refused, that lease as it was (h29). Refreshes alone, one every 4 seconds, renew the grant until
+# five minutes from it; the next one answers its picture and leaves the deadline as it is, and the
+# grant ends there; under the next grant a gesture after 20 seconds starts the five minutes anew, so
+# the refreshes renew it past five minutes from that grant and stop five minutes from the gesture
+# (h30). A refresh and a gesture whose renewal the scheduler refuses, the lease gone, are
+# live_view_control_lost: the control over, the device free, no capture and no input record (h31).
+# Before this h27 to h29 fail; without the bound on refreshes h30 does. h31 covers what was there.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_controls_the_device_beside_a_battle_that_runs_out_which_goes_on_after_it",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h28_a_window_waits_as_long_as_the_run_ahead_can_keep_the_device_and_sends_nothing_then",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_them_anew",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h31_a_renewal_that_finds_the_lease_gone_ends_the_control_and_sends_nothing",
+]
+incident = ["#535 window control"]
+
+# gate_535_ios_window (host): an iPhone's window (0.12.205; runtime-client 54; contracts/live-view.md, "An iPhone's window"), a bound iOS handset on the registry's own registration, acib scripted behind its launcher, on a manual clock; each step names the commands of acib it started. A request without ios_window is live_view_unsupported and asks the phone nothing; with it the window answers work and acib_screen_capture and waits, paused backend_not_streaming, no stream asked for (h1). A screen streamed, not told, a phone not on USB and a look refused each open nothing and say live_view_phone_unready with their state; work on the phone skips the look and the window says phone_unchecked, its end brings it back, and a restarted Runtime finds the stream and refuses (h2). A takeover's refresh looks for the phone, once at its screen, and takes one picture; a tap, a long tap and a swipe are each one command on that picture in the orientation read right before, both over USB alone, committed on its frame; a phone turned since is capture_frame_stale and the control stays (h3). Before a gesture and before a refresh a phone unplugged or plugged in again, and at the first look one that streams, is refused with nothing more asked and the control given back (h4). A gesture's command starts 6999 ms after its picture's capture and not at 7000 nor at 10001, the time of the orientation's read counted, so that with the 3 s before its press no finger lands on a picture over 10 s old; too old, no gesture starts, live_view_control_frame_stale, and the same control goes on; a tap is sent with 4051 ms left and not with 4050 (h5). A look that cannot be ended fences the handset for a person at once with the ladder on, no claim and no command following, the Runtime going on, and a window of the fenced phone opens without a look (h6). A lease asked for during the look waits in the queue and is granted after it, and another window opens unchecked meanwhile (h7). A gesture that pressed nothing and a phone or a screen not read are denied with why, recorded not performed, asked once, and the same control refreshes and presses on (h8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h1_it_opens_without_video_and_only_for_who_can_show_one",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h2_a_phone_that_streams_its_screen_opens_none_after_a_restart_too",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h3_a_takeover_refreshes_and_presses_once_on_each_picture",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h4_a_phone_gone_or_plugged_in_again_gives_the_control_back",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h5_no_finger_lands_on_a_picture_over_ten_seconds_old_and_the_control_stays",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h6_a_look_that_cannot_be_ended_fences_the_phone_for_a_person",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h7_work_that_comes_during_the_look_waits_for_its_end",
+    "actingcommand-runtime-host::lib::tests::gate_535_ios_window::ios_window_h8_a_gesture_that_pressed_nothing_and_a_phone_not_read_keep_the_control",
+]
+incident = ["#535 iPhone window"]
+
+# gate_live_view_s6::lab_control (host): the Lab's probe of a device window's control (0.12.205; contracts/lab-two-entries.md §9.3, "A probe of a window's control"), the row's own code connected over TCP as the command line connects to a real host with a fake phone or emulator, what reached the device counted: one call presses it once, at the pixel given, on the frame its own refresh took, one intent and one commit in the ledger under the frame and action ids the answer names, the device free again and a person's earlier pause as it was; a point outside is refused live_view_control_point_outside and presses nothing more (l1); a phone another window holds (live_view_control_busy) or a task has (waited for as long as the row may) is not pressed, the other's claim stands and nothing of the row stays queued, and once it is free the same call presses it once; under a pause with a deadline the row is refused live_view_control_unavailable, nothing pressed, the pause as it was (l2); on a discovered emulator whose name check for the window's video is held the row asks for nothing, and once the window is live both its refreshes pass the Runtime's own check of the target and capture from the emulator, where a row that took over at once is refused before any capture; the fake's frames are no paired session's, so the Runtime calls both stale: no third refresh, no press, the emulator free again (l3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::lab_control::s6_l1_the_lab_taps_the_phone_once_where_it_is_told_and_hands_it_back",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::lab_control::s6_l2_a_phone_somebody_else_has_is_left_to_them_and_not_pressed",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::lab_control::s6_l3_an_emulator_is_asked_for_once_its_windows_own_check_is_over",
+]
+incident = ["live view window control"]
+
 # gate_live_first_frame (host): the console's live view, the first frame of a device no session took a frame of since the Runtime started, while a view of it is open (0.12.190; contracts/live-view.md, "Where the frames come from"; no new code, no configuration key, no interface revision), on a real host with a fake device, the Runtime's manual clock and the surface crate's reader (Windows only): a view opened before any frame of the device was taken, then two observations, each in the cap's turn: the first one's frame is on the surface, delivered 1 and dropped 0, and the next one's too, delivered 2 and dropped 0 (h1); the display turned between the two: both on the surface, each in its own size, dropped 0 (h2). That the first frame after a stream stopped, on a device none was taken of, is shown is gate_live_view_s6's h15, which now takes one frame where it took two
 [[gate]]
 coverage = "Y"
@@ -9120,6 +9208,21 @@ tests = [
 ]
 incident = ["#526 standby"]
 
+# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"), manual clocks, no clock read and no sleep. The planner: no check yet, resting and rested on the standby package and at home, still rested after a look and no more after an act, at home too, where the stretch's rest stays spent, the package set aside with its failures up to and with its hold's end and not after, a rest at home that did not get there and a stretch a handset gave up missed and not rested, and the plan noted last with a reading counted as work and work due at its evaluation (sb_r1); a device's move moving, held back with its failures up to and with its hold's end, the third without a time until work, the same on another member's row, nothing for a device told nothing (here_r1). Through the host: a status that asks says resting while the package holds the device and rested after it, with the next work by the plan the check read; one that does not has no such member and its instances are byte for byte those of the one that asks without it (sb_r2); a standby package whose run failed is set aside until the time its record names, the rest at home that follows rested or, its run failed too, missed, which the planner counts alike (sb_r3); a return-home run that completes at home is rested and one that completes on a page its package marks busy is missed, each recorded and taken for the stretch's one rest alike, and each the same after one more check (sb_r4); while the planner is held, as an idle check holds it for a record that waits for the ledger, a status that asks is answered all the same after its own bounded wait, standby_unread idle_check_busy and no instance with the member, its instances byte for byte those of the one that does not ask, and has the members again once the planner is free (sb_r5); an instance rested at home and then paused by a client is not_resting, nothing else recorded of its rest (sb_r6); every row of a device of three names the member it rests on and the earliest next work of the three, that member moving while it is moved to, and the move held back until its record's time (here_r2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_r1_a_status_is_told_each_state_of_a_rest_and_its_set_aside_package",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_r2_a_status_that_asks_says_where_an_instance_rests_and_no_other_does",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_r3_a_status_says_a_package_set_aside_and_a_rest_at_home_that_did_not_get_there",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_r4_a_rest_that_ends_while_an_activity_goes_on_is_not_said_to_be_at_home",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_r5_a_status_is_answered_without_the_standbys_while_an_idle_check_holds_them",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_r6_an_instance_rested_at_home_and_taken_over_is_not_said_to_rest",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_r1_a_status_is_told_a_move_and_how_long_it_is_held_back",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_r2_a_status_names_the_member_a_device_rests_on_and_its_move_held_back",
+]
+incident = ["#526 standby read"]
+
 # External runners R3 (since 0.12.194; the owner's direction of 12-27; contracts/scheduling-blackout.md, "Order of the deferrals", position 5b; contracts/runtime-config.md, "External runners", One copy, one application), manual clocks, no clock read, no sleep, no run and no program started. Two applications and a registration of before, attached to nothing: a task whose package's external step names its kind, the first in rank, waits on both for four hours, eligible and deferred with no wake of its own, its last reason the info external_runner_not_attached with exactly instance_id, task_id, package_id and external_runner (the kind), while the task behind it is dispatched on each; its pairs count no failure and no planning signal names it, though its first failure would pause it. A copy attached to one application by an applied file, which raises the driver's FactsChanged: the next evaluation dispatches it there, its admission the day's first of its budget, and it waits on at the other; a second copy of the kind attached there, under its own identifier, dispatches it there too, with no start in between (r3_1). Behind a person's pause the idle plan counts the task neither due nor a wake with the registration of before, nor with a copy of the other application, and due with its own (r3_2). Three tasks that need no runner, one dispatched, one behind it and one whose time comes later, have the same decisions but for the developer's text, at two times, with no runner in the file, with the registration of before and with a copy attached to one application, as on a host whose procedure names no package, of which the scan can say nothing (r3_3). A package no reader takes: its task is dispatched on both applications (r3_4). On gate_486_asleep's replay instance (stop_emulator, the host's own idle checks), the timed task's time twenty minutes ahead: with the registration of before the decision keeps that time and the plan names no wake, the emulator is stopped with none planned, and through that time and ten minutes on the task waits with no wake, one stop recorded and no start of the emulator; with a copy attached to the instance the plan's wake is that time and it is kept awake (external_r3)
 [[gate]]
 coverage = "Y"
@@ -9219,6 +9322,7 @@ tests = [
 incident = ["#513"]
 
 # Workflow #513 hot slice 6 (0.12.200; contracts/runtime-interface.md, A handset bound anew), on B1-1b's bench with B a handset the private binding file binds as each test says (two made-up serials), the configuration file the one in use throughout: (1) a phone bound to a B that had none: its record names the phone by fingerprint, a watch is opened, both machines have B, it waits for its self-check with nothing opened, and its link up it is prepared once and available. (2) B bound to none: the session it kept closed once, the watch ended, neither machine has it, no fact of the phone or of its self-check kept, unavailable device_link:unbound. (3) B bound to another phone, or to the same one again, from a hot one that held it: a new watch before the old one stops, nothing kept of the phone before, its hold neither, available once prepared, A untouched. (1) to (3) each leave the state a restart leaves. (4) A contained run, a policy run, a lease, a takeover of either mode: bound elsewhere or to none, instance_not_quiet naming B and the takeover's hold with its deadline, nothing changed; handed back, B is let go. (5) A close not confirmed refuses it so with the fence the cause; a fence whose cause is that B's capture did not open is gone with the phone. (6) Under a person's pause the change is made, the pause stands and nothing of B is opened until its resume. (7) Stopped after each of its steps, for a B bound elsewhere, first or to none, a restart leaves the state of a restart after the whole change. (8) An iOS handset: no watch, device.bound follows, the start's preparation owed and made by the sweep. (9) A sample read from the phone before and written after the change writes nothing of B. (10) A binding of the other device system, a change without a registration and one of an instance that is no handset are unsupported_change, nothing changed. (11) The registry replaces the entry it holds under that alias and id, and no other. (12) A task of B whose runs kept failing on the phone before, waiting until a time and set aside, in its main package and at its entry, does neither on the new one; A's still does.
+# An iPhone's window (0.12.205): one open on the iOS handset ends instance_removed with its binding (8).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -9234,6 +9338,37 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b10_what_is_no_handset_bound_anew_is_refused",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b11_the_registry_replaces_the_entry_it_holds_and_no_other",
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b12_a_task_that_failed_on_the_phone_before_waits_no_more_on_the_new_one",
+]
+incident = ["#513"]
+
+# Workflow #513, the registration before a change takes no request (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), on the benches of the gates above, a client that taps once with the lease it is granted, the taps counted on the fake device: an application moved from an emulator to an Android phone and back (swap_h9), an emulator renumbered (renumber_h16) and a handset bound to another phone (hot6_b13). A request that joins the queue while the session closes for the change refuses it instance_not_quiet, the registry on the device before, no runtime.instance_bound, nothing adopted and a phone still watched; its turn comes and the one tap goes to the device before. One that named the instance before a completed change and meets the queue after it is denied runtime_instance_identity_mismatch (runtime_busy), leaves nothing waiting and taps nowhere; asked once more it taps on the new number (renumber_h16). Red without the slice: the change completes over the request that waits, and the late one is granted a lease and taps on the device after.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::swap::swap_h9_no_request_asked_for_one_device_taps_on_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h16_no_request_asked_for_one_number_taps_on_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b13_no_request_asked_for_one_phone_taps_on_the_other",
+]
+incident = ["#513"]
+
+# Workflow #513, a request brings the registration it named its instance by to the queue (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), each way a person or a client asks for one thing done at once, on an emulator renumbered: a direct run (h17), a step of the Lab by coordinates and by a declared operation (h18), a reset (h19), a launch and a stop of the application (h20), a start and a stop of the emulator (h21). Each names the instance and reads its package or writes its record while the session closes for the change, where the change's look at the queue and the lease finds nothing of it, and meets the queue once the change is made: refused runtime_instance_identity_mismatch (runtime_busy; the Lab's step in its own record, at its lease), no lease.granted of it, nothing left waiting, and on the fake device that stands for either emulator no input, no command of the application and no picture. Those that reach the queue while the session still closes refuse the change instance_not_quiet and have their turn on the number before (h22). Red without the slice: each is granted a lease by the registration of after and works on the new emulator.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h17_a_direct_run_reading_its_package_through_the_change_runs_on_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h18_a_lab_step_reading_its_package_through_the_change_taps_on_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h19_a_reset_named_before_the_change_resets_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h20_an_application_command_named_before_the_change_reaches_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h21_an_emulator_control_named_before_the_change_drives_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h22_a_request_that_waits_as_the_session_closes_is_served_on_the_number_before",
+]
+incident = ["#513"]
+
+# Workflow #513, a request is denied for another registration alone, never for the same device at another port (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), on a fake emulator whose status is scripted: a direct run named the instance on one port and waits just before the queue while a person's self-check reads the emulator at another port and binds the instance to it in place; let go on, the run is granted its lease, sends its input and ends a success, the instance on the new port. Red when a port bound anew gives the instance a registration of its own: the run is then refused runtime_instance_identity_mismatch, as would be every request under way while an emulator comes back at another port.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h23_a_run_whose_emulator_answers_at_another_port_meanwhile_still_runs",
 ]
 incident = ["#513"]
 
@@ -9403,3 +9538,54 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e4_a_standby_action_does_not_reach_a_handset_nothing_binds",
 ]
 incident = ["#513 an unbound phone stopped every start of the Lab"]
+
+# #437 LADDER-FRONT (0.12.205; contracts/device-group.md, "Where the switch runs"; contracts/emulator-control.md, "Rungs", return_home): A, B and D one device group, C alone beside it, on a manual Runtime clock, each ladder a person's device drill but those of (11) and (15). (1) B, whose screens A's return-home package knows, in front: nothing is pressed, the rung is skipped with recovery_rung_skipped_not_in_front, B is stopped and A restarted; with A in front the same package presses once. (2) C's ladder reads no front and its records are those of a host with the switch off, one by one, from rung 1 and from rung 2, and nothing renews its key between a hold and the rerun; an iOS handset alone is no such member. (3) A's ladder granted after B, on a moving screen no package knows: no frame and no run before B's stop, nothing waited for, the claim behind it goes on. (4) No member named in front, or the home screen: every other member stopped once. (5) A front that cannot be read: both rungs fail, no frame, input or command, the device let go. (6) A in front: one read per run, twice in a row, no command. (7) The three reruns after a hold read once each: A in front still, no answer, or a failed read under the lease A was seen in front in, each goes on, a busy one holds again, and A recovers with no command. (8) The key is renewed before a slow read after a hold, whether A was seen in front before it or not; not seen yet, no answer keeps the rerun back and A is restarted. (9) The restart renews its key between B's stop and A's own. (10) Without a restart rung the ladder ends exhausted on the rung kept back. (11) A resource fence's ladder on a member skips the rung by its plan and reads no front for it. (12) A person's pause or a tool's hold that comes during the read: no run, input, command or frame, the climb ends interrupted. (13) To the ladder that gets the device back after B had it, what the one before it saw in front stands for nothing: with no answer it is kept back, and nothing is pressed in B. (14) A restart rung that ends busy is held and the return-home rerun goes on though the device does not say what is in front. (15) A scheduled run that fails on one of three applications of an iOS handset that answers no more: the two rungs of the handset's profile, the first skipped, the others stopped once each, A restarted. (16) B paused and opened by hand while A's ladder holds, on a page A's package would press on: the rerun, after a moving screen or a busy end, is kept back and nothing is pressed in B. (g3_h4) On the iOS group in_front, of either shape, is A in front; left behind and not running are not; no answer and an interface that turned between the two shapes are neither.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_1_nothing_is_pressed_in_another_members_application_whose_pages_match",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_2_an_instance_alone_on_its_device_reads_nothing_and_climbs_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_3_a_ladder_behind_another_member_neither_runs_nor_waits_on_its_screen",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_4_with_no_member_named_in_front_every_other_one_is_stopped_once",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_5_a_front_that_cannot_be_read_sends_nothing_and_lets_the_device_go",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_6_with_its_own_application_in_front_the_rung_runs_after_one_read",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_7_a_rerun_after_a_hold_reads_once_and_no_answer_leaves_what_was_seen",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_8_the_key_is_renewed_before_a_slow_read_after_a_hold",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_9_the_restart_renews_the_key_between_the_others_stop_and_its_own",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_10_without_a_restart_rung_the_ladder_ends_on_the_rung_kept_back",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_11_a_fences_ladder_on_a_member_skips_the_rung_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_12_a_pause_that_comes_during_the_read_lets_nothing_start",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_13_a_rerun_after_the_device_changed_hands_reads_anew",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_14_a_restart_that_ends_busy_is_held_and_rerun_without_an_answer",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_15_a_phone_that_does_not_answer_skips_the_rung_and_restarts_the_application",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_front::ladder_front_16_another_member_opened_by_hand_during_a_hold_keeps_the_rerun_back",
+    "actingcommand-runtime-host::lib::tests::gate_479_g3::g3_h4_the_ladders_look_before_its_return_home_package_takes_only_in_front_for_it",
+]
+incident = ["#437 LADDER-FRONT"]
+
+# Since 0.12.205 (contracts/emulator-control.md, "Tool dispatch, timeouts and wait criteria" and "A status that contradicts itself"): a launch that passes the vendor tool's own bound comes up all the same, while the tool keeps its launch time-out and denies from then on that Android started. Device half, over the injected vendor surface on the replay's own clock: a Start that came up after the tool gave its launch up ends as running with the tool's code, one launch sent; one that never came up, or never says so whole, fails mumu_manager_launch_error at the end of its one wait with the code and the whole time; another launch error still ends a Start at once; a Stop whose answers carry the old code is confirmed, one shutdown sent, and one that does nothing is an expired wait; the contradiction needs all five of its members; the tool's launch time-out counts in either of the answer's two error members; a listing tells the denial by the finished start and the port. Host half, one instance bound by discovery to the scripted emulator on a manual Runtime clock: (1) a late Start is bound, prepared and read as on at every poll, told once, the Stop works and ends the stretch; (2) ADB silent to the end of the start's wait fails it emulator_control_adb_not_ready with launch_error_code and elapsed_ms; (3) a Start that never came up fails with launch_error_code, and the read after it applies ADB's answer; (4) a pending instance whose emulator the tool denies is recognized at the next poll with no command sent; (5) with ADB silent it stays off, unbound, neither recognized nor started, told once over two polls with ADB's failure, until ADB answers; an agreeing answer ends the stretch; (6) an answer without a name or of another emulator asks ADB nothing; (7) a person's start and the daemon start's of an emulator that is up send no launch, their command.validated not_performed, with ADB silent or no name one; (8) a self-check recognizes it once ADB answers; (9) while the tool's answers agree no reported port is probed and neither the new code nor its value is recorded; (10) a late Start whose answer names no emulator is refused, no port bound, ADB asked nothing and nothing opened, until a poll that names it recognizes it; (11) so is one under another emulator's name, confirmed or not; (12) a discovery that lists the denied emulator asks ADB nothing and leaves the instance on where ADB had answered, off where it had not or under another name; (h27) a window asks ADB nothing and goes by its last answer. No device; the vendor's tool and adb never run.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_start_that_came_up_late_is_taken_as_up",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_start_that_never_came_up_fails_at_the_end_of_its_wait",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_every_other_answer_to_a_start_is_read_as_before",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_stop_reads_no_launch_error_of_the_launch_before_it",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_an_answer_contradicts_itself_only_with_every_member",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_the_tools_code_counts_in_either_member_of_the_answer",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_listing_tells_an_instance_the_tool_denies",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h1_a_start_that_came_up_late_is_used_as_any_other",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h2_a_late_start_whose_adb_stays_silent_fails_with_the_tools_code",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h3_a_start_that_never_came_up_fails_with_the_tools_code",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h4_an_emulator_the_tool_denies_is_recognized_at_the_next_poll",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h5_an_emulator_whose_adb_is_silent_stays_off_until_it_answers",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h6_adb_is_asked_only_for_the_instances_own_emulator",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h7_a_start_of_an_emulator_that_is_up_sends_no_launch",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h8_a_self_check_recognizes_an_emulator_the_tool_denies",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h9_nothing_is_new_while_the_tools_answers_agree",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h10_a_late_start_without_a_name_is_neither_bound_nor_asked",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h11_a_late_start_of_another_emulator_is_neither_bound_nor_asked",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h12_a_discovery_goes_by_adbs_last_answer",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_goes_by_adbs_last_answer_for_a_status_that_contradicts_itself",
+]
+incident = ["01-01 an emulator that came up after the vendor tool's launch time-out stood without work"]

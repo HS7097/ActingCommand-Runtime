@@ -492,6 +492,14 @@ tests = [
 ]
 incident = ["#429 R-0b2"]
 
+# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/runtime-interface.md, the overview rows): an instance row carries standby as the status answered it and has no member where the status did not ask; whether it may be asked is the last runtime-client revision the program root's manifest declares, none without a root, without a manifest, with another schema or with none declared, and none with the one warning install_build_manifest_unreadable, unless the install block says it, for a manifest that does not read; it is asked from revision 53 on, for the instances block alone and never by a process that prints for the console, the pending move asked as before; an answer too long loses it before the row's run and says so; a status asked and without it leaves the overview incomplete with standby_unread as the status says it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::overview::tests::standby_read_an_overview_row_shows_the_standby_the_status_answered_and_asks_by_the_manifest",
+]
+incident = ["#526 standby read"]
+
 # Workflow #386 SR-6b, MCP-19b (brief-MCP19b requirements 3 and 4; register §1.144 M19B-3, M19B-4; no persisted ledger shape; plan-mcp19 §2, decisions Q4, Q8, Q9; key assigned by the coordinator): ac_overview and actingctl overview give each instance row whose alias has an entry in one ScheduleExplanation read without candidates that entry's not_running row verbatim (no member without an entry; a failed read is one warning, incomplete, and no row has the member; never cut); ac_diagnose and actingctl diagnose list under not_run, per entry in the answer's order, the candidate rows whose state is deferred, at most the value of scheduling.not_run.diagnose_rows in the config.parameters.scheduling record of the RuntimeFactSnapshot per instance, each with its instance_alias, with not_run_total when one was left out (0 gives an empty list); a failed read or a missing row is a warning, incomplete and no not_run; MCP cuts not_run after clock_slots and before errors_page
 [[gate]]
 key = "81"
@@ -713,10 +721,13 @@ incident = ["#429 R-15a"]
 # Status with handset bindings: revision 50 joins them; the refused row gives R* [18, 50].
 # Conditional handset binding: revision 51 joins them; the refused row gives R* [18, 51].
 # Conditional handset group binding: revision 52 joins them; the refused row gives R* [18, 52].
+# Status with the instances' standby: revision 53 joins them; the refused row gives R* [18, 53].
+# An iPhone's window: revision 54 joins them; the refused row gives R* [18, 54].
+# A start's timings: revision 55 joins them (53 and 54 are other slices'); the refused row gives R* [18, 55].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52",
+    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_55",
     "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused",
 ]
 incident = ["#429 R-0b"]
@@ -2609,10 +2620,13 @@ incident = ["#479 F-2"]
 # Status with handset bindings: the update from [18, 49] and rollback pass; the refused row gives I [18, 50].
 # Conditional handset binding: the update from [18, 50] and rollback pass; the refused row gives I [18, 51].
 # Conditional handset group binding: the update from [18, 51] and rollback pass; the refused row gives I [18, 52].
+# Status with the instances' standby: the update from [18, 52] and rollback pass; the refused row gives I [18, 53].
+# An iPhone's window: the update from [18, 52] and rollback pass; the refused row gives I [18, 54].
+# A start's timings: the update from [18, 52] and rollback pass; the refused row gives I [18, 55].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so",
+    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_55_and_its_rows_say_so",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets_next",
     "actingcommand-lab-ops::lib::gate_480_pg2e::pg2e_an_overview_row_passes_the_pauses_mode_and_what_is_in_its_way",
@@ -4268,6 +4282,22 @@ tests = [
 ]
 incident = ["LIVE-VIEW-PROBE"]
 
+# The Lab's probes of a device window (0.12.205; contracts/lab-two-entries.md §9.3, "A live view probe", "A probe of a window's control"), on the same scripted Runtime and clock, every request written down: live-view probe --window opens with window_for the id the one status read gave, answers window true and is read, renewed and closed as any view (p8). live-view control: without x or y, with a point or a wait out of its range or of the wrong form, the row is refused actingctl_usage_invalid before any connection, and so is a window with the original edge; x and y are required and have no default in the table; a root whose manifest declares runtime-client 47 (46 for a window) and no root are refused runtime_operation_unsupported before any connection (c1); a takeover that waits longer than the row is one takeover, polled under its own id once a second, the window renewed meanwhile, then one close, no refresh, no tap, lab_live_view_tap_not_sent control_waiting (c2); one the Runtime refuses is asked once and keeps its code, nothing refreshed or tapped (c3); a surface that shows another frame than the refresh answered gets no tap (c4); a tap whose receipt is lost is the last request of the only connection, never sent again, its state unknown and its request named (c5); the picture's pixel sent is the one nearest the point given, at most one device pixel off at the scales of a window, the point itself on a picture not scaled, and a point outside stays outside (c6); the wait is 0 in the table and in the code (c1); the takeover is sent only once the surface shows the window live, the window renewed meanwhile, and with that wait once, no poll; a window not live in 20 seconds, or ended, is lab_live_view_tap_not_sent window_not_live, no control instruction sent, video saying what it showed last (c7); a refresh refused live_view_control_frame_stale is sent once more under the same takeover, and the tap then once: one that failed is press.state failed, never sent again, its request named; a second such refusal ends the row with that code, no third refresh, no tap (c8)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_live_view_probe::probe_p8_a_window_asks_for_the_application_by_its_id_and_the_answer_says_so",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c1_no_point_is_made_up_and_a_runtime_too_old_is_not_asked",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c2_a_takeover_that_waits_out_the_rows_time_refreshes_and_taps_nothing",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c3_a_takeover_the_runtime_refuses_is_asked_once_and_keeps_its_code",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c4_a_surface_that_shows_another_frame_gets_no_tap",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c5_a_tap_whose_receipt_is_lost_is_never_sent_again",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c6_the_pixel_sent_is_the_one_nearest_the_point_given",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c7_the_device_is_not_asked_for_before_the_window_is_live",
+    "actingcommand-lab-ops::lib::gate_live_view_probe::control::probe_c8_a_stale_refresh_is_sent_once_more_and_a_failed_tap_never",
+]
+incident = ["live view window control"]
+
 # Realtime S5 (0.12.182; the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md §9.3, "After a press" and "The realtime rows"): on a scripted Runtime, the answers of tap, swipe, long-tap and key back are byte for byte as before with no status read, no takeover and a normal takeover (look as before too), only a normal takeover sending one RealtimeControl after_press under the takeover id, and a press that was not sent asking nothing (p1); a realtime judgement that paused the battle or found it paused adds realtime and a look made from its last frame (still null, its waited_ms and captures) after the press's members, a key's too (p2); one that found no battle adds realtime and the look taken until still with no wait before its first capture, look_edge kept (p3); one that fell short (realtime_not_pressed, realtime_unconfirmed) fails the press with that code, exit 1, details press, press_sent, realtime, look and outcome (p4); a refusal after which one status read shows the hold gone answers the press as before with the refusal in warnings, one whose hold stands fails it, a status read that failed answers it as before with lab_realtime_status_unread and nothing sent (p5); a timing of a look until still under a takeover reads host.realtime_holds once and is refused conflicting when it is realtime, passes for another takeover's row, and reads nothing without a takeover or a timing (p6); the status read shows a takeover only for a pause of a takeover id at its deadline (p7); realtime pause, resume and step answer {instance, realtime, look} (a step its resume, pause and ran_ms), pause under a normal takeover fails exit 1 with the contract's realtime_not_declared (alias, hold_reason), details instance and outcome, one status read and one RealtimeControl each (r1); ms 0, 10001, not whole or absent, a dry run and a Runtime too old are refused before the Runtime is reached (r2); no takeover's hold is lab_realtime_takeover_missing after the status read alone, the Runtime's refusal passes as it is, a row that fell short carries realtime and look (r3); a result not known (runtime_receipt_timeout) fails a press with result_unknown and a row with request_sent and result_unknown (r4). Through MCP a line's look image is attached whether asked or not, a failure's details.look too, never in the line or an export; the three rows are debugging tools served by a serve child (m1 to m4). Fix round (items 10 and 12): a key other than back and do --capture read the status once before the press where the install root declares runtime-client 35, are judged and paused under a realtime takeover and answer byte for byte as before with only that read outside a takeover (f1); through the command line key home reads the status on a connection of its own before its press, key back only by its own path, text none (f2); with a manifest declaring 34 or no root nothing is read or asked for or after any press and every answer is as before, a normal takeover's too (f3). Second fix round (item 14): a tap that failed after its input went out is judged once, its code, class and details kept, realtime and look added (realtime_outcome when the judgement fell short or was refused), its line exit 1 with its code; one surely not sent asks nothing (f4); a do whose page did not arrive after its press is judged once the same way, lab_arrival_timeout kept, and one surely not sent asks nothing (f5); a refused request or one never sent is surely not sent, one the Runtime took and failed may have been (f6)
 [[gate]]
 coverage = "Y"
@@ -4608,7 +4638,7 @@ tests = [
 ]
 incident = ["#526 standby"]
 
-# gate_526_standby_lab (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby, standby set and standby clear on the runtime client's scripted Runtime, with this program's package reader over a made-up game root on the disk. standby lists only the packages the root registers for the application's server and that qualify, with title and time, counts the registered ones that do not and with --all gives each its word; one that only walks and is not registered is in neither; an application bound to no game says so, and one on a handset under auto never rests (l1). standby set sends one ConfigureSettings with every key it takes, idle.action return_home over none, close_app and stop_emulator alone, at the version the settings were read at or the one given, and answers each key from and to; a refused package fails the row with the Runtime's reason (l2). standby clear sends the package's key alone, without a value, and says so when the file names a package (l3). Table, command line and MCP tools have the same names and parameters, standby served by a serve child of the MCP server (l4)
+# gate_526_standby_lab (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby, standby set and standby clear on the runtime client's scripted Runtime, with this program's package reader over a made-up game root on the disk. standby lists only the packages the root registers for the application's server and that qualify, with title and time, counts the registered ones that do not and with --all gives each its word; one that only walks and is not registered is in neither; an application bound to no game says so, and one on a handset under auto never rests (l1). standby set sends one ConfigureSettings with every key it takes, idle.action return_home over none, close_app and stop_emulator alone, at the version the settings were read at or the one given, and answers each key from and to; a refused package fails the row with the Runtime's reason (l2). standby clear sends the package's key alone, without a value, and says so when the file names a package (l3). Table, command line and MCP tools have the same names and parameters, standby served by a serve child of the MCP server; since 0.12.205 those of standby here set and standby here clear too (l4)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4627,6 +4657,18 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l6_standby_packages_lists_a_game_root_without_a_runtime",
 ]
 incident = ["#526 standby"]
+
+# gate_526_standby_here (Workflow #526 rest here, since 0.12.205; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby here set and standby here clear on the runtime client's scripted Runtime, whose answers come from real settings changed by their own check. Nobody is named by default; set names one application of a shared device by one ConfigureSettings at the version read, changes no other setting, and standby then shows it for every application of the device and nothing for one alone on its own (l1); set over another one named, by an instruction or by the file, sends the old one false and the new one true in one request (l2); a move that fails on its way (the settings changed since the read, another version given, the request never taken, its answer lost) fails the row, is asked for once and leaves exactly one named (l3); clear, of any application of the device, names none, the file's own included, and asked again changes nothing (l4); an application alone on its device is refused with no change sent, and a name the Runtime refuses names nobody (l5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l1_set_names_one_application_and_standby_shows_it",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l2_a_move_gives_up_the_old_one_and_names_the_new_one_in_one_request",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l3_a_move_that_fails_on_its_way_leaves_exactly_one_named",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l4_clear_names_none_whichever_was_named",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l5_a_name_that_is_refused_names_nobody",
+]
+incident = ["#526 rest here"]
 
 # The server a package was made on, shown (contracts/package-reference.md, "Self-contained source layout"): the Lab's packs lists a startup package's directory with the server of its control file, whatever server its instance is bound to, without a comparison or a warning; one that names none, or no text, is listed without it, and a package file is not opened (the composed rows' server is in the rows of the ROUT-L RL-1c and #429 R-11 tests, package check's in the #411 A5 gate)
 [[gate]]
@@ -4692,6 +4734,22 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), the gate's side: it tells the Runtime of each target whether it may be a port of this machine, for a request that names the device, a choice of it and a service behind the choice. With a Runtime that decides nothing of such targets a plain serial passes, and the loopback address in each spelling, an emulator's console, an address elsewhere, a host's name and a device found on the network are refused with registry_unavailable
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::only_a_plain_serial_is_told_apart_from_a_port_of_this_machine",
+]
+incident = ["another program's adb stops the shared server"]
+
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), the gate's side of a managed device's port under another name of a host: the gate tells the Runtime the digest of each target's port, and a program on no list is refused a host's name, a dotted one and an address of a network with that port at a request that names it, a choice, a connect, a disconnect and a service behind the choice. A host's name without a port is asked about by the whole name the server's list has of it too, and refused with target_unknown where that list does not come. A device on a port of its own, a phone's plain serial and a program on the gate's list pass
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::a_managed_devices_port_is_reached_under_no_other_name_of_a_host",
+]
+incident = ["another program's adb stops the shared server"]
+
 # The adb gate, S5 (since 0.12.198; contracts/runtime-config.md, "The adb gate", "Other programs' servers on other ports"), on a machine of the test's own and, for the last, the gate itself with programs of the test's own under adb's name on free ports, looking below the test's folder alone. Another program's adb server on another port than adb's own is ended under enforce and under observe and said with its port: started as an adb starts one or by a program itself, with the protected one's bytes elsewhere, on 5037 at another address, with a forward beside its port. With one of the pieces missing nothing is done or said: a client that listens, one whose command is given a server's words, a command that starts a server, a server that listens nowhere, a program that is no adb; and neither of the protected adb's by whatever way to its file, another installation's, or whoever has the real server's port. What cannot be told is left and said: an adb that cannot be opened, whose command line or file cannot be read, at an installation's place that cannot be read, any while the protected one's file is gone, a program of another name with a server's words, and a system that does not say who listens or who is named as adb is. All of it, the mode last, is looked at again while the process is held. Under off, and by a gate that is on another port and was told no folder, nobody is even asked who listens. A program's server that comes back is ended at every look that finds it, however often, several of one program at one look all of them, and said and to be recorded once, the further ones counted, for a thousand programs at most; a process the system does not let go is tried again after a minute and then after twice as long each time up to an hour, another one of its program at once, and that is said once a day; one that is gone when it is to be ended is neither ended nor refused, and nothing is said of it. A server of the protected adb on another port than the real one's is told with its process and its port and never ended. The gate itself ends the one that is there and one that comes later, which it only counts, while a server of the protected adb, another installation's and a client of the ended servers' own adb run on. No gate a test starts reaches further than its test: the one place that starts them fails before anything is started where adb's own port is asked for, for the gate or for the server behind it, gives each the test's temporary folder to look below, a second one being none of the gate's, and no test's file names the option of the port itself
 [[gate]]
 coverage = "Y"
@@ -4722,6 +4780,15 @@ tests = [
     "actingcommand-adb-gate::post::a_gate_that_is_given_a_log_says_there_why_it_does_not_stand",
 ]
 incident = ["the gate the scheduled task could not start, 12-28"]
+
+# The adb gate that comes too late (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Who starts it"), the gate itself on free ports. Started past the moment it was given (--not-after) it ends as one that failed and writes one line to its log that says so, with nothing touched: another adb's server on its port runs on, no adb server is started and nobody holds the control channel; and a later build that comes too late leaves the gate that stands its place and the connection a client holds on to. Started before its moment it stands as ever and ends that server. A moment that is no count of milliseconds is refused as an argument and there is no gate. That the gate WMI starts is given one, and one started directly none, is in a_gate_is_started_from_a_job_nobody_may_leave_and_outlives_it above. Red before: there was no such option, and a gate stood however late it came
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate::post::a_gate_that_comes_too_late_says_so_and_touches_nothing",
+    "actingcommand-adb-gate::post::a_gate_that_is_given_no_real_moment_does_not_stand",
+]
+incident = ["a gate WMI starts after it was given up"]
 
 # gate_mcp_optional (since 0.12.195; contracts/install-cli.md, "Without the MCP programs"): the rescue rows new and adopt with --mcp false, on the fake host with its fake clock, into temporary roots. Without the option and with true every file is placed and state.json is byte for byte what it was; with false the two MCP programs are not placed, state.json records it, and up, an update, its verification, a rollback and its undo pass without putting them back, each plan naming them; the same for an adopted root whose kept build lacks them, and such a root without the option is refused live_build_modified as before; a copy put there by hand is neither checked, kept nor replaced and is listed in extra; a record that does not read is refused state_invalid; mcp plan refuses mcp_not_installed and op status answers without; an adopt of the build recorded as live with the other choice is refused actingctl_usage_invalid (--mcp, unusable) and changes nothing, another build laid over the root adopted as asked; a composite update whose new build does not start is rolled back by itself without them, the choice recorded and the root verifying; an adopt with false stopped before state.json is written and resumed records the choice its journal holds
 [[gate]]
@@ -4988,3 +5055,31 @@ tests = [
     "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t8_a_runtime_that_ends_the_connection_at_the_pauses_costs_them_alone",
 ]
 incident = ["2027-01-02 every diagnosis incomplete"]
+
+# The watchdog's query of the scheduled task holds nobody else up (Workflow #374, since 0.12.205; contracts/runtime-watchdog.md, "Task"): the status's task section says how long its query took whichever way it ended and the overview's block repeats it; the overview reads that block after every read of the Runtime, so its seconds are none of theirs, in the place it always had; a deployment's check that the Runtime is alive reads a status that asks nothing of the task, the row alive still does. No real scheduler, no device, no wait.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-watchdog::lib::tests::the_task_section_and_the_overviews_block_say_how_long_the_query_took",
+    "actingcommand-watchdog::lib::tests::an_alive_answer_asks_nothing_of_the_scheduled_task",
+    "actingcommand-lab-ops::lib::overview::watchdog_last_tests::the_watchdogs_block_is_read_after_every_read_of_the_runtime",
+    "actingcommand-lab-rescue::lib::install::gate_434_lab3::deploy_steps_in_order",
+]
+incident = ["#374"]
+
+# The post-start checks' row ready shows how long the start took as the Runtime's report says it (Workflow #374, since 0.12.205, runtime-client 55; contracts/install-cli.md, "The post-start checks"), judged by nothing, and has no such member where the report has none.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_4_each_post_start_check_passes_and_fails",
+]
+incident = ["#374"]
+
+# A start no longer waits for free memory a small machine never has (since 0.12.205, the owner's ruling that available memory is no gate; contracts/runtime-config.md, install.guard.min_available_memory_mb 2000 and install.start.memory_wait_ms 30000, 10000 and 120000 before): on the fake clock a machine with 5 000 MB available starts at once with no wait noted, one with 1 000 MB is refused after the 30 s; before a stop the running Runtime's working set still counts as available, and the start still waits for pages that come back (f_6).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_3_start_refuses_low_memory_reaches_readiness_and_leaves_a_timed_out_start_running",
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_f_6_memory_counts_the_runtime_waits_at_the_start_and_its_ack_is_the_stops_only",
+]
+incident = ["#374"]

@@ -2436,6 +2436,16 @@ pub(super) struct RuntimeContainedTask<'a> {
     last_no_picture: Option<Outcome>,
     /// Since 0.12.188: how many captures of the run saw no picture so ([`ScreenMoment`]).
     captures_without_picture: u32,
+    /// Workflow #522 (since 0.12.205): the failure of the run's latest capture when its frame gave
+    /// a calibrated instance no factor and another frame might
+    /// (`display_calibration::may_retry_at_arrival`), until a capture of the run ends otherwise; a
+    /// task failure that ends the run meanwhile names it as its cause.
+    last_unmeasured: Option<Outcome>,
+    /// Workflow #522 (since 0.12.205): the entry pages the run's entry check asked its first frame
+    /// for, read only when that frame ended the run as one on a page no package knows, since it gave
+    /// no factor or was of the other orientation ([`Self::close_first_entry_check`]); `None` for a
+    /// run that checks no entry.
+    pub(super) first_entry_pages: Option<Vec<String>>,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
     /// Since 0.12.181 (the coordinator's ruling of 12-19): the backend's span of the last input
@@ -3153,6 +3163,18 @@ pub(super) fn orientation_refusal(
         && says("stage", DisplayLocation::MapBuild.as_str())
 }
 
+/// Workflow #522 (since 0.12.205): whether `error` names `cause` as one of its causes already.
+fn names_cause(
+    error: &actingcommand_execution_kernel::ContainedTaskError,
+    cause: &Outcome,
+) -> bool {
+    error
+        .outcome()
+        .causes()
+        .iter()
+        .any(|link| link.outcome() == cause)
+}
+
 /// Workflow #392 DA-4b-D: a declared safe area the frame cannot have, as `display_map_unresolved`
 /// at stage `display_map_build` with the frame's size and its `display_problem`: the file and the
 /// JSON pointer of a broken declaration, the two files of a repeated model, the setting whose model
@@ -3410,6 +3432,70 @@ impl RuntimeContainedTask<'_> {
                 run_breach_failure(error.clone()),
             ));
         }
+    }
+
+    /// Workflow #522 (since 0.12.205; `contracts/display-adapter.md` section 15, "A first frame
+    /// that gives no factor"): a run that ended on its first frame because that frame gave its
+    /// calibrated instance no factor and another frame might
+    /// (`display_calibration::may_retry_at_arrival`), before its main package started, met a
+    /// screen nothing of it is known of, as a run on a page no package knows has: it ends with
+    /// `contained_task_page_unknown`, the refusal whole as its cause. Where that frame was asked
+    /// for by the run's entry check, the check is recorded as any that matched no page and closed
+    /// with that failure, so the run failed at its entry. Every other end stays as it is.
+    fn end_unmeasured_first_frame(
+        &mut self,
+        execution: &mut Result<ContainedTaskOutcome, ContainedTaskRunError<RequestFailure>>,
+    ) {
+        if self.frames_retained != 0
+            || self.effect_before_first_frame
+            || self.control.run_entry().started
+        {
+            return;
+        }
+        let Err(ContainedTaskRunError::NonfatalOperation(refused)) = &*execution else {
+            return;
+        };
+        if !super::display_calibration::may_retry_at_arrival(refused) {
+            return;
+        }
+        let outcome =
+            Outcome::new(SharedCode::ContainedTaskPageUnknown).caused_by(refused.error.outcome());
+        // The cause is named above, once; and the run kept no frame whose geometry its end could
+        // check again.
+        self.last_unmeasured = None;
+        self.geometry_rechecked = true;
+        *execution = Err(match self.close_first_entry_check(&outcome) {
+            Ok(()) => ContainedTaskRunError::task_with_outcome(
+                SharedCode::ContainedTaskPageUnknown,
+                outcome,
+            ),
+            Err(failure) => ContainedTaskRunError::Boundary(failure),
+        });
+    }
+
+    /// The facts of the entry check the run's first frame was asked for
+    /// (`first_entry_pages`), which matched no page and ended the run with `outcome`; none for a
+    /// run that checks no entry.
+    fn close_first_entry_check(&mut self, outcome: &Outcome) -> Result<(), RequestFailure> {
+        let Some(required_pages) = self.first_entry_pages.take() else {
+            return Ok(());
+        };
+        for fact in [
+            TaskSemanticFact::EntryRecognition {
+                phase: TaskEntryRecognitionPhase::Initial,
+                required_pages,
+                matched_page: None,
+                matched: false,
+            },
+            TaskSemanticFact::EntryRecoveryDecision { required: true },
+            TaskSemanticFact::EntryTargetDisposition {
+                disposition: TaskEntryTargetDisposition::FailClosed,
+                outcome: Some(outcome.clone()),
+            },
+        ] {
+            self.record_entry_fact(fact)?;
+        }
+        Ok(())
     }
 
     /// Workflow #428 S168-LB1a (LB1-5b): whether the list `joined`, read whole, is larger than one
@@ -6400,7 +6486,24 @@ impl RuntimeContainedTask<'_> {
     /// The run's capture; Workflow #501 P2: `source_step` the step of an external step's proxy
     /// program that asked for it, which its `capture.requested` names (ledger revision 14,
     /// `source_step_action_id`); `None` for every other capture, whose records keep their bytes.
+    /// Workflow #522 (since 0.12.205): the failure of a frame that gave a calibrated instance no
+    /// factor is kept (`last_unmeasured`) until a capture of the run ends otherwise.
     fn capture_frame_for(
+        &mut self,
+        source_step: Option<ActionId>,
+    ) -> Result<ObservedFrame, RequestFailure> {
+        let captured = self.capture_mapped(source_step);
+        self.last_unmeasured = captured
+            .as_ref()
+            .err()
+            .filter(|failure| super::display_calibration::may_retry_at_arrival(failure))
+            .map(|failure| failure.error.outcome());
+        captured
+    }
+
+    /// [`Self::capture_frame_for`]'s capture: on a calibrated instance the frame is returned once
+    /// its factor is known, stored or measured on it and verified on a second one.
+    fn capture_mapped(
         &mut self,
         source_step: Option<ActionId>,
     ) -> Result<ObservedFrame, RequestFailure> {
@@ -10888,6 +10991,7 @@ impl HostShared {
                 priority: actingcommand_contract::LeasePriority::Normal,
                 lease_ttl_ms,
             },
+            &resolved,
             cap_ms,
         )?;
         // RUN-SCOPE (0.12.149; H2, H3): a breach of the run under its lease is told once and ends
@@ -12494,6 +12598,8 @@ impl HostShared {
             effect_before_first_frame: false,
             last_no_picture: None,
             captures_without_picture: 0,
+            last_unmeasured: None,
+            first_entry_pages: None,
             input_step_action_id: None,
             post_input_action_id: None,
             step_touch_response_us: None,
@@ -12667,6 +12773,15 @@ impl HostShared {
             // Workflow #373 NAV-6: the run's steps include those of its interrupt layers.
             execution.and_then(|outcome| runtime.with_layer_end(outcome))
         };
+        // Workflow #522 (since 0.12.205): a run the policy dispatched whose first frame gave its
+        // calibrated instance no factor is recovered as one that met a page no package knows: the
+        // return-home package's run measures anew, then the startup package's after the
+        // application's restart. A person's run keeps the refusal as its end; so does a run the
+        // host starts itself, a ladder's rung among them, whose climb then goes on to the next
+        // rung at once.
+        if control.policy_dispatch() {
+            runtime.end_unmeasured_first_frame(&mut execution);
+        }
         // RUN-SCOPE (0.12.149; the coordinator's ruling of 12-09, P2, P3; P5 B5): a run that met a
         // breach of its own account ends failed with its first one, whatever its kernel returned;
         // a success its `Finalizing` did not announce is such a breach. A failure that poisons
@@ -12759,17 +12874,26 @@ impl HostShared {
         // the gate's refusal whole as its cause, so the entry's block and its recovery take it as
         // any screen the package does not know. Any other refusal, a later frame, a run whose main
         // package started (an entry fact that says so, or an application entry's effect before
-        // the frame, as a startup run's restart) and every other instance end as before.
+        // the frame, as a startup run's restart) and every other instance end as before. Workflow
+        // #522 (since 0.12.205): so does a run on any other handset, but for one the host starts
+        // itself, a ladder's rung among them, whose climb goes on to its next rung at once; and on
+        // every handset, where the run's entry check asked for that frame, the check is recorded
+        // as any that matched no page and closed with this failure, so the run failed at its entry.
         if let Err(ContainedTaskRunError::Task(error)) = &mut execution
             && runtime.frames_retained == 1
             && !runtime.effect_before_first_frame
             && !control.run_entry().started
             && orientation_refusal(error)
             && self
-                .ios_handset(control.instance_id)
+                .portrait_start_is_unknown(control.instance_id, control.is_host_package())
                 .map_err(RequestFailure::poison_without_terminal)?
         {
             error.end_as(SharedCode::ContainedTaskPageUnknown.code());
+            let ended = error.outcome();
+            if let Err(failure) = runtime.close_first_entry_check(&ended) {
+                execution = Err(ContainedTaskRunError::Boundary(failure));
+                runtime.settle_breach(&mut execution);
+            }
         }
         // Workflow #479 IOS-BLACK (since 0.12.135; `contracts/device-binding.md`, "The black
         // picture"): a run that ends with a task failure while its latest captures saw no picture
@@ -12777,6 +12901,17 @@ impl HostShared {
         // failure's cause, `caused_by`; the failure's code and everything else stay its own.
         if let Err(ContainedTaskRunError::Task(error)) = &mut execution
             && let Some(cause) = runtime.last_no_picture.take()
+        {
+            error.add_caused_by(cause);
+        }
+        // Workflow #522 (since 0.12.205; `contracts/display-adapter.md` section 15): so does one
+        // whose latest capture gave its calibrated instance no factor (the wait after the
+        // application's start that spent its window on such frames), unless the failure names that
+        // refusal already (the handling of a screen no page is recognised on, which ends the run on
+        // such a frame after a press).
+        if let Err(ContainedTaskRunError::Task(error)) = &mut execution
+            && let Some(cause) = runtime.last_unmeasured.take()
+            && !names_cause(error, &cause)
         {
             error.add_caused_by(cause);
         }
@@ -13929,6 +14064,7 @@ impl HostShared {
                 .and_then(|outcome| runtime.with_layer_end(outcome));
         };
 
+        runtime.first_entry_pages = Some(required_pages.clone());
         let initial_page = prepared.recognize_required_entry(runtime)?;
         let initial_home = initial_page.is_some();
         runtime

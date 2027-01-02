@@ -212,6 +212,8 @@ mod emulator_name;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.
 mod emulator_relief;
+// Since 0.12.205: a status that denies Android for a launch error while the start finished: ADB decides.
+mod emulator_status;
 // emu-watch (Alice's ruling 35): the Runtime polls its emulators and starts a configured one it
 // finds stopped, within a bound.
 mod emulator_watch;
@@ -285,6 +287,9 @@ mod lifecycle;
 mod display_stream;
 #[cfg(test)]
 pub(crate) use display_stream::DisplayStreamForTest;
+// The window of an iPhone, which has no video: what is asked of the phone before it opens and before
+// each action of its controller.
+mod ios_window;
 // A window's control is bound to its own connection and one scheduler claim.
 mod live_control;
 mod live_input;
@@ -444,6 +449,8 @@ pub(crate) mod external_adb;
 // several, and their one entry (no caller in the Runtime yet).
 mod switch;
 pub use switch::ApplicationSwitch;
+#[cfg(test)]
+pub(crate) use switch::OwnFront;
 mod task_diagnostic;
 // A pause lifted by hand (`runtime-client` 36): `LiftTaskPause` records a person's lift of a pair's
 // pause once and lifts it; a start lifts again the pauses it restores whose lift is recorded.
@@ -3638,8 +3645,12 @@ impl RuntimeHost {
             // Workflow #421 INST-2: the start is ready from here on, for `StartReport`.
             shared.note_start_ready(shared.clock.sample()?.unix_ms)?;
             shared.finish_install_preparation()?;
+            // Workflow #374 (since 0.12.205): the stages so far, for the first client that finds
+            // the Runtime below; the last stage ends with what it finds it by.
+            shared.note_start_stages(stages.times())?;
             publish_runtime_info(&host.info_path, &host.info)?;
             stages.end(StartStage::Publish);
+            shared.note_start_stages(stages.times())?;
             Ok::<_, RuntimeHostError>(())
         })();
         if let Err(mut original) = prepared {
@@ -6490,15 +6501,18 @@ impl RuntimeHost {
             )
         })?;
         let admission = shared
-            .request_host_claim(lease::HostClaim {
-                request: &request,
-                instance_alias,
-                holder_id,
-                connection_id,
-                kind,
-                priority: actingcommand_contract::LeasePriority::Normal,
-                lease_ttl_ms: 60_000,
-            })
+            .request_host_claim(
+                lease::HostClaim {
+                    request: &request,
+                    instance_alias,
+                    holder_id,
+                    connection_id,
+                    kind,
+                    priority: actingcommand_contract::LeasePriority::Normal,
+                    lease_ttl_ms: 60_000,
+                },
+                None,
+            )
             .map_err(|failure| *failure.error)?;
         let (granted, queued, grant) = match admission {
             lease::HostClaimAdmission::Granted(token) => (Some(token), None, None),
@@ -6689,6 +6703,7 @@ impl RuntimeHost {
             request,
             token,
             connection_id,
+            own_front: None,
         };
         Ok(shared
             .run_package_on_key(&pending, &mut key, None)?
@@ -8169,8 +8184,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
-    /// The registration pin shared by windows and requests. A guarded phone replacement
-    /// seals the old pin under queue order before publishing the new registration.
+    /// The registration pin shared by windows and requests. A change that gives the instance
+    /// another registration seals the old pin under queue order before publishing the new one
+    /// (`HostShared::seal_registrations`).
     window_registration: Arc<OnceLock<()>>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,

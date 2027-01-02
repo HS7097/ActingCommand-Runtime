@@ -1212,21 +1212,22 @@ impl Host for FakeHost {
 
     /// Workflow #434 LAB-3: the watchdog of the fake Runtime: `status` decides `watchdog_alive`
     /// while it runs, `watchdog_never_started` otherwise; `install` and `uninstall` succeed.
-    /// Every question is listed in the host's log (`watchdog <word>`).
+    /// Every question is listed in the host's log (`watchdog <word>`). Since 0.12.205 the status
+    /// that leaves the scheduled task out is the word `alive`, its decisions the same.
     fn watchdog(&self, asked: crate::watchdog::Asked, _root: &Path) -> crate::watchdog::Answered {
-        let (word, outcome) = match asked {
-            crate::watchdog::Asked::Status if self.runtime.running.get() => {
+        let decided = || {
+            if self.runtime.running.get() {
                 let owner = self.runtime.owner.borrow().clone();
-                (
-                    "status",
-                    Outcome::new(ActingctlCode::WatchdogAlive)
-                        .owner_epoch(owner.epoch)
-                        .pid(owner.pid),
-                )
+                Outcome::new(ActingctlCode::WatchdogAlive)
+                    .owner_epoch(owner.epoch)
+                    .pid(owner.pid)
+            } else {
+                Outcome::new(ActingctlCode::WatchdogNeverStarted)
             }
-            crate::watchdog::Asked::Status => {
-                ("status", Outcome::new(ActingctlCode::WatchdogNeverStarted))
-            }
+        };
+        let (word, outcome) = match asked {
+            crate::watchdog::Asked::Status => ("status", decided()),
+            crate::watchdog::Asked::Alive => ("alive", decided()),
             // Workflow #453 S4: with the task's name, which the code requires (the real one names
             // the task it registered).
             crate::watchdog::Asked::Install => (

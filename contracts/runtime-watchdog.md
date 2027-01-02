@@ -465,7 +465,10 @@ of the port that lasts until the Runtime is restarted.
 task's job as it does the Runtime ("Start") and, since 0.12.200, through WMI too where that job denies the
 breakaway (os error 5): until then the gate could not be started from such a task at all, which was said as
 `start_refused` with `os_error` 5 at every tick. WMI has thirty seconds to answer and creates the gate
-itself, without a `cmd` between, so `pid` of `adb_gate_started` is the gate's by either way. The tick waits
+itself, without a `cmd` between, so `pid` of `adb_gate_started` is the gate's by either way; since 0.12.205
+a gate that comes later than forty seconds after WMI was asked for it, those thirty and the ten it is
+waited for after them, ends at once and touches nothing. Where WMI had answered, the tick says `silent` of
+such a gate, or `not_replaced` while an earlier one stands, and `adb-gate.log` has the reason. The tick waits
 ten seconds for the gate and asks once more at their end, so all of it takes about fourteen seconds at the
 worst, and about forty-five where WMI is asked: while WMI as a whole does not answer each tick turns to the
 Runtime half a minute later. That counts within the time a tick waits for a start, which begins with the
@@ -579,7 +582,11 @@ times retain their wall time and offset in round-trip format; an absent time or 
 zero OLE date is null. A missing task is the attention outcome `watchdog_task_missing`,
 one that is disabled or differs `watchdog_task_mismatch` (with the `names` of what
 differs); a query that failed is `watchdog_misconfigured` in `attention`, and the
-section carries it as `error`.
+section carries it as `error`. Since 0.12.205 the section also says how long the query took,
+`query_ms`, whichever way it ended (the overview's `watchdog` block repeats it as
+`task_query_ms`): a slow PowerShell or scheduler shows there and nowhere else in the report.
+The checks of a deployment that the Runtime is alive do not ask about the task at all: the
+report they read has no `task` and none of its attention outcomes.
 
 `uninstall` ends a tick in flight (`schtasks /End`; a start it already issued keeps
 running), deletes the task (`schtasks /Delete /F`), then waits up to the start window plus

@@ -66,6 +66,14 @@ pub const MUMU_MANAGER_PROCESS_LIST_INTERVAL: Duration = Duration::from_secs(5);
 /// 10 s (the last listing) = 200 s.
 pub const MUMU_MANAGER_PROCESS_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const MUMU_MANAGER_STATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Since 0.12.205: the code the vendor's tool notes, in `launch_err_code` or `error_code`
+/// ([`launch_error_of`]), when a launch passed the tool's own bound of about 30 s. It ends no launch:
+/// the virtual machine goes on coming up. So a Start goes on waiting too, to the end of its one wait
+/// (`MUMU_MANAGER_STATE_WAIT_START`), which leaves it about 90 s after the tool's bound. Every other
+/// launch error ends a Start at once.
+const MUMU_LAUNCH_TIMEOUT_ERR_CODE: i64 = -30105;
+/// Since 0.12.205: the `player_state` of an instance whose start finished.
+const MUMU_PLAYER_STATE_START_FINISHED: &str = "start_finished";
 /// Diagnostic stage of a `MuMuManager` run whose bound expired (distinct from
 /// `mumu_manager_run`, a spawn or poll failure). Tolerated by the readiness wait.
 pub(crate) const MUMU_MANAGER_TIMEOUT_STAGE: Location =
@@ -196,6 +204,19 @@ pub struct DiscoveredMumuInstance {
     /// `android_version`, trimmed and otherwise opaque; `None` when absent, not a string or blank.
     pub android_version: Option<String>,
     pub mumu_version: MumuManagerVersion,
+}
+
+impl DiscoveredMumuInstance {
+    /// Since 0.12.205: the tool denies that Android started although its own `player_state` says that
+    /// the start finished and the ADB port is there: what a listing tells of
+    /// [`InstanceState::started_despite_launch_error`]. The launch error itself is read from the answer
+    /// for one index alone, so this says nothing of whether the instance runs: who reads it goes by
+    /// what ADB answered for such a status.
+    pub fn denied_although_started(&self) -> bool {
+        !self.running
+            && self.adb_port.is_some()
+            && self.player_state.as_deref() == Some(MUMU_PLAYER_STATE_START_FINISHED)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -816,13 +837,16 @@ pub(crate) fn parse_instance(
 
 /// Lax readiness view of one instance from `info -v <index>`. A stopped instance carries no
 /// `adb_port` / `player_state` (vendor doc: only a started instance has them), so both are
-/// optional here; `player_state` is undocumented and recorded opaquely, never branched on.
+/// optional here; `player_state` is undocumented and recorded opaquely, read by
+/// [`InstanceState::started_despite_launch_error`] alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceState {
     pub process_started: bool,
     pub android_started: bool,
     pub adb_port: Option<u16>,
     pub player_state: Option<String>,
+    /// The launch error the answer carries, 0 for none: its `launch_err_code`, or, since 0.12.205, the
+    /// tool's launch time-out when its `error_code` carries that instead.
     pub launch_err_code: i64,
     pub launch_err_msg: String,
     /// Since 0.12.200: the name the vendor tool gives the instance of the index, under the bounds a
@@ -835,6 +859,21 @@ impl InstanceState {
     /// `is_process_started && is_android_started && adb_port != 0`.
     pub const fn running(&self) -> bool {
         self.process_started && self.android_started && self.adb_port.is_some()
+    }
+
+    /// Since 0.12.205: the answer contradicts itself: it denies that Android started, but it still
+    /// carries a launch error while the tool's own `player_state` says that the start finished and
+    /// the ADB port is there. Observed: once a launch has passed the tool's own bound, the tool
+    /// keeps its error and answers `is_android_started: false` until the instance is next shut
+    /// down, however long it has been up. Such an answer alone says neither that the instance runs
+    /// nor that it does not: who reads it asks ADB at the reported port, once the instance is known
+    /// to be the right one.
+    pub fn started_despite_launch_error(&self) -> bool {
+        self.process_started
+            && !self.android_started
+            && self.launch_err_code != 0
+            && self.adb_port.is_some()
+            && self.player_state.as_deref() == Some(MUMU_PLAYER_STATE_START_FINISHED)
     }
 
     /// The `info` half of one control action's readiness criterion: running after `Start`,
@@ -895,9 +934,14 @@ pub struct EmulatorControlOutcome {
     pub instance_index: u16,
     /// Actual process observation from the poll that satisfied this action.
     pub process_started: bool,
-    /// `is_process_started && is_android_started && adb_port != 0` at the last poll.
+    /// `is_process_started && is_android_started && adb_port != 0` at the last poll; since 0.12.205
+    /// also for an instance up despite a launch error, which `launch_err_code` then tells.
     pub running: bool,
     pub adb_port: Option<u16>,
+    /// Since 0.12.205: 0, or the launch error the tool still carried for a Start it says finished
+    /// ([`InstanceState::started_despite_launch_error`]): nothing but ADB at `adb_port` tells then
+    /// whether the instance is usable, which the caller asks.
+    pub launch_err_code: i64,
     /// Undocumented vendor field, recorded opaquely.
     pub player_state: Option<String>,
     pub elapsed_ms: u64,
@@ -914,7 +958,8 @@ pub struct EmulatorControlOutcome {
 /// `error` names the failing step through its diagnostic stage: `mumu_manager_path`,
 /// `mumu_manager_run` (spawn), `mumu_manager_timeout` (the `control` bound expired),
 /// `mumu_manager_control_exit` (non-zero exit), `mumu_manager_control_errcode` (envelope with
-/// `errcode != 0` and exit 0), `mumu_manager_launch_error` (`launch_err_code != 0`),
+/// `errcode != 0` and exit 0), `mumu_manager_launch_error` (a Start's `launch_err_code != 0`; since
+/// 0.12.205 the tool's launch time-out only at the readiness deadline, and never a Stop's),
 /// `mumu_manager_wait_timeout` (readiness deadline) or one of the `info` reader stages while
 /// polling (an expired `info` poll is tolerated, never a failure by itself). `DeviceError` has
 /// no slot for the exit code or the retained output, which is why this is a separate type.
@@ -1084,7 +1129,11 @@ fn control_failure_context(error: DeviceError) -> DeviceError {
 /// `{"errcode","errmsg"}` envelope with `errcode != 0` are failures exactly like `info`;
 /// `errcode == 0` is the success acknowledgment. A poll whose bound expires (observed while
 /// `player_state` is `stopping`) is no observation yet and polling continues until `wait`
-/// elapses; `launch_err_code != 0` ends the wait early. EMU-BIND A (0.12.28): during a Start
+/// elapses; during a Start `launch_err_code != 0` ends the wait early. Since 0.12.205 the tool's own
+/// launch time-out (`MUMU_LAUNCH_TIMEOUT_ERR_CODE`) does not: the wait goes on, an instance the tool
+/// then says has started despite it ends the wait as running with that code in the outcome, and at
+/// the deadline it is the failure. A Stop reads no launch error: what it waits for is the instance
+/// gone, and the code is of a launch before it. EMU-BIND A (0.12.28): during a Start
 /// every other failed read (an envelope with `errcode != 0`, a non-zero exit, a shape error or
 /// another typed reader failure) is no observation yet either, and the deadline carries the last
 /// one; during a Stop it ends the wait early, its own text after the control output (EMU-BIND
@@ -1218,22 +1267,26 @@ pub(crate) fn control_instance_with(
     loop {
         match runner.read_state(instance_index) {
             Ok(state) => {
-                if state.launch_err_code != 0 {
+                // Since 0.12.205: a launch error is a Start's alone (a Stop's answers still carry the
+                // one of the launch before it), and the tool's own time-out of a launch leaves the
+                // virtual machine coming up, so only another launch error ends a Start's wait.
+                let launching = action != EmulatorInstanceAction::Stop;
+                let started_late = launching && state.started_despite_launch_error();
+                if launching
+                    && !started_late
+                    && !matches!(state.launch_err_code, 0 | MUMU_LAUNCH_TIMEOUT_ERR_CODE)
+                {
                     let summary =
                         bounded_control_summary(format!("{summary}\n{}", state.summary_line()));
                     return Err(failure(
-                        DeviceError::fatal(format!(
-                            "MuMuManager {command}: instance {index} reports launch_err_code={} launch_err_msg={:?}",
-                            state.launch_err_code, state.launch_err_msg
-                        ))
-                        .with_diagnostic(DeviceErrorCategory::Response, crate::codes::DeviceStage::MumuManagerLaunchError.location()),
+                        launch_error(&command, &index, &state, None),
                         summary,
                         Some(state),
                         elapsed_ms_between(started, runner.now()),
                         failed_presence(action, listed),
                     ));
                 }
-                if state.satisfies(action) {
+                if started_late || state.satisfies(action) {
                     // Workflow #381 B F2 (review M2): a Stop also needs the device process gone.
                     // The listing runs only now that `info` reports the process stopped, at most
                     // once per interval; a failed listing accepts `info`'s answer.
@@ -1263,8 +1316,13 @@ pub(crate) fn control_instance_with(
                             output_summary: summary,
                             instance_index,
                             process_started: state.process_started,
-                            running: state.running(),
+                            running: started_late || state.running(),
                             adb_port: state.adb_port,
+                            launch_err_code: if started_late {
+                                state.launch_err_code
+                            } else {
+                                0
+                            },
                             player_state: state.player_state,
                             elapsed_ms: elapsed_ms_between(started, runner.now()),
                             device_process_present,
@@ -1285,7 +1343,8 @@ pub(crate) fn control_instance_with(
             // EMU-BIND A (0.12.28): during a Start's readiness wait a failed `info` read is no
             // observation yet (on 10-29, MuMuManager 6.8.4.0 exited non-zero once while the VM
             // of the first launch after a reboot came up): the wait goes on to its deadline,
-            // which carries the last failure. A non-zero `launch_err_code` still fails at once.
+            // which carries the last failure. A non-zero `launch_err_code` still fails at once
+            // (since 0.12.205 but for the tool's own time-out).
             Err(error) if action != EmulatorInstanceAction::Stop => {
                 failed_reads += 1;
                 last_read_failure = Some(error.message().to_owned());
@@ -1316,8 +1375,15 @@ pub(crate) fn control_instance_with(
                     InstanceState::summary_line
                 )
             ));
-            return Err(failure(
-                DeviceError::fatal(format!(
+            // Since 0.12.205: a Start whose last answer still carries the tool's launch time-out fails
+            // for it, the whole wait its time; a Stop's wait knows no launch error.
+            let error = match &last_state {
+                Some(state)
+                    if action != EmulatorInstanceAction::Stop && state.launch_err_code != 0 =>
+                {
+                    launch_error(&command, &index, state, Some(wait))
+                }
+                _ => DeviceError::fatal(format!(
                     "MuMuManager {command}: instance {index} did not reach the {} state within {} ms ({})",
                     match action {
                         EmulatorInstanceAction::Start | EmulatorInstanceAction::Restart => "running",
@@ -1336,6 +1402,9 @@ pub(crate) fn control_instance_with(
                     }
                 ))
                 .with_diagnostic(DeviceErrorCategory::Response, crate::codes::DeviceStage::MumuManagerWaitTimeout.location()),
+            };
+            return Err(failure(
+                error,
                 summary,
                 last_state,
                 elapsed_ms_between(started, runner.now()),
@@ -1344,6 +1413,27 @@ pub(crate) fn control_instance_with(
         }
         runner.sleep(MUMU_MANAGER_STATE_POLL_INTERVAL);
     }
+}
+
+/// `mumu_manager_launch_error`: the launch error `state` carries for instance `index` after
+/// `command`, and, when the wait went on after it (since 0.12.205), for how long (`waited`).
+fn launch_error(
+    command: &str,
+    index: &str,
+    state: &InstanceState,
+    waited: Option<Duration>,
+) -> DeviceError {
+    let waited = waited.map_or_else(String::new, |waited| {
+        format!(" and did not come up within {} ms", waited.as_millis())
+    });
+    DeviceError::fatal(format!(
+        "MuMuManager {command}: instance {index} reports launch_err_code={} launch_err_msg={:?}{waited}",
+        state.launch_err_code, state.launch_err_msg
+    ))
+    .with_diagnostic(
+        DeviceErrorCategory::Response,
+        crate::codes::DeviceStage::MumuManagerLaunchError.location(),
+    )
 }
 
 /// Runs `info -v <index>` and reads the instance leniently: the flat single-instance shape
@@ -1499,6 +1589,7 @@ fn parse_instance_state(
             .as_i64()
             .ok_or_else(|| invalid("launch_err_code", "an integer", value))?,
     };
+    let launch_err_code = launch_error_of(entry, launch_err_code);
     let launch_err_msg = match entry.get("launch_err_msg") {
         None | Some(serde_json::Value::Null) => String::new(),
         Some(value) => value
@@ -1526,6 +1617,22 @@ fn parse_instance_state(
         launch_err_msg,
         instance_name,
     })
+}
+
+/// Since 0.12.205: the launch error of an instance's `entry`, whose `launch_err_code` is
+/// `launch_err_code`. The answer for one index has two members for an error, `launch_err_code` and
+/// `error_code` (both 0 while nothing is wrong), and which of them carries the tool's launch time-out
+/// was not observed: either one does. Any other `error_code` is not read, as before.
+fn launch_error_of(
+    entry: &serde_json::Map<String, serde_json::Value>,
+    launch_err_code: i64,
+) -> i64 {
+    let error_code = entry.get("error_code").and_then(serde_json::Value::as_i64);
+    if error_code == Some(MUMU_LAUNCH_TIMEOUT_ERR_CODE) {
+        MUMU_LAUNCH_TIMEOUT_ERR_CODE
+    } else {
+        launch_err_code
+    }
 }
 
 /// #402 HS-3 (design HS-M §4.1): the `state` that `control -v <index> app info -pkg <package>`

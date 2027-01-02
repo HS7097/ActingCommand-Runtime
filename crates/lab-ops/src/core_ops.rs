@@ -2,7 +2,8 @@
 
 //! The core operations of the CLI module (Workflow #434 LAB-2), and the debugging operations whose
 //! source is no actinglab command (`run start`, `run stop`, `reset`, `drill` and, since #517
-//! TAKEOVER, `takeover`, `handback`; since the console's live view's probe, `live-view probe`).
+//! TAKEOVER, `takeover`, `handback`; since the console's live view's probe, `live-view probe`, and
+//! since 0.12.205 `live-view control`).
 //! Every core row is served by `crates/lab-ops`
 //! (`served::SERVED`):
 //! - the commands LAB-1 moved there with their own parsing (`dispatch`) are given actingctl's
@@ -147,7 +148,8 @@ pub struct Caller<'a> {
 
 /// The operations of this module: the core rows (but those actinglab's own command serves) and
 /// `run start`, `run stop`, `reset`, `drill`, `takeover`, `handback`, (Realtime S4) `takeover
-/// mode` and (the console's live view, the Lab's probe) `live-view probe`.
+/// mode` and (the console's live view, the Lab's probes) `live-view probe` and, since 0.12.205,
+/// `live-view control`.
 pub fn serves(operation: &Operation) -> bool {
     let name = operation.name.as_str();
     if matches!(
@@ -160,6 +162,7 @@ pub fn serves(operation: &Operation) -> bool {
             | "handback"
             | "takeover mode"
             | live_view_probe::ROW
+            | live_view_probe::control::ROW
     ) {
         return true;
     }
@@ -280,7 +283,14 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // The console's live view, the Lab's probe: `live-view probe` refuses its seconds, its rate and
     // its edge before it connects (the coordinator's rulings of 12-20 on the probe, item 11).
     if name == live_view_probe::ROW {
-        return match live_view_probe_line(params, &state_root, caller.connection) {
+        return match live_view_probe_line(params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // Since 0.12.205 (the Lab's probe of a device window's control): `live-view control` refuses its
+    // point and its wait before it connects.
+    if name == live_view_probe::control::ROW {
+        return match live_view_control_line(params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -619,9 +629,10 @@ fn package_reader(row: &str) -> Result<standby::PackageReader, Exit> {
     })
 }
 
-/// Workflow #526 standby: the line of `standby set` and `standby clear`: what is in effect
-/// afterwards and each key's change beside the request's success code; a refused request its receipt
-/// beside the receipt's outcome, which names the rule a package breaks (`standby_problem`).
+/// Workflow #526 standby: the line of `standby set` and `standby clear` (since 0.12.205 of `standby
+/// here set` and `standby here clear` too): what is in effect afterwards and each key's change beside
+/// the request's success code; a refused request its receipt beside the receipt's outcome, which names
+/// the rule a package breaks (`standby_problem`).
 fn standby_changed(changed: Result<Map<String, Value>, standby::Failure>) -> Result<Exit, Exit> {
     match changed {
         Ok(answer) => Ok(cli_line::success(
@@ -638,7 +649,8 @@ fn standby_failed(failure: standby::Failure) -> Exit {
     match failure {
         standby::Failure::Selector { miss, selector } => selector_missed(miss, &selector),
         standby::Failure::Runtime(error) => client_failed(&error),
-        standby::Failure::Missing | standby::Failure::Unreadable => {
+        standby::Failure::Alone => cli_line::failure(&failure.outcome(), Some(standby::ALONE_TEXT)),
+        standby::Failure::Missing | standby::Failure::Unreadable | standby::Failure::Members(_) => {
             cli_line::refused(&failure.outcome(), None)
         }
     }
@@ -666,7 +678,8 @@ fn takeover_mode(params: Params<'_>) -> Result<Option<RealtimeMode>, Exit> {
 }
 
 /// The console's live view, the Lab's probe (since 0.12.183; `contracts/lab-two-entries.md` §9.3,
-/// "A live view probe"): `live-view probe <inst> [--seconds <n>] [--max-fps <n>] [--edge <edge>]`.
+/// "A live view probe"): `live-view probe <inst> [--seconds <n>] [--max-fps <n>] [--edge <edge>]
+/// [--window]`.
 /// `seconds` out of [`live_view_probe::MIN_SECONDS`] to [`live_view_probe::MAX_SECONDS`],
 /// `max_fps` out of 1 to the contract's [`MAX_LIVE_VIEW_FPS`] and a scaled edge out of the
 /// contract's [`MIN_LIVE_VIEW_MAX_EDGE`] to [`MAX_LIVE_VIEW_MAX_EDGE`] are `out_of_range`, a
@@ -674,8 +687,12 @@ fn takeover_mode(params: Params<'_>) -> Result<Option<RealtimeMode>, Exit> {
 /// [`live_view_probe::ORIGINAL_EDGE`] nor a whole number `not_recognised`, each before the Runtime
 /// is reached. Then the probe on one connection (`live_view_probe::probe`), its clock the monotonic
 /// clock: its answer beside `lab_operation_completed`, a failure with what it closed beside it.
+/// Since 0.12.205 `window` asks for a device window: its edge is never `original` (`conflicting`), it
+/// is asked only of a Runtime that opens one ([`live_view_probe::window_served`]), both before the
+/// Runtime is reached, and on a connection of its own, never on one its caller keeps.
 fn live_view_probe_line(
     params: Params<'_>,
+    place: &Place,
     state_root: &Path,
     connection: Connection<'_>,
 ) -> Result<Exit, Exit> {
@@ -695,12 +712,23 @@ fn live_view_probe_line(
         ),
     };
     let edge = live_view_edge(params)?;
+    let window = switch(params, "window");
+    if window && edge == Some(LiveViewEdge::Original {}) {
+        return Err(usage("--edge", ArgumentProblem::Conflicting));
+    }
     let selector = required_text(params, "instance")?;
-    let client = connect(state_root, connection)?;
+    let client = if window {
+        live_view_probe::window_served(place.root.as_deref())
+            .map_err(live_view_probe::Failure::into_exit)?;
+        Reached::Made(own_connection(state_root, connection)?)
+    } else {
+        connect(state_root, connection)?
+    };
     let asked = live_view_probe::Asked {
         seconds,
         max_fps,
         edge,
+        window,
     };
     let clock = live_view_probe::MonotonicClock::default();
     Ok(
@@ -711,6 +739,67 @@ fn live_view_probe_line(
             Err(failure) => failure.into_exit(),
         },
     )
+}
+
+/// The Lab's probe of a device window's control (since 0.12.205; `contracts/lab-two-entries.md` §9.3,
+/// "A probe of a window's control"): `live-view control <inst> <x> <y> [--wait-seconds <n>]`. The
+/// point is the caller's: without `x` or `y` the row is refused `required`, and no point is made up.
+/// `x` and `y` past [`live_view_probe::control::MAX_COORDINATE`] and `wait_seconds` past
+/// [`live_view_probe::control::MAX_WAIT_SECONDS`] are `out_of_range`, no whole number from 0
+/// `wrong_type`, and the row is refused unless the install root's Runtime gives a window control
+/// (`live_view_probe::control::served`), each before the Runtime is reached. Then the row's steps on
+/// a connection of its own (`live_view_probe::control::control`): its answer beside
+/// `lab_operation_completed`, a failure with what the row did beside its outcome.
+fn live_view_control_line(
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    use live_view_probe::control;
+
+    let asked = control::Asked {
+        x: coordinate(params, "x")?,
+        y: coordinate(params, "y")?,
+        wait_seconds: within(
+            params,
+            "wait_seconds",
+            (0, control::MAX_WAIT_SECONDS),
+            control::DEFAULT_WAIT_SECONDS,
+        )?,
+    };
+    let selector = required_text(params, "instance")?;
+    control::served(place.root.as_deref()).map_err(live_view_probe::Failure::into_exit)?;
+    let client = own_connection(state_root, connection)?;
+    let clock = live_view_probe::MonotonicClock::default();
+    Ok(match control::control(&client, selector, asked, &clock) {
+        Ok(answer) => {
+            cli_line::success(answer, &Outcome::new(ActingctlCode::LabOperationCompleted))
+        }
+        Err(failure) => failure.into_exit(),
+    })
+}
+
+/// The coordinate `name` of the one point of `live-view control`, a positional the caller must give.
+fn coordinate(params: Params<'_>, name: &str) -> Result<u32, Exit> {
+    let argument = format!("<{name}>");
+    let most = live_view_probe::control::MAX_COORDINATE;
+    let value = params
+        .get(name)
+        .ok_or_else(|| usage(&argument, ArgumentProblem::Required))?
+        .as_u64()
+        .ok_or_else(|| usage(&argument, ArgumentProblem::WrongType))?;
+    u32::try_from(value)
+        .ok()
+        .filter(|value| *value <= most)
+        .ok_or_else(|| {
+            cli_line::failure(
+                &cli_line::usage_invalid(Some(argument.as_str()), ArgumentProblem::OutOfRange)
+                    .range_min(0_u64)
+                    .range_max(u64::from(most)),
+                None,
+            )
+        })
 }
 
 /// The console's live view, the Lab's probe: the edge of `live-view probe`, `None` when absent;
@@ -1429,6 +1518,18 @@ fn served(
             unsigned(params, "expected_version")?,
         ))?,
         "standby clear" => standby_changed(standby::clear(
+            client,
+            required_text(params, "instance")?,
+            unsigned(params, "expected_version")?,
+        ))?,
+        // Workflow #526 rest here (since 0.12.205): the application a shared device rests on, named
+        // and cleared.
+        "standby here set" => standby_changed(standby::rest_here(
+            client,
+            required_text(params, "instance")?,
+            unsigned(params, "expected_version")?,
+        ))?,
+        "standby here clear" => standby_changed(standby::rest_nowhere(
             client,
             required_text(params, "instance")?,
             unsigned(params, "expected_version")?,
@@ -2399,6 +2500,13 @@ fn connect_again(
         Connection::Kept(_) => Connection::per_call(),
     };
     own.reach(state_root, in_detail).map(Reached::into_client)
+}
+
+/// Since 0.12.205: the connection of a device window ([`connect_again`]), which the window alone uses
+/// (`contracts/live-view.md`, "Window control"): the Runtime ends a window with its connection, and a
+/// receipt lost on it ends every further use of it.
+fn own_connection(state_root: &Path, connection: Connection<'_>) -> Result<RuntimeClient, Exit> {
+    connect_again(state_root, connection).map_err(|error| client_failed(&error))
 }
 
 /// The alias of the instance `selector` names (alias, `instance_id` or ADB port), after one

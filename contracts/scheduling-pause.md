@@ -167,12 +167,15 @@ startup package runs nothing there and ends `environment_ready` as before). The 
 package's first run asks at the rung boundary, its rerun after a busy hold at the hold's last
 check right before it, and (since the slice's fix round 1) its rerun from the settle gate right
 before it, after the probe: before that round the settle gate asked before its hold and probe
-only, so a pause recorded while the probe took its frames let the package start. On a member of a
-device group of several the application rung's first check comes (since fix round 1) before the
-switch that stops the member in front, or every other member, ahead of the rung's own stop, so a
-pause recorded at the rung's boundary stops no other member's application. An interruption at the
-new checks ends the rung as an interrupted Stop or Start does: the rung failed with
-`recovery_ladder_interrupted` caused by the interruption (`recovery_admission_denied` for a
+only, so a pause recorded while the probe took its frames let the package start. Where a member of a
+device group of several has what is in front read before that package (Workflow #437 LADDER-FRONT,
+since 0.12.205; [emulator-control.md](emulator-control.md), "Rungs"), the ladder asks again right
+after the read, which may take many seconds, so a pause recorded meanwhile starts nothing either. On
+a member of a device group of several the application rung's first check comes (since fix round 1)
+before the switch that stops the member in front, or every other member, ahead of the rung's own
+stop, so a pause recorded at the rung's boundary stops no other member's application. An
+interruption at the new checks ends the rung as an interrupted Stop or Start does: the rung failed
+with `recovery_ladder_interrupted` caused by the interruption (`recovery_admission_denied` for a
 pause), the ladder `exhausted` at warning at its next holding check, no error point, its one
 release; at the settle gate's rerun it ends the climb as one during the hold does, the
 return-home rung it was about to run recorded failed with it. What a rung that already stopped the
@@ -1330,6 +1333,11 @@ hold on every application of the device is then replaced by an instance pause of
   gives the battle its pause back in the step that lifts that hold, reason, start and deadline as they
   were, so nothing is dispatched in between. The looks then go on as after a restart: they press
   nothing and count anew.
+- **A person at a device window** (since 0.12.205) controls the device beside this pause, which stays
+  as it is ([live-view.md](live-view.md), "Window control"). The looks and the end at the deadline
+  wait while the window holds the device, as they wait for any holder, and go on after it. The looks
+  then go on as after a restart: they press nothing and count anew, so neither a look from before the
+  window ends the pause nor is a battle the person paused resumed.
 - **The applications beside it.** The pause of an application that only stood beside the battle's ends
   with the battle's own: when the battle is seen over and at the deadline, and since 0.12.197 also when
   a person resumes the battle's application or pauses it (one record `realtime_battle_let_go`). A

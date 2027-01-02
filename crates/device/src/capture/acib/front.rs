@@ -31,7 +31,8 @@
 
 use super::input::{AcibTouchState, OrientationReading, command_base};
 use super::{
-    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_POLL, AcibCaptureSource, ChildEnded, ChildProblem, run_child,
+    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_POLL, AcibCaptureSource, AcibCommand, ChildEnded,
+    ChildProblem, run_child,
 };
 use crate::{AcibProblem, DeviceError, DeviceResult, IosFrontMismatch, IosFrontProblem};
 use serde::Deserialize;
@@ -47,6 +48,10 @@ const _: () = assert!(ACIB_FRONT_WAIT_MS > ACIB_FRONT_DEADLINE_MS);
 
 /// The one reader of `acib orientation` the Runtime asks (`--via`): the lockdown service, no tunnel.
 const ORIENTATION_READER: &str = "springboard";
+
+/// The flag that keeps a command off a phone reached over the network (`apps/acib/README.md`, "Over
+/// USB alone"): what a person's window asks of its phone.
+pub(super) const USB_ONLY: &str = "--usb-only";
 
 /// Workflow #479 IOS-RUN: the interface orientations `acib`'s touch takes (`--orientation`), in
 /// `acib orientation`'s words.
@@ -129,16 +134,18 @@ pub enum IosFront {
 /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
 /// input"): the orientation of the interface of the iOS handset whose key is `device_key`, read for a
 /// coordinate input decided on a frame of `width` x `height`, through the `acib` of `source`; one of
-/// the frame's shape leaves its reading for that input in `touch`.
+/// the frame's shape leaves its reading for that input in `touch`. `usb_only`, for an input of a
+/// person's window (since 0.12.205): a phone not listed over USB is not read.
 pub fn observe_acib_orientation(
     source: &AcibCaptureSource,
     device_key: &str,
     (width, height): (u32, u32),
     touch: &AcibTouchState,
+    usb_only: bool,
 ) -> DeviceResult<IosFrameOrientation> {
     // A reading is of this check alone.
     touch.forget_reading();
-    let answer = ask_acib_orientation(source, device_key, width > height, touch)?;
+    let answer = ask_acib_orientation(source, device_key, width > height, touch, usb_only)?;
     if let IosFrameOrientation::Fits(orientation) = answer {
         touch.note_reading(OrientationReading {
             width,
@@ -209,21 +216,25 @@ pub(super) fn ask_acib_orientation(
     device_key: &str,
     landscape: bool,
     touch: &AcibTouchState,
+    usb_only: bool,
 ) -> DeviceResult<IosFrameOrientation> {
     if touch.press_unsettled() {
         return Ok(IosFrameOrientation::PressUnsettled);
     }
-    let own = ["--via", ORIENTATION_READER];
-    Ok(match ask(source, device_key, "orientation", &own)? {
+    let own: &[&str] = if usb_only {
+        &["--via", ORIENTATION_READER, USB_ONLY]
+    } else {
+        &["--via", ORIENTATION_READER]
+    };
+    Ok(match ask(source, device_key, "orientation", own)? {
         Ok(ended) => read_orientation(ended, landscape),
         Err(problem) => IosFrameOrientation::Unread(IosFrontUnknown::of(problem)),
     })
 }
 
 /// One read-only `acib` child of `verb` with its flags `own` for the phone whose key is
-/// `device_key`, run to its end; or, inside, why it gave no answer the Runtime could read. The error
-/// is a child whose end could not be confirmed.
-fn ask(
+/// `device_key`, run to its end ([`run_read`]).
+pub(super) fn ask(
     source: &AcibCaptureSource,
     device_key: &str,
     verb: &str,
@@ -236,14 +247,32 @@ fn ask(
     command
         .arguments
         .extend(own.iter().map(|argument| (*argument).to_owned()));
-    command.arguments.extend([
-        "--timeout-ms".to_owned(),
-        ACIB_FRONT_DEADLINE_MS.to_string(),
-    ]);
+    run_read(
+        source,
+        verb,
+        command,
+        ACIB_FRONT_DEADLINE_MS,
+        ACIB_FRONT_WAIT_MS,
+    )
+}
+
+/// The read-only `acib` child of `command` (its verb `verb`), given `deadline_ms` of its own and
+/// waited for `wait_ms`, run to its end; or, inside, why it gave no answer the Runtime could read.
+/// The error is a child whose end could not be confirmed.
+pub(super) fn run_read(
+    source: &AcibCaptureSource,
+    verb: &str,
+    mut command: AcibCommand,
+    deadline_ms: u64,
+    wait_ms: u64,
+) -> DeviceResult<Result<ChildEnded, IosFrontProblem>> {
+    command
+        .arguments
+        .extend(["--timeout-ms".to_owned(), deadline_ms.to_string()]);
     let refused = match run_child(
         &*source.launcher,
         &command,
-        Duration::from_millis(ACIB_FRONT_WAIT_MS),
+        Duration::from_millis(wait_ms),
         ACIB_POLL,
         ACIB_ANSWER_LINE_LIMIT_BYTES.saturating_add(1),
     ) {
@@ -335,6 +364,12 @@ fn problem_of(word: &str) -> Option<IosFrontUnknown> {
     if let Some(problem) = own {
         return Some(IosFrontUnknown::of(problem));
     }
+    device_problem_of(word)
+}
+
+/// `acib`'s word `word` of the device, the tunnel or the instruments server as its cause, the word
+/// kept beside it; `None` for any other.
+pub(super) fn device_problem_of(word: &str) -> Option<IosFrontUnknown> {
     let acib_problem = shared_word(word)?;
     Some(IosFrontUnknown {
         problem: shared_cause_of(acib_problem)?,
@@ -354,8 +389,15 @@ fn shared_word(word: &str) -> Option<AcibProblem> {
 /// cause; `None` for a word of none of its answers. The service the reader asks is the interface's
 /// own, so one that could not be reached is an orientation not read.
 fn orientation_problem_of(word: &str) -> Option<IosFrontUnknown> {
-    if word == "orientation_failed" {
-        return Some(IosFrontUnknown::of(IosFrontProblem::IosOrientationUnread));
+    let own = match word {
+        "orientation_failed" => Some(IosFrontProblem::IosOrientationUnread),
+        // The two refusals of a command asked for USB alone.
+        "usb_device_missing" => Some(IosFrontProblem::IosDeviceNotListed),
+        "usb_device_ambiguous" => Some(IosFrontProblem::IosDeviceServiceUnreachable),
+        _ => None,
+    };
+    if let Some(problem) = own {
+        return Some(IosFrontUnknown::of(problem));
     }
     let acib_problem = shared_word(word)?;
     let problem = match acib_problem {
@@ -402,7 +444,7 @@ struct AcibOrientationReader {
 
 /// The one line of `output`, its line feed the last byte: the line, or the cause of an output that
 /// is not one line.
-fn line_of(output: &[u8]) -> Result<&[u8], IosFrontProblem> {
+pub(super) fn line_of(output: &[u8]) -> Result<&[u8], IosFrontProblem> {
     let limit = ACIB_ANSWER_LINE_LIMIT_BYTES;
     let Some(end) = output
         .iter()

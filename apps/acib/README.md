@@ -259,7 +259,8 @@ number, as `acib devices` lists it; wherever `--device <n>` is written below, `-
   does, corrupts it). A picture whose bytes cannot be written whole (a closed pipe) ends with
   status 1. `elapsed_ms.command` is taken before the bytes are written; no deadline passes
   while they are.
-- `acib orientation --device <n> [--via <reader>]`: the orientation of the interface as the
+- `acib orientation --device <n> [--via <reader>]` (by its key also `--usb-only`, "Over USB
+  alone", below): the orientation of the interface as the
   phone reports it, read by the library's SpringBoard services client, whose one read
   (`getInterfaceOrientation`) is all that is sent: nothing sets, locks or turns an orientation.
   The device and its pairing record are found once (`not_paired` refuses the whole command);
@@ -1305,12 +1306,18 @@ this section.
   `display_connection`, `stream_start`, `stream_settle`, `hid_connection`, `hid_surfaces`,
   `release_all`, `stream_stop`, `stopped_status`.
 
-**USB-only observations.** Only `hid-probe` and `stream` take `--usb-only`, once, with
+**Over USB alone.** `hid-probe` and `stream`, and since 0.12.205 `orientation` and the four
+gestures, take `--usb-only`, once, with
 `--device-key <key> --key-salt-env <NAME>`, never with `--device` or `--leave-on`. The caller
 supplies the installation's binding key and the variable holding its salt. The bridge reads no
 installation settings. It requires exactly one USB row matching that key on the listing used
-for the tunnel. Zero matches (`usb_device_missing`) or more than one (`usb_device_ambiguous`)
-refuse before pairing lookup. Network and unknown rows never qualify.
+for the connection. Zero matches (`usb_device_missing`) or more than one (`usb_device_ambiguous`)
+refuse before pairing lookup. Network and unknown rows never qualify. `orientation` and a gesture
+do and answer what they do and answer without it; only a refusal of the whole command then names
+neither the mux number nor the library's text. The rest of this section is of `hid-probe` and
+`stream`.
+
+**USB-only observations.** What `hid-probe` and `stream` answer under `--usb-only`.
 
 USB observation lines name `usb_only: true` and omit the mux number, service response shapes, surface list
 and library text. A display status gives `occupancy` and, for a list, the count `sessions`. Only

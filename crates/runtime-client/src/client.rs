@@ -1283,6 +1283,24 @@ impl RuntimeClient {
         self.extended_status(RuntimeOperation::status_with_handset_bindings())
     }
 
+    /// Workflow #526 standby read: [`Self::status`] that asks how each instance's standby stands
+    /// too (`RuntimeInstanceStatus::standby`), in the same read as the pending move and the pause
+    /// deadlines where the caller shows those. An idle check that holds them longer than a status
+    /// waits costs the answer the standbys alone, and it says so
+    /// (`RuntimeControlPlaneStatus::standby_unread`). Call only when the connected Runtime's manifest
+    /// includes `runtime-client` 53. A dropped request is handled as for
+    /// [`Self::status_with_pending_move`], without replay.
+    pub fn status_with_standby(
+        &self,
+        with_pending_move: bool,
+        with_pause_expiry: bool,
+    ) -> RuntimeClientResult<RuntimeControlPlaneStatus> {
+        self.extended_status(RuntimeOperation::status_with_standby(
+            with_pending_move,
+            with_pause_expiry,
+        ))
+    }
+
     fn extended_status(
         &self,
         request: RuntimeOperation,
@@ -1803,10 +1821,11 @@ impl RuntimeClient {
     /// connection without a receipt: only when this call wrote its own frame and that connection
     /// then ended before the receipt header (`send_or_dropped`) does the client reconnect and, in
     /// the same owner epoch, report `runtime_operation_unsupported`. Every other failure is
-    /// returned unchanged.
+    /// returned unchanged. Since 0.12.205 it asks how long the start took too, stage by stage and
+    /// instance by instance (`timings`); a Runtime below `runtime-client` 55 answers without.
     pub fn start_report(&self) -> RuntimeClientResult<actingcommand_contract::RuntimeStartReport> {
         const OPERATION: Location = ClientLocation::RuntimeStartReport.location();
-        match self.send_or_dropped(OPERATION, RuntimeOperation::StartReport)? {
+        match self.send_or_dropped(OPERATION, RuntimeOperation::start_report_with_timings())? {
             SentOutcome::Answered(result) => match *result {
                 RuntimeResult::StartReport { report }
                     if report.owner_epoch == self.shared.info.owner_epoch() =>
@@ -2667,7 +2686,8 @@ impl RuntimeClient {
     /// 0.12.182; `contracts/live-view.md`, "Refusals"). A read; since 0.12.194 the Runtime records
     /// that the view opened and that it ended ("The two records of a view" there).
     /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later, **47 or
-    /// later** with `request.window_for`: an earlier one does not know the request and drops the
+    /// later** with `request.window_for` and **54 or later** with `request.ios_window`: an earlier
+    /// one does not know the request and drops the
     /// connection (`runtime_operation_unsupported`). For a video window use a dedicated
     /// [`Self::connect`] for its lifetime, not a clone; pass the selected instance's id with its
     /// alias. A successful open does not mean the stream has delivered its first picture.
@@ -8219,14 +8239,25 @@ pub(super) fn receipt_response_timeout(
         RuntimeOperation::Input { action, .. } => {
             input_response_timeout(io_timeout, backend_open_timeout, action)
         }
+        // `runtime-client` 54: before an iPhone's window opens the Runtime looks at the phone.
+        RuntimeOperation::OpenLiveView { request, .. } if request.ios_window => {
+            Duration::from_millis(actingcommand_contract::IOS_WINDOW_OPEN_WAIT_MS)
+                .checked_add(io_timeout)
+                .ok_or_else(|| {
+                    RuntimeClientError::fatal(
+                        ClientCode::RuntimeReceiptTimeoutOverflow,
+                        ContractLocation::LiveViewOpen.location(),
+                    )
+                })
+        }
         RuntimeOperation::LiveViewControl { action, .. } => {
             use actingcommand_contract::{LiveViewControlAction as Action, LiveViewGesture};
             // Refresh and input may open a backend and clean it up. These waits give the
             // client no additional frame, control or view lifetime.
             let extra = match action {
-                // Before its first capture a window may need an emulator identity check
-                // or a retained phone session closed, never both. The client knows neither
-                // the binding nor which refresh will need the extra work.
+                // Before its first capture a window may need an emulator identity check,
+                // a retained phone session closed or an iPhone looked at, never two of them.
+                // The client knows neither the binding nor which refresh will need the extra work.
                 Action::Refresh { .. } => EMULATOR_NAME_CHECK.max(backend_open_timeout),
                 Action::Input { gesture, .. } => match gesture {
                     LiveViewGesture::LongTap { duration_ms, .. }

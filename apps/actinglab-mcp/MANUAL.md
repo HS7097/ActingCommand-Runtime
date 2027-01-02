@@ -478,6 +478,21 @@ naming this file.
   `ac_standby_packages` (`root` required, a game root; 0.12.200) lists what a game root registers, by
   server and with no Runtime: per server the members `ac_standby` with `all` gives an application;
   `not_judged` names the two things only the Runtime tells.
+- Which application a shared device rests on (Workflow #526 rest here, 0.12.205). Where several
+  applications share one device, `ac_standby` shows `device_rests_on`: the alias of the one the device
+  is told to rest on, or null, and then it rests on the one in front. The member is absent for an
+  application alone on its device.
+  - `ac_standby_here_set` (`instance`) names that application, in place of the one named before: one
+    change takes the name from the old one and gives it to the new one, or nothing changes at all.
+    `changes` says which application lost it and which has it (`instance_alias`, `from`, `to`). If the
+    call fails, or its answer never comes, read `ac_standby`: it shows the old one or the new one.
+  - `ac_standby_here_clear` (`instance`, any application of the device) names none again.
+  - Nobody is named by default, and neither call changes another setting. Once the device has been idle
+    long enough, the Runtime stops the application in front and starts the named one, which then rests
+    by its own `idle_action`; with `rests` false it is only put in front. A person who plays on the
+    device by hand is not seen: pause the application, or take it over, first.
+  - Refused: an application alone on its device (`actingctl_usage_invalid`, nothing sent), and a name
+    while `device_state.in_use_gate` is `true` (`config_value_invalid`, nothing changed).
 
 ### 6.2 A live view probe: numbers, never an image (the console's live view)
 
@@ -495,6 +510,25 @@ naming this file.
   map, most often because it runs in another logon session than the Runtime, is
   `lab_live_view_surface_unreadable` with `live_view_probe_step` and `os_error`; the view is closed
   then, as after every failure once it was opened.
+- `window` true (since 0.12.205) opens a device window instead, as a console opens one apart: it asks
+  the device for a video stream, so give `seconds` 10 or more; `states` shows `paused` until the
+  first picture came.
+- `ac_live_view_control` (since 0.12.205) does once what a person does in such a window: it takes
+  control of the device, refreshes the picture, taps the one point you give (`x` and `y`, the
+  device's pixels, as `ac_frame` shows them) and hands the device back. **It presses the device**:
+  look first, and give a point where a tap does nothing. The tap comes some seconds after the call,
+  once the device's video has started (20 at most, else `lab_live_view_tap_not_sent`), and lands on
+  whatever application is in front then, whether or not it is the one you name. It never takes the
+  device from work that has it: by default it does not wait, and fails with nothing tapped.
+  `wait_seconds` (0 to 60, default 0) has it wait, and **then it taps the screen that work left,
+  which you have not seen**: give it only where the point is safe on that screen too.
+- A released pause without a deadline and the global pause do not stop `ac_live_view_control`, as they
+  do not stop `ac_tap`; a pause with a deadline does, `ac_takeover`'s among them. Cancelling the call
+  does not stop it either: the tap is still sent, and `ac_events` shows it.
+- Read `taps_sent`, `press.state` and `handed_back` of its answer. `press.state` `failed` and
+  `unknown` both mean that the tap may have been pressed. Whenever `taps_sent` is 1 and `press.state`
+  is not `denied`, whatever the call's own outcome, never call again before you have read its records
+  (`ac_events` with `request` the `press.request_id`): a second call is a second tap.
 
 ## 7 What is listed and what is refused
 

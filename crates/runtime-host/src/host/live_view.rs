@@ -18,7 +18,9 @@
 //!   They use the same stream handles as previews, but never subscribe to a tap's frames,
 //!   including while the managed stream opens or retries. They answer `stream` and `scrcpy`
 //!   from the start and wait `paused` `backend_not_streaming` when no other pause applies.
-//!   Losing the binding ends the window as `instance_removed`.
+//!   Losing the binding ends the window as `instance_removed`. An iPhone's window
+//!   (`runtime-client` 54, `ios_window.rs`) has no video: it answers `work` and
+//!   `acib_screen_capture`, asks for no stream and waits so until it is controlled.
 //! - **A held window** shows only the frames its holder explicitly refreshes. Waiting for the
 //!   device does not change the video. A grant withdraws this window's demand alone and switches
 //!   it to `following_work`. The stream writer checks the switch under the same lock that publishes
@@ -935,12 +937,18 @@ impl HostShared {
             )
         };
         let settings = self.live_view_settings().map_err(failed)?;
+        let mut phone_unchecked = false;
         let (capture_backend, display) = if window {
             let display = self
-                .window_display(&registered, &settings.display_stream)
+                .window_display(&registered, &settings.display_stream, request.ios_window)
                 .map_err(failed)?
                 .ok_or_else(unsupported)?;
-            (RuntimeCaptureBackend::Scrcpy, Some(display))
+            if display.has_no_video() {
+                phone_unchecked = !self.admit_ios_window(validated, &registered)?;
+                (RuntimeCaptureBackend::AcibScreenCapture, Some(display))
+            } else {
+                (RuntimeCaptureBackend::Scrcpy, Some(display))
+            }
         } else {
             let resolved = self.resolve_registered_backend(&registered)?;
             let backend = view_capture_backend(named_latest, &resolved).ok_or_else(unsupported)?;
@@ -949,6 +957,7 @@ impl HostShared {
                 .map_err(failed)?;
             (backend, display)
         };
+        let no_video = display.as_ref().is_some_and(ViewDisplay::has_no_video);
         let mut taps = vec![named_tap];
         taps.extend(
             self.device_aliases(instance_id)
@@ -1145,7 +1154,7 @@ impl HostShared {
                 opened: Box::new(LiveViewOpened {
                     view_id,
                     surface: answered,
-                    source: if window || streaming {
+                    source: if (window && !no_video) || streaming {
                         LiveViewSource::Stream
                     } else {
                         LiveViewSource::Work
@@ -1154,6 +1163,7 @@ impl HostShared {
                     fps_cap: shown.fps_cap,
                     fps_cap_reason: shown.fps_cap_reason,
                     expires_at_unix_ms,
+                    phone_unchecked,
                 }),
             },
             failure_outcome: None,
@@ -1836,7 +1846,8 @@ impl HostShared {
     /// What the stream managed for the views (S6) gives `view` now, with no lock of the view held.
     /// A view that reads streams (`reads_stream`) says here that it wants it, or, while a session
     /// of the device streams (`session`) or the level allows no frame, that it does not; one that
-    /// closes only looks. Nothing for a view whose settings name no application of the device.
+    /// closes only looks. Nothing for a view whose settings name no application of the device, and
+    /// for an iPhone's window, which has no video.
     fn managed_stream(
         &self,
         view: &View,
@@ -1846,7 +1857,7 @@ impl HostShared {
         reads_stream: bool,
         now: RuntimeClockSample,
     ) -> DisplayRead {
-        let Some(display) = display else {
+        let Some(display) = display.filter(|display| !display.has_no_video()) else {
             return DisplayRead::default();
         };
         let free = conditions.pause.is_none();

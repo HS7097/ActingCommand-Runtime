@@ -2131,6 +2131,40 @@ impl SeedScheduler {
         Ok(QueuePoll::Pending(queued_at_position(state, position)?))
     }
 
+    /// Workflow #535 (`contracts/live-view.md`, "Window control"): the wait of the queued entry of
+    /// `request_id` lasts until `deadline_monotonic_ms` where that is later than its own deadline;
+    /// it is never made shorter. Its place, its priority and its TTL stay, and a client's own
+    /// request stays bounded by `maximum_queue_timeout_ms`: only the host asks this, for a window
+    /// behind a run whose end it knows. A wait that is over stays over (`QueueExpired`).
+    pub fn extend_queued(
+        &mut self,
+        request_id: RequestId,
+        connection_id: ConnectionId,
+        deadline_monotonic_ms: u64,
+        now_monotonic_ms: u64,
+    ) -> SchedulerResult<QueuedLease> {
+        let (state, position) = self
+            .instances
+            .values_mut()
+            .find_map(|state| {
+                let position = state
+                    .queue
+                    .iter()
+                    .position(|entry| entry.request_id == request_id)?;
+                Some((state, position))
+            })
+            .ok_or(SchedulerError::QueueMissing)?;
+        let entry = &mut state.queue[position];
+        if entry.connection_id != connection_id {
+            return Err(SchedulerError::QueueConnectionMismatch);
+        }
+        if entry.deadline_monotonic_ms <= now_monotonic_ms {
+            return Err(SchedulerError::QueueExpired);
+        }
+        entry.deadline_monotonic_ms = entry.deadline_monotonic_ms.max(deadline_monotonic_ms);
+        queued_at_position(state, position)
+    }
+
     pub fn cancel_queued(
         &mut self,
         request_id: RequestId,

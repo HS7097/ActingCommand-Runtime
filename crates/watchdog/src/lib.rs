@@ -106,7 +106,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub(crate) const USAGE: &str = "usage: actingwatch [status|install|uninstall] (without a word: one tick of the watchdog's task)";
 /// The report's schema (model §7.5).
@@ -296,7 +296,7 @@ pub fn dispatch_exit(
     // Under the task, stderr goes into watchdog.log: the developer line is for a person only.
     let quiet = matches!(subcommand, Subcommand::RunOnce { from_task: true });
     let report = match subcommand {
-        Subcommand::Status => status(&root, initiator),
+        Subcommand::Status => status(&root, initiator, TaskRead::Asked),
         Subcommand::RunOnce { from_task } => run_once(&root, from_task, initiator),
         Subcommand::Install => install(&root),
         Subcommand::Uninstall => uninstall(&root),
@@ -311,6 +311,10 @@ pub fn dispatch_exit(
 pub enum Asked {
     /// `status`, read-only: the decision, whether the Runtime is alive among it.
     Status,
+    /// Since 0.12.205: `status` without the scheduled task, which is not asked about at all: no
+    /// `task` section and none of the task's attention outcomes. For a caller that only waits for
+    /// the Runtime to be alive, such as a deployment; one query of the task may take a minute.
+    Alive,
     /// `install`: registers or refreshes the task.
     Install,
     /// `uninstall`: removes the task.
@@ -331,7 +335,8 @@ pub struct Answered {
 /// `initiator`, the rescue module's word.
 pub fn answer(asked: Asked, root: &Path, detail: Detail, initiator: Option<Initiator>) -> Answered {
     let report = match asked {
-        Asked::Status => status(root, initiator),
+        Asked::Status => status(root, initiator, TaskRead::Asked),
+        Asked::Alive => status(root, initiator, TaskRead::LeftOut),
         Asked::Install => install(root),
         Asked::Uninstall => uninstall(root),
     };
@@ -604,7 +609,8 @@ fn watchdog_log(directory: &Path) -> Value {
 /// Workflow #389 MCP-9a (MCP-0 command table v1.1 §4.10): the `watchdog` block of `actingctl
 /// overview` and `ac_overview`, read as [`status`] reads it (read-only; it writes nothing): the
 /// decision, the attention outcomes, each written as `envelope` writes an outcome, the watchdog's
-/// starts of the last 24 h and its last tick. A member the report does not hold is left out.
+/// starts of the last 24 h and its last tick; since 0.12.205 how long the query of the scheduled
+/// task took too (`task_query_ms`). A member the report does not hold is left out.
 /// Workflow #434 LAB-6S2-B1: its probe of the Runtime declares `initiator`, the word of the
 /// program whose overview it is (`lab_ops::overview::WatchdogBlock`).
 pub fn overview_block(
@@ -612,7 +618,11 @@ pub fn overview_block(
     initiator: Option<Initiator>,
     envelope: &dyn Fn(&Outcome) -> Value,
 ) -> Value {
-    let report = status(root, initiator);
+    block_of(&status(root, initiator, TaskRead::Asked), envelope)
+}
+
+/// [`overview_block`] of the status `report`.
+fn block_of(report: &Report, envelope: &dyn Fn(&Outcome) -> Value) -> Value {
     let mut block = Map::new();
     block.insert("decision".to_owned(), envelope(&report.outcome));
     block.insert(
@@ -627,14 +637,28 @@ pub fn overview_block(
             block.insert(member.to_owned(), value.clone());
         }
     }
+    if let Some(took_ms) = report.data.get("task").and_then(|task| task.get(QUERY_MS)) {
+        block.insert("task_query_ms".to_owned(), took_ms.clone());
+    }
     Value::Object(block)
 }
+
+/// Since 0.12.205: whether a status asks Task Scheduler about the watchdog's task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskRead {
+    Asked,
+    LeftOut,
+}
+
+/// The member of `status`'s `task` section that says how long its query took.
+const QUERY_MS: &str = "query_ms";
 
 /// `status`: read-only. It writes nothing and takes no lock but the momentary writer-lock
 /// probe, and only when a start would be considered. Its top is the decision; its attention
 /// outcomes (warnings, and the failures that kept something unread) leave the exit alone.
-/// Workflow #434 LAB-6S2-B1: its probe of a locked owner declares `initiator`.
-fn status(root: &Path, initiator: Option<Initiator>) -> Report {
+/// Workflow #434 LAB-6S2-B1: its probe of a locked owner declares `initiator`. Since 0.12.205
+/// `task_read` says whether the scheduled task is asked about; left out, the report has no `task`.
+fn status(root: &Path, initiator: Option<Initiator>, task_read: TaskRead) -> Report {
     let now = now_unix_ms();
     let (root, directory) = match watchdog_dir(root) {
         Ok(paths) => paths,
@@ -748,7 +772,8 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
     if starts_24h >= decide::REPEATED_RESTARTS {
         attention.push(Outcome::new(ActingctlCode::WatchdogRestartsRepeated).count(starts_24h));
     }
-    let task_section = task_report(&tick.installation.root_plain, &mut attention);
+    let task_section = (task_read == TaskRead::Asked)
+        .then(|| task_report(&tick.installation.root_plain, &mut attention));
     let mut report = report(&tick, &decision, &state, &directory);
     report.attention = attention;
     report.insert("close_evidence", json!(close_evidence));
@@ -756,7 +781,9 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
         report.insert("last_shutdown", last_shutdown);
     }
     report.insert("watchdog_starts_24h", json!(starts_24h));
-    report.insert("task", task_section);
+    if let Some(task_section) = task_section {
+        report.insert("task", task_section);
+    }
     match loaded {
         Loaded::Fresh => report.insert("state", json!("absent")),
         Loaded::Existing => report.insert("state", json!("present")),
@@ -1605,11 +1632,39 @@ fn misconfigured_report(
 /// `status`'s task section (read-only, through Task Scheduler). A missing task is
 /// the attention `watchdog_task_missing`; a disabled or different definition is
 /// `watchdog_task_mismatch` with the `names` of what differs; a query that failed is
-/// `watchdog_misconfigured` with the failure, which the section also carries as `error`.
+/// `watchdog_misconfigured` with the failure, which the section also carries as `error`. Since
+/// 0.12.205 the section says how long the query took (`query_ms`), whichever way it ended.
 fn task_report(root_plain: &Path, attention: &mut Vec<Outcome>) -> Value {
+    timed_task_section(root_plain, attention, |name| {
+        task::query(name).map(|(registration, _)| registration)
+    })
+}
+
+/// [`task_report`] with `query` as the query of the named task.
+fn timed_task_section(
+    root_plain: &Path,
+    attention: &mut Vec<Outcome>,
+    query: impl FnOnce(&str) -> Result<task::Registration, Outcome>,
+) -> Value {
     let name = task::task_name(root_plain);
-    let registration = match task::query(&name) {
-        Ok((registration, _)) => registration,
+    let asked_at = Instant::now();
+    let queried = query(&name);
+    let query_ms = u64::try_from(asked_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut section = task_section(root_plain, &name, queried, attention);
+    section[QUERY_MS] = json!(query_ms);
+    section
+}
+
+/// [`task_report`]'s section and attention outcomes for what the query of the task `name`
+/// answered.
+fn task_section(
+    root_plain: &Path,
+    name: &str,
+    queried: Result<task::Registration, Outcome>,
+    attention: &mut Vec<Outcome>,
+) -> Value {
+    let registration = match queried {
+        Ok(registration) => registration,
         Err(failure) => {
             let section = json!({ "task_name": name, "error": envelope(&failure) });
             attention.push(Decision::Misconfigured(failure).outcome());
@@ -1618,7 +1673,7 @@ fn task_report(root_plain: &Path, attention: &mut Vec<Outcome>) -> Value {
     };
     match registration {
         task::Registration::Absent => {
-            attention.push(Outcome::new(ActingctlCode::WatchdogTaskMissing).name(&name));
+            attention.push(Outcome::new(ActingctlCode::WatchdogTaskMissing).name(name));
             json!({ "task_name": name, "registered": false })
         }
         task::Registration::Present(definition, run) => {
@@ -1626,7 +1681,7 @@ fn task_report(root_plain: &Path, attention: &mut Vec<Outcome>) -> Value {
             if !mismatches.is_empty() {
                 attention.push(
                     Outcome::new(ActingctlCode::WatchdogTaskMismatch)
-                        .name(&name)
+                        .name(name)
                         .names(mismatches.iter().copied()),
                 );
             }
@@ -2013,5 +2068,65 @@ mod tests {
         assert_eq!(line["layout"], "single");
         assert_eq!(line.get("generation"), Some(&Value::Null));
         assert_eq!(line.get("slot"), Some(&Value::Null));
+    }
+
+    /// Since 0.12.205: the `task` section says how long its query took whichever way it ended (a
+    /// failure, no task, a task), and the overview's block repeats the time; without a section
+    /// the block has no such member.
+    #[test]
+    fn the_task_section_and_the_overviews_block_say_how_long_the_query_took() {
+        let root = Path::new(r"C:\ActingCommand");
+        let xml = task::definition_xml(root, "S-1-5-21-1", "2026-10-07T06:50:13Z");
+        let answers = [
+            Err(Outcome::new(ActingctlCode::WatchdogTaskQueryFailed)),
+            Ok(task::Registration::Absent),
+            Ok(task::Registration::Present(
+                task::parse_definition(&xml),
+                task::RunState::default(),
+            )),
+        ];
+        let plain = |outcome: &Outcome| json!(outcome.code().as_str());
+        for (answer, said) in answers.into_iter().zip([
+            json!(["watchdog_misconfigured"]),
+            json!(["watchdog_task_missing"]),
+            json!([]),
+        ]) {
+            let mut report = Report::new(Outcome::new(ActingctlCode::WatchdogNeverStarted));
+            assert_eq!(block_of(&report, &plain).get("task_query_ms"), None);
+            let mut attention = Vec::new();
+            let section = timed_task_section(root, &mut attention, |name| {
+                assert_eq!(name, task::task_name(root));
+                answer
+            });
+            assert!(section["query_ms"].is_u64(), "{section}");
+            assert_eq!(section["task_name"], task::task_name(root).as_str());
+            let took_ms = section["query_ms"].clone();
+            report.attention = attention;
+            report.insert("task", section);
+            let block = block_of(&report, &plain);
+            assert_eq!(block["task_query_ms"], took_ms, "{block}");
+            assert_eq!(block["attention"], said, "{block}");
+        }
+    }
+
+    /// Since 0.12.205: a caller that only asks whether the Runtime is alive gets the status's own
+    /// decision and nothing of the scheduled task: no `task` section, no attention outcome of it.
+    #[test]
+    fn an_alive_answer_asks_nothing_of_the_scheduled_task() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let root = installation(base.path()).root_plain;
+        let answered = answer(Asked::Alive, &root, Detail::Full, None);
+        assert!(
+            answered.outcome.is(ActingctlCode::WatchdogNeverStarted),
+            "{}",
+            answered.outcome
+        );
+        let line = answered.line.expect("the report line");
+        assert_eq!(line["outcome"]["code"], "watchdog_never_started");
+        assert_eq!(line.get("task"), None, "{line}");
+        assert_eq!(line["attention"], json!([]), "{line}");
+        // The rest of the status is there.
+        assert_eq!(line["state"], "absent", "{line}");
+        assert_eq!(line["watchdog_starts_24h"], 0, "{line}");
     }
 }

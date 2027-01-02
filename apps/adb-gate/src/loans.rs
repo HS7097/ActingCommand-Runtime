@@ -19,7 +19,7 @@ use std::net::{Ipv4Addr, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-/// How long the adb server has to give the list of its port forwards.
+/// How long the adb server has to give a list.
 const LIST: Duration = Duration::from_secs(5);
 /// The longest answer of the server's that is read whole: a list, or what became of a port forward.
 pub(crate) const LONGEST_ANSWER: u64 = 1024 * 1024;
@@ -170,13 +170,16 @@ impl Loans {
     }
 }
 
-/// adb's list of port forwards, asked of the server on `server_port` of this machine now; `None` where
-/// it answers something else.
-pub(crate) fn forwards(server_port: u16) -> io::Result<Option<Vec<u8>>> {
+/// The requests for two of adb's lists: of port forwards, and of devices.
+pub(crate) const FORWARDS: &str = "host:list-forward";
+pub(crate) const DEVICES: &str = "host:devices";
+
+/// The rows of the list `request` asks for, asked of the server on `server_port` of this machine now;
+/// `None` where it answers something else.
+pub(crate) fn list(server_port: u16, request: &str) -> io::Result<Option<Vec<u8>>> {
     let mut server = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, server_port).into(), LIST)?;
     server.set_read_timeout(Some(LIST))?;
     server.set_write_timeout(Some(LIST))?;
-    let request = "host:list-forward";
     server.write_all(format!("{:04x}{request}", request.len()).as_bytes())?;
     let mut answer = Vec::new();
     read_list(&mut server, &mut answer)?;

@@ -11,11 +11,16 @@
 //! restored, those not restored (dropped or superseded) and (#421 S2-IF) those restored over a
 //! default that changed, and its readiness. Every admitted dispatch is counted per instance. The
 //! instances bound and the standard packs registered are read when the report is answered.
+//!
+//! Workflow #374 (since 0.12.205, `runtime-client` 55): the stages of `actingd start_stages` and
+//! how long each instance's self-check took, answered to a request that asks for them.
 
 use super::*;
+use crate::recovery_timing::StartStageTimes;
 use actingcommand_contract::{
     RuntimeStartReport, StartReportDispatches, StartReportOpen, StartReportPacks,
-    StartReportPhases, StartReportTaggedState,
+    StartReportPhases, StartReportSelfcheck, StartReportStages, StartReportTaggedState,
+    StartReportTimings,
 };
 
 /// What this start noted about itself (memory only).
@@ -31,9 +36,54 @@ pub(super) struct StartFacts {
     instructions_dropped: Vec<String>,
     instructions_base_changed: Vec<String>,
     dispatches: BTreeMap<String, u64>,
+    /// Since 0.12.205: the stages that ended, and the self-checks' times by instance alias.
+    stages: StartStageTimes,
+    selfchecks_ms: BTreeMap<String, u64>,
+}
+
+/// The stages that ended as the start report names them.
+fn reported_stages(times: &StartStageTimes) -> StartReportStages {
+    let of = |stage| times.member_ms(stage);
+    StartReportStages {
+        daemon_ms: of(StartStage::Daemon),
+        owner_ms: of(StartStage::Owner),
+        storage_ms: of(StartStage::Storage),
+        ledger_open_ms: of(StartStage::LedgerOpen),
+        frame_retention_ms: of(StartStage::FrameRetention),
+        capacity_ms: of(StartStage::Capacity),
+        prior_epochs_ms: of(StartStage::PriorEpochs),
+        facts_ms: of(StartStage::Facts),
+        shared_ms: of(StartStage::Shared),
+        provider_ms: of(StartStage::Provider),
+        resolve_ms: of(StartStage::Resolve),
+        recover_ms: of(StartStage::Recovery),
+        start_event_ms: of(StartStage::StartEvent),
+        configure_ms: of(StartStage::Configure),
+        settle_ms: of(StartStage::Settlement),
+        restore_ms: of(StartStage::Restore),
+        instances_ms: of(StartStage::Instances),
+        publish_ms: of(StartStage::Publish),
+    }
 }
 
 impl StartFacts {
+    /// Since 0.12.205: how long the start took, as the report says it.
+    fn timings(&self) -> StartReportTimings {
+        let stages = reported_stages(&self.stages);
+        StartReportTimings {
+            stages,
+            total_ms: stages.sum_ms(),
+            selfchecks: self
+                .selfchecks_ms
+                .iter()
+                .map(|(instance_alias, elapsed_ms)| StartReportSelfcheck {
+                    instance_alias: instance_alias.clone(),
+                    elapsed_ms: *elapsed_ms,
+                })
+                .collect(),
+        }
+    }
+
     /// When this start began: the daily summary of the Runtime's messages names it (Workflow #432
     /// AGT-2b), as the start report does.
     pub(super) fn started_at_unix_ms(&self) -> u64 {
@@ -79,6 +129,8 @@ impl StartFacts {
             instructions_dropped: Vec::new(),
             instructions_base_changed: Vec::new(),
             dispatches: BTreeMap::new(),
+            stages: StartStageTimes::default(),
+            selfchecks_ms: BTreeMap::new(),
         }
     }
 }
@@ -153,6 +205,29 @@ impl HostShared {
         Ok(())
     }
 
+    /// Notes the stages that ended so far (`times`, those of `actingd start_stages`): once before
+    /// the Runtime says where it listens, so that the first client finds them, and once more with
+    /// the last stage, which ends there.
+    pub(super) fn note_start_stages(&self, times: StartStageTimes) -> RuntimeHostResult<()> {
+        lock(&self.start_facts, HostLocation::StartRuntimeHost)?.stages = times;
+        Ok(())
+    }
+
+    /// Adds `elapsed_ms` to how long the start's self-check of `instance_alias` took.
+    pub(super) fn note_start_selfcheck(
+        &self,
+        instance_alias: &str,
+        elapsed_ms: u64,
+    ) -> RuntimeHostResult<()> {
+        let mut facts = lock(&self.start_facts, HostLocation::StartRuntimeHost)?;
+        let took_ms = facts
+            .selfchecks_ms
+            .entry(instance_alias.to_owned())
+            .or_insert(0);
+        *took_ms = took_ms.saturating_add(elapsed_ms);
+        Ok(())
+    }
+
     /// Counts one admitted dispatch on the instance `instance_alias`.
     pub(super) fn count_start_dispatch(&self, instance_alias: &str) -> RuntimeHostResult<()> {
         *lock(&self.start_facts, HostLocation::StartRuntimeHost)?
@@ -163,8 +238,12 @@ impl HostShared {
     }
 
     /// The answer of `StartReport`: the facts the start noted, with the instances bound and the
-    /// standard packs registered as they are now.
-    pub(super) fn start_report_read(&self) -> Result<OperationSuccess, RequestFailure> {
+    /// standard packs registered as they are now. Since 0.12.205 `with_timings` says whether the
+    /// request asked how long the start took; without it the answer is the one of before.
+    pub(super) fn start_report_read(
+        &self,
+        with_timings: bool,
+    ) -> Result<OperationSuccess, RequestFailure> {
         let mut instances_bound = lock(
             &self.registered_instances,
             HostLocation::PrepareRegisteredInstances,
@@ -218,6 +297,7 @@ impl HostShared {
                 player_holds_restored: Vec::new(),
                 player_holds_dropped: Vec::new(),
                 player_hold_not_durable: false,
+                timings: with_timings.then(|| facts.timings()),
             }
         };
         Ok(OperationSuccess {

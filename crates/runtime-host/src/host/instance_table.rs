@@ -407,9 +407,10 @@ impl HostShared {
     /// in the backend table (`staged`, into `registry`) and here together, under the registered set's
     /// lock, as an observed endpoint is bound (`HostShared::bind_observed_endpoint`): a reader that
     /// checks an instance under that lock never has the one without the other. The caller holds the
-    /// instance's admission guard, and its session was closed before. An instance the registered set
-    /// or the backend table does not hold under that alias and id is the Runtime's own failure. Nothing
-    /// is recorded or opened.
+    /// instance's admission guard, its session was closed before, and the registration held was sealed
+    /// (since 0.12.205; `HostShared::seal_registrations`), so that no request waits on its word. An
+    /// instance the registered set holds unsealed, and one it or the backend table does not hold under
+    /// that alias and id, are the Runtime's own failure. Nothing is recorded or opened.
     pub(super) fn replace_instance_registration_live(
         &self,
         instance: RegisteredInstance,
@@ -422,7 +423,10 @@ impl HostShared {
         )?;
         let held = registered
             .get_mut(&instance.instance_id())
-            .filter(|held| held.instance_alias == instance.instance_alias)
+            .filter(|held| {
+                held.instance_alias == instance.instance_alias
+                    && held.window_registration.get().is_some()
+            })
             .ok_or_else(|| {
                 RuntimeHostError::fatal(
                     HostCode::RuntimeInstanceIdentityMismatch,

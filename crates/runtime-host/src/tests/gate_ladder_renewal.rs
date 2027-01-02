@@ -152,8 +152,8 @@ fn holding(margin_ms: u64) -> Holding {
     }
 }
 
-/// Admits X's scheduled run.
-fn admit_x(
+/// Admits X's scheduled run. LADDER-FRONT: shared with `gate_ladder_front` (`pub(super)`).
+pub(super) fn admit_x(
     host: &RuntimeHost,
     facts: &EvaluationFacts,
     request: &ContainedTaskRequest,

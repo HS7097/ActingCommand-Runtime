@@ -7,10 +7,11 @@
 // slice, and the contract crate's `ui_allows` holds it. Since the Lab's probe (0.12.183; the
 // coordinator's rulings of 12-20 on the probe, items 10 and 11, which replace the 1.0.0 ruling that
 // no Lab row sends them) the debugging row `live-view probe` sends it, no other row does, and
-// `not_exposed` lists it no more. No Runtime, no clock.
+// `not_exposed` lists it no more. Since 0.12.205 the probe of a window's control, `live-view control`,
+// sends all but the status too, and it alone the instruction `LiveViewControl`. No Runtime, no clock.
 
-use crate::live_view_probe::ROW;
-use crate::table::{RequestClass, operation_table, request_kind_name};
+use crate::live_view_probe::{ROW, control};
+use crate::table::{OperationTable, RequestClass, operation_table, request_kind_name};
 use actingcommand_contract::{RuntimeOperationKind as Kind, ui_allows};
 
 /// The four requests of a view.
@@ -40,32 +41,42 @@ fn live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_only_the_probe_sends
         assert!(!row.console_today, "{name}");
         assert!(row.rule.is_none() && row.until.is_none(), "{name}");
 
-        let senders = table
-            .operations
-            .iter()
-            .filter(|operation| operation.requests.contains(&kind))
-            .map(|operation| operation.name.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(senders, [ROW], "only the probe sends {name}");
+        let probes: &[&str] = if kind == Kind::LiveViewStatus {
+            &[ROW]
+        } else {
+            &[ROW, control::ROW]
+        };
+        assert_eq!(senders(&table, kind), probes, "only the probes send {name}");
         assert!(
             table.not_exposed.iter().all(|row| row.kind != kind),
             "not_exposed lists {name} no more"
         );
     }
-    // The probe remains read-only. Control has its own UI instruction, with no Lab sender.
-    let control = Kind::LiveViewControl;
-    assert!(ui_allows(control));
+    // The probe of a view remains read-only. Control has its own UI instruction and its own row, which
+    // writes.
+    let instruction = Kind::LiveViewControl;
+    assert!(ui_allows(instruction));
     assert!(
         table
             .ui_kinds
             .iter()
-            .any(|row| row.kind == control && row.class == RequestClass::Write)
+            .any(|row| row.kind == instruction && row.class == RequestClass::Write)
     );
-    assert!(table.not_exposed.iter().any(|row| row.kind == control));
-    assert!(
-        table
-            .operations
-            .iter()
-            .all(|row| !row.requests.contains(&control))
+    assert!(table.not_exposed.iter().all(|row| row.kind != instruction));
+    assert_eq!(senders(&table, instruction), [control::ROW]);
+    let writes = |name| table.operation(name).map(|row| row.writes);
+    assert_eq!(
+        (writes(ROW), writes(control::ROW)),
+        (Some(false), Some(true))
     );
+}
+
+/// The rows that send `kind`, in the table's order.
+fn senders(table: &OperationTable, kind: Kind) -> Vec<&str> {
+    table
+        .operations
+        .iter()
+        .filter(|operation| operation.requests.contains(&kind))
+        .map(|operation| operation.name.as_str())
+        .collect()
 }

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! One dedicated instance of the control pipe. The gate asks about one digest at a time; only
-//! the question number comes back with the answer. Neither end reuses a failed line.
+//! One dedicated instance of the control pipe. The gate asks about one target at a time, by its digest,
+//! whether it may be a port of this machine and the digest of its port alone; only the question number
+//! comes back with the answer. Neither end reuses a failed line.
 
 use super::{Line, Unanswered, os_number};
 use crate::asked::DeviceQueries;
 use crate::codes::AdbGateTrouble;
 use crate::keep::untold;
 use crate::start::installation_by_place;
-use crate::words::{Answer, Ask, DeviceOwnership, Trouble};
+use crate::words::{Answer, Ask, AskedDevice, DeviceOwnership, Trouble};
 use actingcommand_contract::adb_child::ADB_GATE_FILE;
 use actingcommand_host_metrics::process_image;
 use serde::de::DeserializeOwned;
@@ -22,8 +23,12 @@ use windows_sys::Win32::System::Pipes::{
     GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_NOWAIT, SetNamedPipeHandleState,
 };
 
-/// Even a question with a full-width number and all 32 bytes in three digits fits.
-const FRAME: usize = 160;
+/// Even a question with a full-width number, all 64 bytes in three digits and `false`, 288 bytes, fits.
+const FRAME: usize = 320;
+
+/// A question as it is on the line: its number, and of the target ([`AskedDevice`]) its digest, whether it
+/// may be a port of this machine and the digest of its port alone.
+type Question = (u64, [u8; 32], bool, Option<[u8; 32]>);
 
 enum Peer {
     Runtime,
@@ -114,13 +119,14 @@ impl Line {
     pub fn ask_device(
         mut self,
         number: u64,
-        token: [u8; 32],
+        asked: AskedDevice,
         until: Instant,
     ) -> Option<(Self, DeviceOwnership)> {
         if Instant::now() >= until {
             return None;
         }
-        self.say(&(number, token)).ok()?;
+        let question: Question = (number, asked.token, asked.local_port, asked.same_port);
+        self.say(&question).ok()?;
         let (answered, ownership) = self.frame::<(u64, DeviceOwnership)>(until).ok()??;
         (answered == number && Instant::now() < until && self.read.is_empty())
             .then_some((self, ownership))
@@ -134,16 +140,20 @@ enum Queries {
 }
 
 impl DeviceQueries for Queries {
-    fn next(&mut self, until: Instant) -> Result<Option<[u8; 32]>, Trouble> {
+    fn next(&mut self, until: Instant) -> Result<Option<AskedDevice>, Trouble> {
         let Self::Ready(mut line) = std::mem::replace(self, Self::Closed) else {
             return Err(silent());
         };
-        let Some((number, token)) = line.frame::<(u64, [u8; 32])>(until)? else {
+        let Some((number, token, local_port, same_port)) = line.frame::<Question>(until)? else {
             *self = Self::Ready(line);
             return Ok(None);
         };
         *self = Self::Pending(line, number);
-        Ok(Some(token))
+        Ok(Some(AskedDevice {
+            token,
+            local_port,
+            same_port,
+        }))
     }
 
     fn answer(&mut self, ownership: DeviceOwnership) -> Result<(), Trouble> {

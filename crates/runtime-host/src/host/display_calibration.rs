@@ -154,7 +154,9 @@ impl From<LoadRefused> for RequestFailure {
 }
 
 /// Only the transient calibration failures and the gate's ordinary turned frame
-/// can become a miss in the launch/restart arrival window.
+/// can become a miss in the launch/restart arrival window. Since 0.12.205 a run the
+/// policy dispatched that ends on one of them at its first frame ends as on a page no
+/// package knows (`RuntimeContainedTask::end_unmeasured_first_frame`).
 pub(super) fn may_retry_at_arrival(error: &RequestFailure) -> bool {
     if error.poison_runtime
         || error.error.is_fatal()

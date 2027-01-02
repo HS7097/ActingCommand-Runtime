@@ -55,7 +55,8 @@ use actingcommand_contract::{
 };
 use serde_json::{Value, json};
 
-const ALIAS: &str = "neutral.iphone";
+/// LADDER-FRONT: shared with `gate_ladder_front` (`pub(super)`), as [`comparable`] is.
+pub(super) const ALIAS: &str = "neutral.iphone";
 /// The application the fake assigns the instance.
 const APP: &str = "neutral.application";
 /// The group of one the handset's entry names.
@@ -429,7 +430,7 @@ fn normalised(value: &mut Value) {
 }
 
 /// Each record's type, severity and whole payload, normalised.
-fn comparable(events: &[PersistedEvent]) -> Vec<(EventType, EventSeverity, Value)> {
+pub(super) fn comparable(events: &[PersistedEvent]) -> Vec<(EventType, EventSeverity, Value)> {
     events
         .iter()
         .map(|event| {

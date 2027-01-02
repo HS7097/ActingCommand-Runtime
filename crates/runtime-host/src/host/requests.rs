@@ -330,11 +330,13 @@ impl HostShared {
                 with_pending_move,
                 with_pause_expiry,
                 with_handset_bindings,
+                with_standby,
             } => self.control_plane_status(
                 validated.channel(),
                 *with_pending_move,
                 *with_pause_expiry,
                 *with_handset_bindings,
+                *with_standby,
             ),
             RuntimeOperation::DiscoverInstances => self.discover_instances(validated),
             RuntimeOperation::ProjectInterface { request } => self.project_interface(request),
@@ -373,7 +375,7 @@ impl HostShared {
             ),
             // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own
             // start, a general read from memory that records nothing.
-            RuntimeOperation::StartReport => self.start_report_read(),
+            RuntimeOperation::StartReport { with_timings } => self.start_report_read(*with_timings),
             RuntimeOperation::RuntimeFactSnapshot { key_prefixes } => {
                 // Workflow #429 R-4 (register §1.239): with the settings' version now, read with
                 // the snapshot under the settings' gate. FACT-PREFIX (`runtime-client` 27): with
@@ -464,6 +466,7 @@ impl HostShared {
                     request: validated,
                     request_id: request.request_id(),
                     instance_alias,
+                    named: None,
                     holder_id: *holder_id,
                     connection_id,
                     run_links: None,
@@ -1049,17 +1052,21 @@ impl HostShared {
                 holder_id,
                 hold_reason,
                 action,
-            } => self.realtime_control(
-                super::realtime::RealtimeRequest {
-                    original: request,
-                    request: validated,
-                    holder_id: *holder_id,
-                    connection_id,
-                },
-                instance_alias,
-                hold_reason,
-                action,
-            ),
+            } => {
+                let named = self.resolve_instance(instance_alias)?;
+                self.realtime_control(
+                    super::realtime::RealtimeRequest {
+                        original: request,
+                        request: validated,
+                        named: Some(&named),
+                        holder_id: *holder_id,
+                        connection_id,
+                    },
+                    instance_alias,
+                    hold_reason,
+                    action,
+                )
+            }
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20) gave the four requests of a view their wire shapes; S2 (`live_view.rs`) serves
             // them: general reads, a view owned by the request's connection, which alone renews and

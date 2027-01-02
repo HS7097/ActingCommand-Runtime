@@ -153,16 +153,34 @@ pub(super) struct EntryMarks {
 /// Workflow #490 ENTRY-A: what a scheduled run's settlement tells its instance's block and its
 /// pair's count. A settlement without one (a stop, a reconciled or interrupted run, a run whose
 /// chain was not resolved, a failure of another class) is no failure at the entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum EntrySettlement {
     /// The run failed at its entry, with what its start knew of its instance; `window_end` the
     /// end of the activity window its admission was committed in (`0` when the policy knows
-    /// none). Fix round 4 (ruling 1): it is never its rule's failure.
-    AtEntry { marks: EntryMarks, window_end: u64 },
+    /// none). Fix round 4 (ruling 1): it is never its rule's failure. Workflow #522 (since
+    /// 0.12.205): `cause` the display map's refusal its failure names ([`display_refusal`]), which
+    /// its execution record, the top node alone, does not hold.
+    AtEntry {
+        marks: EntryMarks,
+        window_end: u64,
+        cause: Option<Outcome>,
+    },
     /// The run's main package started, whatever its end; `entered` (fix round 3) when it started
     /// after an entry check it passed (an `EntryTargetDisposition` `Started`), which lets the run
     /// in on its instance.
     TargetStarted { entered: bool },
+}
+
+/// Workflow #522 (since 0.12.205): the display map's refusal among the causes of `failure`, the
+/// outcome of a run that failed at its entry: the run knew no page because its frame gave no map
+/// (its calibration among them), which the failure's own code does not say.
+pub(super) fn display_refusal(failure: &Outcome) -> Option<Outcome> {
+    failure
+        .causes()
+        .iter()
+        .map(|link| link.outcome())
+        .find(|cause| cause.is(actingcommand_display_adapter::DisplayCode::MapUnresolved))
+        .cloned()
 }
 
 /// Fix round 4 (rulings 3 and 5): what the policy knows of a settled scheduled run's task, which
@@ -204,6 +222,8 @@ struct EntryPair {
     /// (fix round 7: the turn order at a block's end reads it, `EntryBlocks::end`).
     decision_id: String,
     failure_code: CodeStr,
+    /// Workflow #522 (since 0.12.205): the display map's refusal the latest failure names.
+    cause: Option<Outcome>,
     observed_at_unix_ms: u64,
     /// Ruling 2: its failures at the entry in a row, the interval for that count, and the time
     /// before which it is not dispatched again: the interval after the end of the block the latest
@@ -681,13 +701,13 @@ impl EntryBlocks {
     }
 
     /// Fix round 4 (rulings 2 and 3): the pair `key` failed at its entry, settled as `data`
-    /// (`failure` its failure) in the activity window ending at `window_end`, under its rule's
-    /// `threshold`. Its counts go on from its previous failure at the entry when that one named the
-    /// same packages in the same window, else start at this one: one more in a row, and one more
-    /// against it when the instance let another scheduled run in since the previous one. It waits
-    /// `config`'s interval for its count in a row from the end of the block this failure sets and
-    /// of any later block of the instance ([`EntryBlocks::end`]; from this settlement until a
-    /// block ends), and is set aside until the window's end once the count against it reaches
+    /// (`failure` its failure, `cause` the display map's refusal it names) in the activity window
+    /// ending at `window_end`, under its rule's `threshold`. Its counts go on from its previous
+    /// failure at the entry when that one named the same packages in the same window, else start
+    /// at this one: one more in a row, and one more against it when the instance let another
+    /// scheduled run in since the previous one. It waits `config`'s interval for its count in a
+    /// row from the end of the block this failure sets and of any later block of the instance
+    /// ([`EntryBlocks::end`]; from this settlement until a block ends), and is set aside until the window's end once the count against it reaches
     /// `threshold` (never without a known window). SETASIDE-KEEP fix round 1 (the coordinator's
     /// correction of K3 (b)): a pair released since ([`EntryPair::release`]) is set aside again
     /// only by a failure after the instance let another scheduled run in since its release
@@ -699,7 +719,10 @@ impl EntryBlocks {
         &mut self,
         key: (InstanceId, String),
         data: &PolicyExecutionEventData,
-        failure: &actingcommand_contract::PolicyFailureRecord,
+        (failure, cause): (
+            &actingcommand_contract::PolicyFailureRecord,
+            Option<Outcome>,
+        ),
         window_end: u64,
         threshold: u16,
         config: UnavailableProbeConfig,
@@ -753,6 +776,7 @@ impl EntryBlocks {
             window_end,
             decision_id: data.decision_id.clone(),
             failure_code: actingcommand_contract::scheduled_failure_code_str(&failure.outcome),
+            cause,
             observed_at_unix_ms: data.observed_at_unix_ms,
             in_a_row,
             interval_ms,
@@ -855,6 +879,7 @@ impl EntryBlocks {
                         decision_id: pair.decision_id.clone(),
                         failure_code: pair.failure_code.clone(),
                         since_unix_ms: pair.observed_at_unix_ms,
+                        cause: pair.cause.clone(),
                     },
                     own.emulator,
                 ))
@@ -1178,9 +1203,13 @@ impl HostShared {
         });
         let let_in = !maintenance
             && (succeeded || entry == Some(EntrySettlement::TargetStarted { entered: true }));
-        let at_entry = match entry {
-            Some(EntrySettlement::AtEntry { marks, window_end }) => Some((marks, window_end)),
-            Some(EntrySettlement::TargetStarted { .. }) | None => None,
+        let (at_entry, cause) = match entry {
+            Some(EntrySettlement::AtEntry {
+                marks,
+                window_end,
+                cause,
+            }) => (Some((marks, window_end)), cause),
+            Some(EntrySettlement::TargetStarted { .. }) | None => (None, None),
         };
         let blocked_by = match (at_entry, failure) {
             (Some(at_entry), Some(failure)) if crate::policy_control::entry_blocked(failure) => {
@@ -1267,7 +1296,7 @@ impl HostShared {
                             let set_aside = blocks.pair_failed(
                                 key.clone(),
                                 data,
-                                failure,
+                                (failure, cause.clone()),
                                 window_end,
                                 rule.threshold,
                                 config,
@@ -1318,7 +1347,10 @@ impl HostShared {
         };
         self.block_instance_entry(
             data,
-            actingcommand_contract::scheduled_failure_code_str(&failure.outcome),
+            (
+                actingcommand_contract::scheduled_failure_code_str(&failure.outcome),
+                cause,
+            ),
             run,
             marks,
         )?;
@@ -1347,13 +1379,14 @@ impl HostShared {
     }
 
     /// Blocks the instance of `data`, a run's execution record settled now as failed at its entry
-    /// (`failure_code` its failure's code, `run` the run and its correlation when the settlement
-    /// had its context, `marks` what the run's start knew of the instance). A block of the
-    /// instance that ended since the run's start leaves it unblocked; a recovery held for this run
-    /// is the block's; the run's own recovery that ended without recovering since then acts with
-    /// the block at once (`instance_entry_blocked_recovery_failed` once per block). A new block
-    /// starts the instance's stretch when none runs, counts there a climb of the run's own
-    /// recovery that ended before with no stretch to count it in (fix round 3, ruling 3), and
+    /// (`failure_code` its failure's code, `cause` the display map's refusal it names, `run` the
+    /// run and its correlation when the settlement had its context, `marks` what the run's start
+    /// knew of the instance). A block of the instance that ended since the run's start leaves it
+    /// unblocked; a recovery held for this run is the block's; the run's own recovery that ended
+    /// without recovering since then acts with the block at once
+    /// (`instance_entry_blocked_recovery_failed` once per block). A new block starts the instance's
+    /// stretch when none runs, counts there a climb of the run's own recovery that ended before
+    /// with no stretch to count it in (fix round 3, ruling 3), and
     /// climbs from the application restart when nothing was let in since the previous block ended.
     /// Fix round 4: a recovery held for the run when anything ended a block since the run's start
     /// is let go with its record (ruling 6); the run's own recovery that ran the emulator's rung
@@ -1361,7 +1394,7 @@ impl HostShared {
     fn block_instance_entry(
         &self,
         data: &PolicyExecutionEventData,
-        failure_code: CodeStr,
+        (failure_code, cause): (CodeStr, Option<Outcome>),
         run: Option<(RunId, CorrelationId)>,
         marks: EntryMarks,
     ) -> RuntimeHostResult<()> {
@@ -1376,6 +1409,7 @@ impl HostShared {
             decision_id: data.decision_id.clone(),
             failure_code,
             since_unix_ms: data.observed_at_unix_ms,
+            cause,
         };
         let (told, dropped) = {
             let mut guard = lock(&self.entry_blocks, HostLocation::InstanceEntryBlock)?;
@@ -2339,7 +2373,7 @@ impl HostShared {
             Some(code) => outcome.failure_code(code),
             None => outcome,
         };
-        self.record_entry_block_warning(instance_id, outcome)
+        self.record_entry_block_warning(instance_id, caused(outcome, pair.cause.as_ref()))
     }
 
     /// The owner's ruling of 12-08 (E5): `instance_entry_task_failing_awaiting_person` of the task
@@ -2369,7 +2403,7 @@ impl HostShared {
             Some(code) => outcome.failure_code(code),
             None => outcome,
         };
-        self.record_entry_block_warning(instance_id, outcome)
+        self.record_entry_block_warning(instance_id, caused(outcome, pair.cause.as_ref()))
     }
 
     /// `instance_entry_blocked_awaiting_person` of `instance_id`, blocked by `gate` within a
@@ -2495,6 +2529,7 @@ impl HostShared {
         Ok(Some(EntrySettlement::AtEntry {
             marks: self.entry_marks(instance_id)?,
             window_end,
+            cause: None,
         }))
     }
 
@@ -2562,6 +2597,7 @@ impl HostShared {
                 failure_code: actingcommand_contract::scheduled_failure_code_str(&Outcome::new(
                     actingcommand_contract::codes::SharedCode::ContainedTaskPageUnknown,
                 )),
+                cause: None,
                 observed_at_unix_ms: latest_unix_ms,
                 in_a_row,
                 interval_ms: pair_interval_ms(config, in_a_row),
@@ -2720,7 +2756,18 @@ impl HostShared {
     }
 }
 
-/// The warning `code` of `instance_id`, blocked by `gate`: the values both warnings carry.
+/// Workflow #522 (since 0.12.205): `outcome`, a warning that tells a person of a failure at the
+/// entry, with `cause`, the display map's refusal that failure names, as its own cause: its
+/// `failure_code` says only that no page was known.
+fn caused(outcome: Outcome, cause: Option<&Outcome>) -> Outcome {
+    match cause {
+        Some(cause) => outcome.caused_by(cause.clone()),
+        None => outcome,
+    }
+}
+
+/// The warning `code` of `instance_id`, blocked by `gate`: the values both warnings carry, and
+/// (since 0.12.205) the display map's refusal the blocking failure names ([`caused`]).
 fn entry_block_outcome(code: HostCode, instance_id: InstanceId, gate: &EntryBlockGate) -> Outcome {
     let outcome = Outcome::new(code)
         .operation(HostLocation::InstanceEntryBlock)
@@ -2728,8 +2775,9 @@ fn entry_block_outcome(code: HostCode, instance_id: InstanceId, gate: &EntryBloc
         .task_id(gate.task_id.as_str())
         .decision_id(gate.decision_id.as_str())
         .observed_at_unix_ms(gate.since_unix_ms);
-    match gate.failure_code.registered() {
+    let outcome = match gate.failure_code.registered() {
         Some(code) => outcome.failure_code(code),
         None => outcome,
-    }
+    };
+    caused(outcome, gate.cause.as_ref())
 }

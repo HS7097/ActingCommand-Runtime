@@ -177,7 +177,8 @@ pub mod live_view_probe;
 // Workflow #526 standby (since 0.12.193): `standby`, `standby set` and `standby clear`, the package
 // an idle application rests by, which `core_ops` serves; the packages it may name are listed by the
 // program's package reader. Since 0.12.200 `standby packages`: those of one game root, without a
-// Runtime.
+// Runtime. Since 0.12.205 `standby here set` and `standby here clear`: the application a device that
+// several share rests on.
 pub mod standby;
 
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
@@ -272,6 +273,11 @@ mod gate_pool_view;
 // sends (the pause's bounds and empty instance, run start's deadline and recovery package).
 #[cfg(test)]
 mod gate_434_lab7;
+// Test-only: Workflow #526 rest here (0.12.205), the application a shared device rests on named,
+// moved and cleared by the core rows over real settings behind a scripted Runtime, and a move that
+// fails on its way.
+#[cfg(test)]
+mod gate_526_standby_here;
 // Test-only: Workflow #501 L-1 (ledger revision 14), the tags of a run's external steps in the
 // answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
 #[cfg(test)]

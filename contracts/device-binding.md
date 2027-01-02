@@ -1264,8 +1264,14 @@ preparation").
   ([policy-suspension.md](policy-suspension.md), "A failure at the entry"); elsewhere (a fact
   refresh's run, which checks no entry) the `pack_logic` trigger's ladder at its lease end. Until
   0.12.118 such a run ended `display_map_unresolved` (class `declaration_error`), which no trigger
-  takes, so each task only failed and the next one was dispatched. Only that refusal of a run's
-  first frame on an iOS handset changes: another `display_problem`, a later frame, a run whose main
+  takes, so each task only failed and the next one was dispatched. Since 0.12.205 (Workflow #522) a
+  run on any other handset ends so too, but for one the host starts itself, a ladder's rung among
+  them, whose climb goes on to its next rung at once, and for a person's on an instance whose rule is
+  `calibrated`, which ends with the refusal itself ([display-adapter.md](display-adapter.md)
+  section 15, "A first frame that gives no factor"); and on every handset the run's entry check,
+  where it asked for that frame, is recorded as one that matched no page, closed with that failure.
+  Only that refusal of a run's
+  first frame on a handset changes: another `display_problem`, a later frame, a run whose main
   package started (a frame after an application entry's own start included, which the arrival
   wait after a `launch` or a `restart` takes as a frame that did not confirm the step,
   [display-adapter.md](display-adapter.md) section 8) and every other instance end as before,
@@ -1284,7 +1290,11 @@ preparation").
   answer (`not_in_front`, `unknown`, a press not known to have ended, no `acib`) is no application
   in front, so the switch stops every other member and runs the member's startup package, as when
   an Android device reports no member's package in front ([device-group.md](device-group.md), "The
-  switch before a run"). A child whose end cannot be confirmed fails the read as an ADB failure
+  switch before a run"). Since 0.12.205 the ladder's return-home rung asks it too, and tells two of
+  them apart: `not_in_front` with `not_installed`, `not_running` or `suspended` says that the
+  application is not in front; any other but `in_front` says nothing
+  ([emulator-control.md](emulator-control.md), "Rungs", `return_home`). A child whose end cannot be
+  confirmed fails the read as an ADB failure
   does (the switch's step `foreground_read`, the instance fenced). It leaves no reading for an
   input, which reads its own orientation. `in_front` does not rule out that the application left the
   front within the last second (seen on a phone: the application just left still says `Running` for
@@ -1303,7 +1313,9 @@ preparation").
   `drag`: the vertical brake's and the pause and brake's points with their pause at the second
   point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
   32 points, as many as the Runtime's path drag sends); the reset is one `acib release`.
-  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press and the 3 s
+  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press (3 s for a
+  gesture of a person's window, since 0.12.205, which goes over USB alone with the read before it:
+  `--usb-only`, [live-view.md](live-view.md), "An iPhone's window") and the 3 s
   `acib` keeps to end it; the Runtime waits 2 s longer and **never ends a touching child before
   that wait**, whatever its streams do, so it ends no gesture `acib` is still within. A failure is
   `input_backend_operation_failed` (`input_backend_open_failed` for the probe) caused by
@@ -1325,7 +1337,8 @@ preparation").
   hardware button (power and lock among them), keyboard, scroll, edge gesture or text is ever
   sent: `acib` has no command for one.
 - **An ask that pressed nothing is asked again** (Workflow #479 IOS-INPUT, since 0.12.136; the
-  coordinator's rulings of 12-05). A gesture's ask pressed nothing when its answer names a word of a
+  coordinator's rulings of 12-05), except a gesture of a person's window (since 0.12.205), which
+  buys one ask ([live-view.md](live-view.md), "An iPhone's window"). A gesture's ask pressed nothing when its answer names a word of a
   step before the press and its line names no `gesture` or one whose `pressed` is false: the
   causes `ios_device_not_listed`, `ios_device_service_unreachable`, `ios_not_paired`,
   `ios_tunnel_failed`, `ios_touch_service_failed`, `ios_touchscreen_not_listed`,

@@ -5111,3 +5111,56 @@ test = "actingcommand-runtime-host::lib::tests::gate_rl1c_follow::rl1c_follow_re
 ruling = "The coordinator's rulings of 2027-01-02 on actingd suspended's time (contracts/policy-suspension.md, \"actingd suspended\")"
 reason = "There is no walk for the daemon start to stop; what a deadline leaves out is told by table."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_d_a_deadline_leaves_an_unread_table_null_and_named_and_keeps_the_rows_read, at every look of the report."
+
+# The instances' standby on request (runtime-client [18, 53]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52"
+ruling = "Status with the instances' standby (contracts/component-interfaces.md, runtime-client revision 53: Status.with_standby)"
+reason = "Renamed for the declared range [18, 53]; the previous console [18, 52] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_53, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so"
+ruling = "Status with the instances' standby (contracts/component-interfaces.md, runtime-client revision 53: Status.with_standby)"
+reason = "Renamed for the declared range [18, 53] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_53_and_its_rows_say_so, in the same apps.toml row."
+
+# An iPhone's window (runtime-client [18, 54]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_53"
+ruling = "An iPhone's window (contracts/component-interfaces.md, runtime-client revision 54: OpenLiveView.request.ios_window)"
+reason = "Renamed for the declared range [18, 54]; the previous consoles [18, 52] and [18, 53] still pair."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_54, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_53_and_its_rows_say_so"
+ruling = "An iPhone's window (contracts/component-interfaces.md, runtime-client revision 54: OpenLiveView.request.ios_window)"
+reason = "Renamed for the declared range [18, 54] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so, in the same apps.toml row."
+
+# How long a start took, in the start report (runtime-client [18, 55]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_54"
+ruling = "A start's timings (contracts/component-interfaces.md, runtime-client revision 55: StartReport.with_timings)"
+reason = "Renamed for the declared range [18, 55]; the previous consoles [18, 52] to [18, 54] still pair."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_55, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so"
+ruling = "A start's timings (contracts/component-interfaces.md, runtime-client revision 55: StartReport.with_timings)"
+reason = "Renamed for the declared range [18, 55] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_55_and_its_rows_say_so, in the same apps.toml row."
+
+# The release gate asks the vocabularies too (since 0.12.205).
+[[retired]]
+fragment = "contract"
+test = "actingcommand-outcome-guard::guard::gate_g10_a_pending_vocabulary_is_not_the_release_gate_s"
+ruling = "The coordinator's ruling of 2027-01-02: the release gate checks release candidates and vocabularies too; finals of the 0.12 series pass as before (contracts/runtime-outcomes.md, G10)"
+reason = "It held that the gate asks no vocabulary, which the ruling changes: a pending one now fails the release."
+covered_by = "actingcommand-outcome-guard::guard::gate_g10_a_pending_vocabulary_fails_the_release_as_a_code_does, in the same contract.toml row."

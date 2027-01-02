@@ -21,36 +21,36 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4144 |
+| active | 4148 |
 | retired | 215 |
-| all | 4359 |
+| all | 4363 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 127 |
-| info | 302 |
-| warning | 287 |
-| error | 3356 |
+| info | 303 |
+| warning | 288 |
+| error | 3358 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4144 |
+| `common_causes` and `handling` both written | 4148 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
-| `settled` | 4123 |
-| `pending` | 21 |
-| all active codes | 4144 |
+| `settled` | 4121 |
+| `pending` | 27 |
+| all active codes | 4148 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 218 | 199 | 199 | 198 |
+| [actingctl](actingctl.md) | 219 | 200 | 200 | 198 |
 | [actingd](actingd.md) | 158 | 144 | 144 | 143 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 46 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
@@ -75,9 +75,9 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
 | [runtime-database](runtime-database.md) | 52 | 52 | 52 | 50 |
-| [runtime-host](runtime-host.md) | 1349 | 1259 | 1259 | 1248 |
+| [runtime-host](runtime-host.md) | 1352 | 1262 | 1262 | 1246 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4359 | 4144 | 4144 | 4123 |
+| all | 4363 | 4148 | 4148 | 4121 |

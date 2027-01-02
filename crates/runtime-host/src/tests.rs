@@ -203,6 +203,9 @@ mod gate_emu_watch;
 // EMU-BIND (0.12.28): the watch recognizes a running emulator whose endpoint the Runtime holds
 // pending or bound to another port, and binds it without starting anything.
 mod gate_emu_bind;
+// Since 0.12.205: a launch that passed the vendor tool's own bound and came up, whose status then denies
+// Android for good: ADB decides, once the emulator is known by its name.
+mod gate_emu_start_timeout;
 // WATCH-P (0.12.32, Alice's ruling 112): the watch neither restarts nor recognizes an instance its
 // own scheduling pause holds, in any stage.
 mod gate_watch_p;
@@ -521,6 +524,10 @@ mod gate_437_ag1;
 // of a device group of several that its self-check made unavailable counts only that member's own
 // claims: another member's trip neither puts it off nor starts its interval again.
 mod gate_437_group_probe;
+// Workflow #437 LADDER-FRONT (0.12.205): on a member of a device group of several the recovery
+// ladder's return-home package runs only with the member's own application in front; otherwise the
+// rung is skipped and the application restart, which switches, recovers the member.
+mod gate_ladder_front;
 // Workflow #463 U1 (0.12.60; register §1.372): a linear step on a screen its package never
 // recorded ends with its own code, names its frame and pauses only its own pair, at once.
 mod gate_463_u1;
@@ -847,6 +854,9 @@ mod gate_522_unmet;
 // Workflow #522: a Lab request, a ladder's comparison and `DisplayRuleView` on a calibrated
 // instance map by the row stored for their frame's shape, and store none.
 mod gate_522_stored;
+// Workflow #522, since 0.12.205: a dispatched run whose first frame gives no factor is recovered as
+// one on a page no package knows: measured on the way home, else after the application's restart.
+mod gate_522_self_recover;
 // Workflow #392 DA-2b-R: a reading off the base keeps its OCR observation bound to its frame.
 mod gate_392_da2b_r;
 // Workflow #392 DA-2b-C1: the Lab's observation and presses under the rule a run of the instance
@@ -1024,6 +1034,11 @@ mod gate_live_view_s5;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// An iPhone's window (0.12.205; `runtime-client` 54): opened without video on a phone seen to
+// stream to nobody, controlled by refreshed pictures and `acib`'s own presses, the phone looked for
+// before each action (Windows only, as the surface).
+#[cfg(windows)]
+mod gate_535_ios_window;
 // The console's live view (0.12.198; `runtime-client` 45): a view that follows a run says the run's
 // host deadline, and a slot names the run and the frame the ledger holds (Windows only, as the
 // surface).

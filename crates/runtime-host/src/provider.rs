@@ -756,6 +756,12 @@ fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     )
 }
 
+/// Why a look at an iOS handset gave no answer when its registration names no source: it knows no
+/// `acib`.
+const fn acib_missing() -> actingcommand_device::IosFrontUnknown {
+    actingcommand_device::IosFrontUnknown::of(actingcommand_device::IosFrontProblem::AcibMissing)
+}
+
 /// Workflow #479 IOS-RUN: the ADB baseline of an iOS handset bound by `binding`: it has none, so a
 /// bound one has nothing to wait for; an unbound one is refused as every unbound handset is.
 fn ios_no_adb_baseline(binding: Option<&KeyedHandsetBinding>) -> DeviceResult<()> {
@@ -1081,12 +1087,13 @@ impl ExecutionBackendEntry {
 
     /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
     /// input"): the orientation of this iOS handset's interface for a frame of `width` x `height`,
-    /// by one read-only `acib orientation`, its reading kept for that frame's input. Refused as
-    /// [`Self::ios_screen_binding`].
+    /// by one read-only `acib orientation`, its reading kept for that frame's input; over USB alone
+    /// for an input of a person's window (`usb_only`). Refused as [`Self::ios_screen_binding`].
     fn observe_ios_orientation(
         &self,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         let binding = self.ios_screen_binding()?;
         let Some(source) = self.ios_capture.as_ref() else {
@@ -1102,6 +1109,7 @@ impl ExecutionBackendEntry {
             binding.device_key().as_str(),
             (width, height),
             &self.ios_touch,
+            usb_only,
         )
     }
 
@@ -1129,6 +1137,63 @@ impl ExecutionBackendEntry {
             (width, height),
             &self.ios_touch,
         )
+    }
+
+    /// Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in
+    /// front"): whether `application_id` is in front of this iOS handset bound by `binding`, of
+    /// either shape (`observe_acib_application_front`), in the device layer's own answers; no `acib`
+    /// known is no answer. It leaves no reading for an input.
+    fn ios_application_front(
+        &self,
+        binding: &KeyedHandsetBinding,
+        application_id: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        let Some(source) = self.ios_capture.as_ref() else {
+            return Ok(actingcommand_device::IosFront::Unknown(
+                actingcommand_device::IosFrontUnknown::of(
+                    actingcommand_device::IosFrontProblem::AcibMissing,
+                ),
+            ));
+        };
+        actingcommand_device::observe_acib_application_front(
+            source,
+            binding.device_key().as_str(),
+            application_id,
+            &self.ios_touch,
+        )
+    }
+
+    /// Workflow #437 LADDER-FRONT (0.12.205): [`Self::ios_application_front`] of the configured
+    /// application, for who tells one that is not in front from no answer. Refused as
+    /// [`Self::ios_screen_binding`].
+    fn observe_ios_application_front(&self) -> DeviceResult<actingcommand_device::IosFront> {
+        let binding = self.ios_screen_binding()?;
+        self.ios_application_front(&binding, &self.application_id())
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): whether this iOS handset is
+    /// plugged in now, by one read-only `acib devices`. Refused as [`Self::ios_screen_binding`].
+    fn observe_ios_cable(&self) -> DeviceResult<actingcommand_device::IosCable> {
+        let binding = self.ios_screen_binding()?;
+        match self.ios_capture.as_ref() {
+            Some(source) => {
+                actingcommand_device::observe_acib_cable(source, binding.device_key().as_str())
+            }
+            None => Ok(actingcommand_device::IosCable::Unread(acib_missing())),
+        }
+    }
+
+    /// Since 0.12.205 (the same section): whether this iOS handset streams its screen now, by one
+    /// read-only `acib hid-probe --usb-only`. Refused as [`Self::ios_screen_binding`].
+    fn observe_ios_screen_stream(&self) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        let binding = self.ios_screen_binding()?;
+        match self.ios_capture.as_ref() {
+            Some(source) => actingcommand_device::observe_acib_screen_stream(
+                source,
+                binding.device_key().as_str(),
+            ),
+            None => Ok(actingcommand_device::IosScreenStream::Unread(acib_missing())),
+        }
     }
 
     /// The capture configuration an open uses: the bound endpoint's, with the binding's index,
@@ -1583,6 +1648,41 @@ impl ExecutionBackendEntry {
             .map(|_| ())
     }
 
+    /// Since 0.12.205: the same probe of a discovery-bound entry at `adb_port`, the port the vendor's
+    /// tool reports for its emulator, on the entry's own host and adb, whether the entry is bound to
+    /// that port, to another or to none. The entry is not changed.
+    fn probe_reported_adb_until(
+        &self,
+        adb_port: u16,
+        deadline: std::time::Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        let application_target = {
+            let endpoint = self.endpoint();
+            if endpoint.state.discovered_binding().is_none() {
+                return Err(DeviceError::fatal(
+                    "reported ADB port probe unavailable: the instance was registered explicitly, without MuMuManager discovery",
+                )
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    HostLocation::EmulatorControlBinding,
+                )
+                .with_diagnostic_context(
+                    "execution_backend_registry",
+                    HostLocation::ProbeAdbBaseline,
+                    DeviceErrorSensitivity::Sensitive,
+                ));
+            }
+            DeviceTarget {
+                port: adb_port,
+                ..endpoint.application_target.clone()
+            }
+        };
+        Adb::new(self.application_adb.clone())
+            .ensure_device_until(&application_target.adb_arg(), true, deadline, stopped)
+            .map(|_| ())
+    }
+
     /// The ADB baseline query of the application in front (the switch before a run, the idle
     /// check, an external step, `ForegroundView`; no input since 0.12.185): same bound-endpoint
     /// guard as `control_application`, then one read-only `dumpsys` query; only a failed query
@@ -1595,21 +1695,18 @@ impl ExecutionBackendEntry {
         // (`observe_acib_application_front`), and none otherwise (`not_in_front`,
         // `unknown`, a press not known to have ended, no `acib` known), so the switch before a run
         // takes the front as unknown then. A child whose end cannot be confirmed is the error.
+        // Workflow #437 LADDER-FRONT: who must tell those answers apart asks
+        // `observe_ios_application_front` itself.
         let ios = self.endpoint().ios_binding();
         if let Some(binding) = ios {
             ios_no_adb_baseline(binding.as_ref())?;
             let application_id = self.application_id();
-            let in_front = match (binding, self.ios_capture.as_ref()) {
-                (Some(binding), Some(source)) => matches!(
-                    actingcommand_device::observe_acib_application_front(
-                        source,
-                        binding.device_key().as_str(),
-                        &application_id,
-                        &self.ios_touch,
-                    )?,
+            let in_front = match binding {
+                Some(binding) => matches!(
+                    self.ios_application_front(&binding, &application_id)?,
                     actingcommand_device::IosFront::InFront(_)
                 ),
-                _ => false,
+                None => false,
             };
             return Ok(ForegroundApplicationObservation {
                 foreground: in_front.then(|| application_id.clone()),
@@ -2892,14 +2989,33 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
     }
 
+    fn probe_reported_adb_until(
+        &self,
+        instance_alias: &str,
+        adb_port: u16,
+        deadline: std::time::Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => {
+                entry.probe_reported_adb_until(adb_port, deadline, stopped)
+            }
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::fatal(
+                "a fixture simulation instance has no emulator whose ADB port could be probed",
+            )),
+        }
+    }
+
     fn observe_ios_orientation(
         &self,
         instance_alias: &str,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         match &*self.entry(instance_alias)? {
-            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height),
+            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height, usb_only),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
                 "a fixture simulation instance has no iOS screen",
@@ -2915,6 +3031,45 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     ) -> DeviceResult<actingcommand_device::IosFront> {
         match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.observe_ios_front(width, height),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS screen",
+            )),
+        }
+    }
+
+    fn observe_ios_application_front(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_application_front(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS screen",
+            )),
+        }
+    }
+
+    fn observe_ios_cable(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosCable> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_cable(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS cable",
+            )),
+        }
+    }
+
+    fn observe_ios_screen_stream(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_screen_stream(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
                 "a fixture simulation instance has no iOS screen",
@@ -3150,6 +3305,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 .instances
                 .into_iter()
                 .map(|instance| ProviderDiscoveredInstance {
+                    denied_although_started: instance.denied_although_started(),
                     instance_index: instance.instance_index,
                     instance_name: instance.instance_name,
                     adb_host: instance.adb_host,

@@ -18,8 +18,22 @@
 //!   game root, read by the same reader, where no Runtime runs and nothing is installed or configured
 //!   yet ([`packages`]); it reads no install root, no state root and no configuration.
 //!
-//! Both changes carry the version the settings were read at when the caller gives none, so that what
-//! is written was decided on what is in effect, and answer each key with what it was and is.
+//! Every change carries the version the settings were read at when the caller gives none, so that what
+//! is written was decided on what is in effect, and answers each key with what it was and is.
+//!
+//! Workflow #526 rest here (since 0.12.205; `contracts/device-group.md`, "The member the device rests
+//! on"): which of the applications that share a device it rests on while it is idle.
+//!
+//! - `standby` says it of each application that shares its device (`device_rests_on`: the alias of the
+//!   one named, null where none is, so that the device rests on the one in front), and says nothing of
+//!   an application alone on its device.
+//! - `standby here set <instance>` names the application ([`rest_here`]): `idle.rest_device_here`
+//!   `false` on the one named before and `true` on this one, in one `ConfigureSettings`, which the
+//!   Runtime takes whole or not at all. So no failure on the way leaves the device with two named, or
+//!   with none where it had one.
+//! - `standby here clear <instance>` names none any more, whichever of the device's applications it
+//!   was ([`rest_nowhere`]).
+//! - Neither writes another key, `idle.action` included, and without a name nothing of this happens.
 
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem};
@@ -27,14 +41,17 @@ use crate::core_reads::ROOT_FLAG;
 use crate::instance_selector::{self, SelectorMiss};
 use crate::packs::{self, StandardPackSources};
 use crate::runtime_facts;
+use crate::takeover;
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX, ConfigParameterSource, ConfigSettingChange, FactScalar,
-    FactValue, RuntimeFactRecord, RuntimeFactScope, config_instance_parameters_fact_key,
+    CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX, ConfigParameter, ConfigParameterSource,
+    ConfigSettingChange, FactScalar, FactValue, RuntimeControlPlaneStatus, RuntimeFactRecord,
+    RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
+    config_instance_parameters_fact_key,
 };
 use actingcommand_policy::StandardPackBinding;
-use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
+use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError, RuntimeFactRead};
 use actingcommand_runtime_config::performance::presets;
 use actingcommand_runtime_config::{DEVICE_KIND, idle, instance_key};
 use serde_json::{Map, Value, json};
@@ -54,6 +71,13 @@ pub const PACKAGES_ROW: &str = "standby packages";
 const NOT_JUDGED: [&str; 2] = ["application_game", "models_installed"];
 /// The developer text of a program that hands over no package reader.
 pub const NO_READER_TEXT: &str = "this program reads no packages; actinglab serves the row";
+/// The developer text of [`Failure::Alone`].
+pub const ALONE_TEXT: &str = "the application shares its device with no other, so there is nothing to \
+     choose: its device rests on it as it is";
+/// The member that names the application a shared device is told to rest on.
+const DEVICE_RESTS_ON: &str = "device_rests_on";
+/// The instance's word, as a usage refusal names it.
+const INSTANCE_WORD: &str = "<instance>";
 /// The value of `idle.action` under which an application rests and nothing closes it.
 const RETURN_HOME: &str = "return_home";
 /// The value that rests an application or closes it, by the gap to its next work.
@@ -112,6 +136,10 @@ pub enum Failure {
     Missing,
     /// A row of that configuration does not read back.
     Unreadable,
+    /// The facts do not say which applications share the device ([`takeover::members`]).
+    Members(Outcome),
+    /// The application a device is to rest on shares it with no other.
+    Alone,
 }
 
 impl Failure {
@@ -121,6 +149,8 @@ impl Failure {
             Self::Runtime(error) => error.outcome(),
             Self::Missing => Outcome::new(ActingctlCode::ConfigFactsMissing),
             Self::Unreadable => Outcome::new(SanitizationCode::InvalidFactSnapshotRecord),
+            Self::Members(outcome) => outcome.clone(),
+            Self::Alone => cli_line::usage_invalid(Some(INSTANCE_WORD), ArgumentProblem::Unusable),
         }
     }
 }
@@ -133,8 +163,18 @@ pub struct Settings {
     /// The package it rests by; none: its game's return-home package.
     pub standby_package: Option<String>,
     pub idle_action: String,
+    /// The device it shares with other applications; none: it is alone on its device, or the row
+    /// reads this application alone (`standby set`, `standby clear`).
+    pub shared_device: Option<SharedDevice>,
     /// Whether its device is a handset.
     handset: bool,
+}
+
+/// What a device that several applications share is told of its rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedDevice {
+    /// The alias of the application it is told to rest on; none: it rests on the one in front.
+    pub rests_on: Option<String>,
 }
 
 impl Settings {
@@ -145,7 +185,7 @@ impl Settings {
     }
 
     fn members(&self) -> Map<String, Value> {
-        cli_line::members(
+        let mut members = cli_line::members(
             json!({
                 "instance_alias": self.instance_alias,
                 "instance_id": self.instance_id,
@@ -154,7 +194,11 @@ impl Settings {
                 "rests": self.rests(),
             }),
             ROW,
-        )
+        );
+        if let Some(device) = &self.shared_device {
+            members.insert(DEVICE_RESTS_ON.to_owned(), json!(device.rests_on));
+        }
+        members
     }
 }
 
@@ -166,40 +210,24 @@ pub struct SettingsRead {
     pub instances: Vec<Settings>,
 }
 
-/// The settings of the application `selector` names, or of every one: a status read, then the
-/// applications' own configuration facts.
+/// The settings of the application `selector` names, or of every one, each with the device it shares:
+/// a status read, then the configuration fact of every application, since the device's other ones say
+/// which of them it is told to rest on.
 pub fn read(client: &RuntimeClient, selector: Option<&str>) -> Result<SettingsRead, Failure> {
     let status = client.status().map_err(Failure::Runtime)?;
     let named = match selector {
-        Some(selector) => vec![
-            instance_selector::select(status.instances(), selector).map_err(|miss| {
-                Failure::Selector {
-                    miss,
-                    selector: selector.to_owned(),
-                }
-            })?,
-        ],
+        Some(selector) => vec![select(&status, selector)?],
         None => status.instances().iter().collect(),
     };
-    let named = named
-        .into_iter()
-        .map(|instance| {
-            let id = json!(instance.instance_id());
-            (
-                instance.instance_alias().to_owned(),
-                id.as_str().unwrap_or_default().to_owned(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let prefix = match (selector, named.as_slice()) {
-        (Some(_), [(_, id)]) => config_instance_parameters_fact_key(id),
-        _ => CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX.to_owned(),
-    };
-    let facts = runtime_facts::read_as(client, &[prefix], &runtime_facts::program_reading())
-        .map_err(Failure::Runtime)?;
+    let facts = facts_of(client, CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX)?;
     let instances = named
         .into_iter()
-        .map(|(alias, id)| settings_of(&facts.snapshot.records, alias, id))
+        .map(|instance| -> Result<Settings, Failure> {
+            let mut settings = settings_of(&facts.snapshot.records, instance)?;
+            settings.shared_device =
+                shared_device(&device_members(&status, instance, &facts.snapshot)?);
+            Ok(settings)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(SettingsRead {
         config_version: facts.config_version,
@@ -207,14 +235,35 @@ pub fn read(client: &RuntimeClient, selector: Option<&str>) -> Result<SettingsRe
     })
 }
 
-/// The settings of the application `alias`, whose registry id is `id`, from its own configuration
+/// The application `selector` names in `status`.
+fn select<'s>(
+    status: &'s RuntimeControlPlaneStatus,
+    selector: &str,
+) -> Result<&'s RuntimeInstanceStatus, Failure> {
+    instance_selector::select(status.instances(), selector).map_err(|miss| Failure::Selector {
+        miss,
+        selector: selector.to_owned(),
+    })
+}
+
+/// The Runtime's own facts whose key starts with `prefix`, and the version they were read at.
+fn facts_of(client: &RuntimeClient, prefix: &str) -> Result<RuntimeFactRead, Failure> {
+    runtime_facts::read_as(client, &[prefix], &runtime_facts::program_reading())
+        .map_err(Failure::Runtime)
+}
+
+/// The registry id of `instance` as its configuration keys name it.
+fn id_of(instance: &RuntimeInstanceStatus) -> String {
+    json!(instance.instance_id())
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The configuration rows of the application whose registry id is `id`, from its own configuration
 /// fact.
-fn settings_of(
-    records: &[RuntimeFactRecord],
-    alias: String,
-    id: String,
-) -> Result<Settings, Failure> {
-    let key = config_instance_parameters_fact_key(&id);
+fn parameters_of(records: &[RuntimeFactRecord], id: &str) -> Result<Vec<ConfigParameter>, Failure> {
+    let key = config_instance_parameters_fact_key(id);
     let record = records
         .iter()
         .find(|record| record.scope == RuntimeFactScope::Runtime && record.key == key)
@@ -222,10 +271,18 @@ fn settings_of(
     let FactValue::RecordList(rows) = &record.value else {
         return Err(Failure::Unreadable);
     };
-    let parameters = rows
-        .iter()
+    rows.iter()
         .map(|row| presets::parameter_of_row(row).ok_or(Failure::Unreadable))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+
+/// The settings of `instance` from its own configuration fact, its device not read.
+fn settings_of(
+    records: &[RuntimeFactRecord],
+    instance: &RuntimeInstanceStatus,
+) -> Result<Settings, Failure> {
+    let id = id_of(instance);
+    let parameters = parameters_of(records, &id)?;
     let in_effect = |member: &str| {
         let key = instance_key(&id, member);
         parameters
@@ -237,12 +294,77 @@ fn settings_of(
     let idle_action = in_effect(idle::ACTION).ok_or(Failure::Missing)?;
     let handset = in_effect(DEVICE_KIND).as_deref() == Some(HANDSET);
     Ok(Settings {
-        instance_alias: alias,
+        instance_alias: instance.instance_alias().to_owned(),
         instance_id: id,
         standby_package,
         idle_action,
+        shared_device: None,
         handset,
     })
+}
+
+/// One application of a device and its own word on the device's rest.
+struct DeviceMember {
+    alias: String,
+    /// Its key `idle.rest_device_here`.
+    key: String,
+    /// The value in effect; none: the key has no value, which names the application as little as
+    /// `false` does.
+    here: Option<bool>,
+}
+
+/// The applications of the device of `named`, `named` first ([`takeover::members`]), each with its
+/// own `idle.rest_device_here` in effect.
+fn device_members(
+    status: &RuntimeControlPlaneStatus,
+    named: &RuntimeInstanceStatus,
+    facts: &RuntimeFactSnapshot,
+) -> Result<Vec<DeviceMember>, Failure> {
+    takeover::members(status, named, facts)
+        .map_err(Failure::Members)?
+        .into_iter()
+        .map(|member| -> Result<DeviceMember, Failure> {
+            let id = id_of(member);
+            let key = instance_key(&id, idle::REST_DEVICE_HERE);
+            let parameters = parameters_of(&facts.records, &id)?;
+            let here = match parameters.iter().find(|parameter| parameter.key == key) {
+                Some(parameter) => switch_in_effect(&parameter.value, parameter.source)?,
+                None => None,
+            };
+            Ok(DeviceMember {
+                alias: member.instance_alias().to_owned(),
+                key,
+                here,
+            })
+        })
+        .collect()
+}
+
+/// The device whose applications are `members`, when it is shared: which one it is told to rest on,
+/// at most one by the configuration's own check.
+fn shared_device(members: &[DeviceMember]) -> Option<SharedDevice> {
+    (members.len() > 1).then(|| SharedDevice {
+        rests_on: members
+            .iter()
+            .find(|member| member.here == Some(true))
+            .map(|member| member.alias.clone()),
+    })
+}
+
+/// A switch's value in effect; `None` for one without a value.
+fn switch_in_effect(
+    value: &FactScalar,
+    source: ConfigParameterSource,
+) -> Result<Option<bool>, Failure> {
+    match value {
+        FactScalar::Boolean(on) => Ok(Some(*on)),
+        FactScalar::String(text)
+            if text == NO_VALUE && source == ConfigParameterSource::Default =>
+        {
+            Ok(None)
+        }
+        _ => Err(Failure::Unreadable),
+    }
 }
 
 /// A text setting's value in effect; `None` for one without a value.
@@ -390,11 +512,10 @@ fn change(
     expected_version: Option<u64>,
     changes: impl FnOnce(&Settings) -> Vec<(&'static str, Option<Value>)>,
 ) -> Result<Map<String, Value>, Failure> {
-    let SettingsRead {
-        config_version,
-        instances,
-    } = read(client, Some(selector))?;
-    let mut settings = instances.into_iter().next().ok_or(Failure::Missing)?;
+    let status = client.status().map_err(Failure::Runtime)?;
+    let named = select(&status, selector)?;
+    let facts = facts_of(client, &config_instance_parameters_fact_key(&id_of(named)))?;
+    let mut settings = settings_of(&facts.snapshot.records, named)?;
     let requested = changes(&settings)
         .into_iter()
         .map(|(member, value)| ConfigSettingChange {
@@ -403,7 +524,7 @@ fn change(
         })
         .collect();
     let configured = client
-        .configure_settings(requested, expected_version.or(config_version))
+        .configure_settings(requested, expected_version.or(facts.config_version))
         .map_err(Failure::Runtime)?;
     let standby_key = instance_key(&settings.instance_id, idle::STANDBY_PACKAGE);
     let action_key = instance_key(&settings.instance_id, idle::ACTION);
@@ -420,10 +541,117 @@ fn change(
         };
         changed.push(json!({"key": setting.key, "from": from, "to": to}));
     }
+    Ok(changed_answer(
+        &settings,
+        changed,
+        configured.config_version,
+    ))
+}
+
+/// The answer of a row that changed something: `settings` as they are in effect afterwards,
+/// `changes` and the version after them (absent while the Runtime fills none).
+fn changed_answer(
+    settings: &Settings,
+    changes: Vec<Value>,
+    config_version: Option<u64>,
+) -> Map<String, Value> {
     let mut answer = settings.members();
-    answer.insert("changes".to_owned(), Value::Array(changed));
-    if let Some(version) = configured.config_version {
+    answer.insert("changes".to_owned(), Value::Array(changes));
+    if let Some(version) = config_version {
         answer.insert("config_version".to_owned(), json!(version));
     }
-    Ok(answer)
+    answer
+}
+
+/// `standby here set`: the device of the application `selector` names told to rest on that
+/// application, in place of the one named before. An application alone on its device is refused, and
+/// nothing is sent ([`Failure::Alone`]).
+pub fn rest_here(
+    client: &RuntimeClient,
+    selector: &str,
+    expected_version: Option<u64>,
+) -> Result<Map<String, Value>, Failure> {
+    rest_device(client, selector, expected_version, true)
+}
+
+/// `standby here clear`: the device of the application `selector` names told to rest on none of its
+/// applications, whichever was named.
+pub fn rest_nowhere(
+    client: &RuntimeClient,
+    selector: &str,
+    expected_version: Option<u64>,
+) -> Result<Map<String, Value>, Failure> {
+    rest_device(client, selector, expected_version, false)
+}
+
+/// The one `ConfigureSettings` of [`rest_changes`], all of it or none, compared with
+/// `expected_version`, else with the version the device's applications were read at. The answer is
+/// that of [`change`] with `device_rests_on` (on a shared device), each change also naming its
+/// application (`{instance_alias, key, from, to}`).
+fn rest_device(
+    client: &RuntimeClient,
+    selector: &str,
+    expected_version: Option<u64>,
+    here: bool,
+) -> Result<Map<String, Value>, Failure> {
+    let status = client.status().map_err(Failure::Runtime)?;
+    let named = select(&status, selector)?;
+    let facts = facts_of(client, CONFIG_INSTANCE_PARAMETERS_FACT_PREFIX)?;
+    let mut settings = settings_of(&facts.snapshot.records, named)?;
+    let mut members = device_members(&status, named, &facts.snapshot)?;
+    if here && members.len() < 2 {
+        return Err(Failure::Alone);
+    }
+    let configured = client
+        .configure_settings(
+            rest_changes(&members, here),
+            expected_version.or(facts.config_version),
+        )
+        .map_err(Failure::Runtime)?;
+    let mut changed = Vec::new();
+    for setting in &configured.settings {
+        let Some(member) = members.iter_mut().find(|member| member.key == setting.key) else {
+            continue;
+        };
+        let to = switch_in_effect(&setting.value, setting.source)?;
+        let from = std::mem::replace(&mut member.here, to);
+        changed.push(json!({
+            "instance_alias": member.alias,
+            "key": setting.key,
+            "from": from,
+            "to": to,
+        }));
+    }
+    settings.shared_device = shared_device(&members);
+    Ok(changed_answer(
+        &settings,
+        changed,
+        configured.config_version,
+    ))
+}
+
+/// What tells a device to rest on the first of its `members` (`here`), or on none of them. Every
+/// other one it is told to rest on gives it up by `false`, never by a cleared key: a cleared key
+/// returns to the configuration file's value, which may be `true`. Where nobody has it to give up,
+/// the first member's key is sent as it is, so that the Runtime still answers the request and the
+/// version it was asked at, and nothing changes.
+fn rest_changes(members: &[DeviceMember], here: bool) -> Vec<ConfigSettingChange> {
+    let change = |member: &DeviceMember, value: Option<bool>| ConfigSettingChange {
+        key: member.key.clone(),
+        value: value.map(Value::from),
+    };
+    let mut changes = members
+        .iter()
+        .skip(usize::from(here))
+        .filter(|member| member.here == Some(true))
+        .map(|member| change(member, Some(false)))
+        .collect::<Vec<_>>();
+    if let Some(named) = members.first() {
+        if here {
+            changes.push(change(named, Some(true)));
+        } else if changes.is_empty() {
+            changes.push(change(named, named.here));
+        }
+    }
+    changes
 }

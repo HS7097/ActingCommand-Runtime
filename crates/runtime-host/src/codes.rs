@@ -609,6 +609,13 @@ actingcommand_contract::outcome_codes! {
         /// the wait before the next probe, absent when the hold ends; caused by the run's code).
         RecoveryRungScreenChanging => "recovery_rung_screen_changing": info / planned_stop,
         // #411 A35 (A35-S2) end
+        /// Info (Workflow #437 LADDER-FRONT, since 0.12.205). A ladder skipped the return-home rung
+        /// of a member of a device group of several: the member's own application was not in front
+        /// of the device when it was read before its package (another application or the home
+        /// screen, or no answer where the ladder did not know it in front), so the package was not
+        /// run and nothing was pressed (the rung's `recovery_rung_finished` outcome, `skipped`; the
+        /// cause of a climb's `recovery_ladder_exhausted` when no rung ran after it).
+        RecoveryRungSkippedNotInFront => "recovery_rung_skipped_not_in_front": info / none,
         // Workflow #390 DRILL-1 begin: a person's drill of an instance's ladder.
         /// Info. The trigger of a drill's ladder: a person asked for it (`DrillRecoveryLadder`);
         /// its `recovery_ladder_started` names it as the trigger's `failure_code`, stage `drill`.
@@ -2014,6 +2021,15 @@ actingcommand_contract::outcome_codes! {
         /// instance stays as last known.
         EmulatorStateReadFailed => "emulator_state_read_failed": warning / none,
         // ---- #411 A48: end
+        // ---- A status that contradicts itself (0.12.205; `contracts/emulator-control.md`): begin
+        /// Warning. The vendor's tool denies that the instance's Android started and still carries a
+        /// launch error, while its own state says that the start finished and gives an ADB port; ADB
+        /// was asked there (keys `alias`, `launch_error_code` the tool's, `adb_port`, `running`
+        /// whether ADB answered). Answered, the Runtime takes the emulator as running; silent, as the
+        /// tool says, ADB's failure its cause. A `device_state_observed` record under the instance and
+        /// a report line, once for as long as the tool goes on so and ADB's answer stays the same.
+        EmulatorStatusContradictory => "emulator_status_contradictory": warning / none,
+        // ---- A status that contradicts itself: end
         // ---- The emulator under a number (0.12.200; `contracts/provider-startup.md`): begin
         /// Error. Another emulator than the one the instance was last bound to is under its number, by
         /// its name (keys `alias`, `instance_index`, `instance_name` the name its own is to have,
@@ -5215,6 +5231,13 @@ actingcommand_contract::outcome_codes! {
         ControlUnsupported => "live_view_control_unsupported": error / none,
         /// A gesture names a point outside the refreshed picture, before inverse sampling.
         ControlPointOutside => "live_view_control_point_outside": error / none,
+        /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
+        /// open, or its controller's refresh or gesture was not carried out and the control given
+        /// back: the Runtime looked at the phone first and it was not as it has to be
+        /// (`live_view_phone_state`). Why a look gave no answer is `ios_front_problem`, with
+        /// `acib`'s own word (`acib_problem`) where it answered one; such a look takes no control
+        /// back. Denied; nothing was sent to the phone's screen.
+        PhoneUnready => "live_view_phone_unready": error / none,
         /// Info (since 0.12.182; the coordinator's rulings of 12-20 on S2, item 3). A view opened:
         /// the views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
         /// line only, numbers and nothing of a frame.
@@ -5281,6 +5304,24 @@ actingcommand_contract::outcome_vocabulary! {
         WriterThread => "writer_thread",
         /// The platform has no surface (it exists on Windows only).
         Platform => "platform",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.205 (vocabulary `live_view_phone_state`; `contracts/live-view.md`, "An iPhone's
+    /// window"): what of an iPhone kept its window from opening or its controller's action from
+    /// being carried out (`live_view_phone_unready` carries it).
+    pub enum LiveViewPhoneState: "live_view_phone_state" {
+        /// The phone streams its screen, and no work of the Runtime holds the phone.
+        ScreenStreamed => "screen_streamed",
+        /// The phone did not tell clearly whether it streams its screen.
+        StreamUnknown => "stream_unknown",
+        /// The phone is not listed over USB.
+        NotOnUsb => "not_on_usb",
+        /// The phone was unplugged and plugged in again since the takeover's first look.
+        PluggedAgain => "plugged_again",
+        /// The look gave no answer, so nothing is known of the phone: a control stays.
+        Unread => "unread",
     }
 }
 // ---- The console's live view, S2: end ----
