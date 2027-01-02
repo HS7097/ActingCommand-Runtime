@@ -480,6 +480,9 @@ use lifecycle::{
 };
 use monitor_control::monitor_probe_loop;
 use observation::CompletedReadonlyObservation;
+// Since 0.12.205, tests: what the performance loop hands from tick to tick for the seal of its facts.
+#[cfg(test)]
+pub(crate) use performance::RuntimeFactSealPace;
 use performance::{CapacityUse, performance_monitor_loop, performance_probe_loop};
 use planning::planning_request_failure;
 use policy_dispatch::{SchedulingPauseTable, TrustedPolicyDispatchStore};

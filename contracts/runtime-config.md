@@ -1154,7 +1154,11 @@ is read when the ledger opens (not settable); a value outside its range is `conf
 into the ledger, made only while the store changes; until then it was 60 000 ms and no key. Each
 change of a fact is a record of its own the moment it is made, whatever the interval, and a start
 rebuilds the store from the last whole one and the changes after it. So a longer interval writes
-less and leaves a start more changes to read, never fewer facts. It is settable: the host reads the
+less and, when the process crashed, leaves the next start more changes to read, never fewer facts.
+A power loss can take the newest observations whatever the interval, and in one case more of them
+with a longer one (the same section says which). The first write of each start does not wait for the
+interval: it is due a minute after the start, and a write the ledger's writer did not answer in time
+is tried again a minute later; neither minute is a key. It is settable: the host reads the
 value in effect at every performance tick and measures it from the last time one ended. A value
 outside its range is `config_value_invalid` (`out_of_range`).
 

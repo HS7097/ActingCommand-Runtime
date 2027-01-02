@@ -279,8 +279,11 @@ every performance tick: a changed interval is in force from the next one and
 measured from the last attempt. Each set carries the whole store, so it is the
 interval and not the number of changes that decides how much it adds to the
 ledger ([runtime-config.md](runtime-config.md), "The `ledger_observer` section").
-An attempt whose read of the ledger's position the writer did not answer in time
-is skipped, said in the daemon's log, and made again one interval later. A
+Two attempts do not wait for the interval. Until a start has sealed once, one is
+due every minute, so that starts that each run longer than a minute but shorter
+than the interval do not leave the next one ever more changes to replay. And an
+attempt whose read of the ledger's position the writer did not answer in time
+is skipped, said in the daemon's log, and made again one minute later. A
 Runtime that closes seals nothing: the next start replays the changes since the
 last set. When that thread
 is not spawned (no performance sample interval and frame retention disabled)
@@ -288,6 +291,14 @@ or has exited (sampling stopped with retention disabled), periodic snapshots
 stop; durability then rests entirely on the per-record events, which is the
 rule anyway (instance-scoped records are observational, durable across power
 loss from the next durable commit). The snapshot only shortens replay.
+
+So the interval costs no fact when the process crashes. A power loss is another
+matter: it can take the observational records after the last durable commit,
+whatever the interval ([ledger-store.md](ledger-store.md), "Durability
+classes"). A set is itself a durable commit. While nothing else commits durably
+and a long read snapshot keeps the write-ahead log from being copied back, it is
+the only thing that makes those records durable, and they wait for it up to the
+interval: ten minutes by default, where it was one until 0.12.205.
 
 ## Read operation
 

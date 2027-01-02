@@ -1002,34 +1002,72 @@ const fn is_pipeline_event(event_type: EventType) -> bool {
     )
 }
 
+/// Since 0.12.205: how long after the monitor's loop began the first seal of the Runtime's fact store
+/// is due, and how long after one the ledger's writer did not answer in time the next try is;
+/// `ledger_observer.fact_snapshot_interval_ms` in effect where that is shorter.
+const RUNTIME_FACT_SEAL_SOON: Duration = Duration::from_secs(60);
+
+/// Since 0.12.205: what the monitor's loop hands from one tick to the next for the periodic seal of
+/// the Runtime's fact store ([`HostShared::seal_runtime_facts_on_tick`]).
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeFactSealPace {
+    /// The time the loop slept since it last tried a seal, or since it began.
+    since: Duration,
+    /// Whether the next try is due after [`RUNTIME_FACT_SEAL_SOON`] and not after the interval: until
+    /// this start sealed once, so that starts that each end before an interval does not leave the
+    /// next one ever more changes to replay, and after a try the ledger's writer did not answer in
+    /// time.
+    soon: bool,
+}
+
+impl RuntimeFactSealPace {
+    /// What the loop begins with.
+    pub(crate) const fn at_start() -> Self {
+        Self {
+            since: Duration::ZERO,
+            soon: true,
+        }
+    }
+}
+
 impl HostShared {
-    /// The periodic seal of the Runtime's fact store at one tick of the monitor's loop: `since` is
-    /// the time the loop slept since it last tried one, `slept` this tick's sleep. Once the two reach
-    /// `ledger_observer.fact_snapshot_interval_ms` in effect, whatever the sampling period, the store
-    /// is sealed if it changed since its last seal (`append_runtime_fact_snapshot_if_dirty`). The
-    /// interval is read at every tick (settable since 0.12.205), so a changed one is in force at the
-    /// next tick, measured from the last try. Answers what the next tick counts on from. #411 A51
-    /// (R3): a ledger read the writer did not answer in time skips this seal, said in the daemon's
-    /// log; the store stays dirty and is tried again one interval later. Every other failure stops
-    /// the Runtime.
+    /// The periodic seal of the Runtime's fact store at one tick of the monitor's loop: `pace` is
+    /// what the tick before it answered, `slept` this tick's sleep. Once the time slept since the
+    /// last try reaches `ledger_observer.fact_snapshot_interval_ms` in effect, whatever the sampling
+    /// period, the store is sealed if it changed since its last seal
+    /// (`append_runtime_fact_snapshot_if_dirty`); the first seal of a start is due after
+    /// [`RUNTIME_FACT_SEAL_SOON`]. The interval is read at every tick (settable since 0.12.205), so a
+    /// changed one is in force at the next tick, measured from the last try. Answers what the next
+    /// tick counts on from. #411 A51 (R3): a ledger read the writer did not answer in time skips this
+    /// seal, said in the daemon's log; the store stays dirty and is tried again after
+    /// [`RUNTIME_FACT_SEAL_SOON`]. Every other failure stops the Runtime.
     fn seal_runtime_facts_on_tick(
         &self,
-        since: Duration,
+        pace: RuntimeFactSealPace,
         slept: Duration,
-    ) -> RuntimeHostResult<Duration> {
-        let since = since.saturating_add(slept);
+    ) -> RuntimeHostResult<RuntimeFactSealPace> {
+        let since = pace.since.saturating_add(slept);
         let counted = self.fact_snapshot_interval().and_then(|interval| {
-            if since < interval {
-                return Ok(since);
+            let due = if pace.soon {
+                interval.min(RUNTIME_FACT_SEAL_SOON)
+            } else {
+                interval
+            };
+            if since < due {
+                return Ok(RuntimeFactSealPace { since, ..pace });
             }
-            match self.append_runtime_fact_snapshot_if_dirty() {
-                Ok(_) => {}
+            let soon = match self.append_runtime_fact_snapshot_if_dirty() {
+                Ok(sealed) => pace.soon && !sealed,
                 Err(error) if unanswered_ledger_read(&error) => {
                     self.fatal.report_skipped(&error.outcome());
+                    true
                 }
                 Err(error) => return Err(error),
-            }
-            Ok(Duration::ZERO)
+            };
+            Ok(RuntimeFactSealPace {
+                since: Duration::ZERO,
+                soon,
+            })
         });
         if let Err(error) = &counted {
             self.fatal.mark(error.clone())?;
@@ -1046,7 +1084,7 @@ pub(super) fn performance_monitor_loop(
     shared: Arc<HostShared>,
     mut sample_interval: Duration,
 ) -> RuntimeHostResult<()> {
-    let mut since_runtime_fact_snapshot = Duration::ZERO;
+    let mut runtime_fact_seal = RuntimeFactSealPace::at_start();
     while !shared.fatal.is_shutdown_requested() {
         thread::sleep(sample_interval);
         if shared.fatal.is_shutdown_requested() {
@@ -1078,8 +1116,8 @@ pub(super) fn performance_monitor_loop(
         }
         // Workflow #513 A1: `false` only in a test that holds the frame cleaner.
         let retention_enabled = shared.maintain_frame_retention()?;
-        since_runtime_fact_snapshot =
-            shared.seal_runtime_facts_on_tick(since_runtime_fact_snapshot, sample_interval)?;
+        runtime_fact_seal =
+            shared.seal_runtime_facts_on_tick(runtime_fact_seal, sample_interval)?;
         if stop_sampling && !retention_enabled {
             break;
         }
@@ -1137,17 +1175,18 @@ impl RuntimeHost {
     }
 
     /// Since 0.12.205: the periodic seal of the Runtime's fact store at one tick, as the monitor's
-    /// loop takes it (`seal_runtime_facts_on_tick`): `since` is what the tick before it answered,
-    /// `slept` this tick's sleep.
+    /// loop takes it (`seal_runtime_facts_on_tick`): `pace` is what the tick before it answered, the
+    /// first tick's what the loop begins with (`RuntimeFactSealPace::at_start`), `slept` this tick's
+    /// sleep.
     pub(crate) fn seal_runtime_facts_on_tick_for_test(
         &self,
-        since: Duration,
+        pace: RuntimeFactSealPace,
         slept: Duration,
-    ) -> RuntimeHostResult<Duration> {
+    ) -> RuntimeHostResult<RuntimeFactSealPace> {
         self.shared_ref(
             crate::codes::test_spellings::TestLocation::AppendRuntimeFactSnapshotForTest,
         )?
-        .seal_runtime_facts_on_tick(since, slept)
+        .seal_runtime_facts_on_tick(pace, slept)
     }
 
     /// Workflow #513: one business admission now, as every one is taken (`admit_capacity`).
