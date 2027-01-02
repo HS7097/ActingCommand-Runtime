@@ -1369,9 +1369,11 @@ naming this file.
   operations (`last_operations`, each with its `operation_id`, `kind` and result) once it ended;
   with `op` set to an operation id it answers that operation's `journal`. Read it before you call
   either tool again: a call made while an operation is unfinished is refused. Of an unfinished
-  operation it also says where it stands (`stopped_at`, `running` true while a command still works
-  on it, its `step` the one it stands at) and, once none does, what goes on from there (`next`:
-  `op resume`, `undo`): an operation that stopped never goes on by itself.
+  operation it also says where it stands (`stopped_at`, its `step` the one it stands at, `running`
+  true while a command still works on it, false when none does, null with a `note` when that
+  cannot be told) and, only while `running` is false, what goes on from there (`next`: `op resume`,
+  `undo`, each only where it does): an operation that stopped never goes on by itself. Without a
+  `next`, run neither before you know that the command has ended.
 - **Who started it.** The detached run records `Lab-MCP` in its journal, as the rescue rows the
   server serves in its own process do: its start sets the initiator's variable and, beside it, a
   marker only that start sets, without which a Lab process refuses `Lab-MCP`

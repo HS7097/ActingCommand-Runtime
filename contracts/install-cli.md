@@ -45,7 +45,8 @@ files of the operations before the update but the newest one ("What an update ke
 INST-KEEP, since 0.12.133); `install leftovers` lists what is kept. The single-location kept files:
 
 - `<file>.old-<ms>`: a replaced program file, game-root item or game root;
-- `<file>.rolledback-<ms>`: a file an undo moved aside;
+- `<file>.rolledback-<ms>`: a file an undo moved aside (of the configuration and the build manifests,
+  since 0.12.205, a copy of it);
 - `actingd.config.json.prev-<ms>`: a replaced configuration (INST-3);
 - `<kept file>.copy`: since 0.12.205, a kept copy of the configuration or a build manifest whose
   writing was cut off ("Stopped while a file is replaced"); nothing reads it, and it refuses no plan;
@@ -547,30 +548,46 @@ rename, run `actinglab emu selfcheck <instance> --accept-name "<name>"` on each 
 `runtime\BUILD-MANIFEST.json` and the state root by `actingd.config.json`. Those two files and
 `tools\BUILD-MANIFEST.json` are replaced with a copy of the old one kept first (`.old-<ms>`,
 `.prev-<ms>`) and the part then renamed over the path in one rename, so that a stop anywhere in the
-swap leaves a file there, the old one or the new one. Two stops still leave none: one between the two
-renames of a swap of a build before 0.12.205, and one between the two renames by which an undo or an
-automatic rollback puts the kept file back. From there:
+swap leaves a file there, the old one or the new one. An undo and an automatic rollback put them back
+the same way: a copy of the new one kept first (`.rolledback-<ms2>`), then the kept old one renamed over
+the path. A rename the system refuses, another process holding the file open, changes nothing at the
+path; the command run again goes on once it is let go. Only a build before 0.12.205 still leaves no
+file there: between the two renames of its swap, and between the two by which its undo or its automatic
+rollback puts the old one back. From there:
 
 - `undo`, `op resume` and `op status`, and no other row, find the root by the folder their program lies
   in and the unfinished operation of its `current.json`, when that journal's swap names the missing file
-  and the kept copy is there; the state root is read from the kept configuration. A file no unfinished
-  operation accounts for is not guessed: the answer is `install_root_unresolved` or
+  and the kept copy beside it is there (a journal that names another file is `state_invalid`, a
+  `related` link); the state root is read from the kept configuration. A file no unfinished operation
+  accounts for is not guessed: the answer is `install_root_unresolved` or
   `install_state_root_unresolved` as before, with `operation_unfinished` naming an unfinished operation
   as a `related` link.
-- `undo` and `op resume` first rename the kept copy back, under the writer lock and (but for a change
-  made while the Runtime runs) the stopped rule, then go on as from any other stop.
+- `undo` and `op resume` first rename the kept copy back when the stop left the file away: its swap is
+  recorded started, or an undo or an automatic rollback began. They do so under the writer lock and,
+  where the command itself goes on by it, the stopped rule: not for a change made while the Runtime runs,
+  nor in the undo of a configuration replaced with a restart, whose new Runtime may run. Then they go on
+  as from any other stop. A file of a done swap that another hand took is not put back; give it back.
 - Nothing goes on by itself: the watchdog stands aside (row 7a″) until a person, or an agent, runs one.
   Run it with a kept build's program (`install\builds\<commit>\tools\actinglab.exe`) when the live
   one is itself between its two renames.
+- A rollback to a build before 0.12.205 that stops once a manifest's copy is kept and its part is not in
+  yet: that build's Lab, the live one by then, cannot resume it (it takes the copy for a swap half done,
+  moves nothing and answers `build_invalid` every time). Run `op resume` with the kept newer build's
+  program, or `undo`.
 
 **Status** (done) answers, since 0.12.205 and only while an operation is unfinished, where it stands and
-what goes on from there. `stopped_at`: `running` (`true` while a command holds the writer lock, `false`
-when it is free and this kind of operation holds it while it runs, `null` when the lock does not say: a
-stop, a release of a hold, a staging, an adopt, an undo); `undo` (one began); `ended` (its end is
-journalled, only `current.json` is left to retire); `step` `{n, kind, target, state}`, the first step
-not done, or the next one the undo reverses, `null` when there is none; `steps`, how many there are;
-`missing`, those of the files above it replaces that are not there now. `next`: `resume` (`op resume
-<id>`) and `undo` (`undo <id>`), each only where it goes on, and absent while `running` is `true`. It
+what goes on from there. `stopped_at`: `running` (`true` while a command holds the writer lock; `false`
+when it is free and this kind of operation holds it while it runs; `null` when the lock does not say,
+with a `note` that says whether a command still runs cannot be told: a stop, a release of a hold, a
+staging, an adopt, a host placed, and the undo of a configuration replaced with a restart, of a placement
+made while the Runtime ran or of any other operation that takes no lock); `undo` (one began); `ended`
+(its end is journalled, only `current.json` is left to retire); `step` `{n, kind, target, state}`, the
+first step not done, or the next one the undo reverses, `null` when there is none; `steps`, how many
+there are; `missing`, those of the files above it replaces that are not there now. `next`: `resume` (`op
+resume <id>`) and `undo` (`undo <id>`), each only where it goes on, and only while `running` is `false`:
+absent while a command runs, while that cannot be told, and when neither goes on. `undo` of an update or
+a rollback is left out while an actingd runs under the root or the processes cannot be read, since it
+would be refused `runtime_running` or `processes_unreadable`. Status
 always answers the layout, the live and kept builds, the pack
 register, the committed configuration SHA-256 and whether a candidate exists, the unfinished
 operation, the last finished operations, the leftovers count, and the rollback window's cheap
