@@ -22,7 +22,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun, AliasRow, handset_in, row_of};
 use actingcommand_lab_ops::initiator;
-use actingcommand_runtime_client::{ClientCode, InstallInstanceWrite};
+use actingcommand_runtime_client::{ClientCode, HandsetBindingTerminal, InstallInstanceWrite};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -1392,6 +1392,8 @@ pub(super) struct FakeRuntime {
     pub(super) hot_selected_at: Cell<u64>,
     pub(super) hot_overrides_at: Cell<Option<u64>>,
     pub(super) hot_connection_failure: Cell<Option<super::journal::StepKind>>,
+    /// What the ledger holds of a hot-only apply whose reply was lost (none by default).
+    pub(super) hot_terminal: RefCell<Option<HandsetBindingTerminal>>,
     /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
     /// id (none by default), and whether an apply that registers its instance records its link
     /// `unwatched` (a handset whose watch could not start; unset by default).
@@ -1695,6 +1697,7 @@ impl FakeRuntime {
             hot_selected_at: Cell::new(1),
             hot_overrides_at: Cell::new(None),
             hot_connection_failure: Cell::new(None),
+            hot_terminal: RefCell::new(None),
             links: RefCell::new(BTreeMap::new()),
             unwatches_added: Cell::new(false),
             instance_ids: RefCell::new(BTreeMap::new()),
@@ -1845,6 +1848,40 @@ impl FakeRuntime {
         if let Some(pause) = self.global_pause.borrow_mut().as_mut() {
             pause.revision = 1;
         }
+    }
+
+    /// The Runtime started by another hand on the configuration of `root` as it is now
+    /// ([`Self::restart_restored`]): it uses that file, registers the entries it names under their
+    /// ids and no other, and holds one it did not know whose entry starts paused.
+    pub(super) fn starts_on(&self, root: &Path) {
+        let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+        let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+        let entries = config["instances"].as_array().cloned().unwrap_or_default();
+        self.restart_restored();
+        self.instances.borrow_mut().retain(|instance| {
+            entries
+                .iter()
+                .any(|entry| entry["alias"] == instance.alias.as_str())
+        });
+        for entry in &entries {
+            let alias = entry["alias"].as_str().expect("an entry's alias");
+            let id = entry["instance_id"].as_str().expect("an entry's id");
+            let known = self
+                .instances
+                .borrow()
+                .iter()
+                .any(|instance| instance.alias == alias);
+            if !known {
+                self.register(alias);
+                if entry["start_paused"] == true {
+                    self.pause_as(alias, actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON);
+                }
+            }
+            self.instance_ids
+                .borrow_mut()
+                .insert(alias.to_owned(), id.to_owned());
+        }
+        *self.selection.borrow_mut() = Some(format!("sha256:{}", sha256_hex(&bytes)));
     }
 
     /// Workflow #513 B1-3b: `alias` removed by an `ApplyInstanceChange` of the file whose hash is
@@ -2300,6 +2337,18 @@ impl RuntimeLink for FakeRuntime {
                 }
             }
         }
+    }
+
+    fn hot_terminal(
+        &self,
+        _state_root: &Path,
+        _request: actingcommand_contract::RequestId,
+        _correlation: actingcommand_contract::CorrelationId,
+    ) -> Result<Option<HandsetBindingTerminal>, Outcome> {
+        if !self.running.get() {
+            return Err(refused());
+        }
+        Ok(self.hot_terminal.borrow().clone())
     }
 
     fn binding_session(

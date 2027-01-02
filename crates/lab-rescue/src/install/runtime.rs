@@ -544,7 +544,8 @@ pub(crate) struct BindingDelivery {
 }
 
 /// One installed Runtime connection. Preparing fixes both ids without sending; only the
-/// original session can consume that request. Recovery never prepares a replacement.
+/// original session can consume that request. Recovery never prepares a replacement. The owner
+/// [`Self::terminal`] is asked with is the one this session reads from.
 pub(crate) trait BindingSession {
     fn group_snapshot(&self) -> Result<BindingSnapshot, Outcome>;
     fn group_stage(
@@ -775,6 +776,15 @@ pub(crate) trait RuntimeLink {
         write: InstallInstanceWrite<'_>,
         record: &mut dyn FnMut(RequestId, CorrelationId) -> Result<(), Outcome>,
     ) -> Result<Reply, Outcome>;
+    /// The terminal the ledger holds of an apply [`Self::hot_write`] sent, by its two ids, read from
+    /// the Runtime that answers now, whether or not it is the one the apply went to; `None` when it
+    /// holds none, or not exactly one.
+    fn hot_terminal(
+        &self,
+        state_root: &Path,
+        request: RequestId,
+        correlation: CorrelationId,
+    ) -> Result<Option<HandsetBindingTerminal>, Outcome>;
     fn binding_session(
         &self,
         root: &Path,
@@ -1180,6 +1190,18 @@ impl RuntimeLink for SystemRuntime {
             }
             _ => Err(unexpected().caused_by(receipt.outcome().clone())),
         }
+    }
+
+    fn hot_terminal(
+        &self,
+        state_root: &Path,
+        request: RequestId,
+        correlation: CorrelationId,
+    ) -> Result<Option<HandsetBindingTerminal>, Outcome> {
+        let (client, _, _) = instance_client(state_root, self.initiator)?;
+        client
+            .instance_change_terminal(client.runtime_info().owner_epoch(), request, correlation)
+            .map_err(|error| error.outcome())
     }
 
     fn binding_session(

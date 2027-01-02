@@ -3,10 +3,14 @@
 //! Opt-in add/remove of a single ungrouped emulator. The installer owns the same
 //! config_replace, stage, swap, backup, and current marker as ordinary instance edits.
 //! GuardInstance makes older Labs reject the whole journal. A recovered operation can
-//! check an answered apply or return an unsent/refused one; it can never send it.
+//! check an answered apply or return an unsent/refused one; it can never send it. An apply
+//! whose reply was lost is looked up by its ids. Once the owner it went to is gone ([`Under`])
+//! nothing can take it any more: a later owner's selection and the file must name the same
+//! version, and with no Runtime the file from before goes back, whatever was answered.
 
 use super::config_swap::{self, ADDED_INPUT, REMOVED_INPUT};
 use super::host::Host;
+use super::instance_binding::{Proof, SettledBy};
 use super::instance_change::{self, HOT_ONLY};
 use super::journal::{self, Journal, Operation, StepKind, StepState};
 use super::lock::WriterLock;
@@ -14,10 +18,12 @@ use super::manifest::{self, Half};
 use super::plan::{self, Loaded};
 use super::state::{self, CurrentState, OperationKind, Paths};
 use super::update::SwapIntent;
-use super::{Answer, Face, external_runner, files, instance_add, instance_remove};
+use super::{Answer, Face, external_runner, files, instance_add, instance_remove, launch};
 use crate::cli_line;
 use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
-use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
+use actingcommand_contract::outcome::{
+    Category, CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope,
+};
 use actingcommand_contract::{
     CorrelationId, FactScalar, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
     RequestId, SchedulingPauseReason, SchedulingResumeSelfCheck, TerminalEvent,
@@ -38,6 +44,22 @@ const SWAP: usize = 3;
 const APPLY: usize = 4;
 const BEFORE: &str = "hot_before";
 const CONFIG: &str = "actingd.config.json";
+/// What the answer of an operation that ended without its change, its own owner gone, says of the
+/// pause nobody could hand back or compare.
+const WITHOUT_CHANGE_NOTE: &str = "the configuration from before the operation is in place. The Runtime \
+                                   it was asked of is gone, and with it the proof of what that one did to \
+                                   the application's pause: look at the application and its pause once a \
+                                   Runtime runs; next.resume ends a pause this operation left";
+
+/// Who answers for an unfinished operation now. A state root has one owner at a time, so another
+/// epoch, or none, proves the owner the requests went to gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Under {
+    Original,
+    Later,
+    /// No Runtime runs, which the writer lock held keeps so for the watchdog's start.
+    Stopped,
+}
 
 pub(crate) fn requested(params: Params<'_>) -> Result<bool, Outcome> {
     match params.get(HOT_ONLY) {
@@ -507,7 +529,7 @@ pub(crate) fn change(
         Some(initiator),
         Some(&staged),
     )?;
-    let mut answer = transact(operation, &loaded, &guard, Action::Submit)?;
+    let mut answer = transact(operation, &loaded, &guard, Under::Original, Action::Submit)?;
     let mut steps = vec![
         crate::rescue::step(
             "check_config",
@@ -576,6 +598,11 @@ struct Progress {
     hand_back: Option<Attempt>,
     returning: bool,
     first_error: Option<OutcomeEnvelope>,
+    /// The terminal the ledger holds of an apply whose reply never came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ledger: Option<Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled_by: Option<SettledBy>,
 }
 
 impl Progress {
@@ -669,6 +696,30 @@ impl Progress {
         self.first_error.clone().map(OutcomeEnvelope::into_outcome)
     }
 
+    /// Whether a pause this operation asked for may still hold its target: one it was not refused
+    /// and has no answer of its hand-back.
+    fn may_hold(&self) -> bool {
+        let refused = matches!(
+            &self.pause,
+            Some(Attempt {
+                reply: Some(Reply::Denied { .. }),
+                ..
+            })
+        );
+        self.pause.is_some() && !refused && !self.returned()
+    }
+
+    /// Whether the hand-back of the operation's own pause was answered.
+    fn returned(&self) -> bool {
+        matches!(
+            &self.hand_back,
+            Some(Attempt {
+                reply: Some(Reply::Returned { .. }),
+                ..
+            })
+        )
+    }
+
     fn return_failure(&self) -> Option<String> {
         match self.hand_back.as_ref()?.reply.as_ref()? {
             Reply::Returned {
@@ -722,6 +773,11 @@ impl Progress {
             if let Some(attempt) = sent {
                 answer.members.insert(name.to_owned(), json!(attempt));
             }
+        }
+        if let Some(settled_by) = self.settled_by {
+            answer
+                .members
+                .insert(SettledBy::MEMBER.to_owned(), json!(settled_by));
         }
         answer
     }
@@ -802,10 +858,12 @@ pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Ans
         return Err(invalid());
     }
     if operation.ended() && undo.is_some() {
-        if !matches!(
-            prior.apply.as_ref().and_then(|call| call.reply.as_ref()),
-            Some(Reply::Applied { .. })
-        ) {
+        // Whoever confirmed the change: its reply, the ledger or a later owner.
+        let applied = log.steps[APPLY - 1]
+            .evidence
+            .as_ref()
+            .is_some_and(|evidence| evidence["verified"] == true);
+        if !applied {
             return Err(super::unusable("--operation"));
         }
         return Err(super::refusal(command, InstallRefusal::ChangeApplied)
@@ -825,12 +883,20 @@ pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Ans
         (None, true) => Action::Undo(Face::of(log)),
         (None, false) => Action::Resume,
     };
-    transact(operation, &loaded, &guard, action)
+    let under = match launch::answering_epoch(operation.host(), paths, &loaded.state_root, command)
+    {
+        Ok(Some(epoch)) if epoch == guard.owner.epoch => Under::Original,
+        Ok(Some(_)) => Under::Later,
+        Ok(None) => Under::Stopped,
+        Err(cause) => return Ok(prior.interrupted(&operation, cause)),
+    };
+    transact(operation, &loaded, &guard, under, action)
 }
 
 struct Transaction<'a> {
     guard: &'a Guard,
     loaded: &'a Loaded,
+    under: Under,
     swap: SwapIntent,
     progress: Progress,
 }
@@ -935,11 +1001,7 @@ impl Transaction<'_> {
         let guard = self.guard;
         let id = serde_json::to_value(change.instance_id)
             .map_err(|error| files::json_failure(&error))?;
-        if self.progress.returning
-            || self.progress.hand_back.is_some()
-            || operation.journal().undo.is_some()
-            || operation.journal().steps[SWAP - 1].state != StepState::Done
-            || change.dry_run
+        if change.dry_run
             || !change.is_well_formed()
             || change.kind != guard.kind()
             || change.config_sha256 != guard.candidate
@@ -948,6 +1010,20 @@ impl Transaction<'_> {
             || !change.paused_tasks.is_empty()
             || change.device.is_some()
             || terminal.sequence == 0
+        {
+            return Err(unresolved());
+        }
+        self.adopted(operation)
+    }
+
+    /// The change as the guard compares it with what the original owner uses, whether its reply
+    /// came or the ledger holds its terminal; the digest an ended operation has to give again.
+    fn adopted(&self, operation: &Operation<'_>) -> Result<String, Outcome> {
+        let guard = self.guard;
+        if self.progress.returning
+            || self.progress.hand_back.is_some()
+            || operation.journal().undo.is_some()
+            || operation.journal().steps[SWAP - 1].state != StepState::Done
         {
             return Err(unresolved());
         }
@@ -1037,44 +1113,253 @@ impl Transaction<'_> {
         require_file(&paths.config(), original)
     }
 
+    /// Keeps the terminal the ledger holds of an apply whose reply never came. None yet says
+    /// nothing while the owner it was sent to answers: it can still be taken.
+    fn look_up(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
+        let Some(Attempt {
+            request_id,
+            correlation_id,
+            reply: None,
+        }) = &self.progress.apply
+        else {
+            return Ok(());
+        };
+        if self.progress.ledger.is_some() {
+            return Ok(());
+        }
+        let found = operation.host().runtime().hot_terminal(
+            &self.loaded.state_root,
+            *request_id,
+            *correlation_id,
+        )?;
+        if let Some(found) = found {
+            self.progress.ledger = Some(Proof::from_ledger(found));
+            self.progress.save(operation)?;
+        }
+        Ok(())
+    }
+
+    /// The apply's refusal: in its reply, or in the ledger once the reply was lost.
+    fn apply_refused(&self) -> Option<Outcome> {
+        let reply = self.progress.apply.as_ref()?.reply.as_ref();
+        let cause = match (reply, &self.progress.ledger) {
+            (
+                Some(Reply::Denied {
+                    terminal: Some(terminal),
+                    cause,
+                }),
+                _,
+            ) if terminal.sequence != 0 => cause,
+            (None, Some(proof)) => proof.rejected.as_ref()?,
+            _ => return None,
+        };
+        Some(
+            super::refusal(self.guard.command(), InstallRefusal::ConfigRefusedByTarget)
+                .joined(CauseRelation::CausedBy, cause.clone().into_outcome()),
+        )
+    }
+
+    fn pause_refused(&self) -> Option<Outcome> {
+        match self.progress.pause.as_ref()?.reply.as_ref()? {
+            Reply::Denied { cause, .. } => Some(
+                super::refusal(self.guard.command(), InstallRefusal::RuntimeStopFailed)
+                    .joined(CauseRelation::CausedBy, cause.clone().into_outcome()),
+            ),
+            _ => None,
+        }
+    }
+
+    /// How an operation ends whose file from before is in place, once its own owner is gone.
+    fn end_without_change(&self, operation: &Operation<'_>) -> End {
+        if operation.journal().undo.is_some() {
+            return End::Undone;
+        }
+        let refusal = self.apply_refused().or_else(|| self.pause_refused());
+        End::Refused(refusal.unwrap_or_else(|| {
+            super::refusal(self.guard.command(), InstallRefusal::RuntimeNotRunning)
+                .path(&self.loaded.state_root)
+                .alias(self.guard.alias.clone())
+        }))
+    }
+
+    /// Whether a later owner uses the candidate, when its selection, its registration of the
+    /// target and the file say the same. The stamps, the pauses and the other applications are its
+    /// own: a person may have changed them since.
+    fn in_use(&self, operation: &Operation<'_>) -> Result<bool, Outcome> {
+        let guard = self.guard;
+        let paths = operation.paths();
+        let view = observe(operation.host(), paths, self.loaded, guard.command())?;
+        let original = self.swap.old_sha256.as_deref().ok_or_else(changed)?;
+        let applied = view.selection == guard.candidate;
+        if !applied && view.selection != guard.original {
+            return Err(changed());
+        }
+        let file = if applied {
+            self.swap.sha256.as_str()
+        } else {
+            original
+        };
+        require_file(&paths.config(), file)?;
+        let target = view.instances.get(&guard.alias).map(|row| row.id.as_str());
+        if target != (applied != guard.remove).then_some(guard.id.as_str()) {
+            return Err(changed());
+        }
+        Ok(applied)
+    }
+
+    /// No Runtime runs: nothing can take the apply any more, and nothing says whether it was
+    /// taken. The file from before goes back, never "applied" by its presence alone. The pause is
+    /// left to whoever looks at the application: no Runtime is there to take it back from.
+    fn give_back(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
+        if let Action::Undo(face) = action {
+            operation.begin_undo(face.initiator())?;
+        }
+        let paths = operation.paths().clone();
+        let state = operation.journal().steps[SWAP - 1].state;
+        let began = matches!(state, StepState::Started | StepState::Done);
+        if config_swap::file_is(&paths.config(), Some(&self.swap.sha256)) {
+            if !began {
+                return Err(changed());
+            }
+            self.check_backup(&paths)?;
+            if !self.progress.returning {
+                // Recorded before the first rename: from here on no start takes the candidate.
+                self.progress.returning = true;
+                self.progress.save(operation)?;
+            }
+            config_swap::put_back(operation, SWAP)?;
+        }
+        let original = self.swap.old_sha256.as_deref().ok_or_else(changed)?;
+        require_file(&paths.config(), original)?;
+        if began {
+            operation.undone(SWAP, Some(config_swap::put_back_record(false)))?;
+            operation.host().after_undone(operation.id(), SWAP)?;
+        }
+        self.progress.settled_by = Some(SettledBy::Returned);
+        Ok(self.end_without_change(operation))
+    }
+
+    /// Another owner answers, so nothing can take the apply any more. Its terminal is looked up
+    /// and kept; the operation ends only where what this owner uses and the file agree, and as
+    /// they say: a start takes the file whatever the apply was answered. Nothing is moved or sent.
+    fn settle_later(
+        &mut self,
+        operation: &mut Operation<'_>,
+        action: Action,
+    ) -> Result<End, Outcome> {
+        self.look_up(operation)?;
+        let state = operation.journal().steps[SWAP - 1].state;
+        let applied = self.in_use(operation)?;
+        if let Action::Undo(face) = action {
+            if applied {
+                return Err(
+                    super::refusal(InstallLocation::Undo, InstallRefusal::ChangeApplied)
+                        .alias(self.guard.alias.clone()),
+                );
+            }
+            operation.begin_undo(face.initiator())?;
+        }
+        if applied && state != StepState::Done {
+            operation.done(SWAP, None)?;
+        } else if !applied && matches!(state, StepState::Started | StepState::Done) {
+            operation.undone(SWAP, Some(config_swap::put_back_record(false)))?;
+            operation.host().after_undone(operation.id(), SWAP)?;
+        }
+        self.progress.settled_by = Some(SettledBy::InUse);
+        if !applied {
+            return Ok(self.end_without_change(operation));
+        }
+        self.progress.returning = false;
+        Ok(End::Applied(None))
+    }
+
+    /// Whether the change of an operation that ended is in effect, compared again with the owner
+    /// it was asked of.
+    fn confirmed(&self, operation: &Operation<'_>, evidence: &Value) -> Result<bool, Outcome> {
+        let own = self.progress.own()?;
+        if self.progress.hand_back.is_some() && !self.progress.returned() {
+            return Err(unresolved());
+        }
+        let reply = self
+            .progress
+            .apply
+            .as_ref()
+            .and_then(|sent| sent.reply.as_ref());
+        let post = match (reply, &self.progress.ledger) {
+            (Some(Reply::Applied { change, terminal }), _) => {
+                Some(self.applied(operation, change, *terminal)?)
+            }
+            (None, Some(Proof { rejected: None, .. })) => Some(self.adopted(operation)?),
+            _ => None,
+        };
+        if let Some(post) = post {
+            if evidence["post"] != post {
+                return Err(changed());
+            }
+            return Ok(true);
+        }
+        if (self.progress.apply.is_some() && self.apply_refused().is_none())
+            || (own.is_some() && self.progress.hand_back.is_none())
+        {
+            return Err(unresolved());
+        }
+        self.check(operation, false, None)?;
+        let original = self.swap.old_sha256.as_deref().ok_or_else(changed)?;
+        require_file(&operation.paths().config(), original)?;
+        Ok(false)
+    }
+
+    /// The same once its own owner is gone. The end recorded stands: what is left is whether the
+    /// file, and what a later owner uses, still are what it ended with.
+    fn still(&self, operation: &Operation<'_>, evidence: &Value) -> Result<bool, Outcome> {
+        let applied = evidence["verified"] == true;
+        if self.under == Under::Later {
+            if self.in_use(operation)? != applied {
+                return Err(changed());
+            }
+            return Ok(applied);
+        }
+        let original = self.swap.old_sha256.as_deref().ok_or_else(changed)?;
+        let file = if applied {
+            self.swap.sha256.as_str()
+        } else {
+            original
+        };
+        require_file(&operation.paths().config(), file)?;
+        Ok(applied)
+    }
+
     fn run(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
         if matches!(action, Action::Submit) {
             self.submit(operation)?;
         }
+        match self.under {
+            Under::Original => {}
+            Under::Later => return self.settle_later(operation, action),
+            Under::Stopped => return self.give_back(operation, action),
+        }
         self.progress.own()?;
+        self.look_up(operation)?;
         let reply = self
             .progress
             .apply
             .as_ref()
             .and_then(|call| call.reply.as_ref());
-        let refusal = match reply {
-            Some(Reply::Applied { change, terminal }) => {
-                return self.applied(operation, change, *terminal).map(End::Applied);
+        let refusal = match (reply, &self.progress.ledger) {
+            (Some(Reply::Applied { change, terminal }), _) => {
+                let post = self.applied(operation, change, *terminal)?;
+                return Ok(End::Applied(Some(post)));
             }
-            Some(Reply::Denied {
-                terminal: Some(terminal),
-                cause,
-            }) if terminal.sequence != 0 => Some(
-                super::refusal(self.guard.command(), InstallRefusal::ConfigRefusedByTarget)
-                    .joined(CauseRelation::CausedBy, cause.clone().into_outcome()),
-            ),
-            None if self.progress.apply.is_none()
-                && operation.journal().steps[APPLY - 1].state == StepState::Planned =>
+            (None, Some(Proof { rejected: None, .. })) => {
+                return Ok(End::Applied(Some(self.adopted(operation)?)));
+            }
+            (None, None)
+                if self.progress.apply.is_none()
+                    && operation.journal().steps[APPLY - 1].state == StepState::Planned =>
             {
-                match self
-                    .progress
-                    .pause
-                    .as_ref()
-                    .and_then(|call| call.reply.as_ref())
-                {
-                    Some(Reply::Denied { cause, .. }) => Some(
-                        super::refusal(self.guard.command(), InstallRefusal::RuntimeStopFailed)
-                            .joined(CauseRelation::CausedBy, cause.clone().into_outcome()),
-                    ),
-                    _ => None,
-                }
+                self.pause_refused()
             }
-            _ => return Err(unresolved()),
+            _ => Some(self.apply_refused().ok_or_else(unresolved)?),
         };
         if let Action::Undo(face) = action {
             operation.begin_undo(face.initiator())?;
@@ -1089,8 +1374,17 @@ impl Transaction<'_> {
     }
 }
 
+/// A command of this module again, its restriction kept.
+fn hot_again(mut command: Value) -> Value {
+    if let Value::Array(words) = &mut command {
+        words.push(json!("--hot-only"));
+    }
+    command
+}
+
 enum End {
-    Applied(String),
+    /// With the digest of what the original owner uses; a later owner has none to compare.
+    Applied(Option<String>),
     Refused(Outcome),
     Undone,
 }
@@ -1099,6 +1393,7 @@ fn transact(
     mut operation: Operation<'_>,
     loaded: &Loaded,
     guard: &Guard,
+    under: Under,
     action: Action,
 ) -> Result<Answer, Outcome> {
     let log = operation.journal();
@@ -1137,9 +1432,11 @@ fn transact(
     let mut work = Transaction {
         guard,
         loaded,
+        under,
         swap,
         progress,
     };
+    let running = under != Under::Stopped;
     let complete =
         |progress: &Progress, outcome: Outcome, applied: bool| -> Result<Answer, Outcome> {
             let mut answer = progress.answer(&id, outcome).with("applied", applied)?;
@@ -1156,9 +1453,29 @@ fn transact(
             }
             if applied {
                 answer = answer
-                    .with("runtime_running", true)?
+                    .with("runtime_running", running)?
                     .with("backup", &backup)?
                     .with(if guard.remove { "removed" } else { "added" }, &record)?;
+            } else if progress.settled_by.is_some() {
+                // The command again only after a refusal: an undo asked for it back.
+                if answer.outcome.category() > Category::Info {
+                    let (name, words) = if guard.remove {
+                        instance_change::remove_again(&guard.alias)
+                    } else {
+                        instance_change::added_again(&record)
+                    };
+                    instance_change::next_form(&mut answer.members, name, hot_again(words));
+                }
+                if progress.may_hold() {
+                    instance_change::next_form(
+                        &mut answer.members,
+                        "resume",
+                        json!([["resume", guard.alias]]),
+                    );
+                }
+                answer = answer
+                    .with("runtime_running", running)?
+                    .with("note", WITHOUT_CHANGE_NOTE)?;
             }
             Ok(answer)
         };
@@ -1173,59 +1490,28 @@ fn transact(
             || log.result.is_none()
             || evidence["receipt"] != json!(work.progress.apply)
             || evidence["sent"] != work.progress.apply.is_some()
-            || work.progress.own().is_err()
-            || work
-                .progress
-                .hand_back
-                .as_ref()
-                .is_some_and(|sent| !matches!(sent.reply, Some(Reply::Returned { .. })))
         {
             return Ok(work.progress.interrupted(&operation, unresolved()));
         }
-        let applied = match work
-            .progress
-            .apply
-            .as_ref()
-            .and_then(|attempt| attempt.reply.as_ref())
-        {
-            Some(Reply::Applied { terminal, change }) => {
-                match work.applied(&operation, change, *terminal) {
-                    Ok(post) if evidence["post"] == post => {}
-                    Ok(_) => return Ok(work.progress.interrupted(&operation, changed())),
-                    Err(cause) => return Ok(work.progress.interrupted(&operation, cause)),
-                }
-                true
-            }
-            _ => {
-                if work.progress.apply.as_ref().is_some_and(|sent| {
-                    !matches!(
-                        sent.reply,
-                        Some(Reply::Denied {
-                            terminal: Some(_),
-                            ..
-                        })
-                    )
-                }) || (work.progress.own()?.is_some() && work.progress.hand_back.is_none())
-                {
-                    return Ok(work.progress.interrupted(&operation, unresolved()));
-                }
-                if let Err(cause) = work.check(&operation, false, None).and_then(|()| {
-                    require_file(
-                        &operation.paths().config(),
-                        work.swap.old_sha256.as_deref().ok_or_else(changed)?,
-                    )
-                }) {
-                    return Ok(work.progress.interrupted(&operation, cause));
-                }
-                false
-            }
+        let read = if under == Under::Original {
+            work.confirmed(&operation, evidence)
+        } else {
+            work.still(&operation, evidence)
+        };
+        let applied = match read {
+            Ok(applied) => applied,
+            Err(cause) => return Ok(work.progress.interrupted(&operation, cause)),
         };
         if evidence["verified"] != applied || evidence["put_back"] != !applied {
             return Ok(work.progress.interrupted(&operation, unresolved()));
         }
         return complete(&work.progress, operation.retire_ended()?, applied);
     }
-    if matches!(action, Action::Undo(_)) && work.progress.apply.is_some() {
+    // Only while the owner an apply went to answers can an undo cross one on its way.
+    if under == Under::Original
+        && matches!(action, Action::Undo(_))
+        && work.progress.apply.is_some()
+    {
         return Ok(work.progress.interrupted(&operation, unresolved()));
     }
     let end = match work.run(&mut operation, action) {
@@ -1241,10 +1527,10 @@ fn transact(
         }
     };
     let post = match &end {
-        End::Applied(digest) => Some(digest.clone()),
+        End::Applied(digest) => digest.clone(),
         _ => None,
     };
-    let applied = post.is_some();
+    let applied = matches!(end, End::Applied(_));
     let undo = matches!(end, End::Undone);
     // A successful hand-back proves the pause was lifted. A failed reconnect
     // is a separate failure, never grounds for issuing that hand-back again.

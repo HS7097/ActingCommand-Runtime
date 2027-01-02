@@ -44,6 +44,7 @@
 //   an empty table, the fact absent, and shapes that do not read;
 // - `b13b_t20_a_pause_op_resume_set_again_is_handed_back_by_release_hold` (ruling 103);
 // - `b13b_t21_undo_is_refused_once_the_runtime_runs_on_the_new_file` (rulings 104 and 105).
+// - `b13b_t22_a_hot_only_removal_whose_reply_or_runtime_is_gone_is_settled` (since 0.12.205).
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files.
 
@@ -55,6 +56,7 @@ use super::host::RunningImage;
 use super::runtime::config_seen;
 use crate::agent_channel::Answer as Answered;
 use crate::rescue::{self, Context};
+use crate::watchdog::install_state::awaits_only_its_answer;
 use actingcommand_contract::{
     FactScalar, FactValue, OriginModule, RuntimeFactRecord, RuntimeFactScope,
 };
@@ -1916,4 +1918,164 @@ fn b13b_t21_undo_is_refused_once_the_runtime_runs_on_the_new_file() {
         json!([]),
         "{journal}"
     );
+}
+
+/// The instance remove of [`remove_only`] left unfinished: its operation.
+fn left(host: &FakeHost, root: &Path, label: &str) -> String {
+    let (line, exit) = remove_only(host, root);
+    assert_ne!(exit, 0, "{label}: {line}");
+    assert!(unfinished(root), "{label}");
+    line["operation_id"]
+        .as_str()
+        .expect("the operation")
+        .to_owned()
+}
+
+// Goes red when a hot-only removal cannot be settled once its reply is lost or its owner is gone, or is
+// settled by sending, pausing or releasing anything under an owner it never asked: the pause it set then
+// stays, and the answer names the resume that ends it, and none where the pause was another party's.
+#[test]
+fn b13b_t22_a_hot_only_removal_whose_reply_or_runtime_is_gone_is_settled() {
+    use super::gate_513_b1_2::terminal;
+    let temp = TempDir::new().expect("tempdir");
+    let resume = |host: &FakeHost, root: &Path, id: &str| {
+        rescue_line(host, root, "op resume", json!({"op": id}))
+    };
+    let fresh = |name: &str| {
+        let host = FakeHost::new(&temp.path().join(format!("work-{name}")));
+        let root = running(temp.path(), name, &host, APPLIES);
+        (host, root)
+    };
+    let pause = format!("pause {TARGET} {REMOVING}");
+
+    // Its own owner answers and its ledger holds the terminal of the lost reply.
+    for performed in [true, false] {
+        let (host, root) = fresh(&format!("found-{performed}"));
+        let old = file_hash(&root);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied: performed },
+        ]);
+        let id = left(&host, &root, "found");
+        let swapped = file_hash(&root);
+        *host.runtime.hot_terminal.borrow_mut() = Some(terminal(performed));
+        if performed {
+            host.runtime.hot_selected_at.set(2);
+        }
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, u8::from(!performed), "{line}");
+        assert_eq!(line["applied"], performed, "{line}");
+        assert!(line.get("settled_by").is_none(), "{line}");
+        assert_eq!(
+            file_hash(&root),
+            if performed { swapped } else { old },
+            "{line}"
+        );
+        assert_eq!(registered(&host, TARGET), !performed);
+        // Refused: its own pause handed back, by the owner that took it.
+        assert!(!any_removing(&host));
+        let mut asked = vec!["dry run".to_owned(), pause.clone(), "apply".to_owned()];
+        if !performed {
+            asked.push(format!("resume {TARGET}"));
+        }
+        assert_eq!(request_words(&host), asked);
+        assert!(!unfinished(&root));
+    }
+
+    // Its owner gone with the reply. No Runtime: the file from before. Another owner on the candidate:
+    // removed. Either way nothing is asked, and only the pause this removal set is its to name.
+    for held in [false, true] {
+        for stopped in [true, false] {
+            let label = format!("held {held}, stopped {stopped}");
+            let (host, root) = fresh(&format!("gone-{held}-{stopped}"));
+            let old = file_hash(&root);
+            if held {
+                host.runtime.pause_as(TARGET, PERSON);
+            }
+            host.runtime.changes.borrow_mut().extend([
+                FakeChange::Judged(Skip::Nothing),
+                FakeChange::Lost { applied: false },
+            ]);
+            let id = left(&host, &root, &label);
+            assert!(awaits_only_its_answer(&root, &id), "{label}");
+            let asked = request_words(&host);
+            host.runtime.running.set(false);
+            if !stopped {
+                host.runtime.starts_on(&root);
+            }
+            let (line, exit) = resume(&host, &root, &id);
+            assert!(!unfinished(&root), "{label}: {line}");
+            assert_eq!(request_words(&host), asked, "{label}");
+            assert_eq!(line["applied"], !stopped, "{label}: {line}");
+            if !stopped {
+                assert_eq!(exit, 0, "{label}: {line}");
+                assert_eq!(line["settled_by"], "in_use", "{label}: {line}");
+                assert_eq!(line["removed"]["alias"], TARGET, "{label}: {line}");
+                assert!(line.get("next").is_none(), "{label}: {line}");
+                assert!(!registered(&host, TARGET), "{label}");
+                continue;
+            }
+            assert_eq!(exit, 1, "{label}: {line}");
+            assert_eq!(top_value(&line, "install_refusal"), "runtime_not_running");
+            assert_eq!(line["settled_by"], "returned", "{label}: {line}");
+            assert!(line["note"].is_string(), "{label}: {line}");
+            let mut next = json!({"instance_remove": ["instance", "remove", TARGET, "--hot-only"]});
+            if !held {
+                next["resume"] = json!([["resume", TARGET]]);
+            }
+            assert_eq!(line["next"], next, "{label}: {line}");
+            assert_eq!(file_hash(&root), old, "{label}");
+            // The pause outlives both: the next start holds the application as before.
+            host.runtime.starts_on(&root);
+            assert_eq!(
+                host.runtime.pause_of(TARGET).as_deref(),
+                Some(if held { PERSON } else { REMOVING }),
+                "{label}"
+            );
+        }
+    }
+
+    // Before the apply, the answer of the pause lost; after a refusal, that of its hand-back. Neither
+    // could ever be sent again: with their owner gone the operation ends without them.
+    for case in ["pause", "hand-back"] {
+        let (host, root) = fresh(case);
+        let old = file_hash(&root);
+        if case == "pause" {
+            host.runtime.lose_pause_answer.set(true);
+        } else {
+            host.runtime.changes.borrow_mut().extend([
+                FakeChange::Judged(Skip::Nothing),
+                FakeChange::Refused("instance_not_quiet"),
+            ]);
+            host.runtime
+                .unanswered_resume
+                .borrow_mut()
+                .push(TARGET.to_owned());
+        }
+        let id = left(&host, &root, case);
+        assert!(!awaits_only_its_answer(&root, &id), "{case}");
+        assert_ne!(resume(&host, &root, &id).1, 0, "{case}");
+        let asked = request_words(&host);
+        host.runtime.starts_on(&root);
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            if case == "pause" {
+                "runtime_not_running"
+            } else {
+                "config_refused_by_target"
+            },
+            "{case}: {line}"
+        );
+        assert_eq!(line["settled_by"], "in_use", "{case}: {line}");
+        assert_eq!(
+            line["next"]["resume"],
+            json!([["resume", TARGET]]),
+            "{case}: {line}"
+        );
+        assert_eq!(request_words(&host), asked, "{case}");
+        assert_eq!(file_hash(&root), old, "{case}");
+        assert!(!unfinished(&root), "{case}");
+    }
 }

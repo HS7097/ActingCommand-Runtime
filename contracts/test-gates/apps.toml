@@ -2729,6 +2729,15 @@ tests = [
 ]
 incident = ["12-27 production stop"]
 
+# Workflow #513 (since 0.12.205; contracts/runtime-watchdog.md, "Observation", U): whole task ticks over gate_382_a4's crashed root with an unfinished change that outlived the Runtime it asked. A conditional binding of one instance or of a group, and an addition or removal with --hot-only, each with its swap done, its apply started and no answer received: the tick starts the Runtime, names the operation in the report's unsettled_operation and in its start's line, and the operation still stands in every other reader's way (t1). The swap under way, not sent, closed, put back, a return or a hand-back begun, an answer received or found, undone, rolled back, ended, without its record, its guard or the switch, of another kind, id or schema: watchdog_installer_unfinished and nothing started, as before (t2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-watchdog::lib::gate_513_unsettled::unsettled_t1_a_change_that_owes_only_its_answer_is_started_beside_and_named",
+    "actingcommand-watchdog::lib::gate_513_unsettled::unsettled_t2_every_state_near_it_stands_aside_as_before",
+]
+incident = ["#513"]
+
 # Workflow #503 LIST-A3 (0.12.91; register §1.534, ruling 3; brief rd-1123/brief-503-list-a3.md; contracts/lab-operations.json, the row package list-check): the offline list check's MCP face. In the tools the Lab's MCP server generates from the operation table this build embeds, the row package list-check (authoring module, slice 503-LIST-A3) is offered as ac_package_list_check and served by a serve child; listed with the authoring module and not with the core or debugging module, read-only and not destructive; its input schema takes exactly package, frames and step, package and frames required, no other member. The CLI face is the exec row's tests 5 and 6.
 [[gate]]
 coverage = "Y"
@@ -3091,6 +3100,9 @@ tests = [
 incident = ["#513 B0"]
 
 # Workflow #513 B1-2 (0.12.132; the coordinator's work order and rulings 27 to 31 on board #513, and 32 to 38 of fix round 1; contracts/install-cli.md, "Without a restart"), the Lab's rescue module on fake roots whose Runtime manifest declares runtime-client [12, 21] and a fake Runtime that judges ApplyInstanceChange from the root's files: instance add asks the dry run, then (the one instance added) swaps the candidate in and asks the apply of the new file's hash, and nothing else (no pause, no shutdown, no start), the new entry starting paused, the steps check_config, dry_run and apply, one config_replace journal with no hold, S0 or guards (stage_file, swap_file, apply_change); a Runtime that declares 20 takes the restart path with the candidate and requests of before; a dry run refused not_single_instance, subsystems_changed or unsupported_change, or one the Runtime does not know, takes it with the candidate whose entry starts paused, which the new Runtime holds at its start (no pause of the new instance asked, pause_added already_paused, the row pauses naming it in start_paused); another dry run refusal is config_refused_by_target with nothing changed; a refused apply puts the file back (the swap undone) and takes the restart path for unsupported_change alone, refuses for any other problem, and is the change applied when the Runtime uses the new file already; an apply with no answer leaves the file and the journal for op resume, which keeps the first run's record, sends it again while the old file is in use, sends nothing once the new one is, and with no Runtime finishes by the stopped rule unchecked, answering post_check and next (up, undo); undo puts the old file back before the apply is sent, is refused change_applied after while the Runtime runs, and puts it back once it stopped, the operation finished or not; an instance not registered, not held, or another selection fails post_check_failed naming that check alone; a live file changed since the candidate was composed refuses config_base_changed on the hot path, both ways back and the restart path, nothing held, swapped or journalled by it; a refusal recorded before an interruption is put back by op resume with no Runtime (ending refused, naming instance add again) and by undo; a file another hand replaced since the swap ends the refused apply with swap_not_reversed naming the files, nothing unfinished, no restart; the answers of a change are classified (Denied the refusal; runtime_operation_unsupported a dry run not known, an apply unsettled; any other failure unsettled).
+# Since 0.12.205 an addition with --hot-only whose reply was lost is settled by the terminal its ledger holds
+# under its own owner, and once that owner is gone by another's selection and registration together with the
+# file, or with no Runtime by the file from before; the command named again keeps --hot-only (t12).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3105,6 +3117,7 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t9_a_refusal_recorded_before_the_put_back_takes_no_effect",
     "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t10_a_file_another_hand_replaced_ends_the_refused_apply",
     "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t11_the_answers_of_a_change_are_classified",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_2::b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled",
 ]
 incident = ["#513 B1-2"]
 
@@ -3398,6 +3411,9 @@ tests = [
 incident = ["#513 B1-3a"]
 
 # Workflow #513 B1-3b (0.12.139; the coordinator's work order and rulings 88 to 98 on board #513; contracts/install-cli.md, "Removing an instance"), the Lab's rescue module on fake roots whose Runtime manifest declares runtime-client [12, 21] and a fake Runtime that judges ApplyInstanceChange from the root's files: instance remove asks the dry run, pauses the target alone with instance.removing (no global pause, the other instance untouched), then asks the apply of the new file's hash and nothing else; the steps check_config, dry_run, pause, apply; one config_replace journal (pause, stage_file, swap_file, apply_change with remove true); the three checks pass (not registered, no pause row, the new file selected) and no hold stays; the file loses the entry and its row alone (t1). A dry run refused unsupported_change, not_single_instance or subsystems_changed (t2 to t4), one the Runtime does not know, a root whose Runtime declares 20 (interface_edge, nothing asked) and no Runtime running (t5) each refuse with the live file as it was, nothing paused or journalled, next naming config replace of the candidate (the file without the instance). An apply refused instance_not_quiet puts the file back and hands back the operation's own pause, another party's pause of the other instance kept (t6). An apply with no answer leaves the new file, the pause and the journal, next naming op resume (t7); op resume with the new file in use checks and ends sending nothing (t8), with the old file sends the apply again, holding the target again first when its pause was lifted (t9), and with no Runtime ends unchecked naming up alone, or, a refusal recorded, puts the file back and ends with it, the pause kept and release-hold named (t10). undo before the apply puts the file back and hands the pause back (t11); after the apply, unfinished or finished, it is refused change_applied with next naming instance add of the alias again and nothing moved, with the Runtime running (t12) and stopped (t13). A live file changed after the candidate was composed is config_base_changed in the pause step, the pause just set handed back (t14). An alias the configuration has not is instance_invalid, nothing written or asked (t15). A target another party paused is removed with no pause of the operation's own set or left, and a refused apply leaves that party's pause (t16). Fix round 1 (the coordinator's rulings 100 to 105): an undo refused after the apply names op resume of an unfinished operation and instance add of an ended one (t12, t13); an undo with no Runtime puts the file back and keeps the pause step whole and the hold, a Runtime started again holds the target and release-hold hands it back, and a new removal goes through (t17); a dry run refused with a problem the restart path answers after another hand changed the live file is config_base_changed with no way out (t18); the held pauses' fact reads as the rows of its instances, and absent or of a shape that does not read as unread (t19); a pause op resume set again on a target another party had held is handed back by release-hold (t20); an undo before the apply is refused change_applied while the Runtime runs on the new file, naming op resume, which checks and ends the operation (t21). No device, no sleep.
+# Since 0.12.205 a removal with --hot-only is settled as the addition is (b12_t12), a lost answer of its pause
+# or of its hand-back too once its owner is gone; nothing is sent to an owner it never asked, its own pause
+# stays and next.resume names it, another party's is not named (t22).
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3422,6 +3438,7 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t19_the_held_pauses_fact_is_read_whole_or_reported_unread",
     "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t20_a_pause_op_resume_set_again_is_handed_back_by_release_hold",
     "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t21_undo_is_refused_once_the_runtime_runs_on_the_new_file",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_3b::b13b_t22_a_hot_only_removal_whose_reply_or_runtime_is_gone_is_settled",
 ]
 incident = ["#513 B1-3b"]
 
@@ -4792,6 +4809,12 @@ incident = ["12-28 an emulator known by its number alone"]
 # redaction and existing pauses (t1); return before submission (t3) or on rejection (t4);
 # reconcile the original ids and whole registry only (t6); preserve outside edits (t7);
 # refuse revision 51, incomplete or misordered membership and failed preflight (t8).
+# Since 0.12.205 such a change, of one instance or a group, whose Runtime is gone (t12): with none running
+# the file from before goes back from every stop, by op resume and undo, whatever was answered; under
+# another owner its terminal is looked up by the original ids and the change ends only where that owner's
+# registration and the file agree, in effect or not; disagreeing, or with another hand's file, it stays
+# unfinished and nothing moves; stopped in the middle of the return, or ended and not retired, it ends on
+# the next run; and of these journals the watchdog's reading passes the unanswered one alone.
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4806,5 +4829,6 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t9_config_restore_and_another_phone_restart_as_before",
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t10_a_pause_lost_with_the_change_fails_the_checks",
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t11_another_partys_pause_is_neither_taken_nor_ended",
+    "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t12_a_binding_whose_runtime_is_gone_is_settled_by_the_next_or_taken_back",
 ]
 incident = ["#513"]

@@ -47,20 +47,23 @@
 // - `b12_t11_the_answers_of_a_change_are_classified` (ruling 38): Denied is the Runtime's refusal;
 //   the client's `runtime_operation_unsupported` a dry run the Runtime does not know and, for an
 //   apply, no settled answer; any other failure no settled answer.
+// - `b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled` (since 0.12.205).
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files.
 
 use super::fixture::{
-    BuildSpec, C1, FakeChange, FakeHost, OnceHook, Skip, code, live_root, run, sha256_hex, tree,
-    word, write_json,
+    BuildSpec, C1, FakeChange, FakeHost, OnceHook, Skip, change_refused, code, live_root, run,
+    sha256_hex, tree, word, write_json,
 };
 use super::host::RunningImage;
 use super::runtime::ChangeFailed;
 use crate::agent_channel::Answer as Answered;
 use crate::rescue::{self, Context};
+use crate::watchdog::install_state::awaits_only_its_answer;
+use actingcommand_contract::IdentifierIssuer;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_lab_ops::initiator::Initiator;
-use actingcommand_runtime_client::ClientCode;
+use actingcommand_runtime_client::{ClientCode, HandsetBindingTerminal};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1039,8 +1042,8 @@ fn b12_t4_a_refused_apply_puts_the_file_back() {
 #[test]
 fn b12_t5_an_unanswered_apply_is_finished_by_op_resume() {
     let temp = TempDir::new().expect("tempdir");
-    // Neither selection is a receipt. A later owner and a stopped Runtime
-    // cannot turn the unknown delivery into an offline success either.
+    // Neither selection is a receipt while the owner the apply was sent to answers and its ledger
+    // holds no terminal of it (`b12_t12`: once one is found, or that owner is gone).
     for applied in [false, true] {
         let (host, root) = guarded(temp.path(), &format!("guarded-lost-{applied}"), APPLIES);
         host.runtime.changes.borrow_mut().extend([
@@ -1054,13 +1057,7 @@ fn b12_t5_an_unanswered_apply_is_finished_by_op_resume() {
         assert!(line["apply"]["correlation_id"].is_string());
         assert!(line["apply"]["reply"].is_null());
         let swapped = file_hash(&root);
-        for (action, live) in [
-            ("op resume", true),
-            ("undo", true),
-            ("op resume", false),
-            ("op resume", true),
-        ] {
-            host.runtime.running.set(live);
+        for action in ["op resume", "undo", "op resume"] {
             let (answer, exit) = rescue_line(&host, &root, action, json!({"op":id}));
             assert_ne!(exit, 0, "{answer}");
             assert_eq!(answer["next"], json!({"resume":["op","resume",id]}));
@@ -1068,9 +1065,6 @@ fn b12_t5_an_unanswered_apply_is_finished_by_op_resume() {
             assert!(link_of(&answer["outcome"], "shutdown_wait_timeout").is_some());
             assert_eq!(file_hash(&root), swapped);
             assert!(unfinished(&root));
-            if !live {
-                host.runtime.owner.borrow_mut().epoch = "epoch-replaced".to_owned();
-            }
         }
         assert_eq!(request_words(&host), ["dry run", "apply"]);
     }
@@ -1325,11 +1319,7 @@ fn b12_t7_each_check_after_the_apply_fails_alone() {
     let (line, exit) = add_only(&host, &root);
     assert_ne!(exit, 0, "{line}");
     let id = &line["operation_id"];
-    let owner = host.runtime.owner.borrow().epoch.clone();
-    host.runtime.owner.borrow_mut().epoch = "epoch-other".to_owned();
     let resume = || rescue_line(&host, &root, "op resume", json!({"op":id}));
-    assert_ne!(resume().1, 0);
-    host.runtime.owner.borrow_mut().epoch = owner;
     host.runtime
         .instance_ids
         .borrow_mut()
@@ -1739,4 +1729,275 @@ fn b12_t11_the_answers_of_a_change_are_classified() {
         ChangeFailed::of(false, unsupported.clone(), false),
         ChangeFailed::Unknown(unsupported)
     );
+}
+
+/// The terminal a ledger holds of an apply: performed, or refused with `instance_not_quiet`.
+pub(super) fn terminal(performed: bool) -> HandsetBindingTerminal {
+    let event_id = *IdentifierIssuer::new()
+        .expect("issuer")
+        .mint_event_id()
+        .expect("event")
+        .transport();
+    if performed {
+        HandsetBindingTerminal::Applied {
+            sequence: 12,
+            event_id,
+        }
+    } else {
+        HandsetBindingTerminal::Rejected {
+            sequence: 12,
+            event_id,
+            cause: change_refused("instance_not_quiet"),
+        }
+    }
+}
+
+/// The host, its root, the hash of the file before the operation, and its id.
+type StoppedAdd = (FakeHost, PathBuf, String, String);
+
+/// `instance add --hot-only` stopped at `stop` and left there.
+fn stopped_add(base: &Path, stop: &str, case: &str) -> StoppedAdd {
+    let name = format!("gone-{stop}-{case}").replace(' ', "-");
+    let (host, root) = guarded(base, &name, APPLIES);
+    let old = file_hash(&root);
+    let changes = match stop {
+        "before the swap" => {
+            host.crash_between_renames.set(Some(3));
+            None
+        }
+        "before the send" => {
+            host.crash_after.set(Some(3));
+            None
+        }
+        "unanswered" => Some(FakeChange::Lost { applied: false }),
+        // Applied and answered, and the check after it failed.
+        "answered" => Some(FakeChange::Judged(Skip::Registration)),
+        other => panic!("{other}"),
+    };
+    if let Some(change) = changes {
+        host.runtime
+            .changes
+            .borrow_mut()
+            .extend([FakeChange::Judged(Skip::Nothing), change]);
+    }
+    let (line, exit) = add_only(&host, &root);
+    assert_ne!(exit, 0, "{name}: {line}");
+    assert!(unfinished(&root), "{name}");
+    assert_eq!(file_hash(&root) != old, stop != "before the swap", "{name}");
+    let id = line["operation_id"]
+        .as_str()
+        .expect("the operation")
+        .to_owned();
+    (host, root, old, id)
+}
+
+// Goes red when a hot-only addition cannot be settled: its reply lost and its terminal in the ledger,
+// under its own owner; its owner gone, under another by what that one uses and the file together and
+// never by one of them, and with no Runtime by the file from before put back whatever was answered. And
+// when the watchdog's reading of these very journals lets a start go on beside any state but the one that
+// owes only its answer.
+#[test]
+fn b12_t12_a_hot_only_addition_whose_reply_or_runtime_is_gone_is_settled() {
+    let temp = TempDir::new().expect("tempdir");
+    let resume = |host: &FakeHost, root: &Path, id: &str| {
+        rescue_line(host, root, "op resume", json!({"op": id}))
+    };
+
+    // Its own owner answers and its ledger holds the terminal: checked as an answered one, or put
+    // back as a refused one. Nothing is sent again.
+    for performed in [true, false] {
+        let (host, root, old, id) =
+            stopped_add(temp.path(), "unanswered", &format!("found-{performed}"));
+        let swapped = file_hash(&root);
+        *host.runtime.hot_terminal.borrow_mut() = Some(terminal(performed));
+        if performed {
+            // What the apply left in the Runtime, whose reply alone was lost.
+            let journal = journals(&root).pop().expect("the journal").1;
+            host.runtime.register(ADDED);
+            host.runtime.pause_as(ADDED, "instance.added");
+            host.runtime.instance_ids.borrow_mut().insert(
+                ADDED.to_owned(),
+                journal["inputs"]["instance_add"]["instance_id"]
+                    .as_str()
+                    .expect("the minted id")
+                    .to_owned(),
+            );
+            *host.runtime.selection.borrow_mut() = Some(swapped.clone());
+            host.runtime.hot_selected_at.set(2);
+        }
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, u8::from(!performed), "{line}");
+        assert_eq!(line["applied"], performed, "{line}");
+        assert!(line.get("settled_by").is_none(), "{line}");
+        if !performed {
+            assert_eq!(
+                top_value(&line, "install_refusal"),
+                "config_refused_by_target"
+            );
+            assert!(link_of(&line["outcome"], "instance_change_refused").is_some());
+        }
+        assert_eq!(file_hash(&root), if performed { swapped } else { old });
+        assert!(!unfinished(&root));
+        assert_eq!(request_words(&host), ["dry run", "apply"]);
+    }
+
+    // No Runtime runs: the file from before, and nothing said to have taken effect.
+    for stop in [
+        "before the swap",
+        "before the send",
+        "unanswered",
+        "answered",
+    ] {
+        for command in ["op resume", "undo"] {
+            let label = format!("{stop}, {command}");
+            let (host, root, old, id) = stopped_add(temp.path(), stop, command);
+            let asked = request_words(&host);
+            assert_eq!(
+                awaits_only_its_answer(&root, &id),
+                stop == "unanswered",
+                "{label}"
+            );
+            host.runtime.running.set(false);
+            let (line, exit) = rescue_line(&host, &root, command, json!({"op": id}));
+            if command == "undo" {
+                assert_eq!(exit, 0, "{label}: {line}");
+                assert!(line.get("next").is_none(), "{label}: {line}");
+            } else {
+                assert_eq!(exit, 1, "{label}: {line}");
+                assert_eq!(
+                    top_value(&line, "install_refusal"),
+                    "runtime_not_running",
+                    "{label}: {line}"
+                );
+                let again = line["next"]["instance_add"]
+                    .as_array()
+                    .expect("the command again");
+                assert_eq!(again[..3], [json!("instance"), json!("add"), json!(ADDED)]);
+                assert_eq!(again.last(), Some(&json!("--hot-only")), "{label}: {line}");
+            }
+            assert_eq!(line["applied"], false, "{label}: {line}");
+            assert_eq!(line["settled_by"], "returned", "{label}: {line}");
+            assert_eq!(line["runtime_running"], false, "{label}: {line}");
+            assert!(line["note"].is_string(), "{label}: {line}");
+            assert_eq!(file_hash(&root), old, "{label}");
+            assert!(!unfinished(&root), "{label}");
+            assert_eq!(request_words(&host), asked, "{label}");
+        }
+    }
+
+    // Another owner started on the candidate, which the watchdog lets it: the addition is in
+    // effect, whatever the ledger holds of the request, and a pause a person ended since is theirs.
+    for (case, found, lifted) in [
+        ("performed", Some(true), false),
+        ("refused", Some(false), false),
+        ("none", None, true),
+    ] {
+        let (host, root, _, id) = stopped_add(temp.path(), "unanswered", case);
+        let swapped = file_hash(&root);
+        *host.runtime.hot_terminal.borrow_mut() = found.map(terminal);
+        host.runtime.starts_on(&root);
+        assert_eq!(
+            host.runtime.pause_of(ADDED).as_deref(),
+            Some("instance.added")
+        );
+        if lifted {
+            for instance in host.runtime.instances.borrow_mut().iter_mut() {
+                instance.pause = None;
+            }
+        }
+        let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+        assert_ne!(exit, 0, "{case}: {line}");
+        assert!(
+            refusal_of(&line["outcome"], "change_applied").is_some(),
+            "{case}: {line}"
+        );
+        assert!(unfinished(&root), "{case}");
+
+        let (line, exit) = resume(&host, &root, &id);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(line["applied"], true, "{case}: {line}");
+        assert_eq!(line["settled_by"], "in_use", "{case}: {line}");
+        assert_eq!(line["added"]["alias"], ADDED, "{case}: {line}");
+        assert_eq!(file_hash(&root), swapped, "{case}");
+        assert!(!unfinished(&root), "{case}");
+        let journal = journals(&root).pop().expect("the journal").1;
+        let guard = &step_of(&journal, "guard_instance")["evidence"];
+        assert_eq!(guard["settled_by"], "in_use", "{case}: {journal}");
+        assert_eq!(guard["ledger"].is_null(), found.is_none(), "{case}");
+        // Over and answered for: its undo is the removal, not the file put back.
+        let (line, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(top_value(&line, "install_refusal"), "change_applied");
+        assert_eq!(request_words(&host), ["dry run", "apply"], "{case}");
+    }
+
+    // Another owner on the file from before: the addition is not in effect.
+    let (host, root, old, id) = stopped_add(temp.path(), "before the swap", "later");
+    host.runtime.starts_on(&root);
+    let (line, exit) = resume(&host, &root, &id);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(line["applied"], false, "{line}");
+    assert_eq!(line["settled_by"], "in_use", "{line}");
+    assert_eq!(file_hash(&root), old);
+    assert!(!unfinished(&root));
+
+    // One side alone settles nothing: this owner's selection is the file from before and the
+    // candidate is in place; and another hand's file, which no Runtime's absence makes ours.
+    let (host, root, old, id) = stopped_add(temp.path(), "unanswered", "apart");
+    let swapped = file_hash(&root);
+    host.runtime.restart_restored();
+    for command in ["op resume", "undo"] {
+        let (line, exit) = rescue_line(&host, &root, command, json!({"op": id}));
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(top_code(&line), "install_operation_interrupted", "{line}");
+        assert_eq!(file_hash(&root), swapped);
+        assert!(unfinished(&root));
+    }
+    let config = root.join("actingd.config.json");
+    let candidate = fs::read(&config).expect("the candidate");
+    touch(&config);
+    let theirs = file_hash(&root);
+    host.runtime.running.set(false);
+    let (line, exit) = resume(&host, &root, &id);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(file_hash(&root), theirs);
+    assert!(unfinished(&root));
+    fs::write(&config, candidate).expect("the candidate again");
+
+    // Stopped in the middle of the return: no start is made beside it any more, and the next run
+    // ends it, here under an owner started by hand on the file it put back.
+    host.crash_after_undone.set(Some(3));
+    let (line, exit) = resume(&host, &root, &id);
+    assert_ne!(exit, 0, "{line}");
+    assert_eq!(file_hash(&root), old);
+    assert!(unfinished(&root));
+    assert!(!awaits_only_its_answer(&root, &id));
+    host.runtime.starts_on(&root);
+    let (line, exit) = resume(&host, &root, &id);
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top_value(&line, "install_refusal"), "runtime_not_running");
+    assert_eq!(file_hash(&root), old);
+    assert!(!unfinished(&root));
+
+    // Ended and not yet retired when its Runtime went away: its recorded end stands.
+    for later in [true, false] {
+        let (host, root) = guarded(temp.path(), &format!("retire-{later}"), APPLIES);
+        host.crash_before_retire.set(true);
+        let (line, exit) = add_only(&host, &root);
+        assert_ne!(exit, 0, "{line}");
+        let id = line["operation_id"].as_str().expect("the operation");
+        let swapped = file_hash(&root);
+        assert!(!awaits_only_its_answer(&root, id));
+        host.runtime.running.set(false);
+        if later {
+            host.runtime.starts_on(&root);
+        }
+        let (line, exit) = resume(&host, &root, id);
+        assert_eq!(exit, 0, "{line}");
+        assert_eq!(line["applied"], true, "{line}");
+        assert_eq!(line["runtime_running"], later, "{line}");
+        assert!(line.get("settled_by").is_none(), "{line}");
+        assert_eq!(file_hash(&root), swapped);
+        assert!(!unfinished(&root));
+    }
 }

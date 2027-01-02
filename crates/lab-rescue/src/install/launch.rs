@@ -187,6 +187,22 @@ pub(crate) fn refuse_running(
     Ok(())
 }
 
+/// The epoch of the owner that answers on `state_root`; `None` once no Runtime runs there, by the
+/// stopped rule ([`refuse_running`]). An owner that holds the lock and does not answer, and an actingd
+/// still running under the root, are neither: the failure.
+pub(crate) fn answering_epoch(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    operation: InstallLocation,
+) -> Result<Option<String>, Outcome> {
+    if let Some(seen) = host.runtime().status(state_root)? {
+        return Ok(Some(seen.owner_epoch));
+    }
+    refuse_running(host, paths, state_root, operation)?;
+    Ok(None)
+}
+
 /// LAB-DECOUPLE fix 1: the check that nothing of the Runtime an operation closed still runs, by its
 /// process id (`closed`; `None` when the operation closed none it could name). An actingd under the
 /// root that is another process, or a process list that cannot be read, is looked at again every 500

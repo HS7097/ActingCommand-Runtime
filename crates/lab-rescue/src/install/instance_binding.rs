@@ -6,6 +6,11 @@
 //! Neither may be treated as an ordinary instance edit: the configuration hash is the
 //! same on both sides. Only the original prepared request can be sent. Recovery looks
 //! up its terminal and checks what the Runtime is actually using.
+//!
+//! While the owner the request went to answers, only its terminal settles the operation. Once that
+//! owner is gone nothing can take the request any more ([`SettledBy`]): a later owner's
+//! registration and the file must both be the version before or both the candidate, and with no
+//! Runtime the file from before goes back, whatever was answered.
 
 use super::host::Host;
 use super::journal::{self, Journal, Opening, Operation, Previous, StepKind, StepState};
@@ -14,7 +19,7 @@ use super::plan::{self, Loaded};
 use super::runtime::{BindingDelivery, BindingSession};
 use super::state::{self, CurrentState, OperationKind, Paths};
 use super::update::SwapIntent;
-use super::{Answer, Face, config_swap, files, instance_add, instance_change};
+use super::{Answer, Face, config_swap, files, instance_add, instance_change, launch};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::{CauseRelation, Detail, IoOp, Outcome, OutcomeEnvelope};
@@ -39,6 +44,27 @@ const COMMAND: InstallLocation = InstallLocation::InstanceBinding;
 const INPUT: &str = "instance_binding";
 const SWAP: usize = 1;
 const APPLY: usize = 2;
+/// What the answer of a change taken back with no Runtime running says of itself.
+const RETURNED_NOTE: &str = "no Runtime ran to say whether the change took effect: the binding file \
+                             from before it is in place, which the next start reads. Once a Runtime \
+                             answers, compare again and ask for the change anew";
+
+/// How an operation ended whose own owner was gone: the member `settled_by` of its record and its
+/// answer, absent from one its own owner settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SettledBy {
+    /// A later owner answers, and what it uses and the files agree.
+    InUse,
+    /// No Runtime runs: the files from before the operation are in place.
+    Returned,
+}
+
+impl SettledBy {
+    /// The member's name.
+    pub(crate) const MEMBER: &'static str = "settled_by";
+}
+
 #[derive(Clone, Copy)]
 struct Kind {
     command: InstallLocation,
@@ -262,6 +288,30 @@ impl Intent {
             return Err(self.kind().changed());
         }
         Ok(())
+    }
+
+    /// Which version a later owner uses, when its registration and the file say the same. Its
+    /// stamps are its own, so the comparison is of what it holds alone: the configuration, every
+    /// registered handset and the file it matches.
+    fn in_use(&self, snapshot: &BindingSnapshot) -> Result<State, Outcome> {
+        let registry = handset_registry_sha256(&snapshot.registry);
+        let candidate = HandsetBindingFile::Present {
+            sha256: self.candidate_sha256.clone(),
+        };
+        let state = if registry == self.next_registry_sha256 && snapshot.file == candidate {
+            State::Applied
+        } else if registry == self.registry_sha256 && snapshot.file == self.previous_file {
+            State::Original
+        } else {
+            return Err(self.kind().changed());
+        };
+        if !snapshot.matched
+            || snapshot.config_sha256 != self.config_sha256
+            || !self.identifies(snapshot)
+        {
+            return Err(self.kind().changed());
+        }
+        Ok(state)
     }
 
     fn old_sha(&self) -> Option<&str> {
@@ -708,7 +758,15 @@ fn open(
             (kind.step, "runtime".to_owned(), json!({"swap": SWAP})),
         ]
     })?;
-    transact(operation, intent, loaded, writer, session, Action::Submit)
+    transact(
+        operation,
+        intent,
+        loaded,
+        writer,
+        Some(session),
+        None,
+        Action::Submit,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -821,35 +879,49 @@ pub(crate) fn recover(original: Operation<'_>, undo: Option<Face>) -> Result<Ans
     if log.steps[0].intent != json!(swap) || log.steps[0].target != swap.dst {
         return Err(invalid());
     }
-    let mut session = match operation
-        .host()
+    let action = match (undo, log.undo.is_some()) {
+        (Some(face), _) => Action::Undo(face),
+        (None, true) => Action::Undo(Face::of(log)),
+        (None, false) => Action::Resume,
+    };
+    let host = operation.host();
+    match launch::answering_epoch(host, paths, &loaded.state_root, command) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return transact(operation, &intent, &loaded, &writer, None, None, action);
+        }
+        Err(cause) => return pending(cause),
+    }
+    let mut session = match host
         .runtime()
         .binding_session(&paths.root, &loaded.state_root)
     {
         Ok(session) => session,
         Err(cause) => return pending(cause),
     };
-    let action = match (undo, log.undo.is_some()) {
-        (Some(face), _) => Action::Undo(face),
-        (None, true) => Action::Undo(Face::of(log)),
-        (None, false) => Action::Resume,
+    let owner = match intent.snapshot(session.as_ref()) {
+        Ok(snapshot) => snapshot.owner_epoch,
+        Err(cause) => return pending(cause),
     };
+    let later = (owner != intent.owner_epoch).then_some(owner);
+    let live: &mut dyn BindingSession = session.as_mut();
     transact(
         operation,
         &intent,
         &loaded,
         &writer,
-        session.as_mut(),
+        Some(live),
+        later,
         action,
     )
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Proof {
-    terminal: TerminalEvent,
+pub(super) struct Proof {
+    pub(super) terminal: TerminalEvent,
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    rejected: Option<OutcomeEnvelope>,
+    pub(super) rejected: Option<OutcomeEnvelope>,
 }
 
 impl Proof {
@@ -860,7 +932,7 @@ impl Proof {
         }
     }
 
-    fn from_ledger(terminal: HandsetBindingTerminal) -> Self {
+    pub(super) fn from_ledger(terminal: HandsetBindingTerminal) -> Self {
         match terminal {
             HandsetBindingTerminal::Applied { sequence, event_id } => Self {
                 terminal: TerminalEvent { sequence, event_id },
@@ -898,6 +970,8 @@ struct Progress {
     returning: bool,
     verified: bool,
     not_submitted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled_by: Option<SettledBy>,
 }
 
 impl Progress {
@@ -962,11 +1036,14 @@ impl Progress {
 /// Every recovery recomputes the destination from the selected state root. Journal paths
 /// are checked against it before any use. Keep both writers until the operation is closed
 /// or its interruption (including the first failure) is durably recorded.
-struct Transaction<'a> {
+struct Transaction<'a, 's> {
     intent: &'a Intent,
     loaded: &'a Loaded,
     writer: &'a BindingWriter,
-    session: &'a mut dyn BindingSession,
+    /// `None`: no Runtime runs, which the writer lock held keeps so for the watchdog's start.
+    session: Option<&'s mut dyn BindingSession>,
+    /// The owner that answers, when it is not the one the request went to.
+    later: Option<OwnerEpoch>,
     swap: SwapIntent,
     progress: Progress,
 }
@@ -975,19 +1052,31 @@ enum End {
     Applied,
     Rejected(Outcome),
     NotSubmitted,
+    /// Sent, and the file from before in place again without the Runtime's refusal.
+    Returned,
     Undone,
 }
 
-impl Transaction<'_> {
-    fn check(&self, operation: &Operation<'_>, state: State) -> Result<(), Outcome> {
+impl Transaction<'_, '_> {
+    /// The installation, its configuration and the private folder the operation began with.
+    fn check_place(&self, operation: &Operation<'_>) -> Result<(), Outcome> {
         self.writer.check()?;
         let kind = self.intent.kind();
         kind.check_root(operation.paths(), self.loaded)?;
         if self.intent.directory_sha256 != kind.directory_sha256(&self.loaded.state_root)? {
             return Err(kind.changed());
         }
-        self.intent
-            .compare(&self.intent.snapshot(self.session)?, state)?;
+        Ok(())
+    }
+
+    /// With no Runtime running only the file is left to compare.
+    fn check(&self, operation: &Operation<'_>, state: State) -> Result<(), Outcome> {
+        self.check_place(operation)?;
+        let kind = self.intent.kind();
+        if let Some(session) = self.session.as_deref() {
+            self.intent
+                .compare(&self.intent.snapshot(session)?, state)?;
+        }
         self.writer.check()?;
         let expected = if state == State::Original {
             self.intent.previous_file.clone()
@@ -1000,6 +1089,23 @@ impl Transaction<'_> {
             return Err(kind.refused(InstallRefusal::BindingsChanged));
         }
         Ok(())
+    }
+
+    /// Which version the later owner `owner` uses, read beside the file as it is now.
+    fn in_use(&self, operation: &Operation<'_>, owner: OwnerEpoch) -> Result<State, Outcome> {
+        self.check_place(operation)?;
+        let kind = self.intent.kind();
+        let session = self.session.as_deref().ok_or_else(|| kind.unconfirmed())?;
+        let snapshot = self.intent.snapshot(session)?;
+        if snapshot.owner_epoch != owner {
+            return Err(kind.changed());
+        }
+        let state = self.intent.in_use(&snapshot)?;
+        self.writer.check()?;
+        if self.writer.version()? != snapshot.file {
+            return Err(kind.refused(InstallRefusal::BindingsChanged));
+        }
+        Ok(state)
     }
 
     fn check_backup(&self) -> Result<(), Outcome> {
@@ -1036,23 +1142,37 @@ impl Transaction<'_> {
         self.check(operation, State::Installed)?;
         // The only send boundary. A crash before the receipt is written is deliberately
         // indistinguishable from a lost reply. Recovery cannot call this method.
+        let session = self
+            .session
+            .as_deref_mut()
+            .ok_or_else(|| kind.unconfirmed())?;
         operation.start(APPLY)?;
-        let delivery = self.session.submit()?;
+        let delivery = session.submit()?;
         self.progress.receipt = Some(Proof::from_delivery(delivery));
         self.progress.save(operation)
     }
 
     fn lookup(&self) -> Result<Proof, Outcome> {
+        self.find()?.ok_or_else(|| self.intent.kind().unconfirmed())
+    }
+
+    /// The terminal the ledger holds of the original request, read from the owner that answers
+    /// now; `None` when it holds none, or not exactly one.
+    fn find(&self) -> Result<Option<Proof>, Outcome> {
         let intent = self.intent;
-        let terminal = self
+        let session = self
             .session
-            .terminal(
-                intent.owner_epoch,
-                intent.request_id,
-                intent.correlation_id,
-                intent.instance_id,
-            )?
+            .as_deref()
             .ok_or_else(|| intent.kind().unconfirmed())?;
+        let Some(terminal) = session.terminal(
+            self.later.unwrap_or(intent.owner_epoch),
+            intent.request_id,
+            intent.correlation_id,
+            intent.instance_id,
+        )?
+        else {
+            return Ok(None);
+        };
         let proof = Proof::from_ledger(terminal);
         if proof.terminal.sequence == 0
             || self
@@ -1064,7 +1184,7 @@ impl Transaction<'_> {
         {
             return Err(intent.kind().unconfirmed());
         }
-        Ok(proof)
+        Ok(Some(proof))
     }
 
     fn prove(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
@@ -1078,12 +1198,15 @@ impl Transaction<'_> {
 
     /// Before a return, the old registration, the operation's actual file and its
     /// previous copy must still agree. An earlier return can itself have been interrupted.
+    /// With no Runtime running the file from before is the whole of a return, whoever put it there.
     fn restore(&mut self, operation: &mut Operation<'_>) -> Result<(), Outcome> {
         let kind = self.intent.kind();
         let current = self.writer.version()?;
         let state = operation.journal().steps[SWAP - 1].state;
         let part = Path::new(&self.swap.part);
-        if current == self.intent.previous_file {
+        if current == self.intent.previous_file && self.session.is_none() {
+            self.check(operation, State::Original)?;
+        } else if current == self.intent.previous_file {
             if state == StepState::Done && !self.progress.returning {
                 return Err(kind.refused(InstallRefusal::BindingsChanged));
             }
@@ -1122,11 +1245,86 @@ impl Transaction<'_> {
         Ok(())
     }
 
+    /// How an operation ends whose file from before is in place, once its own owner is gone.
+    fn end_without_change(&self, operation: &Operation<'_>) -> End {
+        let refused = self
+            .progress
+            .receipt
+            .iter()
+            .chain(&self.progress.ledger)
+            .find_map(|proof| proof.rejected.clone());
+        if operation.journal().undo.is_some() {
+            End::Undone
+        } else if let Some(cause) = refused {
+            End::Rejected(cause.into_outcome())
+        } else if operation.journal().steps[APPLY - 1].state == StepState::Planned {
+            End::NotSubmitted
+        } else {
+            End::Returned
+        }
+    }
+
+    /// No Runtime runs: nothing can take the request any more, and nothing says whether it was
+    /// taken. The file from before goes back, never "applied" by its presence alone.
+    fn give_back(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
+        if let Action::Undo(face) = action {
+            operation.begin_undo(face.initiator())?;
+        }
+        self.restore(operation)?;
+        self.progress.settled_by = Some(SettledBy::Returned);
+        Ok(self.end_without_change(operation))
+    }
+
+    /// Another owner answers, so nothing can take the request any more. Its terminal is looked up
+    /// and kept; the operation ends only where what this owner uses and the file agree, and as
+    /// they say: a start takes the file whatever the request was answered. Nothing is moved.
+    fn settle_later(
+        &mut self,
+        operation: &mut Operation<'_>,
+        action: Action,
+        owner: OwnerEpoch,
+    ) -> Result<End, Outcome> {
+        if self.progress.ledger.is_none()
+            && operation.journal().steps[APPLY - 1].state != StepState::Planned
+            && let Some(proof) = self.find()?
+        {
+            self.progress.ledger = Some(proof);
+            self.progress.save(operation)?;
+        }
+        let swap = operation.journal().steps[SWAP - 1].state;
+        let applied = self.in_use(operation, owner)? == State::Applied;
+        if applied && matches!(action, Action::Undo(_)) {
+            return Err(self.intent.kind().refused(InstallRefusal::ChangeApplied));
+        }
+        if let Action::Undo(face) = action {
+            operation.begin_undo(face.initiator())?;
+        }
+        if applied && swap != StepState::Done {
+            operation.done(SWAP, None)?;
+        } else if !applied && swap != StepState::Undone {
+            operation.undone(SWAP, Some(config_swap::put_back_record(false)))?;
+            operation.host().after_undone(operation.id(), SWAP)?;
+        }
+        self.progress.settled_by = Some(SettledBy::InUse);
+        if !applied {
+            return Ok(self.end_without_change(operation));
+        }
+        self.progress.returning = false;
+        self.progress.verified = true;
+        Ok(End::Applied)
+    }
+
     fn run(&mut self, operation: &mut Operation<'_>, action: Action) -> Result<End, Outcome> {
         let kind = self.intent.kind();
         let unconfirmed = || kind.unconfirmed();
         if matches!(action, Action::Submit) {
             self.submit(operation)?;
+        }
+        if self.session.is_none() {
+            return self.give_back(operation, action);
+        }
+        if let Some(owner) = self.later {
+            return self.settle_later(operation, action, owner);
         }
         match operation.journal().steps[APPLY - 1].state {
             StepState::Planned => {
@@ -1186,6 +1384,23 @@ impl Transaction<'_> {
         {
             return Err(unconfirmed());
         }
+        // Once its own owner is gone the end recorded stands: what is left is whether the file,
+        // and what a later owner uses, still are what it ended with.
+        let ended = if self.progress.verified {
+            State::Applied
+        } else {
+            State::Original
+        };
+        if self.session.is_none() {
+            self.check(operation, ended)?;
+            return Ok(ended);
+        }
+        if let Some(owner) = self.later {
+            if self.in_use(operation, owner)? != ended {
+                return Err(kind.changed());
+            }
+            return Ok(ended);
+        }
         let proof = self.progress.ledger.as_ref();
         if self.progress.not_submitted {
             if self.progress.receipt.is_some() || proof.is_some() || self.progress.verified {
@@ -1221,7 +1436,8 @@ fn transact(
     intent: &Intent,
     loaded: &Loaded,
     writer: &BindingWriter,
-    session: &mut dyn BindingSession,
+    session: Option<&mut dyn BindingSession>,
+    later: Option<OwnerEpoch>,
     action: Action,
 ) -> Result<Answer, Outcome> {
     let kind = intent.kind();
@@ -1231,14 +1447,25 @@ fn transact(
         loaded,
         writer,
         session,
+        later,
         swap: intent.swap(&writer.live(), operation.ms()),
         progress,
     };
     let id = operation.id().to_owned();
-    let answer = |outcome: Outcome, applied: bool| {
+    let answer = |outcome: Outcome, applied: bool, settled_by: Option<SettledBy>| {
         let mut answer = intent.answer(&id, outcome);
         answer.members.insert("changed".to_owned(), json!(applied));
         answer.members.insert("applied".to_owned(), json!(applied));
+        if let Some(settled_by) = settled_by {
+            answer
+                .members
+                .insert(SettledBy::MEMBER.to_owned(), json!(settled_by));
+        }
+        if settled_by == Some(SettledBy::Returned) {
+            answer
+                .members
+                .insert("note".to_owned(), json!(RETURNED_NOTE));
+        }
         answer
     };
     if operation.ended() {
@@ -1249,11 +1476,18 @@ fn transact(
             Err(cause) => return Ok(work.progress.interrupted(&operation, intent, cause)),
         };
         let outcome = operation.retire_ended()?;
-        return Ok(answer(outcome, state == State::Applied));
+        return Ok(answer(
+            outcome,
+            state == State::Applied,
+            work.progress.settled_by,
+        ));
     }
+    // Only while the owner the request went to answers can an undo cross a request on its way.
+    let original = work.session.is_some() && work.later.is_none();
     if work.progress.verified
         || work.progress.not_submitted
-        || (matches!(action, Action::Undo(_))
+        || (original
+            && matches!(action, Action::Undo(_))
             && operation.journal().steps[APPLY - 1].state != StepState::Planned)
     {
         return Ok(work
@@ -1276,6 +1510,10 @@ fn transact(
             .joined(CauseRelation::CausedBy, cause),
         End::NotSubmitted => kind
             .refused(InstallRefusal::BindingNotSubmitted)
+            .install_operation_id(id.clone()),
+        End::Returned => kind
+            .refused(InstallRefusal::RuntimeNotRunning)
+            .path(&loaded.state_root)
             .install_operation_id(id.clone()),
         End::Undone => super::done(InstallLocation::Undo)
             .installation_changed(true)
@@ -1303,5 +1541,5 @@ fn transact(
         };
         return Ok(intent.interrupted(&id, error));
     }
-    Ok(answer(outcome, applied))
+    Ok(answer(outcome, applied, work.progress.settled_by))
 }
