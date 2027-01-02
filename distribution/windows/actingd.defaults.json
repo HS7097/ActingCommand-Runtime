@@ -706,6 +706,12 @@
       "max_fps": 60,
       "retry_ms": 30000,
       "linger_ms": 5000
+    },
+    "control": {
+      "hold_ms": 120000,
+      "refreshes_alone_ms": 300000,
+      "picture_max_age_ms": 3000,
+      "ios_picture_max_age_ms": 10000
     }
   },
   "artifact_store": {

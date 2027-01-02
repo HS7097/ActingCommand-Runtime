@@ -117,7 +117,9 @@ pub struct DefaultsFile {
     pub store_foreground: Option<StoreForegroundFile>,
     /// The console's live view, S2: two views, 2560 pixels for the original tier, and the frames a
     /// second each performance level allows; S6: a stream managed for the views for no application
-    /// (`[]`), its rates, its next try and its linger.
+    /// (`[]`), its rates, its next try and its linger; since 0.12.206: what a window that takes the
+    /// device over goes by, two minutes, five of refreshes alone, and pictures of three seconds, an
+    /// iPhone's of ten.
     #[serde(default)]
     pub live_view: Option<LiveViewFile>,
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.

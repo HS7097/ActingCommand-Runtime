@@ -249,6 +249,19 @@ impl HostShared {
             Some(_) => self.run_end_grace_ms()?,
             None => 0,
         };
+        let asked = QueueLeaseRequest::new(
+            original.request_id(),
+            resolved.instance_id(),
+            holder_id,
+            connection_id,
+            policy.priority(),
+            policy.timeout_ms(),
+        );
+        // A window's grant lasts what its own settings say, every other one the configured time.
+        let asked = match window {
+            Some(control) => asked.with_lease_ttl_ms(control.settings().hold_ms),
+            None => asked,
+        };
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
         self.check_registration(request, None, &initial)?;
@@ -260,19 +273,7 @@ impl HostShared {
             if let Some(control) = window {
                 control.check_admission(&scheduler, now)?;
             }
-            scheduler.request_queued_gated(
-                QueueLeaseRequest::new(
-                    original.request_id(),
-                    resolved.instance_id(),
-                    holder_id,
-                    connection_id,
-                    policy.priority(),
-                    policy.timeout_ms(),
-                ),
-                gate,
-                admission.is_some(),
-                now,
-            )
+            scheduler.request_queued_gated(asked, gate, admission.is_some(), now)
         };
         let outcome = match outcome {
             Ok(outcome) => outcome,

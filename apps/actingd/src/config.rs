@@ -422,12 +422,13 @@ pub(super) struct ActingdConfigFile {
     // names it is refused as an unknown member.
     /// The console's live view, S2: how many views may be open, the frames a second each
     /// performance level allows them and the original tier's largest picture (`live_view.*`), and
-    /// (S6) the stream the Runtime manages for them (`live_view.display_stream.*`), each member
+    /// (S6) the stream the Runtime manages for them (`live_view.display_stream.*`), and since 0.12.206
+    /// what a window that takes the device over goes by (`live_view.control.*`), each member
     /// optional; the defaults file holds every default.
     // Interface anchor `actingd-config` revision 61 (contracts/component-interfaces.md): a Runtime
     // before it refuses a file that names the section, because the file denies unknown members; a
     // file that does not name it keeps its revision. Revision 63: the same for its member
-    // `display_stream`, which the section denies before S6.
+    // `display_stream`, which the section denies before S6; revision 84: for its member `control`.
     #[serde(default)]
     live_view: Option<Box<actingcommand_runtime_config::LiveViewFile>>,
     /// Workflow #432 AGT-1a: the Runtime's messages to registered channels (`agent_wake.*`), whole

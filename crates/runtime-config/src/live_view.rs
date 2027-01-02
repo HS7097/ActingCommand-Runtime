@@ -3,10 +3,11 @@
 //! The `live_view` section (the console's live view, slice S2, since 0.12.182; the coordinator's
 //! rulings of 12-20, items 7 and 9, and on S2, item 7; `contracts/runtime-config.md`, "The
 //! `live_view` section"; `contracts/live-view.md`): how many views may be open, the frames a second
-//! a view is held to at each performance level, and the largest picture of the original tier; and
+//! a view is held to at each performance level, and the largest picture of the original tier;
 //! (slice S6, since 0.12.185; the coordinator's rulings of 12-20 on S6, items 3 and 4) the stream
-//! the Runtime manages for the views. Every bound of a view is one of these fourteen keys; the code
-//! writes none.
+//! the Runtime manages for the views; and (since 0.12.206; `contracts/live-view.md`, "Window
+//! control") how long a window that took the device over keeps it and how old a picture a person may
+//! act on. Every bound of a view is one of these eighteen keys; the code writes none.
 //!
 //! - `max_streams` (`1..=16`, default 2): the views open at once, whatever their connection or
 //!   device; an open past it is refused (`live_view_streams_exhausted`).
@@ -28,6 +29,16 @@
 //!   not open or stopped by itself the next is tried.
 //! - `display_stream.linger_ms` (`0..=600000`, default 5000): how long a stream no view uses stays
 //!   open.
+//! - `control.hold_ms` (`10000..=1800000`, default 120000): how long a window that takes the device
+//!   over has it, from the grant and again from each renewal. The scheduler takes only a lease above
+//!   its heartbeat bound and at most the longest renewal of a claim: a value outside that is
+//!   `section_check`.
+//! - `control.refreshes_alone_ms` (`0..=3600000`, default 300000): how long refreshes alone go on
+//!   renewing that, counted from the grant or from the last gesture; 0: they never do.
+//! - `control.picture_max_age_ms` (`500..=30000`, default 3000): how old the picture of an emulator or
+//!   an Android handset may be as the gesture on it starts.
+//! - `control.ios_picture_max_age_ms` (`4000..=60000`, default 10000): how old an iPhone's picture may
+//!   be as the finger lands on it ([`MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS`]).
 //!
 //! The list refuses, each `config_value_invalid` naming the key: a value that is no list or an entry
 //! that is no string, `wrong_type`; too many entries or one that is no alias, `out_of_range`; an
@@ -39,10 +50,12 @@
 //! No per-instance form.
 
 use crate::codes::{ConfigCode, ConfigValueProblem};
-use crate::effective::ConfigFailure;
+use crate::effective::{CheckContext, ConfigFailure};
 use crate::table::{DefaultSource, FilePath, KeyName, KeyRange, KeyRow, Settable, ValueType};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{FactScalar, PerformanceControlLevel, validate_instance_alias};
+use actingcommand_contract::{
+    ContainedTaskRequest, FactScalar, PerformanceControlLevel, validate_instance_alias,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -71,6 +84,18 @@ pub const DISPLAY_STREAM_MAX_FPS: &str = "live_view.display_stream.max_fps";
 pub const DISPLAY_STREAM_RETRY_MS: &str = "live_view.display_stream.retry_ms";
 /// How long such a stream stays open once no view uses it.
 pub const DISPLAY_STREAM_LINGER_MS: &str = "live_view.display_stream.linger_ms";
+/// How long a window that takes the device over has it, from the grant and from each renewal.
+pub const CONTROL_HOLD_MS: &str = "live_view.control.hold_ms";
+/// How long refreshes alone go on renewing that.
+pub const CONTROL_REFRESHES_ALONE_MS: &str = "live_view.control.refreshes_alone_ms";
+/// How old the picture of an emulator or an Android handset may be as the gesture on it starts.
+pub const CONTROL_PICTURE_MAX_AGE_MS: &str = "live_view.control.picture_max_age_ms";
+/// How old an iPhone's picture may be as the finger lands on it.
+pub const CONTROL_IOS_PICTURE_MAX_AGE_MS: &str = "live_view.control.ios_picture_max_age_ms";
+/// The least `control.ios_picture_max_age_ms`. An iPhone's gesture may take three seconds before its
+/// press, which is off the picture's age before it starts: with no more than that nothing could ever
+/// be pressed. The host holds this above the device layer's own number as it is compiled. Schema.
+pub const MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS: u64 = 4_000;
 /// The most applications `display_stream.instances` names. Schema.
 pub const MAX_DISPLAY_STREAM_INSTANCES: usize = 64;
 
@@ -99,6 +124,23 @@ const RETRY_RANGE: KeyRange = KeyRange::Integer {
 const LINGER_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: 600_000,
+};
+/// The bounds of the numbers of `control`. Schema, not thresholds.
+const HOLD_RANGE: KeyRange = KeyRange::Integer {
+    min: 10_000,
+    max: 1_800_000,
+};
+const REFRESHES_ALONE_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 3_600_000,
+};
+const PICTURE_MAX_AGE_RANGE: KeyRange = KeyRange::Integer {
+    min: 500,
+    max: 30_000,
+};
+const IOS_PICTURE_MAX_AGE_RANGE: KeyRange = KeyRange::Integer {
+    min: MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS as i64,
+    max: 60_000,
 };
 
 /// The `fps_by_level` member of the section, as the files write it: each member may be left out
@@ -142,6 +184,24 @@ pub struct LiveViewDisplayStreamFile {
     linger_ms: Option<Value>,
 }
 
+/// The `control` member of the section, as the files write it: each member may be left out and none
+/// is unknown.
+// Interface anchor `actingd-config` revision 84 (contracts/component-interfaces.md): a Runtime before
+// it refuses a file that names the member, because the section denies unknown members; a file that
+// does not name it keeps its revision.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveViewControlFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hold_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refreshes_alone_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture_max_age_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ios_picture_max_age_ms: Option<Value>,
+}
+
 /// The section as the configuration file and the defaults file write it: every member may be
 /// left out and none is unknown (M387 §5.3).
 // Interface anchor `actingd-config` revision 61 (contracts/component-interfaces.md; the console's
@@ -158,6 +218,8 @@ pub struct LiveViewFile {
     fps_by_level: Option<LiveViewFpsByLevelFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display_stream: Option<LiveViewDisplayStreamFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    control: Option<LiveViewControlFile>,
 }
 
 /// One integer row of the section: a key the defaults file holds, settable, read at each open.
@@ -191,6 +253,21 @@ const fn stream_row(name: &'static str, value_type: ValueType, range: KeyRange) 
     }
 }
 
+/// One row of `control`: as [`row`], a time in milliseconds.
+const fn control_row(name: &'static str, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type: ValueType::DurationMs,
+        range,
+        default: DefaultSource::File,
+        // Read at each `OpenLiveView`; a window keeps the values it opened with for every takeover.
+        settable: Settable::Yes,
+        reader: "window control",
+        since: "0.12.206",
+    }
+}
+
 /// One row per key of the section.
 pub(crate) static ROWS: &[KeyRow] = &[
     row(MAX_STREAMS, MAX_STREAMS_RANGE),
@@ -215,6 +292,10 @@ pub(crate) static ROWS: &[KeyRow] = &[
         ValueType::DurationMs,
         LINGER_RANGE,
     ),
+    control_row(CONTROL_HOLD_MS, HOLD_RANGE),
+    control_row(CONTROL_REFRESHES_ALONE_MS, REFRESHES_ALONE_RANGE),
+    control_row(CONTROL_PICTURE_MAX_AGE_MS, PICTURE_MAX_AGE_RANGE),
+    control_row(CONTROL_IOS_PICTURE_MAX_AGE_MS, IOS_PICTURE_MAX_AGE_RANGE),
 ];
 
 /// The frames a second a view is given at each performance level.
@@ -285,6 +366,58 @@ impl LiveViewDisplayStream {
     }
 }
 
+/// `live_view.control.*` in effect: what every takeover of a window goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveViewControlSettings {
+    /// `hold_ms` (`10000..=1800000`, and a lease the scheduler takes).
+    pub hold_ms: u64,
+    /// `refreshes_alone_ms` (`0..=3600000`).
+    pub refreshes_alone_ms: u64,
+    /// `picture_max_age_ms` (`500..=30000`).
+    pub picture_max_age_ms: u64,
+    /// `ios_picture_max_age_ms` (`4000..=60000`).
+    pub ios_picture_max_age_ms: u64,
+}
+
+impl LiveViewControlSettings {
+    fn parse(value: &dyn Fn(&str) -> Option<FactScalar>) -> Result<Self, ConfigFailure> {
+        Ok(Self {
+            hold_ms: milliseconds(value, CONTROL_HOLD_MS, HOLD_RANGE)?,
+            refreshes_alone_ms: milliseconds(
+                value,
+                CONTROL_REFRESHES_ALONE_MS,
+                REFRESHES_ALONE_RANGE,
+            )?,
+            picture_max_age_ms: milliseconds(
+                value,
+                CONTROL_PICTURE_MAX_AGE_MS,
+                PICTURE_MAX_AGE_RANGE,
+            )?,
+            ios_picture_max_age_ms: milliseconds(
+                value,
+                CONTROL_IOS_PICTURE_MAX_AGE_MS,
+                IOS_PICTURE_MAX_AGE_RANGE,
+            )?,
+        })
+    }
+
+    /// The hold is a lease the scheduler takes, by the facts in `context`: above its heartbeat bound
+    /// and within the longest renewal, as the recovery ladder's claim is.
+    pub(crate) fn check(&self, context: &CheckContext) -> Result<(), ConfigFailure> {
+        let heartbeat_ms = context.maximum_client_heartbeat_interval_ms;
+        let longest_ms =
+            ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS.saturating_add(heartbeat_ms);
+        if self.hold_ms > heartbeat_ms && self.hold_ms <= longest_ms {
+            Ok(())
+        } else {
+            Err(ConfigFailure::invalid_value(
+                CONTROL_HOLD_MS,
+                ConfigValueProblem::SectionCheck,
+            ))
+        }
+    }
+}
+
 /// The `live_view` section in effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveViewConfig {
@@ -296,6 +429,8 @@ pub struct LiveViewConfig {
     pub fps_by_level: LiveViewLevelFps,
     /// `live_view.display_stream.*` (S6).
     pub display_stream: LiveViewDisplayStream,
+    /// `live_view.control.*`.
+    pub control: LiveViewControlSettings,
 }
 
 /// The integer of the key `key` from `value`, of its type and within `range`;
@@ -400,6 +535,7 @@ impl LiveViewConfig {
                 retry_ms: milliseconds(value, DISPLAY_STREAM_RETRY_MS, RETRY_RANGE)?,
                 linger_ms: milliseconds(value, DISPLAY_STREAM_LINGER_MS, LINGER_RANGE)?,
             },
+            control: LiveViewControlSettings::parse(value)?,
         })
     }
 
