@@ -127,12 +127,16 @@ impl LedgerReclaimFiles {
                 .with_detail(error.to_string())
         })?;
         let mut files = Self::default();
-        files
-            .live_frames
-            .extend(live.frames.iter().filter_map(|id| identifier(id)));
-        files
-            .live_documents
-            .extend(live.json.iter().filter_map(|id| identifier(id)));
+        files.live_frames.extend(
+            live.frames
+                .iter()
+                .filter_map(|id| identifier::<ArtifactId>(id)),
+        );
+        files.live_documents.extend(
+            live.json
+                .iter()
+                .filter_map(|id| identifier::<ArtifactId>(id)),
+        );
         files.kept_frames.extend(
             kept.iter()
                 .flat_map(|leaf| &leaf.files)
