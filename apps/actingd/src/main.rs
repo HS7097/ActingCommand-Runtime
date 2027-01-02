@@ -132,6 +132,10 @@ mod gate_513_b1_1b;
 // backend table, on real files.
 #[cfg(test)]
 mod gate_513_b1_4;
+// Test-only: Workflow #513, a handset without a binding: check-config's note of it and the start of
+// the same file, on real files.
+#[cfg(test)]
+mod gate_513_unbound_boot;
 // #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
 mod policy_cycle_line;
 

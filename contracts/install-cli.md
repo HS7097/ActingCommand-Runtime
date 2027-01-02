@@ -1289,9 +1289,15 @@ restore` ([lab-operations.json](lab-operations.json)).
     `--touch-backend` or `--capture-backend`, or `--device-group`, `--device-key` or
     `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting` (so was `--like`
     before 0.12.129: "An emulator like another", below); `--device-key` is
-    required (a handset is never added unbound: check-config refuses an unbound handset,
-    `device_binding_missing`), of the key's form (`unusable` otherwise). The entry is `{alias,
-    instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then `device_group`
+    required, of the key's form (`unusable` otherwise). A handset is never added unbound: since
+    0.12.205, when check-config came to note an unbound handset (`device_binding_missing`) instead of
+    refusing it, the command itself looks, after that check and before anything live changes, for its
+    own instance's row in the binding file that goes in with the candidate, and without one is
+    `install_command_refused` `instance_invalid` with `alias` and `config_key` `device_binding`; so is
+    `instance device` to a handset. Any other handset of the file without a row is named in the step
+    `check_config` (`unbound_handsets`) and stops nothing, as in `config replace` and `config restore`.
+    The entry is `{alias, instance_id, application_id, device: {kind: "handset", system: "ios"}}`,
+    then `device_group`
     and `idle: {action: "none"}` when a group is given, then the `startup_package` and
     `recognition_package` the `--like` entry names (an alias no entry of the same game has is
     `instance_invalid` with `aliases` and `game`), then `start_paused` as an emulator's; no

@@ -1713,6 +1713,11 @@ struct Moved {
 /// Runtime was stopped and started for the change.
 const RUNTIME_RESTARTED: &str = "runtime_restarted";
 
+/// Since 0.12.205: the member of a commit's step `check_config` that names the handsets of the file the
+/// private binding file binds no device to, by alias, when there are any: the file goes in, and a start
+/// schedules nothing on them.
+const UNBOUND_HANDSETS: &str = "unbound_handsets";
+
 /// Workflow #479 INST-H: the change of the private binding file a commit makes with the
 /// configuration.
 enum BindingChange {
@@ -1978,6 +1983,7 @@ fn commit(
         .adding
         .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
     let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
+    let part = bindings.as_ref().map(|swap| swap.part.as_path());
     let candidate = config_swap::candidate(
         context.host,
         paths,
@@ -1985,9 +1991,15 @@ fn commit(
         command,
         commit.file,
         commit.sha,
-        bindings.as_ref().map(|swap| swap.part.as_path()),
+        part,
     )?;
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
+    // Since 0.12.205: check-config passes a file with a handset bound to nothing and notes it; the
+    // step says so. As above, a file this cannot read has none: check-config has just read both.
+    let unbound = devices::unbound_handsets(commit.file, part).unwrap_or_default();
+    if !unbound.is_empty() {
+        checked[UNBOUND_HANDSETS] = json!(unbound);
+    }
     if let Some(swap) = &bindings {
         checked["device_bindings"] = json!(files::plain(&swap.part));
     }
@@ -2002,6 +2014,13 @@ fn commit(
     )];
     if let Some(fixed) = &fixed {
         config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
+    }
+    // Since 0.12.205 (`contracts/install-cli.md`, "A handset"): check-config no longer refuses the
+    // handset this command adds or makes when nothing binds it, so the command does.
+    if let Some(adding) = commit.adding
+        && matches!(adding.binding, Some(BindingChange::Bind(_)))
+    {
+        instance_add::require_binding(command, &adding.alias, commit.file, part)?;
     }
     if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);

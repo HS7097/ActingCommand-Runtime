@@ -21,6 +21,14 @@
 // - `insth_l4_a_refused_binding_or_check_leaves_the_live_files`: a key no phone has, an `acib` that
 //   does not answer and a check-config that refuses each leave the configuration and the private
 //   file as they were and open no operation (the parts are kept, as every refused candidate's).
+// - `insth_s2_a_handset_without_its_binding_is_refused_though_check_config_passes` (since 0.12.205,
+//   when check-config came to note an unbound handset): with the binding file emptied by another hand
+//   while check-config judges the candidate (the part the command staged, or the live file that bound
+//   the alias already), `instance add` and `instance device` are each `instance_invalid` with the alias
+//   and `config_key` `device_binding`; the configuration as it was, no operation, nothing asked.
+// - `insth_s2_an_unbound_handset_stops_no_other_instances_command_and_no_start`: with check-config's
+//   note of it, a file with an unbound handset goes in (`unbound_handsets` of the step
+//   `check_config`), an emulator is added beside it, and `down` and `up` are done.
 // - `insth_l5_a_device_there_and_back_gives_the_files_bytes_again`: `instance device` to a handset
 //   changes the entry alone, binds it, and pauses it `instance.device_changed` with the others
 //   handed back; back to an emulator the file is byte for byte the old one, the row taken out.
@@ -96,7 +104,9 @@
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every root is a
 // temporary folder with neutral files, and every key is made up.
 
-use super::fixture::{BuildSpec, C1, FakeHost, code, live_root, run, tree, word, write_json};
+use super::fixture::{
+    BuildSpec, C1, FakeHost, OnceHook, code, live_root, run, tree, word, write_json,
+};
 use crate::agent_channel::Answer as Answered;
 use crate::rescue::{self, Context};
 use actingcommand_lab_ops::initiator::Initiator;
@@ -774,6 +784,171 @@ fn insth_l4_a_refused_binding_or_check_leaves_the_live_files() {
             assert!(parts.is_empty(), "{name}: {parts:?}");
         }
     }
+}
+
+/// Since 0.12.205: another hand rewrites, while the next check-config judges its file, the binding file
+/// of `root`'s private folder whose name ends with `suffix` (the live one, or the part a command staged)
+/// to one that binds nothing.
+fn unbinds_meanwhile(host: &FakeHost, root: &Path, suffix: &'static str) {
+    let private = state_of(root).join("private");
+    let hook: OnceHook = Box::new(move || {
+        for entry in fs::read_dir(&private)
+            .expect("the private folder")
+            .flatten()
+        {
+            if entry.file_name().to_string_lossy().ends_with(suffix) {
+                write_json(
+                    &entry.path(),
+                    &json!({"schema": "actingcommand.device-bindings.v1", "bindings": []}),
+                );
+            }
+        }
+    });
+    *host.programs.on_check_config.borrow_mut() = Some(hook);
+}
+
+#[test]
+fn insth_s2_a_handset_without_its_binding_is_refused_though_check_config_passes() {
+    let temp = TempDir::new().expect("tempdir");
+    for (name, command, suffix) in [
+        ("part", "instance add", ".part"),
+        ("live", "instance add", ".json"),
+        ("device", "instance device", ".part"),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+        let (root, alias, params) = if command == "instance device" {
+            let root = running(temp.path(), name, &host);
+            (root, "neutral.b", to_handset(json!({})))
+        } else {
+            let root = installed(temp.path(), name, &host);
+            (root, PHONE, handset_add(PHONE, json!({})))
+        };
+        let config = fs::read(root.join(CONFIG)).expect("the configuration");
+        if name == "live" {
+            // The live file binds the alias to that phone already, so nothing is staged for it.
+            let (line, exit) = rescue_line(&host, &root, command, params.clone());
+            assert_eq!(exit, 0, "{line}");
+            fs::write(root.join(CONFIG), &config).expect("the configuration without the handset");
+            assert_eq!(binding_rows(&root).len(), 1);
+        }
+        unbinds_meanwhile(&host, &root, suffix);
+        let operation = newest_journal(&root).map(|(id, _)| id);
+        let asked = calls(&host).len();
+
+        // check-config passes the candidate, as it passes one with an unbound handset; the command
+        // refuses its own, and nothing live changed.
+        let (refused, exit) = rescue_line(&host, &root, command, params);
+        assert!(
+            host.programs.on_check_config.borrow().is_none(),
+            "{name}: check-config was asked"
+        );
+        assert_ne!(exit, 0, "{name}: {refused}");
+        assert_eq!(
+            top_code(&refused),
+            "install_command_refused",
+            "{name}: {refused}"
+        );
+        assert_eq!(
+            top_value(&refused, "install_refusal"),
+            "instance_invalid",
+            "{name}: {refused}"
+        );
+        assert_eq!(top_value(&refused, "alias"), alias, "{name}: {refused}");
+        assert_eq!(
+            top_value(&refused, "config_key"),
+            "device_binding",
+            "{name}: {refused}"
+        );
+        assert_eq!(
+            fs::read(root.join(CONFIG)).expect("the configuration"),
+            config,
+            "{name}"
+        );
+        assert!(binding_rows(&root).is_empty(), "{name}");
+        assert_eq!(
+            newest_journal(&root).map(|(id, _)| id),
+            operation,
+            "{name}: no operation opened"
+        );
+        assert_eq!(calls(&host).len(), asked, "{name}: {:?}", calls(&host));
+    }
+}
+
+#[test]
+fn insth_s2_an_unbound_handset_stops_no_other_instances_command_and_no_start() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = running(temp.path(), "unbound", &host);
+    // check-config passes each file with its note of the handset, as the real one gives it.
+    *host.programs.check_config_notes.borrow_mut() = vec![json!({
+        "code": "device_binding_missing",
+        "category": "error",
+        "relation": "note",
+        "values": {"alias": PHONE},
+    })];
+
+    // A file with a handset nothing binds goes in, and the step names it.
+    let mut config = config_of(&root);
+    for (pointer, added) in [
+        (
+            "/instances",
+            json!({
+                "alias": PHONE,
+                "instance_id": "instance_0000000000000000000000000000000c",
+                "application_id": IOS_APPLICATION,
+                "device": {"kind": "handset", "system": "ios"},
+            }),
+        ),
+        ("/policy/facts/instances", row(PHONE)),
+    ] {
+        config
+            .pointer_mut(pointer)
+            .and_then(Value::as_array_mut)
+            .expect("the list")
+            .push(added);
+    }
+    let file = temp.path().join("with-the-phone.json");
+    write_json(&file, &config);
+    host.runtime
+        .registers_at_start
+        .borrow_mut()
+        .push(PHONE.to_owned());
+    let (line, exit) = rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(
+        step_result(&line, "check_config")["unbound_handsets"],
+        json!([PHONE]),
+        "{line}"
+    );
+    assert!(member_of(&config_of(&root), "/instances", "alias", PHONE).is_some());
+    assert!(binding_rows(&root).is_empty());
+
+    // Another instance is added beside it: the command asks for no binding but its own instance's,
+    // and an emulator has none.
+    host.runtime
+        .registers_at_start
+        .borrow_mut()
+        .push("neutral.c".to_owned());
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "instance add",
+        emulator_params("neutral.c", 2, json!({})),
+    );
+    assert_eq!(exit, 0, "{line}");
+    assert!(member_of(&config_of(&root), "/instances", "alias", "neutral.c").is_some());
+    assert_eq!(
+        step_result(&line, "check_config")["unbound_handsets"],
+        json!([PHONE]),
+        "{line}"
+    );
+
+    // The Runtime stopped, the Lab's start takes the same file.
+    let (down, exit) = rescue_line(&host, &root, "down", json!({}));
+    assert_eq!(exit, 0, "{down}");
+    let (up, exit) = rescue_line(&host, &root, "up", json!({}));
+    assert_eq!(exit, 0, "{up}");
+    assert!(host.runtime.running.get());
 }
 
 /// Fix round 1: the names in the private folder of `root`'s state root that end with `suffix`.

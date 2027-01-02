@@ -1325,7 +1325,8 @@ pub(super) struct RuntimeAssembly {
     /// `ac_adb::require` before any side effect. Internal; never a configuration field.
     pub(super) adb_requirement: ac_adb::AdbRequirement,
     /// Workflow #398 RD-1b: the handset instances the private binding file binds no device to,
-    /// in configuration order: registered unbound at a start, refused by `check-config`.
+    /// in configuration order: registered unbound at a start, noted by `check-config` (since
+    /// 0.12.205; refused before).
     pub(super) unbound_handsets: Vec<String>,
     /// Workflow #398 RD-1b: the aliases the private binding file binds that no handset instance
     /// of the configuration has, in file order (`check-config` notes).

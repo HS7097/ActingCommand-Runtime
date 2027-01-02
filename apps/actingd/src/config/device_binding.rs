@@ -9,8 +9,9 @@
 //! - **Bindings.** [`bind_handsets`] uses one bounded image of the private binding file, checked
 //!   by the contract's parser, when the configuration is assembled and only when the
 //!   configuration has a handset. A handset without a binding is registered unbound (a start
-//!   goes on without it; check-config refuses `device_binding_missing`); a file that cannot be
-//!   read or breaks its rules refuses the assembly (`device_binding_file_invalid`).
+//!   goes on without it; check-config notes it, `device_binding_missing`, since 0.12.205, before
+//!   which it refused the configuration); a file that cannot be read or breaks its rules refuses
+//!   the assembly (`device_binding_file_invalid`).
 //! - A serial leaves this module only inside the device layer's `DeviceSerial`, which shows its
 //!   label `handset:<alias>` wherever it is printed.
 //! - Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"; `actingd-config`
@@ -88,9 +89,6 @@ impl DeviceBindingRefusal {
 pub(crate) enum DeviceRefusal {
     Config(DeviceConfigRefusal),
     BindingFile(DeviceBindingRefusal),
-    /// A handset the private binding file binds no device to (`device_binding_missing`):
-    /// refused by `check-config` only.
-    Missing(String),
 }
 
 impl DeviceRefusal {
@@ -98,7 +96,6 @@ impl DeviceRefusal {
         match self {
             Self::Config(_) => ActingdCode::DeviceConfigInvalid.code(),
             Self::BindingFile(refused) => refused.code(),
-            Self::Missing(_) => ActingdCode::DeviceBindingMissing.code(),
         }
     }
 
@@ -113,7 +110,6 @@ impl DeviceRefusal {
             Self::BindingFile(refused) => outcome
                 .path(&refused.path)
                 .device_binding_problem(refused.problem),
-            Self::Missing(alias) => outcome.alias(alias),
         }
     }
 }
@@ -131,10 +127,6 @@ impl fmt::Display for DeviceRefusal {
                 "private binding file {:?}: {}",
                 refused.path.to_string_lossy(),
                 refused.problem
-            ),
-            Self::Missing(alias) => write!(
-                formatter,
-                "instance {alias:?} is a handset the private binding file binds no device to"
             ),
         }
     }

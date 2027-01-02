@@ -67,7 +67,8 @@ actingcommand_contract::outcome_codes! {
         /// `device_config_problem`).
         DeviceConfigInvalid => "device_config_invalid": error / none,
         /// #398 R1 §3.6 (RD-1b): the private binding file binds no device to a handset instance
-        /// (`alias`). check-config refuses; a start registers the instance unavailable.
+        /// (`alias`). Since 0.12.205 a check-config note, not a failure (before, check-config
+        /// refused the configuration); a start registers the instance unavailable.
         DeviceBindingMissing => "device_binding_missing": error / none,
         /// #398 R1 §3.6 (RD-1b): the private binding file cannot be read or breaks its rules
         /// (`path`, `device_binding_problem`); the start is refused.

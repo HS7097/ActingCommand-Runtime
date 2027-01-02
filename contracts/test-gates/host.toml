@@ -750,7 +750,7 @@ tests = [
 ]
 incident = ["#385"]
 
-# A handset is bound to its device only by the private binding file: its targets use the bound serial and never adb connect, its binding records the device by fingerprint and no host or port, a broken file refuses the start, a missing binding fails check-config and leaves only that handset unavailable, device fields that do not fit are refused, fingerprints group a handset's instances beside the port map, emulator control refuses a handset, an emulator-only configuration is unchanged, and nothing that exports, archives or diagnoses reads the private file (Workflow #398 RD-1b)
+# A handset is bound to its device only by the private binding file: its targets use the bound serial and never adb connect, its binding records the device by fingerprint and no host or port, a broken file refuses the start, a missing binding is a note of check-config (since 0.12.205; it failed the check before) and leaves only that handset unavailable, device fields that do not fit are refused, fingerprints group a handset's instances beside the port map, emulator control refuses a handset, an emulator-only configuration is unchanged, and nothing that exports, archives or diagnoses reads the private file (Workflow #398 RD-1b)
 [[gate]]
 key = "56"
 coverage = "Y"
@@ -758,7 +758,7 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::device_binding::tests::rd1b_t1_a_bound_handset_targets_its_serial_and_never_connects",
     "actingcommand-runtime-host::lib::tests::gate_398_rd1b::rd1b_t2_a_handset_binding_records_its_device_by_fingerprint_without_host_or_port",
     "actingcommand-ledger::lib::global::tests::rd1b_t3_a_device_serial_fingerprint_follows_the_salt_and_never_is_the_serial",
-    "actingcommand-actingd::process::rd1b_t4_check_config_refuses_a_handset_without_a_binding",
+    "actingcommand-actingd::process::rd1b_t4_check_config_notes_a_handset_without_a_binding",
     "actingcommand-runtime-host::lib::tests::gate_398_rd1b::rd1b_t4_an_unbound_handset_is_unavailable_and_the_other_instance_runs",
     "actingcommand-actingd::bin:actingcommand-actingd::config::device_binding::tests::rd1b_t5_a_broken_private_binding_file_refuses_the_start",
     "actingcommand-actingd::bin:actingcommand-actingd::config::device_binding::tests::rd1b_t6_device_fields_that_do_not_fit_a_handset_are_refused",

@@ -680,6 +680,10 @@ What the check noted is not a member of `report`: each is one `note` link of
 
 - the MuMu resolution's failure when `mumu_root` is `null` (see "MuMu install
   root");
+- since 0.12.205: one `device_binding_missing` (value `alias`) per handset the
+  private binding file binds no device to, in the configuration's order (see
+  "Devices"); its category stays `error`, as its released entry has it, and the
+  check passes all the same;
 - Workflow #398 RD-1b: one `device_binding_unused` (info, value `alias`) per
   alias the private binding file binds that no handset of the configuration has,
   in file order (see "Devices");
@@ -774,8 +778,9 @@ told), `config_assemble` (the typed configuration codes, for example
 `config_manifest_incomplete`,
 `vision_config_invalid`, the `prerequisite_package*` and `return_home_package*` codes
 of "Prerequisite packages", the device codes `device_config_invalid`,
-`device_binding_file_invalid` and, after the typed assembly, `device_binding_missing`
-of "Devices", `start_emulator_requires_discovery_binding` (Workflow #369 S6a, with
+`device_binding_file_invalid` and, before 0.12.205, after the typed assembly,
+`device_binding_missing` (a note since) of "Devices",
+`start_emulator_requires_discovery_binding` (Workflow #369 S6a, with
 the value `alias`), and after the typed assembly the install root's
 adb check `adb_install_missing` / `adb_install_mismatch`, see "Default ADB"),
 `config_vision` (`vision_root_unavailable`,
@@ -1221,14 +1226,17 @@ Checked here exactly as at startup, at stage `config_assemble`:
   `<state root>\private\device-bindings.json`, read once and never written
   (`device_binding_file_invalid`, values `path` and
   `device_binding_problem`);
-- after the typed assembly, each handset's binding (`device_binding_missing`,
-  the value `alias` of the first handset without one). A start does not
-  refuse it: it registers that handset unbound and unavailable and runs the
-  others.
+- after the typed assembly, each handset's binding: a note
+  `device_binding_missing` with the value `alias` for each handset without
+  one, in the configuration's order, and the check passes (since 0.12.205;
+  before, the first one refused the configuration with that code). A start of
+  the same configuration registers that handset unbound and unavailable and
+  runs the others.
 
 A handset is addressed by its bound serial: its `instances[]` entry has
-`binding` `explicit` and `adb_host` / `adb_port` `null`, and no serial is
-printed anywhere in the report. An alias the private file binds that no handset
+`binding` `explicit` and `adb_host` / `adb_port` `null`, a handset without a
+binding too (the note names it), and no serial is printed anywhere in the
+report. An alias the private file binds that no handset
 has is the note `device_binding_unused` with the value `alias`. An emulator-only
 configuration reads no private file and reports what it reported before.
 
