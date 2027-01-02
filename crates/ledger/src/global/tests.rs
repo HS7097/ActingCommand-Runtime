@@ -3169,7 +3169,7 @@ mod sqlite_prefix;
 #[path = "tests/sqlite_selection.rs"]
 mod sqlite_selection;
 // Workflow #285 R2: the frame view and the eviction proofs of a ledger without its reclaimed records
-// are those it had with them, and the forensic reports say what was not told and not checked.
+// are those it had with them.
 #[path = "tests/gate_285_r2_frames.rs"]
 mod gate_285_r2_frames;
 

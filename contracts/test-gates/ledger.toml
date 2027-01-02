@@ -1291,7 +1291,7 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::gate_285_r2::r2_n_a_ledger_of_format_2_is_the_same_file_from_its_open_to_its_close",
     "actingcommand-ledger::lib::global::sqlite::gate_285_r2::r2_o_counting_the_rows_of_a_segment_reads_by_the_primary_key",
     "actingcommand-ledger::lib::global::tests::gate_285_r2_frames::r2_p_frames_are_classed_as_before_the_observations_between_them_were_reclaimed",
-    "actingcommand-ledger::lib::global::tests::gate_285_r2_frames::r2_q_the_forensic_reports_say_what_reclaimed_records_left_untold_and_unchecked",
+    "actingcommand-ledger-forensics::lib::gate_285_r2::r2_q_the_forensic_reports_say_what_reclaimed_records_left_untold_and_unchecked",
     "actingcommand-ledger::lib::global::tests::sqlite_prefix::a_migrated_prefix_without_reclaimed_records_is_not_compared_and_the_status_says_so",
 ]
 incident = ["#285 R2"]

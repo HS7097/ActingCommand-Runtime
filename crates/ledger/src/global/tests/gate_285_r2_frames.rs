@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #285 R2 (`contracts/ledger-observer.md` §11.12): what a whole opening makes of the
-// retention records of a ledger without its reclaimed ones, and what its reports say of it. The
-// readers themselves are `sqlite/gate_285_r2.rs`.
+// retention records of a ledger without its reclaimed ones. The readers themselves are
+// `sqlite/gate_285_r2.rs`; what `actingledger`'s reports say of it (q) is the gate `gate_285_r2` of
+// `ledger-forensics`.
 // - (p) a root with an evicted frame, a frame that stays and one whose eviction has no outcome yet;
 //   then the observations between them are reclaimed, those of the evicted frame among them, one of
 //   which its eviction names as its success. The frame view and every record's eviction proofs and
 //   availabilities are what they were while every record was there and each was checked.
-// - (q) `actingledger`'s open report says nothing of a ledger with every record, says why the
-//   retention records were not checked once some are reclaimed, and of how many segments nothing is
-//   known; its export says the same.
 //
 // Real formal SQLite roots with their ArtifactStore, built by the fixture of `missing_material.rs`.
 
@@ -17,8 +15,6 @@ use super::missing_material::{admit, capture, formal_root, material_store};
 use super::*;
 use crate::global::retention::full_frame_view;
 use actingcommand_contract::MonitorPayloadDraft;
-use actingcommand_ledger_forensics::{ForensicCommand, ForensicOutput, ForensicRequest, run};
-use actingcommand_runtime_database::DatabaseLocation;
 use std::collections::BTreeSet;
 
 const AT_MS: u64 = 1_752_147_200_000;
@@ -121,9 +117,14 @@ fn r2_p_frames_are_classed_as_before_the_observations_between_them_were_reclaime
     reclaim_for_test(&database, &gone, ReclaimForTest::Reclaimed).expect("reclaim them");
 
     let after = evidence(root.path());
+    let extent = after.read_extent();
     assert_eq!(
-        after.read_extent().retention_unchecked,
-        Some(LedgerRetentionUnchecked::RecordsReclaimed)
+        (
+            extent.reclaimed_unreadable_segments,
+            extent.retention_unchecked
+        ),
+        (0, Some(LedgerRetentionUnchecked::RecordsReclaimed)),
+        "the row that says which are gone is read"
     );
     let left = before
         .events()
@@ -165,51 +166,4 @@ fn r2_p_frames_are_classed_as_before_the_observations_between_them_were_reclaime
             .expect("the full frame view"),
         view
     );
-}
-
-/// What `actingledger`'s open report says under `key`, `None` when it leaves it out.
-fn opened(root: &Path, key: &str) -> Option<Value> {
-    let ForensicOutput::Machine(report) =
-        run(ForensicRequest::new(root, ForensicCommand::Open)).expect("the open report")
-    else {
-        panic!("a machine report");
-    };
-    let report = serde_json::to_value(&report).expect("report JSON");
-    assert_eq!(report["command"], "open", "{report}");
-    report["data"].get(key).cloned()
-}
-
-#[test]
-fn r2_q_the_forensic_reports_say_what_reclaimed_records_left_untold_and_unchecked() {
-    let root = tempfile::tempdir().expect("state root");
-    let (database, ledger) = formal_root(root.path());
-    observe(&ledger, 12);
-    ledger.close().expect("close the writer");
-    let (segments, unchecked) = ("reclaimed_unreadable_segments", "retention_unchecked");
-    assert_eq!(opened(root.path(), segments), None);
-    assert_eq!(opened(root.path(), unchecked), None);
-
-    reclaim_for_test(&database, &[3, 4], ReclaimForTest::Reclaimed).expect("reclaim two");
-    let why = Some(Value::from("records_reclaimed"));
-    assert_eq!(opened(root.path(), segments), None);
-    assert_eq!(opened(root.path(), unchecked), why);
-
-    database
-        .connection(DatabaseLocation::OpenExistingDatabase.location())
-        .expect("the shared connection")
-        .execute_batch("UPDATE ledger_reclaimed SET integrity_tag='changed'")
-        .expect("damage the row");
-    assert_eq!(opened(root.path(), segments), Some(Value::from(1)));
-    assert_eq!(opened(root.path(), unchecked), why);
-    let ForensicOutput::Human(export) =
-        run(ForensicRequest::new(root.path(), ForensicCommand::Export)).expect("the export")
-    else {
-        panic!("human export");
-    };
-    for line in [
-        "reclaimed_unreadable_segments: 1",
-        "retention_unchecked: records_reclaimed",
-    ] {
-        assert!(export.lines().any(|said| said == line), "{line}");
-    }
 }

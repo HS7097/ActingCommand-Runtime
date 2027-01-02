@@ -2,7 +2,9 @@
 
 //! Workflow #285 R2: a ledger with reclaimed records, made by hand. No production code writes one
 //! yet, so the readers that tell a reclaimed record from a lost one are held against what this file
-//! leaves behind. Test hooks only.
+//! leaves behind. Test hooks only. Its rows have the segments of the build of this crate that writes
+//! them (`SEGMENT_RECORDS`): to the build another crate links, a row of this crate's unit tests is one
+//! of a wrong length, which cannot be trusted. A test of such a crate's reads writes them there.
 
 use super::super::{FORMAL_FORMAT_VERSION, sql_error};
 use super::{

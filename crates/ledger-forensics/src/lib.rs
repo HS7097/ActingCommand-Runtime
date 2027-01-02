@@ -2295,6 +2295,11 @@ fn object_gone(root: &Path, reference: &ProjectedArtifactReference) -> bool {
 #[cfg(test)]
 #[path = "export/tests.rs"]
 mod export_tests;
+// Workflow #285 R2: what the open report and the export say of a ledger without its reclaimed
+// records.
+#[cfg(test)]
+#[path = "export/tests/gate_285_r2.rs"]
+mod gate_285_r2;
 
 fn map_ledger_error(error: GlobalLedgerError) -> ForensicError {
     let mut mapped = ForensicError::relayed(error.code(), error.operation(), error.to_string());
