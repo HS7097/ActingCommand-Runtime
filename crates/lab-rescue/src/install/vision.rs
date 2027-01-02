@@ -68,6 +68,9 @@
 //!   by itself ([`take_back`]): the file from before over the configuration, every placed file set
 //!   aside, the operation ended refused. A step the machine fails leaves the operation unfinished,
 //!   the configuration whole, for `op resume` or `undo`, as every other step does.
+//! - **Another hand's section keeps its files.** A live file another hand changed once the section was
+//!   in, or gave a section before, may name what the operation placed: nothing is taken back then,
+//!   nothing moved, and the operation stays unfinished for a person ([`left_to_a_person`]).
 //! - With a section already, `--provider` and `--directml-device` only have to agree with it: the
 //!   row does what it does without them.
 
@@ -273,7 +276,7 @@ impl Asked {
 
     /// Of a configuration that has a `vision` section: a provider or an adapter given that is not
     /// the section's is refused, naming its flag: the row places for the section there is, and
-    /// changes none.
+    /// changes none. The answer names the section's `provider`.
     fn agree(&self, checked: &Checked, config: &Value) -> Result<(), Outcome> {
         if self
             .provider
@@ -312,7 +315,7 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
         })?;
         let loaded = plan::load(&paths, PLACE)?;
         let from = source_folder(&asked.from)?;
-        let unconfigured = loaded.config.get(VISION_SECTION).is_none_or(Value::is_null);
+        let unconfigured = without_section(&loaded.config);
         let (checked, section) = match asked.provider.filter(|_| unconfigured) {
             Some(provider) => {
                 match planned(context.host, &paths, provider, asked.device.as_deref())? {
@@ -321,8 +324,20 @@ pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
                 }
             }
             None => {
-                let checked = check(context.host, &paths, PLACE)?;
-                asked.agree(&checked, &loaded.config)?;
+                let checked = match check(context.host, &paths, PLACE) {
+                    Ok(checked) => checked,
+                    // Without a section nothing says which files: a provider given does.
+                    Err(refusal) if unconfigured => {
+                        let answer = Answer::new(refusal).with("next", with_provider(&from))?;
+                        return Ok(super::print(answer));
+                    }
+                    Err(refusal) => return Err(refusal),
+                };
+                if let Err(refusal) = asked.agree(&checked, &loaded.config) {
+                    // The provider the section names, which the one given is not.
+                    let answer = Answer::new(refusal).with(PROVIDER, &checked.provider)?;
+                    return Ok(super::print(answer));
+                }
                 (checked, None)
             }
         };
@@ -803,6 +818,14 @@ fn copy_at_most(source: &Path, part: &Path, size: u64) -> Result<(), Outcome> {
         .map_err(|error| files::os_failure(part, &error, IoOp::Sync))
 }
 
+/// Since 0.12.205: the `next` of this row refused without `--provider` on a configuration without a
+/// `vision` section: the same row with each provider it can write the section for.
+fn with_provider(from: &Path) -> Value {
+    let from = files::plain(from);
+    let words = |provider: &str| json!(["vision", "place", "--from", from, "--provider", provider]);
+    json!({"cpu": words(CPU), "directml": words(DIRECTML)})
+}
+
 /// The `next` of an ended placement: its `undo`.
 fn undo_next(paths: &Paths, operation_id: &str) -> Value {
     json!({"undo": ["install", "undo", "--root", paths.plain, "--operation", operation_id]})
@@ -821,6 +844,11 @@ fn with_section(live: &[u8], section: &Value) -> Result<Vec<u8>, Outcome> {
     };
     members.insert(VISION_SECTION.to_owned(), section.clone());
     super::instance_add::encoded(&document, live.windows(2).any(|pair| pair == b"\r\n"))
+}
+
+/// Since 0.12.205: whether the configuration `config` has no `vision` section; a `null` is none.
+fn without_section(config: &Value) -> bool {
+    config.get(VISION_SECTION).is_none_or(Value::is_null)
 }
 
 /// Since 0.12.205: the change of the live configuration, read again under the writer lock, which
@@ -999,7 +1027,8 @@ pub(crate) fn reverse_file(step: &Step, ms2: u64) -> Result<Vec<String>, Outcome
 }
 
 /// Since 0.12.205: the three files of a `vision_config` step: the live configuration, the part and
-/// the kept version from before.
+/// the kept version from before. Every one this module makes, and the copy a reversal keeps, has the
+/// access the live file had, so that none is open to more than that.
 struct ConfigFiles {
     live: PathBuf,
     part: PathBuf,
@@ -1015,24 +1044,71 @@ impl ConfigFiles {
         }
     }
 
-    /// Whether the step put its version in place and another hand changed it since: the live file
-    /// is neither version, the part went in and the version from before is kept. What is there may
-    /// name the files the operation placed.
-    fn changed_since(&self, intent: &ConfigIntent) -> bool {
-        !file_is(&self.live, Some(&intent.sha256))
-            && !file_is(&self.live, Some(&intent.old_sha256))
-            && !self.part.exists()
-            && self.old.exists()
+    /// The live file copied to `copy`, with its own access ([`files::write_like`]): it holds a salt.
+    fn keep_live_as(&self, copy: &Path) -> Result<(), Outcome> {
+        files::write_like(copy, &files::read_all(&self.live)?, &self.live)
     }
+
+    /// Whether the live file is another hand's (neither version) and may name the files the operation
+    /// placed: it was changed after the step put its version in place (the part went in and the
+    /// version from before is kept), or it has a `vision` section whoever wrote it, or it cannot be
+    /// read to say that it has none.
+    fn taken_over(&self, intent: &ConfigIntent) -> bool {
+        if file_is(&self.live, Some(&intent.sha256))
+            || file_is(&self.live, Some(&intent.old_sha256))
+        {
+            return false;
+        }
+        let was_put_in = !self.part.exists() && self.old.exists();
+        let names_none =
+            files::read_json::<Value>(&self.live).is_ok_and(|live| without_section(&live));
+        was_put_in || !names_none
+    }
+}
+
+/// Since 0.12.205: what the `vision_config` step `n` ends with when the live configuration is neither
+/// the version from before nor the operation's own: `config_base_changed` naming it. The operation
+/// takes back what it did ([`take_back`]), unless that file may name what it placed
+/// ([`ConfigFiles::taken_over`], [`left_to_a_person`]).
+fn base_changed(
+    operation: &mut Operation<'_>,
+    n: usize,
+    config: &ConfigFiles,
+    intent: &ConfigIntent,
+) -> Result<StepEnd, Outcome> {
+    let command = operation.journal().kind.location();
+    let refusal = super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&config.live);
+    if config.taken_over(intent) {
+        return Ok(left_to_a_person(operation, refusal, Map::new()));
+    }
+    take_back(operation, n, Finding::of(refusal))
+}
+
+/// Since 0.12.205: `operation` as it is, unfinished, nothing of it taken back, for a person to settle
+/// what `refusal` names: `members`, `taken_back` `false`, and `next` naming `op resume`, which looks
+/// again.
+fn left_to_a_person(
+    operation: &Operation<'_>,
+    refusal: Outcome,
+    mut members: Map<String, Value>,
+) -> StepEnd {
+    members.insert(TAKEN_BACK.to_owned(), Value::Bool(false));
+    members.insert(
+        "next".to_owned(),
+        json!({"resume": ["op", "resume", operation.id()]}),
+    );
+    StepEnd::Stays(refusal, members)
 }
 
 /// Since 0.12.205: the `vision_config` step (the module's description): the `vision` section
 /// written into the configuration once the files are placed, each half done only when it is
 /// missing. The live file is the version from before or the operation's own at every moment.
 /// What the operation takes back for ([`take_back`]): a live file another hand changed
-/// (`config_base_changed`), a check-config that refuses the configuration with the section
-/// (`config_refused_by_target`) or does not answer (`check_config_unanswered`). One another hand
-/// changed after the section went in is left, and the operation with it, for a person.
+/// (`config_base_changed`), looked at again after check-config, which takes its time, and right before
+/// the rename that replaces it, so that another hand's change is not written over; a check-config that
+/// refuses the configuration with the section (`config_refused_by_target`) or does not answer
+/// (`check_config_unanswered`). [`base_changed`] says when another hand's file is left, and the
+/// operation with it, for a person.
 pub(crate) fn config_step(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1050,34 +1126,37 @@ pub(crate) fn config_step(
     let broken = |path: &Path| super::refusal(command, InstallRefusal::BuildInvalid).path(path);
     if !file_is(&config.live, Some(&intent.sha256)) {
         if !file_is(&config.live, Some(&intent.old_sha256)) {
-            let refusal =
-                super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&config.live);
-            if config.changed_since(&intent) {
-                return Err(refusal);
-            }
-            return take_back(operation, n, Finding::of(refusal));
+            return base_changed(operation, n, &config, &intent);
         }
         if !file_is(&config.part, Some(&intent.sha256)) {
             super::undo::set_aside(&config.part, ABANDONED, host.now_unix_ms())?;
             let live = files::read_all(&config.live)?;
-            files::write_atomic(&config.part, &with_section(&live, &intent.section)?)?;
+            let written = with_section(&live, &intent.section)?;
+            files::write_like(&config.part, &written, &config.live)?;
             if !file_is(&config.part, Some(&intent.sha256)) {
                 return Err(broken(&config.part));
             }
         }
-        if let Some(refusal) = config_refusal(host, &paths, loaded, command, &config.part) {
+        let refused = config_refusal(host, &paths, loaded, command, &config.part);
+        if !file_is(&config.live, Some(&intent.old_sha256)) {
+            return base_changed(operation, n, &config, &intent);
+        }
+        if let Some(refusal) = refused {
             return take_back(operation, n, Finding::of(refusal));
         }
         // The version from before is copied aside, never renamed: the live path keeps a whole file
         // until the one rename that replaces it.
         if !file_is(&config.old, Some(&intent.old_sha256)) {
-            files::copy_file(&config.live, &config.old)?;
+            config.keep_live_as(&config.old)?;
             if !file_is(&config.old, Some(&intent.old_sha256)) {
                 return Err(broken(&config.old));
             }
         }
         // A test stops the step here, the copy kept and the live file still the one from before.
         host.between_renames(operation.id(), n)?;
+        if !file_is(&config.live, Some(&intent.old_sha256)) {
+            return base_changed(operation, n, &config, &intent);
+        }
         files::rename(&config.part, &config.live)?;
         if !file_is(&config.live, Some(&intent.sha256)) {
             return Err(broken(&config.live));
@@ -1160,7 +1239,9 @@ fn taken_back(operation: &Operation<'_>, n: usize) -> Result<Option<Finding>, Ou
 /// placed files are set aside. The finding is recorded before anything is moved, and step `n` stays
 /// started until the write that ends the operation: one stopped on the way goes on from there, and
 /// never ends as done. The operation ends refused, its answer `taken_back` `true` with the paths it
-/// set aside (`kept`); nothing is deleted, and nothing is left to undo.
+/// set aside (`kept`); nothing is deleted, and nothing is left to undo. While the configuration
+/// cannot be put back ([`refuse_reversal`], as `undo` is refused), nothing is recorded or moved: the
+/// operation stays for a person, its answer saying why and, as the related link, what was found.
 fn take_back(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1170,6 +1251,11 @@ fn take_back(
         refusal,
         mut members,
     } = finding;
+    let command = operation.journal().kind.location();
+    if let Err(kept_from) = refuse_reversal(operation, command) {
+        let kept_from = kept_from.joined(CauseRelation::Related, refusal);
+        return Ok(left_to_a_person(operation, kept_from, members));
+    }
     let record = json!({"refusal": refusal, "members": members});
     let mut evidence = Map::new();
     evidence.insert(TAKEN_BACK.to_owned(), record);
@@ -1234,7 +1320,7 @@ pub(crate) fn reverse_config(
                 break aside;
             }
             if !aside.exists() {
-                files::copy_file(&config.live, &aside)?;
+                config.keep_live_as(&aside)?;
                 break aside;
             }
             ms += 1;
@@ -1247,24 +1333,33 @@ pub(crate) fn reverse_config(
 }
 
 /// Since 0.12.205: the `undo` of a `vision_place` `operation` that wrote the `vision` section is
-/// refused before anything is moved while the configuration cannot be put back: another hand
-/// changed it since (`config_base_changed` naming it: its section may name the files the undo would
-/// set aside), or the version from before is no longer kept (`build_invalid` naming the copy).
+/// refused before anything is moved while the configuration cannot be put back
+/// ([`refuse_reversal`]).
 pub(crate) fn refuse_undo(operation: &Operation<'_>) -> Result<(), Outcome> {
-    const UNDO: InstallLocation = InstallLocation::Undo;
+    refuse_reversal(operation, InstallLocation::Undo)
+}
+
+/// Since 0.12.205: the refusal of `command` to reverse the steps of `operation` while the
+/// configuration its `vision_config` step began on cannot be put back: another hand's is there, which
+/// may name the files that would be set aside (`config_base_changed` naming it;
+/// [`ConfigFiles::taken_over`]), or the version from before is no longer kept (`build_invalid` naming
+/// the copy).
+fn refuse_reversal(operation: &Operation<'_>, command: InstallLocation) -> Result<(), Outcome> {
     for step in super::undo::reversed_steps(&operation.journal().steps) {
         if step.kind != StepKind::VisionConfig {
             continue;
         }
         let intent: ConfigIntent = operation.intent(step.n)?;
         let config = ConfigFiles::of(operation.paths(), &intent);
-        if config.changed_since(&intent) {
-            return Err(super::refusal(UNDO, InstallRefusal::ConfigBaseChanged).path(&config.live));
+        if config.taken_over(&intent) {
+            return Err(
+                super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&config.live)
+            );
         }
         if file_is(&config.live, Some(&intent.sha256))
             && !file_is(&config.old, Some(&intent.old_sha256))
         {
-            return Err(super::refusal(UNDO, InstallRefusal::BuildInvalid).path(&config.old));
+            return Err(super::refusal(command, InstallRefusal::BuildInvalid).path(&config.old));
         }
     }
     Ok(())

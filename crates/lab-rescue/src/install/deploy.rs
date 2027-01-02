@@ -117,7 +117,8 @@ pub(crate) enum StepEnd {
     Ends(Outcome, Map<String, Value>),
     /// Workflow #513 hot slice 5 fix round 1: the operation is not over, its two files left as another
     /// hand's change made them and not agreeing (`super::config_swap::stays_apart`): it stays for `op
-    /// resume`, `install_operation_interrupted` caused by this refusal, with these members.
+    /// resume`, `install_operation_interrupted` caused by this refusal, with these members. Since
+    /// 0.12.205 also a `vision place` whose configuration is another hand's (`super::vision`).
     Stays(Outcome, Map<String, Value>),
 }
 

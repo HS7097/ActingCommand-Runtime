@@ -6,6 +6,7 @@
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};
+use actingcommand_host_metrics::file_access;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -164,6 +165,22 @@ pub(crate) fn copy_file(from: &Path, to: &Path) -> Result<(), Outcome> {
     target
         .sync_all()
         .map_err(|error| os_failure(to, &error, IoOp::Sync))
+}
+
+/// Since 0.12.205: writes `bytes` to `path`, flushed to disk, with the access the file `like` has from
+/// before the first byte on (`actingcommand_host_metrics::file_access`): a version of a file that holds a
+/// secret, which a new file's access, its folder's, may open to more than that file's own does. What is at
+/// `path` is written over, and a write that stops on the way leaves it short: its caller checks it.
+pub(crate) fn write_like(path: &Path, bytes: &[u8], like: &Path) -> Result<(), Outcome> {
+    let access = File::open(like)
+        .and_then(|like| file_access::access_of(&like))
+        .map_err(|error| os_failure(like, &error, IoOp::Metadata))?;
+    let mut file = file_access::create_with_access(path, &access)
+        .map_err(|error| os_failure(path, &error, IoOp::Create))?;
+    file.write_all(bytes)
+        .map_err(|error| os_failure(path, &error, IoOp::Write))?;
+    file.sync_all()
+        .map_err(|error| os_failure(path, &error, IoOp::Sync))
 }
 
 /// A path under `base` named by a relative path with `/` separators.

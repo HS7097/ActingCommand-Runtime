@@ -388,6 +388,9 @@ pub(super) struct Visitor {
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
 pub(super) type AcibEnvironments = Vec<(Vec<(String, String)>, Vec<String>)>;
 
+/// Since 0.12.205: what `actingd vision <word>` exits with and prints, by its word.
+pub(super) type VisionAnswers = Rc<RefCell<BTreeMap<String, (i32, Value)>>>;
+
 /// How the fake programs answer.
 pub(super) struct Programs {
     /// The builds (`live`, or a commit) whose check-config refuses the configuration.
@@ -446,8 +449,9 @@ pub(super) struct Programs {
     /// word, with its deadline.
     pub(super) ended: RefCell<Vec<(String, u64)>>,
     /// Workflow #453 S7: the exit code and the line of `actingd vision <word>`, by its word
-    /// (`manifest`, `check`; none set: `null`, no report).
-    pub(super) vision: RefCell<BTreeMap<String, (i32, Value)>>,
+    /// (`manifest`, `check`; none set: `null`, no report). Since 0.12.205: shared, so that a test's step
+    /// hook can change what the next one answers.
+    pub(super) vision: VisionAnswers,
     /// Workflow #453 S7: the exit code and the line of the Tools' `standard-pack check --root
     /// <game root>`, by the game root as the command line names it (none set: a panic).
     pub(super) standard_pack_checks: RefCell<BTreeMap<String, (i32, Value)>>,
@@ -509,7 +513,7 @@ impl FakeHost {
                 deadlines: RefCell::new(Vec::new()),
                 discover: RefCell::new((0, Value::Null)),
                 ended: RefCell::new(Vec::new()),
-                vision: RefCell::new(BTreeMap::new()),
+                vision: Rc::new(RefCell::new(BTreeMap::new())),
                 standard_pack_checks: RefCell::new(BTreeMap::new()),
                 run_ms: Cell::new(0),
                 claim: RefCell::new((0, Value::Null)),
