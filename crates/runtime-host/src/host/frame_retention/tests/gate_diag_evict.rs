@@ -42,15 +42,15 @@ use super::*;
 use actingcommand_ledger::Sha256SecretFingerprinter;
 
 /// One diagnostic JSON object of the root: its id, its file at its object key and its use lock.
-struct Object {
-    id: ArtifactId,
+pub(super) struct Object {
+    pub(super) id: ArtifactId,
     path: PathBuf,
     lock: PathBuf,
     bytes: u64,
 }
 
 /// The settings of the tests' passes with the key set to `days`.
-fn with_days(days: u64) -> CleanerSettings {
+pub(super) fn with_days(days: u64) -> CleanerSettings {
     CleanerSettings {
         diagnostic_max_age_days: Some(days),
         ..SETTINGS
@@ -60,7 +60,13 @@ fn with_days(days: u64) -> CleanerSettings {
 /// A diagnostic JSON object of `run` ingested at `at`, its run ended: its file at its object key
 /// (a folder there when `folder`) and its empty use lock, as a publication leaves them, and the
 /// fake's answer for it.
-fn object_at(root: &Root, fake: &mut Fake, at: u64, run: Option<RunId>, folder: bool) -> Object {
+pub(super) fn object_at(
+    root: &Root,
+    fake: &mut Fake,
+    at: u64,
+    run: Option<RunId>,
+    folder: bool,
+) -> Object {
     let bytes = format!("{{\"diagnostic\":{}}}", fake.diagnostics.len()).into_bytes();
     let id = *root.ids.mint_artifact_id().expect("artifact").transport();
     let name = crate::failure_identity::identifier_text(&id);
@@ -196,7 +202,7 @@ fn pass(
 }
 
 /// Between passes, the diagnostic work's rounds at `now` until none is left.
-fn between(
+pub(super) fn between(
     retention: &mut FrameRetention,
     root: &Root,
     fake: &mut Fake,
@@ -233,12 +239,12 @@ fn asked(fake: &Fake) -> Vec<ArtifactId> {
         .collect()
 }
 
-fn assert_kept(object: &Object, what: &str) {
+pub(super) fn assert_kept(object: &Object, what: &str) {
     assert!(object.path.exists(), "{what}: its object stays");
     assert!(object.lock.is_file(), "{what}: its lock stays");
 }
 
-fn assert_removed(object: &Object, what: &str) {
+pub(super) fn assert_removed(object: &Object, what: &str) {
     assert!(!object.path.exists(), "{what}: its object is removed");
     assert!(!object.lock.exists(), "{what}: its lock is removed with it");
 }

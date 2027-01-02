@@ -14,7 +14,7 @@ use actingcommand_contract::{
     ArtifactRetentionFact, ArtifactRetentionIdentity, AuditInput, DiagnosticCode,
     DiagnosticDetailDraft, EffectDisposition, EventActor, EventLinksDraft, EventSeverity,
     EventSource, EventType, FRAME_RETENTION_POLICY_VERSION, FrameId, InstanceId, LeaseId,
-    OriginModule, OwnerEpoch, ProjectedArtifactReference, RETENTION_ROUND_BYTES,
+    LedgerHolds, OriginModule, OwnerEpoch, ProjectedArtifactReference, RETENTION_ROUND_BYTES,
     RETENTION_ROUND_OBJECTS, RETENTION_ROUND_START_BUDGET_MS, RunId, RuntimeErrorCode,
     RuntimePayloadDraft, TerminalEvent,
 };
@@ -22,7 +22,7 @@ use actingcommand_ledger::{
     ArtifactEvictionAdmission, DiagnosticAnswer, DiagnosticQueryAction, FrameChanges, FrameQuery,
     FrameQueryAction, FrameQueryFrame, FrameQueryOutcome, FrameQuerySettings, FrameQueryStop,
     FrameRetentionSwitches, FrameWaits, GlobalLedger, GlobalLedgerError, KeptFrameAnswer,
-    KeptFrameFolder, LiveFrameAnswer, PersistedEvent,
+    KeptFrameFolder, LedgerRunSpan, LiveFrameAnswer, PersistedEvent,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -160,6 +160,8 @@ impl super::HostShared {
                 monotonic_ms: retention.monotonic_ms(),
             };
             let settings = self.frame_cleaner_settings(retention.switches())?;
+            // Workflow #285: what a person marked to be left, as the fact says it at this round.
+            self.take_ledger_holds(retention)?;
             let fatal = self.fatal.clone();
             let stop: FrameQueryStop = Arc::new(move || fatal.is_shutdown_requested());
             // Workflow #503 SD-1 (ruling 7): the round's stop checks also give way to a shutdown
@@ -438,6 +440,9 @@ pub(super) trait FrameAnswers {
         &mut self,
         artifact: ArtifactId,
     ) -> RuntimeHostResult<Option<ProjectedArtifactReference>>;
+    /// Workflow #285: where the records of a run lie and the application one of them names, for a
+    /// ledger hold of a range, which keeps every run it touches whole.
+    fn span_of_run(&mut self, run: RunId) -> RuntimeHostResult<Option<LedgerRunSpan>>;
 }
 
 impl FrameAnswers for FrameQuery {
@@ -497,6 +502,10 @@ impl FrameAnswers for FrameQuery {
     ) -> RuntimeHostResult<Option<ProjectedArtifactReference>> {
         self.diagnostic(artifact).map_err(ledger_failure)
     }
+
+    fn span_of_run(&mut self, run: RunId) -> RuntimeHostResult<Option<LedgerRunSpan>> {
+        self.run_span(run).map_err(ledger_failure)
+    }
 }
 
 /// Workflow #375 R5d, #422 LN-7c Q: the frame cleaner (`contracts/ledger-store.md`, "Frame
@@ -517,6 +526,11 @@ impl FrameAnswers for FrameQuery {
 /// While `frame_retention_diagnostic_max_age_days` is set, it also removes the diagnostic JSON
 /// objects of ended runs with their use locks ([`Diagnostics`]): frames first, a backlog of
 /// objects never holds a pass open, and a failure of that work never ends or voids a pass.
+///
+/// Workflow #285 (`contracts/ledger-store.md`, "Ledger holds"): before each of its three removals, a
+/// live frame's, a kept frame's and a diagnostic JSON object's, it asks the ledger holds, and leaves
+/// what one of them keeps; a move into `kept\` goes on. A file it left is not asked about again until
+/// the holds change, and then goes by the rules above.
 pub(super) struct FrameRetention {
     /// The dedup switches the last pass start took; the start's before the first.
     switches: FrameRetentionSwitches,
@@ -558,10 +572,20 @@ pub(super) struct FrameRetention {
     diagnostics: Diagnostics,
     /// A failure that is not fatal of that work during a pass's round: its work was dropped, the
     /// frames' pass went on, and the round reports it as its error
-    /// ([`Self::take_diagnostic_failure`]).
+    /// ([`Self::take_diagnostic_failure`]). Workflow #285: or one of reading a run's records for the
+    /// ledger holds, which left that one file to the next pass.
     diagnostic_failure: Option<RuntimeHostError>,
     /// Since 0.12.205: what the last pass start's walks counted; `None` before the first.
     materials: Option<MaterialsCount>,
+    /// Workflow #285: the ledger holds in effect, as the host's round took them from their fact, and
+    /// when the record it read last was observed.
+    holds: LedgerHolds,
+    holds_read_at: Option<u64>,
+    /// The live and the kept frames whose removal was due and that a hold keeps (the diagnostic JSON
+    /// objects' are [`Diagnostics`]' own), until the holds change; and how many of all three were found
+    /// so since the last completed pass.
+    held: BTreeSet<ArtifactId>,
+    held_found: u64,
 }
 
 /// The frame cleaner's reclamation of the diagnostic JSON objects of ended runs
@@ -588,6 +612,9 @@ struct Diagnostics {
     /// Objects whose removal failed: warned once and left until a restart, the key cleared and set
     /// again included.
     failed: BTreeSet<ArtifactId>,
+    /// Workflow #285: objects whose removal was due and that a ledger hold keeps, until the holds
+    /// change.
+    held: BTreeSet<ArtifactId>,
     /// Objects D gave no row, with the pass start's time of the first such answer.
     unanswered: BTreeMap<ArtifactId, u64>,
     /// Objects D kept: younger than the age, or of a run that had not ended.
@@ -680,13 +707,18 @@ impl Diagnostics {
         self.listed_unix_ms = now;
         self.done.retain(|id| listed.contains(id));
         self.failed.retain(|id| listed.contains(id));
+        self.held.retain(|id| listed.contains(id));
         self.unanswered.retain(|id, _| listed.contains(id));
         self.known.retain(|id, _| listed.contains(id));
         self.examine.retain(|id| listed.contains(id));
         self.queue.retain(|id| listed.contains(id));
         self.pending = self.examine.iter().chain(&self.queue).copied().collect();
         for id in listed {
-            if self.done.contains(id) || self.failed.contains(id) || self.pending.contains(id) {
+            if self.done.contains(id)
+                || self.failed.contains(id)
+                || self.held.contains(id)
+                || self.pending.contains(id)
+            {
                 continue;
             }
             let due = self.known.get(id).is_none_or(|known| {
@@ -867,6 +899,17 @@ struct KeptFile {
     byte_count: u64,
 }
 
+/// Workflow #285: what the ledger holds say of a file whose removal is due.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoldAnswer {
+    /// None keeps it: it is removed.
+    Free,
+    /// One keeps it: it stays until the holds change.
+    Kept,
+    /// The records of its run, which a range asks for, could not be read: it stays until the next pass.
+    Unread,
+}
+
 /// A frame the pass's answer acts on, re-checked by the round that takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Queued {
@@ -937,6 +980,11 @@ pub(super) struct SweepReport {
     /// Workflow #503 FR-1: live frames statement L gave no row at two pass starts ten minutes
     /// apart, which this process examines no more.
     pub(super) live_unknown: u64,
+    /// Workflow #285: files (live and kept frames, diagnostic JSON objects) whose removal came due
+    /// since the last completed pass and that a ledger hold kept, and all of them the holds keep so
+    /// now.
+    pub(super) held: u64,
+    pub(super) held_now: u64,
     /// #422 LN-7c Q: kept frames statement K examined.
     pub(super) kept_examined: u64,
     /// Evidence frames removed because an agent or a person confirmed reading them (live and
@@ -998,7 +1046,12 @@ impl std::fmt::Display for SweepReport {
             self.diagnostic_examined,
             self.diagnostic_removed,
             self.diagnostic_removed_bytes
-        )
+        )?;
+        // Workflow #285: a line that no ledger hold has to do with is as it was.
+        if self.held > 0 || self.held_now > 0 {
+            write!(formatter, " held={} held_now={}", self.held, self.held_now)?;
+        }
+        Ok(())
     }
 }
 
@@ -1142,7 +1195,108 @@ impl FrameRetention {
             diagnostics: Diagnostics::default(),
             diagnostic_failure: None,
             materials: None,
+            holds: LedgerHolds::default(),
+            holds_read_at: None,
+            held: BTreeSet::new(),
+            held_found: 0,
         }
+    }
+
+    /// Workflow #285: when the record of the holds the cleaner read last was observed; `None` while it
+    /// read none.
+    pub(super) const fn holds_read_at(&self) -> Option<u64> {
+        self.holds_read_at
+    }
+
+    /// Workflow #285: takes `holds`, read from a record observed at `read_at_unix_ms`, for the ones in
+    /// effect. When they are not those of before, every file left for a hold is examined again at the
+    /// next pass start, as one new to this process.
+    pub(super) fn take_holds(&mut self, read_at_unix_ms: Option<u64>, holds: LedgerHolds) {
+        self.holds_read_at = read_at_unix_ms;
+        if self.holds != holds {
+            self.holds = holds;
+            self.held.clear();
+            self.diagnostics.held.clear();
+        }
+    }
+
+    /// Workflow #285, tests: the holds in effect.
+    #[cfg(test)]
+    pub(super) const fn holds(&self) -> &LedgerHolds {
+        &self.holds
+    }
+
+    /// Workflow #285: a record observed at `read_at_unix_ms` that does not read at all: the holds of
+    /// before stay in effect.
+    pub(super) fn keep_holds(&mut self, read_at_unix_ms: Option<u64>) {
+        self.holds_read_at = read_at_unix_ms;
+    }
+
+    /// Workflow #285: what the ledger holds say of a file ingested at `at_unix_ms`, of the run `run_id`
+    /// and of the application `instance_id` when that is known: a hold keeps it by its run, or by its
+    /// time and its application; and by its run's records where a range is among them, which keeps every
+    /// run it touches whole. The run's records also name the application of a file that does not. A file whose
+    /// application stays unknown counts as any range's.
+    ///
+    /// A read of the run's records that fails (not fatal) settles nothing: that one file stays until
+    /// the next pass asks again, the others go on, and the failure is held for the round to report.
+    fn ask_holds(
+        &mut self,
+        answers: &mut dyn FrameAnswers,
+        at_unix_ms: u64,
+        instance_id: Option<InstanceId>,
+        run_id: Option<RunId>,
+    ) -> RuntimeHostResult<HoldAnswer> {
+        if self.holds.is_empty() {
+            return Ok(HoldAnswer::Free);
+        }
+        let span = match run_id {
+            Some(run_id) if self.holds.has_range() => match answers.span_of_run(run_id) {
+                Ok(span) => span,
+                Err(error) if error.is_fatal() => return Err(error),
+                Err(error) => {
+                    self.diagnostic_failure.get_or_insert(error);
+                    return Ok(HoldAnswer::Unread);
+                }
+            },
+            _ => None,
+        };
+        let instance_id = instance_id.or_else(|| span.and_then(|span| span.instance_id));
+        let of_itself = self.holds.covers(
+            None,
+            Some(at_unix_ms),
+            instance_id.as_ref(),
+            run_id.as_ref(),
+        );
+        let of_its_run = run_id.zip(span).is_some_and(|(run_id, span)| {
+            self.holds.touches_run(
+                &run_id,
+                span.first_sequence,
+                span.last_sequence,
+                instance_id.as_ref(),
+            )
+        });
+        Ok(if of_itself || of_its_run {
+            HoldAnswer::Kept
+        } else {
+            HoldAnswer::Free
+        })
+    }
+
+    /// Workflow #285: whether a live or a kept frame whose removal is due is left where it is, by what
+    /// the holds `answer`: one they keep is not asked about again until they change, one they could not
+    /// be asked of is at the next pass; both then as one new to this process.
+    fn leaves(&mut self, id: ArtifactId, answer: HoldAnswer) -> bool {
+        if answer == HoldAnswer::Free {
+            return false;
+        }
+        self.schedule.remove(&id);
+        self.waiting.remove(&id);
+        self.kept_known.remove(&id);
+        if answer == HoldAnswer::Kept && self.held.insert(id) {
+            self.held_found = self.held_found.saturating_add(1);
+        }
+        true
     }
 
     /// Since 0.12.205: how large the materials were at the last pass start, and when that was.
@@ -1413,7 +1567,7 @@ impl FrameRetention {
     /// record is not found, is examined at the next pass start. Busy is retried at the next pass
     /// start; absent is done. A removal that fails, or a lock that could not be deleted after its
     /// object, is one Warning, once per object per process, as for a frame; a file that cannot be
-    /// deleted keeps its lock.
+    /// deleted keeps its lock. Workflow #285: an object a ledger hold keeps is not removed.
     fn act_diagnostic(
         &mut self,
         answers: &mut dyn FrameAnswers,
@@ -1429,6 +1583,23 @@ impl FrameRetention {
         };
         if answer.action != DiagnosticQueryAction::Remove {
             self.diagnostics.decide(answer);
+            return Ok(());
+        }
+        // Workflow #285: what a ledger hold keeps stays until the holds change; what they could not be
+        // asked of is examined at the next pass start. Its application is its run's.
+        let held = self.ask_holds(
+            answers,
+            answer.created_at_unix_ms,
+            None,
+            Some(answer.run_id),
+        )?;
+        if held != HoldAnswer::Free {
+            self.diagnostics.pending.remove(&id);
+            self.diagnostics.known.remove(&id);
+            if held == HoldAnswer::Kept {
+                self.diagnostics.held.insert(id);
+                self.held_found = self.held_found.saturating_add(1);
+            }
             return Ok(());
         }
         let reference = answers.verified_diagnostic(id)?;
@@ -1504,6 +1675,8 @@ impl FrameRetention {
         if self.switches != settings.switches {
             self.switches = settings.switches;
             self.schedule.clear();
+            // Workflow #285: a frame left for a ledger hold can be of another class now too.
+            self.held.clear();
         }
         // A frame that left the store is forgotten.
         self.handled.retain(|id| live.contains(id));
@@ -1522,6 +1695,7 @@ impl FrameRetention {
                 !self.handled.contains(*id)
                     && !self.failed.contains(*id)
                     && !self.unknown.contains(*id)
+                    && !self.held.contains(*id)
                     && self.schedule.get(*id).is_none_or(|due| *due <= now)
                     && self
                         .waiting
@@ -1550,6 +1724,8 @@ impl FrameRetention {
         }
         // A kept file a person removed is not in the listing: it is forgotten at this pass start.
         self.kept_failed.retain(|id| kept_files.contains_key(id));
+        self.held
+            .retain(|id| live.contains(id) || kept_files.contains_key(id));
         self.kept_known.retain(|id, _| kept_files.contains_key(id));
         self.kept_unknown_files
             .retain(|id| kept_files.contains_key(id));
@@ -1561,6 +1737,7 @@ impl FrameRetention {
             .filter(|id| {
                 !self.kept_failed.contains(*id)
                     && !self.kept_unknown_files.contains(*id)
+                    && !self.held.contains(*id)
                     && self.kept_known.get(*id).is_none_or(|known| {
                         !changes_known || known.at.saturating_add(evidence_max_age_ms) <= now
                     })
@@ -1657,11 +1834,14 @@ impl FrameRetention {
         report.diagnostic_examined = std::mem::take(&mut self.diagnostics.examined);
         report.diagnostic_removed = std::mem::take(&mut self.diagnostics.removed);
         report.diagnostic_removed_bytes = std::mem::take(&mut self.diagnostics.removed_bytes);
+        report.held = std::mem::take(&mut self.held_found);
+        report.held_now = (self.held.len() + self.diagnostics.held.len()) as u64;
         self.completed_passes += 1;
-        Ok(
-            (self.completed_passes == 1 || report.frames > 0 || report.diagnostic_removed > 0)
-                .then_some(PassEnd::Completed(report)),
-        )
+        Ok((self.completed_passes == 1
+            || report.frames > 0
+            || report.diagnostic_removed > 0
+            || report.held > 0)
+            .then_some(PassEnd::Completed(report)))
     }
 
     /// The next chunk of live frames (statement L), else of kept frames (statement K); queues the
@@ -1837,6 +2017,20 @@ impl FrameRetention {
             FrameQueryAction::RemoveExpired => {
                 self.schedule.remove(&id);
             }
+            // Workflow #285: due, and a ledger hold surely keeps it by what the answer says: it does
+            // not take a place in the queue. What only its run's records tell is asked as it is acted
+            // on.
+            action
+                if action.removes()
+                    && self.holds.covers(
+                        None,
+                        Some(at),
+                        answer.instance_id.as_ref(),
+                        answer.run_id.as_ref(),
+                    ) =>
+            {
+                self.leaves(id, HoldAnswer::Kept);
+            }
             action => {
                 match action {
                     FrameQueryAction::MoveLab => pass.report.kept_lab += 1,
@@ -1927,7 +2121,7 @@ impl FrameRetention {
                 }
                 Queued::Kept(id) => {
                     if let Some(answer) = kept_answers.get(&id) {
-                        self.act_kept(pass, root, answer, warn)?;
+                        self.act_kept(pass, answers, root, answer, warn)?;
                     }
                 }
             }
@@ -2033,6 +2227,19 @@ impl FrameRetention {
         let Some(frame) = answers.verified_frame(id)? else {
             return Ok(());
         };
+        // Workflow #285: a frame a ledger hold keeps is not removed. Its move into `kept\` goes on, and
+        // the hold keeps it there.
+        if action.removes() {
+            let held = self.ask_holds(
+                answers,
+                answer.created_at_unix_ms,
+                Some(frame.instance_id),
+                frame.run_id,
+            )?;
+            if self.leaves(id, held) {
+                return Ok(());
+            }
+        }
         let folder = match action {
             FrameQueryAction::MoveLab => Some(answers.kept_folder(&frame, true)?),
             FrameQueryAction::MoveError => Some(answers.kept_folder(&frame, false)?),
@@ -2158,10 +2365,12 @@ impl FrameRetention {
     }
 
     /// Removes a kept evidence frame the round's answer still removes (confirmed or expired),
-    /// with its empty leaf and date folder; a kept frame now kept stays.
+    /// with its empty leaf and date folder; a kept frame now kept stays, and so does (Workflow #285)
+    /// one a ledger hold keeps.
     fn act_kept(
         &mut self,
         pass: &mut Pass,
+        answers: &mut dyn FrameAnswers,
         root: &Path,
         answer: &KeptFrameAnswer,
         warn: &mut dyn FnMut(&FrameRetentionWarning) -> RuntimeHostResult<()>,
@@ -2176,6 +2385,21 @@ impl FrameRetention {
         let Some(file) = pass.kept_files.get(&id).cloned() else {
             return Ok(());
         };
+        // Statement K does not say whose the frame is; only a range that names its application asks.
+        let instance_id = if self.holds.names_instance() {
+            answers.verified_frame(id)?.map(|frame| frame.instance_id)
+        } else {
+            None
+        };
+        let held = self.ask_holds(
+            answers,
+            answer.created_at_unix_ms,
+            instance_id,
+            answer.run_id,
+        )?;
+        if self.leaves(id, held) {
+            return Ok(());
+        }
         let entry = kept_entry(&file.date, &file.leaf);
         let report = &mut pass.report;
         let removal = match remove_kept_frame_file(root, &file.date, &file.leaf, &file.file_name) {
@@ -2374,7 +2598,7 @@ fn failure(code: impl Into<Code>) -> RuntimeHostError {
 /// A ledger failure of the cleaner. Workflow #383 AO-1 (§9.5): a read the writer did not answer
 /// in time is an error of the round (recorded, not fatal); every other ledger failure stays
 /// fatal.
-fn ledger_failure(error: GlobalLedgerError) -> RuntimeHostError {
+pub(super) fn ledger_failure(error: GlobalLedgerError) -> RuntimeHostError {
     let detail = format!("{error}; detail={:?}", error.detail());
     let relayed = if error.is_fatal() {
         RuntimeHostError::relayed_fatal(

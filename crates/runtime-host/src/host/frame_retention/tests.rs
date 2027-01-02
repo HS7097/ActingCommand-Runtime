@@ -29,6 +29,7 @@ use actingcommand_ledger::{FrameRetentionClass, OpenRun};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
+mod gate_285_r6;
 mod gate_378_kept_entry;
 mod gate_411_e3;
 mod gate_503_fr1;
@@ -107,6 +108,11 @@ struct Fake {
     asked_diagnostics: Vec<(u64, Vec<ArtifactId>)>,
     /// How the next statements D end instead of answering, one each, in order.
     diagnostic_failures: VecDeque<DiagnosticFailure>,
+    /// Workflow #285: where the records of a run lie, for the runs the fake ledger has; the runs whose
+    /// records cannot be read now; and every run asked about, in order.
+    spans: BTreeMap<RunId, LedgerRunSpan>,
+    unread_spans: BTreeSet<RunId>,
+    asked_spans: Vec<RunId>,
 }
 
 /// A statement D that does not answer: it fails (an error that is not fatal, as a failed
@@ -262,7 +268,7 @@ impl FrameAnswers for Fake {
                 KeptFrameAnswer {
                     artifact_id: frame.frame.reference.artifact_id,
                     created_at_unix_ms: at,
-                    run_id: None,
+                    run_id: frame.frame.run_id,
                     action: if at + settings.evidence_max_age_ms <= now {
                         FrameQueryAction::RemoveExpired
                     } else if frame.confirmed {
@@ -347,6 +353,14 @@ impl FrameAnswers for Fake {
             .diagnostics
             .get(&artifact)
             .map(|object| object.reference.clone()))
+    }
+
+    fn span_of_run(&mut self, run: RunId) -> RuntimeHostResult<Option<LedgerRunSpan>> {
+        self.asked_spans.push(run);
+        if self.unread_spans.contains(&run) {
+            return Err(read_failure());
+        }
+        Ok(self.spans.get(&run).copied())
     }
 }
 

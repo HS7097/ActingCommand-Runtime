@@ -40,8 +40,9 @@ const EVIDENCE_AGE: &str = "frame_retention_evidence_max_age_days";
 /// `runtime-client` 34, adapted; the coordinator's rulings of 12-20) adds the four requests of a
 /// view; a pause lifted by hand (since 0.12.183, `runtime-client` 36, adapted; the coordinator's
 /// rulings of 12-20 on lifting a pause by hand, item 11) adds `LiftTaskPause`. Revision 48 adds
-/// `LiveViewControl` for a window, not the lease or input operations.
-const UI_LIST: [Kind; 43] = [
+/// `LiveViewControl` for a window, not the lease or input operations. Workflow #285 (since 0.12.206,
+/// `runtime-client` 56, adapted) adds `LedgerHold` and `LedgerHoldView`.
+const UI_LIST: [Kind; 45] = [
     Kind::Status,
     Kind::RuntimeFactSnapshot,
     Kind::ScheduleExplanation,
@@ -80,6 +81,8 @@ const UI_LIST: [Kind; 43] = [
     Kind::LiveViewStatus,
     Kind::LiveViewControl,
     Kind::LiftTaskPause,
+    Kind::LedgerHold,
+    Kind::LedgerHoldView,
     Kind::RunInstanceTask,
     Kind::EditResourceTarget,
     Kind::AcquirePlayerHold,

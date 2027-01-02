@@ -5423,3 +5423,30 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- A screen no page is recognised on: end ----
+
+// ---- Workflow #285, ledger holds (since 0.12.206; `contracts/ledger-store.md`, "Ledger holds"):
+// begin ----
+actingcommand_contract::outcome_codes! {
+    /// The host's refusals of a `LedgerHold`, each of which writes nothing, and what its frame cleaner
+    /// says of a stored hold it cannot read whole. A name, a reason or a time that is none keeps the
+    /// contract's `invalid_arguments`, an unknown application `instance_unknown`.
+    pub(crate) enum LedgerHoldCode {
+        /// Error. The name (`name`) is another hold's: of a new hold any, of an import one of other
+        /// contents. Nothing of the import is taken in.
+        NameTaken => "ledger_hold_name_taken": error / none,
+        /// Error. No hold has the name (`name`) a release gives.
+        Unknown => "ledger_hold_unknown": error / none,
+        /// Error. There would be more holds (`count`) than there may be (`limit_count`).
+        LimitReached => "ledger_hold_limit_reached": error / none,
+        /// Error. The ledger has no record of the run a hold (`name`) is to keep.
+        RunUnknown => "ledger_hold_run_unknown": error / none,
+        /// Error. What a hold (`name`) is to keep lies, at one end, outside what the ledger has
+        /// recorded: later than the Runtime's clock, or before the first record. `at_unix_ms` is that
+        /// end.
+        RangeUnrecorded => "ledger_hold_range_unrecorded": error / none,
+        /// Warning. Rows (`count`) of the stored holds (`fact_key`) do not read whole; each holds as
+        /// far as it reads. Said once for each list the cleaner reads.
+        RowsUnread => "ledger_hold_rows_unread": warning / none,
+    }
+}
+// ---- Ledger holds: end ----

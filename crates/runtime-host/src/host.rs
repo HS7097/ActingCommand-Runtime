@@ -455,6 +455,9 @@ mod task_diagnostic;
 // A pause lifted by hand (`runtime-client` 36): `LiftTaskPause` records a person's lift of a pair's
 // pause once and lifts it; a start lifts again the pauses it restores whose lift is recorded.
 mod task_lift;
+// Workflow #285 (`runtime-client` 56): what a person marked to be left where it is, kept as the fact
+// `host.ledger_holds`, and what of it the frame cleaner asks before each removal.
+mod ledger_holds;
 // PAUSE-LOUD: a pair a settlement holds paused is written once as a planning signal and told, and
 // a start tells the pauses it restores whose record is missing.
 mod task_pause;
@@ -2607,6 +2610,7 @@ impl RuntimeHost {
                     },
                 )
             })),
+            ledger_holds: ledger_holds::LedgerHoldWrites::default(),
             frame_store_floor: Arc::default(),
             frame_store_residency: Arc::default(),
             #[cfg(not(test))]
@@ -8574,6 +8578,9 @@ struct HostShared {
     performance_control: Mutex<PerformanceBalanceController>,
     /// The frame cleaner; `None` only in a test that holds it (Workflow #513 A1).
     frame_retention: Mutex<Option<frame_retention::FrameRetention>>,
+    /// Workflow #285: what a new ledger hold is made by, and the lock its writes take one after
+    /// another, before the facts' own.
+    ledger_holds: ledger_holds::LedgerHoldWrites,
     /// #411 A67-R: the floor watch of every capture frame store's budget; the start's
     /// preparation and the sweep record the warnings of the budgets that entered the floor
     /// (`record_frame_store_floor_entries`).

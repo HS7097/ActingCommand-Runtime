@@ -250,5 +250,9 @@ pub(crate) const fn kind_location(kind: RuntimeOperationKind) -> &'static str {
         // A pause lifted by hand: the contract's name of the request, the client's, the host's
         // and the Lab row's.
         Kind::LiftTaskPause => "task_pause_lift",
+        // Workflow #285: the contract's names of the two requests, the client's, the host's and the
+        // Lab rows'.
+        Kind::LedgerHold => "ledger_hold",
+        Kind::LedgerHoldView => "ledger_hold_view",
     }
 }
