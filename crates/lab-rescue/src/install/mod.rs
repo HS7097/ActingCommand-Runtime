@@ -421,12 +421,13 @@ use crate::cli_line::{self, Exit};
 use crate::codes::{
     ActingctlCode, ArgumentProblem, InstallCaveat, InstallLocation, InstallRefusal,
 };
-use actingcommand_contract::outcome::{Category, CauseRelation, Outcome};
+use actingcommand_contract::outcome::{Category, CauseRelation, Detail, Outcome};
 use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_watchdog::install_state::owes_only_its_end;
 use journal::Operation;
 use plan::PlanKind;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use state::{CurrentState, OperationKind, Paths};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -780,6 +781,43 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         OperationKind::RunnerHostPlace => runner_host::resume(operation)?,
     };
     Ok(resumed(operation_id, answer))
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"): what the
+/// start `command` does first with an unfinished conditional binding or hot-only change whose success
+/// is recorded: ends it as `op resume` does, which sends nothing and moves no file, and answers what it
+/// ended (`operation_id`, `applied`, `settled_by`, `outcome`; `applied` is null of one another change
+/// overtook). Only with no Runtime running, as the start itself. `None` for every other root: whatever
+/// else is unfinished stays for [`journal::refuse_unfinished`], and one that could not be ended is its
+/// refusal with what stood in the way.
+pub(crate) fn settle_answered(
+    host: &dyn Host,
+    paths: &Paths,
+    command: InstallLocation,
+) -> Result<Option<Value>, Outcome> {
+    let Some(Some(operation_id)) = unfinished_operation(&paths.root) else {
+        return Ok(None);
+    };
+    if !owes_only_its_end(&paths.root, &operation_id) {
+        return Ok(None);
+    }
+    let loaded = plan::load(paths, command)?;
+    launch::refuse_running(host, paths, &loaded.state_root, command)?;
+    let operation = Operation::load(host, paths, &operation_id, InstallLocation::Resume)?;
+    let answer = if instance_binding::is_binding(operation.journal()) {
+        instance_binding::recover(operation, None)?
+    } else {
+        instance_hot::recover(operation, None)?
+    };
+    journal::refuse_unfinished(command, paths)
+        .map_err(|refusal| refusal.joined(CauseRelation::CausedBy, answer.outcome.clone()))?;
+    let member = |name: &str| answer.members.get(name).cloned().unwrap_or(Value::Null);
+    Ok(Some(json!({
+        "operation_id": operation_id,
+        "applied": member("applied"),
+        "settled_by": member(instance_binding::SettledBy::MEMBER),
+        "outcome": answer.outcome.envelope(Detail::Codes),
+    })))
 }
 
 /// `install_command_done` of `install resume` over the resumed operation's own answer: its

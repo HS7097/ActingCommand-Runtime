@@ -131,27 +131,9 @@ pub fn unfinished_operation(root: &Path) -> Option<Option<String>> {
 /// still owed). Anything else, a journal that cannot be read or is not this shape above all, is
 /// `false`: the watchdog stands aside rather than guess.
 fn owes_only_its_release(root: &Path, operation_id: &str) -> bool {
-    if operation_ms(operation_id).is_none() {
-        return false;
-    }
-    let path = root
-        .join("install")
-        .join("operations")
-        .join(format!("{operation_id}.json"));
-    let Some(journal) = read_json::<Value>(&path) else {
+    let Some(journal) = going_journal(root, operation_id, "pack_place") else {
         return false;
     };
-    let text = |member: &str| journal.get(member).and_then(Value::as_str);
-    let unset = |member: &str| journal.get(member).is_none_or(Value::is_null);
-    if text("schema_version") != Some(OPERATION_SCHEMA)
-        || text("operation_id") != Some(operation_id)
-        || text("kind") != Some("pack_place")
-        || !unset("finished_at_unix_ms")
-        || !unset("undo")
-        || !unset("rollback")
-    {
-        return false;
-    }
     let Some(steps) = journal.get("steps").and_then(Value::as_array) else {
         return false;
     };
@@ -175,6 +157,131 @@ fn owes_only_its_release(root: &Path, operation_id: &str) -> bool {
         }
     }
     items > 0 && checks == 1 && owed == 1
+}
+
+/// Workflow #513 (since 0.12.205; `contracts/runtime-watchdog.md`, "U"): whether the unfinished
+/// operation `operation_id` of `root` has every file of its change in place and owes only the answer
+/// of the Runtime it asked: a conditional handset binding, of one instance or of a group, or an
+/// addition or removal with `--hot-only`, whose journal shows its swap `done`, its apply `started`,
+/// no answer received or found, and no return begun. A start then reads files that belong together,
+/// and nothing else can answer the request once its own Runtime is gone, so a tick starts one beside
+/// it and names it. Every other state is `false`, a journal that cannot be read or is not this shape
+/// above all. [`unfinished_operation`] names such an operation as before: the manual start, which
+/// would stop a Runtime that may still be answering, and every other reader keep standing aside.
+pub fn awaits_only_its_answer(root: &Path, operation_id: &str) -> bool {
+    change_in_place(root, operation_id) == Some(Answered::Not)
+}
+
+/// Since 0.12.205: whether the unfinished operation `operation_id` of `root` is such a change whose
+/// success is recorded, received or found, and which owes only its own end. Nothing is on its way any
+/// more and its files stay, so a tick starts beside it and names it as above, and the manual start
+/// (the Lab's `restart`) does not stand aside for it either.
+pub fn owes_only_its_end(root: &Path, operation_id: &str) -> bool {
+    change_in_place(root, operation_id) == Some(Answered::Done)
+}
+
+/// What the journal of a change whose files are all in place holds of its apply's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answered {
+    Not,
+    Done,
+}
+
+/// The answer recorded of the change [`awaits_only_its_answer`] and [`owes_only_its_end`] read;
+/// `None` for a recorded refusal, a return begun and every other operation or shape.
+fn change_in_place(root: &Path, operation_id: &str) -> Option<Answered> {
+    let journal = going_journal(root, operation_id, "config_replace")?;
+    let steps = journal.get("steps").and_then(Value::as_array)?;
+    let shape = steps
+        .iter()
+        .map(|step| (step["kind"].as_str(), step["state"].as_str()))
+        .collect::<Vec<_>>();
+    let input = |name: &str| &journal["inputs"][name];
+    match shape.as_slice() {
+        [
+            (Some("swap_file"), Some("done")),
+            (Some(apply), Some("started")),
+        ] => {
+            let asked = match *apply {
+                "apply_binding" => input("instance_binding"),
+                "apply_group_binding" => input("instance_group_binding"),
+                _ => return None,
+            };
+            let evidence = &steps[1]["evidence"];
+            if !asked.is_object() {
+                return None;
+            }
+            if evidence.is_null() {
+                return Some(Answered::Not);
+            }
+            let going = evidence["settled_by"].is_null()
+                && ["returning", "verified", "not_submitted"]
+                    .iter()
+                    .all(|member| evidence[*member] == false);
+            if !going {
+                return None;
+            }
+            answered(&[&evidence["receipt"], &evidence["ledger"]])
+        }
+        [
+            (Some("guard_instance"), Some("done")),
+            (Some("stage_file"), Some("done")),
+            (Some("swap_file"), Some("done")),
+            (Some("apply_change"), Some("started")),
+        ] => {
+            let evidence = &steps[0]["evidence"];
+            let going = ["instance_add", "instance_remove"]
+                .iter()
+                .any(|name| input(name)["hot_only"] == true)
+                && evidence["apply"]["request_id"].is_string()
+                && evidence["settled_by"].is_null()
+                && evidence["hand_back"].is_null()
+                && evidence["returning"] == false;
+            if !going {
+                return None;
+            }
+            let reply = &evidence["apply"]["reply"];
+            if reply.is_null() {
+                return answered(&[&evidence["ledger"]]);
+            }
+            reply["applied"].is_object().then_some(Answered::Done)
+        }
+        _ => None,
+    }
+}
+
+/// What the `proofs` of an apply say together, each null or `{terminal, rejected}` as the installer
+/// writes one; `None` when one is a refusal or of another shape.
+fn answered(proofs: &[&Value]) -> Option<Answered> {
+    let mut found = Answered::Not;
+    for proof in proofs.iter().filter(|proof| !proof.is_null()) {
+        if !proof["terminal"].is_object() || !proof["rejected"].is_null() {
+            return None;
+        }
+        found = Answered::Done;
+    }
+    Some(found)
+}
+
+/// The journal of the operation `operation_id` of `root` (`install\operations\<id>.json`) when it is
+/// one of `kind` still going forward: its own id, not ended, neither undone nor rolled back. `None`
+/// for any other, and for one that cannot be read.
+fn going_journal(root: &Path, operation_id: &str, kind: &str) -> Option<Value> {
+    operation_ms(operation_id)?;
+    let path = root
+        .join("install")
+        .join("operations")
+        .join(format!("{operation_id}.json"));
+    let journal = read_json::<Value>(&path)?;
+    let text = |member: &str| journal.get(member).and_then(Value::as_str);
+    let unset = |member: &str| journal.get(member).is_none_or(Value::is_null);
+    let going = text("schema_version") == Some(OPERATION_SCHEMA)
+        && text("operation_id") == Some(operation_id)
+        && text("kind") == Some(kind)
+        && unset("finished_at_unix_ms")
+        && unset("undo")
+        && unset("rollback");
+    going.then_some(journal)
 }
 
 /// A file of the installer read whole and parsed, a leading UTF-8 byte order mark skipped (as

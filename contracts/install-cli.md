@@ -1499,11 +1499,14 @@ restore` ([lab-operations.json](lab-operations.json)).
     After an interruption use `op status <id>` and `op resume <id>`. Recovery never
     sends a pause or apply. With no apply sent, or a confirmed rejection, it can put
     back only the operation's own file and return only its own pause by the answering
-    epoch and revision, once. `undo` cannot bypass a possibly sent apply. A lost reply,
-    another owner's state, a changed file or missing proof keeps the operation
-    interrupted with its original error. Neither a matching reason nor the old or
-    new selection alone settles a request. An answered success can be checked again
-    without sending it again. If the pause was returned but the reconnect self-check
+    epoch and revision, once. While the owner it was sent to answers, `undo` cannot bypass
+    a possibly sent apply, and an apply whose reply was lost is settled by its terminal
+    alone, looked up in the ledger by its two ids (since 0.12.205). Without one, and with a
+    changed file, the operation stays interrupted with its original error. Neither a matching
+    reason nor the old or new selection alone settles a request. Once that owner is gone,
+    "Settling a change whose Runtime is gone" below applies; no pause is then set or
+    handed back: `next.resume` names the resume of the application when the operation's own pause
+    may still hold it. An answered success can be checked again without sending it again. If the pause was returned but the reconnect self-check
     failed, the answer reports failure and keeps the return revision, the original
     failure and the self-check cause. Recovery does not return the pause again.
     No recovery suggestion drops the restriction.
@@ -2161,15 +2164,17 @@ no binding row, device key, serial, salt or request body. It contains the privat
 `swap_file` and a distinct `apply_binding` step from the start. There is no configuration
 swap or `apply_change`: both versions have the same configuration hash. A Lab that cannot
 read the new step refuses to resume or undo this operation before running any step.
-The unfinished marker continues to hold off a start as for any other `config_replace`.
+The unfinished marker continues to hold off a start as for any other `config_replace`, but for the
+starts "Settling a change whose Runtime is gone" names.
 
 **Recovery.** Read `op status <operation_id>`. Use `op resume <operation_id>` to reconcile
 the original request; it never submits an apply. A still `planned` apply proves it was not
 sent. Once the owner, registration and files are verified, recovery restores the original
 file state, including absence, and reports `binding_not_submitted`. Once submission is
-possible, a read of the old state alone cannot rule out a late apply. Require a unique
-`command.received` and its `command.validated` or `command.rejected` with the original owner,
-request and correlation. Check the effect, terminal identity, registration and file versions.
+possible, a read of the old state alone cannot rule out a late apply while the owner it was sent
+to answers. Require a unique `command.received` and its `command.validated` or `command.rejected`
+with the original request and correlation. Check the effect, terminal identity, registration and
+file versions.
 
 - A validated apply with the intended registration and file completes the change. To
   reverse it, review a new comparison and issue a separate conditional change.
@@ -2178,6 +2183,94 @@ request and correlation. Check the effect, terminal identity, registration and f
 - Missing or conflicting evidence, an unconfirmed owner or a file replaced by another
   writer leaves the change unresolved. Keep the original error and identifiers. Neither
   `op resume` nor `undo` may overwrite another writer's change or replay an uncertain apply.
+  Since 0.12.205 another writer's file that the Runtime uses ends the operation, once the apply is
+  answered or was never sent (`superseded`, below).
+
+### Settling a change whose Runtime is gone
+
+Since 0.12.205, of a conditional binding (one instance or a group) and of an addition or removal
+with `--hot-only`. Another owner, or none, proves the one the request went to gone: nothing can
+take the request any more, so `op resume` and `undo` always have an end to reach. Nothing is sent.
+
+- **Another owner answers.** The terminal of the original request is looked up by its ids on the
+  current connection and kept in the journal when there is one. Whatever it says, when there is
+  none, and when that ledger cannot be read (`lookup_failed`, the failure, in the answer and the
+  journal), the operation ends only where what this owner uses (the configuration, and the
+  registration of every handset or of the instance) and the file are the same version. Both the
+  candidate: the change is in effect, `applied: true`, also when the original request had been
+  refused, since a start takes the files. Both the version before: it is not, and `op resume` ends
+  refused, `binding_not_submitted` or the Runtime's refusal where either is certain, else
+  `post_check_failed`. Any other pair stays interrupted and nothing is moved. `undo` of a change in
+  effect is `change_applied`.
+- **No Runtime runs** (no owner lock, no daemon under the root). What the journal holds decides:
+  - **A recorded success**, received or found in the ledger: the change stays with its file,
+    `applied: true`. It may have been in effect for days. `undo` is `change_applied`.
+  - **A removal that was sent** and not refused stays as well, as the ordinary removal does: a Runtime
+    that takes an instance out drops its pause, and the file from before would bring the application
+    back without the pause a person set. `undo` is `change_applied`.
+  - **A change another Runtime ran on since**, its file in place, stays too: that Runtime read the file and
+    may have used it for days. So does one that was never sent, and one that was refused: what counts is
+    that a Runtime ran on the file, not what the one asked said. `undo` is `change_applied`. Only a Runtime
+    that was ready counts. It is an owner that the owner journal of the state root
+    ([owner-journal.md](owner-journal.md)) holds after the one that was asked, or any owner of a journal
+    begun anew since, and a start's log written since it opened (`actingd-*.log`, in the root, its
+    `watchdog` folder and the console's log folder) holds actingd's `runtime_ready` line with its process
+    id.
+    - A start that took the state root and failed before it was ready does not count: the file may be why it
+      failed. **Of a removal it may have dropped the application's pause already**: a start drops, for good,
+      the pause of an application its file does not name, before it is ready. So where the file from before
+      goes back in such a case (the removal never sent, or refused), the outcome notes the caveat
+      `pause_may_be_dropped` (`names` the application): before the application may run, look whether its
+      pause is still there, and set it again if not. Nothing else that goes back says so: there was no such
+      start, or the change was an addition or a binding. That one was made is known by its records in the
+      owner journal, more than an opening and a close, or by the line a start writes once it holds the state
+      root (`actingd vendor_output`) in a start's log written since.
+    - Neither does the epoch `ledger verify` and `state-root claim` open there without a Runtime, closed or
+      cut off half way.
+    - Neither does a Runtime nothing says was ready: one started by hand without such a log, or one whose
+      log is gone.
+    - When the journal cannot be read, or a log cannot and no other one says that a Runtime ran, none
+      counts, and the answer and the operation's journal say why (`lookup_failed`).
+  - **Anything else** goes back to the file from before, from whichever step, by `op resume` and by
+    `undo`: a file in place is no proof that the change took effect. `op resume` ends refused,
+    `binding_not_submitted` or the Runtime's refusal where either is certain, else
+    `runtime_not_running`.
+- **Another change put its own file there** while the operation was unfinished: a binding file (a direct
+  `devices bind` or `devices unbind`), or the configuration of an addition or removal. Its file is neither
+  version; with no Runtime also the one from before, beside a recorded success or a sent removal. With no
+  Runtime, and with another owner that uses that file, the operation ends refused, `bindings_changed` or
+  `config_base_changed` (`path`), by `op resume` and by `undo`: that file stays, and nothing is moved. So
+  does a binding while the owner it went to uses that file, once nothing of the request can be on its way.
+  That change usually holds this one as well (a direct bind rewrites one row of the file as it is), so the
+  answer does not say whether this one is in effect: `applied`, and a binding's `changed`, are null, and
+  the `note` says so; compare before asking for it anew. Of a sent removal the note adds that the
+  application's pause may be gone. A conditional binding whose configuration another hand changed stays
+  interrupted until the configuration is back as it was.
+
+An undo that began and did not finish goes on by `op resume`. Where the change turns out to be in effect
+since, because a Runtime was started by hand on the file still in place, `op resume` ends the operation
+with the change in effect, and the undo's record goes.
+
+**While the owner it went to answers**, `op resume` of an addition or removal with a recorded success no
+longer waits for the other applications' pauses to be as they were when the apply was sent, and neither
+does the return of one refused or never sent. A recorded success still does not end while what that owner
+uses no longer compares with it: a setting changed since, or the pause of the new instance lifted.
+`op resume` then answers `way_out {steps, note}`: `restart`, which goes on beside the operation with its
+file (below), then `op resume`, which ends it under the new owner.
+
+The answers say `settled_by`: `in_use`, `answered` (the recorded success), `kept` (the removal nobody
+answered), `later_start` (another Runtime ran on the file since), `returned` or `superseded`, and say in
+`note` what nobody could compare any more. `next.up` names the start of an addition or removal that
+stays. An operation that had ended and was not retired yet keeps its recorded end.
+
+**A start goes on** beside two states of these changes, their files all in place. The watchdog starts
+a Runtime beside one that owes only its answer and beside one whose success is recorded, and names the
+operation (`unsettled_operation`, [runtime-watchdog.md](runtime-watchdog.md)); `op resume` then settles
+it as above. The Lab's `restart` goes on beside a recorded success alone and names it the same way.
+`up` ends such a one first, as `op resume` does, and names it (`settled_operation` `{operation_id,
+applied, settled_by, outcome}`, also where another change overtook it). For one that owes its answer,
+`restart`, `up` and every other installer command refuse as for any unfinished operation: with no
+Runtime, `op resume` first, then `up`.
 
 ## Conditional handset group binding
 
@@ -2211,13 +2304,15 @@ body. Use `op status <operation_id>` and
 - To restore the old file, verify the original registration of **every** member and the
   operation's file versions. Require proof either that the apply never started or that the
   original request ended in a confirmed rejection.
-- After submission, require the original owner's unique received command and validated terminal,
-  the corresponding selection and file versions and the complete adopted registry for success.
-  Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a committed
-  group to its former phone requires a new reviewed group move.
-- A missing answer, conflicting evidence, partial registration, changed owner or outside edit
-  cannot justify replay or overwriting another writer's file. Keep the original cause and both
-  request identifiers. While unresolved, `next.resume` names only the original operation.
+- After submission, and while the original owner answers, require its unique received command and
+  validated terminal, the corresponding selection and file versions and the complete adopted registry
+  for success. Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a
+  committed group to its former phone requires a new reviewed group move.
+- A missing answer, conflicting evidence, partial registration or outside edit cannot justify
+  replay or overwriting another writer's file. Keep the original cause and both request
+  identifiers. While unresolved, `next.resume` names only the original operation.
+- Once the original owner is gone, settle it as
+  [a single binding](#settling-a-change-whose-runtime-is-gone), by the whole registry.
 
 ## The Lab's rescue module (Workflow #434 LAB-3, since 0.12.48)
 
@@ -3640,7 +3735,9 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
   every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
   only the release of its hold: every `pack_item` and its `post_check` `done`, its
   `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
-  journal that cannot be read, or of any other shape, stands aside. Workflow #453 S4's kind `new`
+  journal that cannot be read, or of any other shape, stands aside. Since 0.12.205 the tick also starts
+  beside a change that owes only its Runtime's answer, and the tick and the Lab's `restart` beside one
+  whose success is recorded ("Settling a change whose Runtime is gone"). Workflow #453 S4's kind `new`
   is off it too: a root `new` is building is not started (a watchdog before the kind reads the
   file as unreadable and stands aside as well).
 - `owner.lock` is only read, never locked. The ledger verification and check-config take their
@@ -4645,6 +4742,9 @@ the fragment registers, names the command.
 - **Workflow #453 P3** (since 0.12.205; "The packages its server declares"): `install_caveat`
   `default_packages_undeclared` (`game`, `path`, `names`), a note of every answer of `instance add` that
   has `added`; no code, location or key is new.
+- **A removal that went back after a failed start** (since 0.12.205; "Settling a change whose Runtime is
+  gone"): `install_caveat` `pause_may_be_dropped` (`names` the application), a note of the outcome of the
+  `op resume` or `undo` that put the file from before back; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

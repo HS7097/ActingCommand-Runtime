@@ -26,7 +26,7 @@ use super::plan::Loaded;
 use super::state::Paths;
 use crate::codes::{ActingctlCode, InstallGuard, InstallLocation, InstallRefusal};
 use crate::watchdog::decide::{CLOCK_SLACK_MS, LiveOwner, OwnerLock};
-use crate::watchdog::observe;
+use crate::watchdog::observe::{self, Starts};
 use crate::watchdog::start::{StartedState, Target};
 use actingcommand_contract::outcome::{Category, Detail, IoOp, Outcome};
 use serde_json::{Value, json};
@@ -185,6 +185,35 @@ pub(crate) fn refuse_running(
             .pid(image.pid));
     }
     Ok(())
+}
+
+/// The epoch of the owner that answers on `state_root`; `None` once no Runtime runs there, by the
+/// stopped rule ([`refuse_running`]). An owner that holds the lock and does not answer, and an actingd
+/// still running under the root, are neither: the failure.
+pub(crate) fn answering_epoch(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    operation: InstallLocation,
+) -> Result<Option<String>, Outcome> {
+    if let Some(seen) = host.runtime().status(state_root)? {
+        return Ok(Some(seen.owner_epoch));
+    }
+    refuse_running(host, paths, state_root, operation)?;
+    Ok(None)
+}
+
+/// Since 0.12.205: what became of the starts made on `state_root` after the owner `owner_epoch` an
+/// operation asked, asked once no Runtime runs ([`answering_epoch`] gave `None`): whether one was ready,
+/// or only ones that failed before ([`observe::starts_since`], by the owner journal and the start logs).
+/// The owner asked still answered once the operation's file was in place, so any later one read that file.
+pub(crate) fn starts_since(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    owner_epoch: &str,
+) -> Result<Starts, Outcome> {
+    observe::starts_since(state_root, &host.log_dirs(&paths.root), owner_epoch)
 }
 
 /// LAB-DECOUPLE fix 1: the check that nothing of the Runtime an operation closed still runs, by its

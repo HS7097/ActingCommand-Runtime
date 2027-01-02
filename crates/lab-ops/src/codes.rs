@@ -989,6 +989,11 @@ actingcommand_contract::outcome_vocabulary! {
         // `path` its `bundle.json`, `names` the entry's members left unwritten). A note of every
         // answer that names the instance as added.
         DefaultPackagesUndeclared => "default_packages_undeclared",
+        // Since 0.12.205 (contracts/install-cli.md, "Settling a change whose Runtime is gone"): a
+        // hot-only removal never sent, or refused, went back to the file from before after a start on
+        // the file without the application (`names` its alias) took the state root and was not ready.
+        // That start may have dropped the application's pause. A note of the operation's outcome.
+        PauseMayBeDropped => "pause_may_be_dropped",
     }
 }
 

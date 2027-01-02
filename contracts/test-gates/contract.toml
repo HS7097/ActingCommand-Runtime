@@ -578,12 +578,14 @@ incident = ["#336 PKG-S4"]
 # A dropped window close, renew or status keeps its original transport error without a reconnect.
 # Revision 50: an empty handset registry is explicit; a missing, unsolicited or stale registry latches the client.
 # Revision 51: only a matching received command and one performed or refused terminal establish a conditional binding result.
+# The terminal of an instance added or removed is found by its two ids, with no instance linked, on the owner that answers now.
 [[gate]]
 key = "R2"
 coverage = "Y"
 tests = [
     "actingcommand-runtime-client::lib::tests::gate_c2::gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fatal_rejection",
     "actingcommand-runtime-client::lib::tests::gate_c2::gate_an_input_whose_receipt_never_came_latches_with_its_request_context_and_is_sent_once",
+    "actingcommand-runtime-client::lib::tests::gate_c2::gate_the_terminal_of_an_instance_change_is_read_without_an_instance",
 ]
 incident = ["#382 C-2"]
 

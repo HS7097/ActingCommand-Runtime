@@ -281,8 +281,10 @@ const BACKENDS_NOTE: &str = "the new backends are opened for the first time when
                              sets others";
 /// Hot slice 4 fix round 1 (the coordinator's ruling): the member of a refused change's answer that
 /// holds the way out when the instance is fenced for a cause other backends do not remedy: the
-/// commands (`steps`) in their order, which no form of `next` has, and what it says of itself.
-const WAY_OUT: &str = "way_out";
+/// commands (`steps`) in their order, which no form of `next` has, and what it says of itself. Since
+/// 0.12.205 also of an `op resume` that only a restart lets go on
+/// ([`super::instance_binding::SettledBy::restart_first`]).
+pub(crate) const WAY_OUT: &str = "way_out";
 const WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that passes ends that while \
                             the Runtime runs; when the backends in use cannot pass one, or the \
                             emulator in use is gone, a restart ends it: run these in order, the file \

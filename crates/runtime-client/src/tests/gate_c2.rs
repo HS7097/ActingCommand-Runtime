@@ -645,6 +645,80 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
     }
 }
 
+// The apply of an instance added or removed names no instance, so its terminal is found by its two
+// ids alone, and a record that links an instance belongs to another command. The owner asked is the
+// one this connection answers from: the ledger keeps the records of an owner that is gone.
+#[test]
+fn gate_the_terminal_of_an_instance_change_is_read_without_an_instance() {
+    use crate::HandsetBindingTerminal;
+    use actingcommand_contract::{ChannelBinding, DiagnosticCode, RuntimeChannel};
+    for (linked, rejected) in [(false, false), (false, true), (true, false)] {
+        let mut ledger = RunLedger::new();
+        let request_id = ledger.request_id;
+        let correlation = ledger.issuer.mint_correlation_id().unwrap();
+        let instance = ledger.issuer.mint_instance_id().unwrap();
+        let gone = *ledger.issuer.mint_owner_epoch().unwrap().transport();
+        let mut links = ledger
+            .request_links
+            .clone()
+            .with_correlation_id(correlation);
+        if linked {
+            links = links.with_instance_id(instance);
+        }
+        let terminal = if rejected {
+            CommandPayloadDraft::rejected_with_outcome(
+                EventAction::RuntimeAction,
+                DiagnosticCode::CommandRejected,
+                EffectDisposition::NotPerformed,
+                Outcome::new(RuntimeErrorCode::InvalidRequest),
+                AuditInput::new(),
+            )
+        } else {
+            CommandPayloadDraft::validated(
+                EventAction::RuntimeAction,
+                EffectDisposition::Performed,
+                AuditInput::new(),
+            )
+        };
+        ledger = ledger.record(
+            RunLedger::runtime_origin(),
+            links.clone(),
+            CommandPayloadDraft::received_on_channel(
+                EventAction::RuntimeAction,
+                Some(ChannelBinding::new(RuntimeChannel::Cli)),
+                AuditInput::new(),
+            )
+            .into(),
+        );
+        ledger = ledger.record(RunLedger::runtime_origin(), links, terminal.into());
+        let root = TempDir::new().expect("tempdir");
+        let runtime = ScriptedRuntime::start(root.path(), |_| {
+            vec![ScriptedConnection::new().ledger(ledger.events)]
+        });
+        let client = connect(root.path(), IO);
+        let error = client
+            .instance_change_terminal(gone, request_id, *correlation.transport())
+            .expect_err("an owner this connection does not answer from");
+        assert_eq!(error.code(), ClientCode::RuntimeOwnerEpochChanged.code());
+        let answer = client
+            .instance_change_terminal(runtime.owner_epoch(), request_id, *correlation.transport())
+            .expect("complete query");
+        match (linked, rejected) {
+            (true, _) => assert!(answer.is_none(), "{answer:?}"),
+            (false, false) => assert!(matches!(
+                answer,
+                Some(HandsetBindingTerminal::Applied { sequence: 2, .. })
+            )),
+            (false, true) => assert!(
+                matches!(answer, Some(HandsetBindingTerminal::Rejected { sequence: 2, cause, .. })
+                if cause.is(RuntimeErrorCode::InvalidRequest))
+            ),
+        }
+        drop(client);
+        assert!(runtime.finish().unscripted.is_empty());
+    }
+}
+
 // G5 (R2), test plan §4 #7's replacement: an input whose receipt never came, past its finite
 // wait (B + G + B + I), latches the client with the original request's context on the
 // receipt-header read (request and correlation, the Debug session's correlation for a Debug
