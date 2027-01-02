@@ -102,6 +102,11 @@ pub enum LedgerStorageStatus {
         head_sequence: u64,
         head_sha256: Option<String>,
         migration: Option<Box<LedgerMigrationRecord>>,
+        /// Workflow #285 R2 (since 0.12.206): records of the imported prefix were reclaimed, so a
+        /// complete read could not compare the prefix's identity with `migration`'s. Left out
+        /// otherwise, as in the status of a read that compares no prefix.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        prefix_reclaimed: bool,
     },
 }
 

@@ -41,9 +41,9 @@
 //! record committed after the point (the ledger tables are only ever appended to).
 
 use super::{
-    HistorySelection, RANGE_CHUNK_ROWS, ReadBudget, RowReader, SnapshotMemo, StatementGuard,
-    TailOpen, ViewExtent, ViewReader, append_detail, read_history_rows, read_rows_bound, sql_error,
-    verify_published_extent, verify_tail, views,
+    HistorySelection, RANGE_CHUNK_ROWS, ReadBudget, Reclaimed, RowReader, SnapshotMemo,
+    StatementGuard, TailOpen, ViewExtent, ViewReader, append_detail, read_history_rows,
+    read_rows_bound, sql_error, verify_published_extent, verify_tail, views,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
@@ -336,7 +336,8 @@ impl SqliteViewSnapshot {
 }
 
 /// The eviction intent and outcome rows through `head`, selected by type and each authenticated
-/// on its own, as the eviction proof set (`RetentionIndex::offline_proofs`).
+/// on its own, as the eviction proof set (`RetentionIndex::offline_proofs`). Workflow #285 R2: a
+/// reclaiming keeps them all, and a read by type misses none.
 fn read_proofs(
     database: &RuntimeDatabase,
     connection: &Connection,
@@ -404,16 +405,29 @@ pub(in crate::global) fn usage(
                 .prepare(LENGTH)
                 .map_err(|error| sql_error(error, LedgerLocation::PrepareSqliteRead.location()))?;
             let mut sample_bytes = 0_u64;
+            let mut reclaimed = Reclaimed::of(database, transaction);
+            let mut reclaimed_count = 0;
             for offset in 0..sample_count {
-                let length: Option<i64> = lengths
-                    .query_row([super::encode(head - offset)], |row| row.get(0))
-                    .map_err(|error| match error {
-                        rusqlite::Error::QueryReturnedNoRows => super::failure(
-                            LedgerCode::LedgerRecordMissing.code(),
-                            LedgerLocation::ReadSqliteRow.location(),
-                        ),
-                        other => sql_error(other, LedgerLocation::ReadSqliteRow.location()),
-                    })?;
+                let sequence = head - offset;
+                let length: rusqlite::Result<Option<i64>> =
+                    lengths.query_row([super::encode(sequence)], |row| row.get(0));
+                let length = match length {
+                    Ok(length) => length,
+                    // Workflow #285 R2: a reclaimed record has no length to sample.
+                    Err(rusqlite::Error::QueryReturnedNoRows) => {
+                        reclaimed.require((sequence, sequence), || {
+                            super::failure(
+                                LedgerCode::LedgerRecordMissing.code(),
+                                LedgerLocation::ReadSqliteRow.location(),
+                            )
+                        })?;
+                        reclaimed_count += 1;
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(sql_error(error, LedgerLocation::ReadSqliteRow.location()));
+                    }
+                };
                 let Some(length) = length.filter(|&length| length > 0) else {
                     return Err(super::failure(
                         LedgerCode::CorruptLedgerRecord.code(),
@@ -431,7 +445,7 @@ pub(in crate::global) fn usage(
                     limit: LIMIT,
                     first_sequence: (head > 0).then(|| head - sample_count + 1),
                     last_sequence: (head > 0).then_some(head),
-                    sample_count,
+                    sample_count: sample_count - reclaimed_count,
                     sample_bytes,
                 },
             })
@@ -477,6 +491,9 @@ pub(in crate::global) fn archive_segment(
         true,
         |transaction| {
             let mut reader = RowReader::new(database, transaction, budget);
+            // Workflow #285 R2: an archive's plan measures whole segments of records, so a missing
+            // one refuses it, reclaimed or not, the record before its first one too.
+            reader.reclaimed = Reclaimed::none();
             let extent = super::authenticated_extent_with_budget(
                 database,
                 transaction,

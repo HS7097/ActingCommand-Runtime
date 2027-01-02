@@ -82,6 +82,10 @@
 //!   run index and never waits for the writer's shared connection for it while it holds its read
 //!   transaction. It stops checking the run index for the rest of the pass (one finding a pass at
 //!   most) and goes on with the chain.
+//! - **Reclaimed records** (Workflow #285 R2, `contracts/ledger-observer.md` §11.12). A sequence
+//!   without its row is `sequence_discontinuity` unless the ledger records it as reclaimed, and one
+//!   recorded so whose row is there is `ledger_index_mismatch`. A row of that record the pass cannot
+//!   trust is `ledger_reclaimed_unreadable` (warning), once a pass, and no finding.
 //! - **A finding** is the failure a full verification (`ledger-maintenance verify --full`, and the open
 //!   before LN-8) gives for the same damage, with its code and operation (`ledger_record_mismatch`,
 //!   `ledger_index_mismatch`, `sequence_discontinuity`, `ledger_meta_mismatch`, ...;
@@ -106,6 +110,7 @@ use budget::{Before, Budget, HookFailure, Pressure};
 use forecast::{Forecast, Forecasts, Judged};
 use progress::{Deferrals, Progress, Turn};
 
+use super::reclaimed::UnreadableSegment;
 use super::run_facts::{self, DerivedFact, RunFactsShared};
 use super::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy, WalOverLimit, WalShared};
 use super::{
@@ -709,6 +714,9 @@ struct ScrubCursor {
     frame_refs_error: Option<GlobalLedgerError>,
     /// Workflow #468 S2b: the pass still checks the run index (no finding about it yet).
     run_facts: bool,
+    /// Workflow #285 R2: the latest segment whose row of `ledger_reclaimed` this pass said is
+    /// unreadable.
+    reclaimed_said: Option<u64>,
 }
 
 /// One pass on `connection`; returns early, without a finding, once the stop is raised. Since
@@ -811,12 +819,15 @@ fn begin(database: &RuntimeDatabase, connection: &Connection) -> GlobalLedgerRes
         frame_refs,
         frame_refs_error,
         run_facts: true,
+        reclaimed_said: None,
     })
 }
 
-/// The next rows of the pass, at most `chunk_rows`, each authenticated on its own and chained to
-/// the row before it, and the frame index rows of those inside its extent (#422 LN-7c R) and the
-/// run index rows of those inside its extent (Workflow #468 S2b); returns how many were read.
+/// The next `chunk_rows` sequences of the pass, or those left: their rows, each authenticated on its
+/// own and chained to the row before it, and the frame index rows of those inside its extent (#422
+/// LN-7c R) and the run index rows of those inside its extent (Workflow #468 S2b); returns how many
+/// sequences it saw. Workflow #285 R2: a reclaimed record is one of them without a row, so a pass
+/// goes through a stretch of them, and the pace counts them as it counts rows.
 fn chunk(
     shared: &ScrubShared,
     database: &RuntimeDatabase,
@@ -856,12 +867,16 @@ fn chunk(
             Ok(!shared.stop.is_raised())
         },
     );
-    let read = read
-        .map_err(|mut error| {
-            append_detail(&mut error, &format!("after_sequence={after}"));
-            error
-        })?
-        .unwrap_or(after);
+    for unreadable in reader.reclaimed.take_unreadable() {
+        if cursor.reclaimed_said != Some(unreadable.segment) {
+            cursor.reclaimed_said = Some(unreadable.segment);
+            say_reclaimed_unreadable(shared, unreadable);
+        }
+    }
+    let read = read.map_err(|mut error| {
+        append_detail(&mut error, &format!("after_sequence={after}"));
+        error
+    })?;
     // #422 LN-7c R: the derived index's rows of the chunk; a difference is a non-fatal finding.
     if let Some(extent) = extent {
         let checked = match derived {
@@ -887,6 +902,26 @@ fn chunk(
     cursor.last = reader.last.take();
     cursor.read = read;
     Ok(read - after)
+}
+
+/// `ledger_reclaimed_unreadable` (Workflow #285 R2, `contracts/ledger-observer.md` §11.12): the row of
+/// `ledger_reclaimed` for a segment cannot be trusted, so a record missing there cannot be told from a
+/// reclaimed one. It is said once a pass and stops nothing: the records the segment still has are
+/// checked as ever, and the ledger takes new ones.
+fn say_reclaimed_unreadable(shared: &ScrubShared, unreadable: UnreadableSegment) {
+    let (first, last) = unreadable.sequences();
+    let outcome = Outcome::new(LedgerCode::LedgerReclaimedUnreadable)
+        .operation(LedgerLocation::LedgerScrub)
+        .ledger_sequence(first)
+        .count(last.saturating_add(1).saturating_sub(first));
+    let developer = format!(
+        "table=ledger_reclaimed segment={} check={} first_sequence={first} last_sequence={last}",
+        unreadable.segment, unreadable.check
+    );
+    if shared.progress.is_some() {
+        shared.queue.capture_finding(outcome.clone());
+    }
+    lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
 }
 
 /// Workflow #468 S2b: what the scrub found wrong with the run index goes to its fill, which says

@@ -591,7 +591,8 @@ impl GlobalLedgerMetadata {
     /// `corrupt_tail` and `latest_sequence` for its boundary. #422 LN-OFF-1: on an SQLite root
     /// it is the pinned head, whose records `1..=head` the opening found contiguous; it read and
     /// authenticated only the newest of them (`ledger_observer.open_verify_tail_records`), and
-    /// each other record is authenticated when a read reads it.
+    /// each other record is authenticated when a read reads it. Workflow #285 R2: the reclaimed
+    /// records are counted with them.
     pub fn event_count(&self) -> usize {
         match &self.sqlite {
             Some(sqlite) => usize::try_from(sqlite.head()).unwrap_or(usize::MAX),
@@ -888,8 +889,11 @@ impl GlobalLedger {
                     sqlite::read_metadata(&database, config.budget, config.prefix)?;
                 let restore_started = Instant::now();
                 let mut check = |count| read_only::check_read_budget(config.budget, 0, count);
-                let retention =
-                    retention::RetentionIndex::from_events_checked(&metadata, &mut check)?;
+                let retention = retention::RetentionIndex::from_events_checked(
+                    &metadata,
+                    retention::ReplayedRecords::Stored,
+                    &mut check,
+                )?;
                 let material_checked = config.material == EvidenceMaterial::PerArtifact;
                 let mut material_verifier = material_checked.then_some(&mut verifier);
                 let mut events = Vec::with_capacity(metadata.len());

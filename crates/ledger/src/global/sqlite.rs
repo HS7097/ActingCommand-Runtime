@@ -10,9 +10,10 @@ use super::projection::{EventIndexes, LAB_ANCHOR_SOURCE, LAB_ANCHOR_TYPE, LabKey
 use super::read_only::check_read_budget;
 use super::read_work::ReadWork;
 use super::retention::{LedgerOpenTiming, elapsed_ms};
-use super::retention::{PageProofs, RetentionIndex};
+use super::retention::{PageProofs, ReplayedRecords, RetentionIndex};
 use super::storage::{
-    DurableStorage, EventStore, ReadBack, UniqueJsonValue, WriterOwnership, increment_sequence,
+    DurableStorage, EventStore, ReadBack, ReplayedPage, UniqueJsonValue, WriterOwnership,
+    increment_sequence,
 };
 use super::{
     GlobalLedgerConfig, GlobalLedgerError, GlobalLedgerReadOnlyConfig, GlobalLedgerResult,
@@ -60,6 +61,9 @@ pub(super) mod run_facts;
 // Workflow #285 M1 (ledger-observer.md §11.10): the records and bytes of each event type, counted as
 // they are written.
 pub(super) mod usage_tally;
+// Workflow #285 R2 (ledger-observer.md §11.12): the sequences whose records were reclaimed, which a
+// reader that wants every record tells from the lost ones.
+pub(super) mod reclaimed;
 // Workflow #468 S4a (global-ledger-query.md): a `QueryRuns` page chosen by the run index.
 mod query_runs;
 // #422 LN-7c Q (final-query.md §1): the frame cleaner's ledger query.
@@ -74,12 +78,20 @@ pub(super) mod report_read;
 mod tagged;
 mod views;
 pub(super) use offline::{OfflineReads, SqliteViewSnapshot, archive_segment, usage};
+use reclaimed::Reclaimed;
 pub use release_source::*;
 
 // Interface anchor `ledger` (contracts/component-interfaces.md): raise its revision in
 // distribution/windows/component-interfaces.json when older readers can no longer read this.
 // Ledger revision 3 (Workflow #378 A3): SQLite format 2 (`user_version` 2).
 const FORMAL_FORMAT_VERSION: i64 = 2;
+/// Workflow #285 R2 (`contracts/ledger-observer.md` §11.12): format 2 with the four tables of the
+/// reclaimed records beside the ledger's own (`reclaimed`); a ledger has the number and the tables,
+/// or neither. This build reads such a ledger and makes none, and no other code does, so the
+/// anchor's revision is not raised for it: no older reader can meet one. The change that first
+/// writes this format raises it, for an older build refuses the format
+/// (`ledger_schema_incomplete`).
+const RECLAIMED_FORMAT_VERSION: i64 = 3;
 /// The format v0.11 wrote (ledger revision 2). A database whose ledger tables exist under it is
 /// refused with `ledger_format_unsupported` after reading only its format and before any ledger
 /// row is read or written, and the Runtime's start refuses it before its owner journal or writer
@@ -98,7 +110,9 @@ type ReadBudget = Option<(u64, usize, Instant)>;
 /// the stored row is authenticated by hash, tag and predecessor, its index, link and
 /// artifact rows must match the fact, and so must its stored record (payload and schema
 /// version included): equal canonical bytes accept, otherwise the strictly decoded stored
-/// record must equal the fact's. Re-serialization alone never rejects a row.
+/// record must equal the fact's. Re-serialization alone never rejects a row. Workflow #285 R2: a
+/// predecessor recorded as reclaimed leaves the hash the row was chained with, which its tag covers;
+/// one that is missing otherwise is `ledger_record_missing`.
 /// This synchronous read borrows the existing owner; it does not lock, commit, append,
 /// or read artifact bytes. Full-ledger recovery remains the source of the input fact.
 pub fn verify_transaction_event(
@@ -126,12 +140,7 @@ fn verify_transaction_row(
     refuse_unsupported_format(connection)?;
     let meta = read_meta(connection)?;
     let marker = SqliteMarker::parse(&meta)?;
-    let expected_format = if marker.state == "ready" {
-        FORMAL_FORMAT_VERSION
-    } else {
-        0
-    };
-    if format_version(connection)? != expected_format {
+    if !marker.fits(format_version(connection)?) {
         return Err(failure(
             LedgerCode::LedgerFormatMarkerMismatch.code(),
             OPERATION,
@@ -183,6 +192,18 @@ fn verify_transaction_row(
                 [SqlValue::Text(hash)] => Some(hash.clone()),
                 _ => return Err(failure(LedgerCode::LedgerRecordMismatch.code(), OPERATION)),
             },
+            // Workflow #285 R2: a reclaimed predecessor; the row's own tag covers the hash it was
+            // chained with.
+            [] => {
+                let predecessor = event.sequence() - 1;
+                Reclaimed::of(database, connection).require((predecessor, predecessor), || {
+                    failure(LedgerCode::LedgerRecordMissing.code(), OPERATION)
+                })?;
+                match row.get(12) {
+                    Some(SqlValue::Text(hash)) => Some(hash.clone()),
+                    _ => return Err(failure(LedgerCode::LedgerRecordMismatch.code(), OPERATION)),
+                }
+            }
             _ => return Err(failure(LedgerCode::LedgerRecordMissing.code(), OPERATION)),
         }
     };
@@ -342,6 +363,15 @@ impl SqliteMarker {
         }
         Ok(marker)
     }
+    /// Whether a ledger with this marker may have `format`: a formal one format 2 or 3, a candidate
+    /// none.
+    fn fits(&self, format: i64) -> bool {
+        if self.state == "ready" {
+            matches!(format, FORMAL_FORMAT_VERSION | RECLAIMED_FORMAT_VERSION)
+        } else {
+            format == 0
+        }
+    }
     /// Import side: the prefix identity is taken over the write-side canonical bytes that
     /// the import is about to store.
     fn verify_events(&self, events: &[PersistedEvent]) -> GlobalLedgerResult<()> {
@@ -392,12 +422,6 @@ impl SqliteMarker {
                     LedgerLocation::VerifyCutoverPrefix.location(),
                 )
             })?;
-            let payload_record = match completion.payload() {
-                actingcommand_contract::EventPayload::Ledger(
-                    actingcommand_contract::LedgerPayload::Recovered(payload),
-                ) => payload.migration(),
-                _ => None,
-            };
             let Some(prefix) = prefix.filter(|prefix| prefix.count == record.source_event_count)
             else {
                 return Err(failure(
@@ -406,7 +430,7 @@ impl SqliteMarker {
                 ));
             };
             if completion.sequence() != record.cutover_sequence
-                || payload_record != Some(record.as_ref())
+                || Self::completed(completion) != Some(record.as_ref())
                 || prefix.content_sha256 != record.imported_content_sha256
                 || prefix.head_sha256 != record.source_head_sha256
             {
@@ -418,12 +442,65 @@ impl SqliteMarker {
         }
         Ok(())
     }
+    /// The migration an import's completion record names.
+    fn completed(
+        completion: &StoredEventRecord,
+    ) -> Option<&actingcommand_contract::LedgerMigrationRecord> {
+        match completion.payload() {
+            actingcommand_contract::EventPayload::Ledger(
+                actingcommand_contract::LedgerPayload::Recovered(payload),
+            ) => payload.migration(),
+            _ => None,
+        }
+    }
+    /// Workflow #285 R2: whether records of the imported prefix were reclaimed: of `records`, every
+    /// one the ledger still has, fewer than the import brought lie inside it and some after it. The
+    /// read that gave them matched each missing one, so the prefix is not damaged; its identity,
+    /// taken over every record, can only no longer be compared.
+    fn prefix_reclaimed<T>(&self, records: &[T], sequence: impl Fn(&T) -> u64) -> bool {
+        self.migration.as_ref().is_some_and(|migration| {
+            let imported = migration.source_event_count;
+            let left = records.partition_point(|record| sequence(record) <= imported);
+            left < records.len() && left as u64 != imported
+        })
+    }
+    /// Workflow #285 R2: [`Self::verify_records`] of a ledger whose imported prefix is no longer
+    /// whole: its completion is the record after the prefix and names this marker's migration. The
+    /// prefix's identity is not compared, which the storage status says (`prefix_reclaimed`).
+    fn verify_completion(&self, events: &[StoredEventRecord]) -> GlobalLedgerResult<()> {
+        let Some(record) = &self.migration else {
+            return Ok(());
+        };
+        let Ok(position) =
+            events.binary_search_by_key(&record.cutover_sequence, StoredEventRecord::sequence)
+        else {
+            return Err(failure(
+                LedgerCode::MigrationCompletionMissing.code(),
+                LedgerLocation::VerifyCutoverPrefix.location(),
+            ));
+        };
+        if Self::completed(&events[position]) != Some(record.as_ref()) {
+            return Err(failure(
+                LedgerCode::MigrationPrefixMismatch.code(),
+                LedgerLocation::VerifyCutoverPrefix.location(),
+            ));
+        }
+        Ok(())
+    }
+    /// The storage status of the complete verified ledger `events`.
     fn status(
         &self,
         events: &[PersistedEvent],
         hash: Option<String>,
     ) -> super::LedgerStorageStatus {
-        self.status_at(events.last().map_or(0, PersistedEvent::sequence), hash)
+        let mut status = self.status_at(events.last().map_or(0, PersistedEvent::sequence), hash);
+        if let super::LedgerStorageStatus::Ready {
+            prefix_reclaimed, ..
+        } = &mut status
+        {
+            *prefix_reclaimed = self.prefix_reclaimed(events, PersistedEvent::sequence);
+        }
+        status
     }
     /// The storage status at an authenticated head, without its records (#422 LN-VERIFY).
     fn status_at(&self, head: u64, hash: Option<String>) -> super::LedgerStorageStatus {
@@ -434,6 +511,7 @@ impl SqliteMarker {
                 head_sequence: head,
                 head_sha256: hash,
                 migration: self.migration.clone(),
+                prefix_reclaimed: false,
             }
         }
     }
@@ -447,6 +525,31 @@ fn format_version(connection: &Connection) -> GlobalLedgerResult<i64> {
     connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|error| sql_error(error, LedgerLocation::ReadDatabaseFormat.location()))
+}
+
+/// How many of the ledger's own four tables the database has, and how many of the four a ledger
+/// with reclaimed records has beside them (Workflow #285 R2).
+fn stored_tables(connection: &Connection) -> GlobalLedgerResult<(i64, i64)> {
+    connection.query_row("SELECT count(*) FILTER (WHERE name IN ('ledger_events','ledger_links','ledger_artifacts','ledger_meta')), count(*) FILTER (WHERE name IN ('ledger_reclaimed','ledger_reclaimed_counts','ledger_reclaimed_runs','ledger_reclaim_state')) FROM sqlite_schema WHERE type='table'", [], |row| Ok((row.get(0)?, row.get(1)?))).map_err(|error| sql_error(error, LedgerLocation::InspectLedgerSchema.location()))
+}
+
+/// The format of the ledger the database holds, `None` for a database without one: the four tables
+/// under no format (a candidate) or format 2, or with the four of the reclaimed records under
+/// format 3. Any other number or set of tables, a later format's among them, is
+/// `ledger_schema_incomplete` of `operation`; format 1 is `ledger_format_unsupported`.
+fn stored_format(connection: &Connection, operation: Location) -> GlobalLedgerResult<Option<i64>> {
+    let format = format_version(connection)?;
+    match (format, stored_tables(connection)?) {
+        (UNSUPPORTED_FORMAT_VERSION, (tables, _)) if tables != 0 => Err(unsupported_format()),
+        (0, (0, 0)) => Ok(None),
+        (0 | FORMAL_FORMAT_VERSION, (4, 0)) | (RECLAIMED_FORMAT_VERSION, (4, 4)) => {
+            Ok(Some(format))
+        }
+        _ => Err(failure(
+            LedgerCode::LedgerSchemaIncomplete.code(),
+            operation,
+        )),
+    }
 }
 
 /// `ledger_format_unsupported` (fatal): the database holds a format-1 ledger.
@@ -507,16 +610,9 @@ pub fn refuse_unsupported_ledger_format(state_root: &std::path::Path) -> GlobalL
 }
 
 pub(super) fn has_schema(database: &RuntimeDatabase) -> GlobalLedgerResult<bool> {
-    let connection = database.connection(LedgerLocation::InspectRuntimeLedger.location())?;
-    match (format_version(&connection)?, table_count(&connection)?) {
-        (UNSUPPORTED_FORMAT_VERSION, tables) if tables != 0 => Err(unsupported_format()),
-        (0, 0) => Ok(false),
-        (0 | FORMAL_FORMAT_VERSION, 4) => Ok(true),
-        _ => Err(failure(
-            LedgerCode::LedgerSchemaIncomplete.code(),
-            LedgerLocation::InspectRuntimeLedger.location(),
-        )),
-    }
+    let operation = LedgerLocation::InspectRuntimeLedger.location();
+    let connection = database.connection(operation)?;
+    Ok(stored_format(&connection, operation)?.is_some())
 }
 
 /// Authenticates the keyed meta row alone (format header, marker and head extent) with
@@ -534,26 +630,13 @@ fn authenticated_extent_with_budget(
     budget: ReadBudget,
     bytes: &mut u64,
 ) -> GlobalLedgerResult<Option<(SqliteMarker, u64)>> {
-    let format = format_version(connection)?;
-    match (format, table_count(connection)?) {
-        (UNSUPPORTED_FORMAT_VERSION, tables) if tables != 0 => return Err(unsupported_format()),
-        (0, 0) => return Ok(None),
-        (0 | FORMAL_FORMAT_VERSION, 4) => {}
-        _ => {
-            return Err(failure(
-                LedgerCode::LedgerSchemaIncomplete.code(),
-                LedgerLocation::InspectRuntimeLedger.location(),
-            ));
-        }
-    }
+    let Some(format) = stored_format(connection, LedgerLocation::InspectRuntimeLedger.location())?
+    else {
+        return Ok(None);
+    };
     let meta = read_meta_with_budget(connection, budget, bytes)?;
     let marker = SqliteMarker::parse(&meta)?;
-    let expected_format = if marker.state == "ready" {
-        FORMAL_FORMAT_VERSION
-    } else {
-        0
-    };
-    if format != expected_format {
+    if !marker.fits(format) {
         return Err(failure(
             LedgerCode::LedgerFormatMarkerMismatch.code(),
             LedgerLocation::VerifyDatabaseFormat.location(),
@@ -858,6 +941,9 @@ enum TailOpen {
 /// `ledger_candidate_not_production`, as the offline open always refused it, where the writer
 /// says `ledger_migration_required`. #422 LN-VERIFY: `ledger-maintenance verify` without flags
 /// checks those sequences too (a gap older than the tail), and says what the writer says.
+///
+/// Workflow #285 R2: `tail.0` counts sequences, and a reclaimed one among them has no row; `events`
+/// counts the rows.
 fn verify_tail(
     database: &RuntimeDatabase,
     transaction: &Connection,
@@ -893,7 +979,7 @@ fn verify_tail(
         ));
     }
     if open != TailOpen::Writer {
-        verify_sequence_extent(transaction, head, budget, &mut 0)?;
+        verify_sequence_extent(database, transaction, head, budget, &mut 0)?;
     }
     *tail_started = Some(Instant::now());
     let mut reader = RowReader::new(database, transaction, budget);
@@ -1002,7 +1088,7 @@ pub(super) fn import_source(
                 &marker,
             ),
         )?;
-        let raw = read_snapshot_connection(&transaction, budget)?;
+        let raw = read_snapshot_connection(database, &transaction, budget)?;
         let (actual, hash) =
             verify_snapshot_unread(database, raw, &mut LedgerOpenTiming::default())?;
         if actual != expected {
@@ -1110,7 +1196,7 @@ impl SqliteLedgerStore {
             refuse_unsupported_format(&connection)?;
             format_version(&connection)?
         };
-        if format == FORMAL_FORMAT_VERSION {
+        if matches!(format, FORMAL_FORMAT_VERSION | RECLAIMED_FORMAT_VERSION) {
             return Err(failure(
                 LedgerCode::CandidateProductionConflict.code(),
                 LedgerLocation::OpenSqliteCandidate.location(),
@@ -1907,6 +1993,51 @@ impl DurableStorage for SqliteStorage {
         self.history_page_bounded(selection, range, rows, retention, work)
     }
 
+    fn replay_rows_within(
+        &self,
+        (after, through): (u64, u64),
+        rows: usize,
+        retention: &RetentionIndex,
+        work: &ReadWork,
+    ) -> GlobalLedgerResult<Option<ReplayedPage>> {
+        let through = through.min(self.head);
+        if after >= through || rows == 0 {
+            return Ok(Some(ReplayedPage {
+                events: Vec::new(),
+                seen_through: after,
+            }));
+        }
+        // A full page ends at its last record, any other at the range's end.
+        let ends_at = |last: Option<u64>, full: bool| last.filter(|_| full).unwrap_or(through);
+        let events = self.history_page_checked(
+            &HistorySelection::of(&EventQuery::default()),
+            (after, through),
+            rows,
+            retention,
+            work,
+            |connection, page| {
+                let last = page.last().map(LedgerEventRead::sequence);
+                Reclaimed::of(&self.database, connection).cover(
+                    (after, ends_at(last, page.len() >= rows)),
+                    page.iter().map(LedgerEventRead::sequence),
+                    || {
+                        failure(
+                            LedgerCode::SubscriptionReplayInvalid.code(),
+                            LedgerLocation::ValidateReplayPage.location(),
+                        )
+                    },
+                )
+            },
+        )?;
+        Ok(events.map(|events| ReplayedPage {
+            seen_through: ends_at(
+                events.last().map(PersistedEvent::sequence),
+                events.len() >= rows,
+            ),
+            events,
+        }))
+    }
+
     fn committed_sequence(&self, event_id: &EventId) -> GlobalLedgerResult<Option<u64>> {
         let connection = self
             .database
@@ -2153,10 +2284,14 @@ pub(super) fn read_metadata(
         ));
     }
     let annotate_started = Instant::now();
-    let through_sequence = verified
-        .records
-        .last()
-        .map_or(0, StoredEventRecord::sequence);
+    // Workflow #285 R2: a prefix ends where it was declared to, its last record reclaimed or not.
+    let through_sequence = match bound {
+        Some(bound) => bound.through,
+        None => verified
+            .records
+            .last()
+            .map_or(0, StoredEventRecord::sequence),
+    };
     let mut events = Vec::with_capacity(verified.records.len());
     let VerifiedSnapshotRecords {
         records, metadata, ..
@@ -2166,7 +2301,7 @@ pub(super) fn read_metadata(
         check_read_budget(budget, bytes, events.len() + 1)?;
         events.push(event);
     }
-    super::retention::annotate_metadata_checked(&mut events, |count| {
+    super::retention::annotate_metadata_checked(&mut events, ReplayedRecords::Stored, |count| {
         check_read_budget(budget, bytes, count)
     })?;
     check_read_budget(budget, bytes, events.len())?;
@@ -3066,10 +3201,24 @@ impl SqliteStorage {
     fn history_page_bounded(
         &self,
         selection: &HistorySelection<'_>,
+        range: (u64, u64),
+        rows: usize,
+        retention: &RetentionIndex,
+        work: &ReadWork,
+    ) -> GlobalLedgerResult<Option<Vec<PersistedEvent>>> {
+        self.history_page_checked(selection, range, rows, retention, work, |_, _| Ok(()))
+    }
+
+    /// [`Self::history_page_bounded`] whose records `check` looks at in the page's own read
+    /// transaction.
+    fn history_page_checked(
+        &self,
+        selection: &HistorySelection<'_>,
         (after, through): (u64, u64),
         rows: usize,
         retention: &RetentionIndex,
         work: &ReadWork,
+        check: impl FnOnce(&Connection, &[LedgerEventMetadata]) -> GlobalLedgerResult<()>,
     ) -> GlobalLedgerResult<Option<Vec<PersistedEvent>>> {
         let through = through.min(self.head);
         if after >= through || rows == 0 {
@@ -3091,6 +3240,10 @@ impl SqliteStorage {
                 rows,
             );
             guard.remove(operation).and(read)
+        });
+        let read = read.and_then(|metadata| {
+            check(&transaction, &metadata)?;
+            Ok(metadata)
         });
         let metadata = match read {
             Ok(metadata) => metadata,
@@ -3749,6 +3902,8 @@ struct RawSnapshot {
     bytes: u64,
     /// Present only for `read_prefix_snapshot`.
     bound: Option<PrefixBound>,
+    /// Workflow #285 R2: the reclaimed records, read in the rows' own transaction.
+    reclaimed: Reclaimed<'static>,
 }
 
 /// Workflow #363: the extent of a prefix read, taken from the keyed head row that was
@@ -3770,7 +3925,7 @@ fn read_snapshot(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
-    let raw = read_snapshot_connection(&transaction, budget)?;
+    let raw = read_snapshot_connection(database, &transaction, budget)?;
     transaction
         .commit()
         .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()))?;
@@ -3807,7 +3962,7 @@ fn read_formal_snapshot(
             LedgerLocation::BoundSqliteSnapshot.location(),
         )
     })?;
-    let raw = read_snapshot_connection(&transaction, Some((u64::MAX, head, deadline)))?;
+    let raw = read_snapshot_connection(database, &transaction, Some((u64::MAX, head, deadline)))?;
     let stored_refs = frame_refs::read_stored(&transaction)?;
     let stored_facts = run_facts::read_stored(&transaction)?;
     transaction
@@ -3894,8 +4049,11 @@ fn read_prefix_snapshot(
         &mut bytes,
         false,
     )?;
+    let format_version = format_version(&transaction)?;
+    let reclaimed =
+        Reclaimed::snapshot(format_version, database, &transaction, budget, &mut bytes)?;
     let raw = RawSnapshot {
-        format_version: format_version(&transaction)?,
+        format_version,
         events,
         links,
         artifacts,
@@ -3903,6 +4061,7 @@ fn read_prefix_snapshot(
         budget,
         bytes,
         bound: Some(PrefixBound { through, head }),
+        reclaimed,
     };
     transaction
         .commit()
@@ -3951,7 +4110,7 @@ fn read_selected_rows(
     views::installed(connection)?;
     let (head, head_hash) = authenticated_head(database, connection)?;
     let mut reader = RowReader::new(database, connection, budget);
-    verify_sequence_extent(connection, head, budget, &mut reader.bytes)?;
+    verify_sequence_extent(database, connection, head, budget, &mut reader.bytes)?;
     let mut types = Vec::with_capacity(event_types.len());
     for event_type in event_types {
         types.push(SqlValue::Text(views::key(event_type)?));
@@ -4232,6 +4391,8 @@ struct RowReader<'a> {
     ids: BTreeSet<EventId>,
     /// The sequence and authenticated record hash of the previous row read.
     last: Option<(u64, String)>,
+    /// Workflow #285 R2: what tells a reclaimed record from a lost one.
+    reclaimed: Reclaimed<'a>,
 }
 
 impl<'a> RowReader<'a> {
@@ -4243,6 +4404,7 @@ impl<'a> RowReader<'a> {
             bytes: 0,
             ids: BTreeSet::new(),
             last: None,
+            reclaimed: Reclaimed::of(database, connection),
         }
     }
 
@@ -4251,7 +4413,8 @@ impl<'a> RowReader<'a> {
     /// among the rows read, and the row equals its projection over the stored bytes chained from
     /// its predecessor's stored hash (the previous row read when that is the predecessor). Returns
     /// its metadata and the link and artifact rows it requires. `count` is the budget's event
-    /// count with this row.
+    /// count with this row. Workflow #285 R2: a predecessor that was reclaimed leaves the hash the
+    /// row was chained with in the row itself (`predecessor_hash`).
     fn authenticate(
         &mut self,
         row: impl AsRef<[SqlValue]>,
@@ -4319,12 +4482,7 @@ impl<'a> RowReader<'a> {
             Some(0) => None,
             Some(predecessor) => match self.last.take() {
                 Some((read, hash)) if read == predecessor => Some(hash),
-                _ => Some(stored_record_hash(
-                    self.connection,
-                    predecessor,
-                    self.budget,
-                    &mut self.bytes,
-                )?),
+                _ => Some(self.predecessor_hash(row, predecessor)?),
             },
             None => {
                 return Err(failure(
@@ -4346,12 +4504,32 @@ impl<'a> RowReader<'a> {
         Ok((event, projected.links, projected.artifacts))
     }
 
+    /// The record hash `row` is chained with: its predecessor's stored one, or, when the record at
+    /// `predecessor` was reclaimed (Workflow #285 R2), the one `row` holds itself, which its tag
+    /// covers. A predecessor that is missing otherwise is `sequence_discontinuity`.
+    fn predecessor_hash(
+        &mut self,
+        row: &[SqlValue],
+        predecessor: u64,
+    ) -> GlobalLedgerResult<String> {
+        if let Some(hash) =
+            find_record_hash(self.connection, predecessor, self.budget, &mut self.bytes)?
+        {
+            return Ok(hash);
+        }
+        self.reclaimed
+            .require((predecessor, predecessor), sequence_discontinuity)?;
+        chained_with(row)
+    }
+
     /// Workflow #411 A4: the rows `after < sequence <= through` (only those whose type is one of
     /// `types` when it is not empty), read in chunks of `RANGE_CHUNK_ROWS` rows. Each row is
     /// authenticated on its own and each chunk's link and artifact rows must be the ones its rows
     /// require; then every row of the chunk is passed to `visit` in ledger order. No further chunk
-    /// is read after a chunk in which `visit` returned false. A `contiguous` read requires the
-    /// rows `after + 1, after + 2, …` up to `through`. Returns the last sequence read.
+    /// is read after a chunk in which `visit` returned false. A `contiguous` read requires each of
+    /// the sequences `after + 1, after + 2, …` up to `through`: its row, or (Workflow #285 R2) its
+    /// record as reclaimed, never both. Returns the sequence it saw everything through, which is no
+    /// row's where the range ends with reclaimed records; `after` when it read nothing.
     fn read_chunks(
         &mut self,
         types: &[SqlValue],
@@ -4359,7 +4537,7 @@ impl<'a> RowReader<'a> {
         through: u64,
         contiguous: bool,
         visit: &mut dyn FnMut(LedgerEventMetadata) -> GlobalLedgerResult<bool>,
-    ) -> GlobalLedgerResult<Option<u64>> {
+    ) -> GlobalLedgerResult<u64> {
         let filter = if types.is_empty() {
             String::new()
         } else {
@@ -4383,7 +4561,6 @@ impl<'a> RowReader<'a> {
             values
         };
         let mut cursor = after;
-        let mut last_read = None;
         let mut more = true;
         while more && cursor < through {
             let rows = read_rows_bound(
@@ -4396,10 +4573,9 @@ impl<'a> RowReader<'a> {
             )?;
             if rows.is_empty() {
                 if contiguous {
-                    return Err(failure(
-                        LedgerCode::SequenceDiscontinuity.code(),
-                        LedgerLocation::RecoverSequence.location(),
-                    ));
+                    self.reclaimed
+                        .require((cursor + 1, through), sequence_discontinuity)?;
+                    cursor = through;
                 }
                 break;
             }
@@ -4410,11 +4586,13 @@ impl<'a> RowReader<'a> {
             for row in rows {
                 let (event, links, artifacts) = self.authenticate(row, chunk.len() + 1)?;
                 expected += 1;
-                if contiguous && event.sequence() != expected {
-                    return Err(failure(
-                        LedgerCode::SequenceDiscontinuity.code(),
-                        LedgerLocation::RecoverSequence.location(),
-                    ));
+                if contiguous {
+                    // The rows ascend from the cursor, so a row that is not the expected one comes
+                    // after it.
+                    self.reclaimed
+                        .require((expected, event.sequence() - 1), sequence_discontinuity)?;
+                    self.reclaimed.refuse(event.sequence())?;
+                    expected = event.sequence();
                 }
                 expected_links.push(links);
                 expected_artifacts.extend(artifacts);
@@ -4447,10 +4625,9 @@ impl<'a> RowReader<'a> {
                 let wants_more = visit(event)?;
                 more = more && wants_more;
             }
-            last_read = Some(chunk_last);
             cursor = chunk_last;
         }
-        Ok(last_read)
+        Ok(cursor)
     }
 }
 
@@ -4497,7 +4674,7 @@ fn read_range_rows(
     views::installed(connection)?;
     let (head, head_hash) = authenticated_head(database, connection)?;
     let mut reader = RowReader::new(database, connection, None);
-    verify_sequence_extent(connection, head, None, &mut reader.bytes)?;
+    verify_sequence_extent(database, connection, head, None, &mut reader.bytes)?;
     // Workflow #411 A4: a test may let a writer append here; this read stays at `head`.
     #[cfg(test)]
     crate::read_count::range_head_read();
@@ -4506,7 +4683,7 @@ fn read_range_rows(
         .map_or(head, |through| through.min(head));
     let mut proofs = super::retention::RangeProofs::new(head);
     let mut matched: Vec<LedgerEventMetadata> = Vec::new();
-    let last_read = reader.read_chunks(
+    let seen = reader.read_chunks(
         &[],
         request.after_sequence,
         bound,
@@ -4526,16 +4703,19 @@ fn read_range_rows(
             Ok(matched.len() < request.matches)
         },
     )?;
-    if head != 0 && last_read != Some(head) {
+    // The head's row, unless the range read it: a range that starts at the head saw everything
+    // through it and read no row.
+    let head_read = reader.last.as_ref().is_some_and(|(last, _)| *last == head);
+    if head != 0 && !head_read {
         if request.eviction_proofs && proofs.wants_any() {
-            // The eviction rows after the last row read and before the head; the head follows.
+            // The eviction rows after what the range saw and before the head; the head follows.
             let types = [
                 SqlValue::Text(views::key(EventType::ArtifactEvictionIntent)?),
                 SqlValue::Text(views::key(EventType::ArtifactEvictionOutcome)?),
             ];
             reader.read_chunks(
                 &types,
-                last_read.unwrap_or(request.after_sequence),
+                seen,
                 head - 1,
                 false,
                 &mut |event: LedgerEventMetadata| -> GlobalLedgerResult<bool> {
@@ -5361,9 +5541,20 @@ fn rows_end_at(connection: &Connection, head: u64, budget: ReadBudget) -> Global
     Ok(last == [vec![expected]])
 }
 
+/// `sequence_discontinuity`: a record that must be there is not.
+fn sequence_discontinuity() -> GlobalLedgerError {
+    failure(
+        LedgerCode::SequenceDiscontinuity.code(),
+        LedgerLocation::RecoverSequence.location(),
+    )
+}
+
 /// The stored sequences are exactly `1..=head`: `sequence` is the integer primary key, so
-/// its values are distinct, and the encoding preserves order. Answered from an index.
+/// its values are distinct, and the encoding preserves order. Answered from an index. Workflow
+/// #285 R2: fewer are enough when the ledger records the others as reclaimed
+/// (`Reclaimed::account`); the head itself is always stored.
 fn verify_sequence_extent(
+    database: &RuntimeDatabase,
     connection: &Connection,
     head: u64,
     budget: ReadBudget,
@@ -5384,19 +5575,9 @@ fn verify_sequence_extent(
                 SqlValue::Integer(first),
                 SqlValue::Integer(last),
             ] => (*count, Some(decode(*first)), Some(decode(*last))),
-            _ => {
-                return Err(failure(
-                    LedgerCode::SequenceDiscontinuity.code(),
-                    LedgerLocation::RecoverSequence.location(),
-                ));
-            }
+            _ => return Err(sequence_discontinuity()),
         },
-        _ => {
-            return Err(failure(
-                LedgerCode::SequenceDiscontinuity.code(),
-                LedgerLocation::RecoverSequence.location(),
-            ));
-        }
+        _ => return Err(sequence_discontinuity()),
     };
     // Rows past the meta head, as the full read reports them.
     if last.is_some_and(|last| last > head) || (head == 0 && count != 0) {
@@ -5405,13 +5586,14 @@ fn verify_sequence_extent(
             LedgerLocation::VerifySqliteHead.location(),
         ));
     }
-    if u64::try_from(count) != Ok(head) || (head != 0 && (first, last) != (Some(1), Some(head))) {
-        return Err(failure(
-            LedgerCode::SequenceDiscontinuity.code(),
-            LedgerLocation::RecoverSequence.location(),
-        ));
+    let stored = u64::try_from(count).map_err(|_| sequence_discontinuity())?;
+    if head != 0 && (last != Some(head) || first == Some(0)) {
+        return Err(sequence_discontinuity());
     }
-    Ok(())
+    if stored == head {
+        return Ok(());
+    }
+    Reclaimed::of(database, connection).account(head, stored, budget, bytes, sequence_discontinuity)
 }
 
 /// One stored record hash, read by its sequence.
@@ -5421,6 +5603,28 @@ fn stored_record_hash(
     budget: ReadBudget,
     bytes: &mut u64,
 ) -> GlobalLedgerResult<String> {
+    find_record_hash(connection, sequence, budget, bytes)?.ok_or_else(sequence_discontinuity)
+}
+
+/// The record hash the row of a record with a reclaimed predecessor was chained with (Workflow #285
+/// R2): its own `previous_record_sha256`, which its tag covers.
+fn chained_with(row: &[SqlValue]) -> GlobalLedgerResult<String> {
+    match row.get(12) {
+        Some(SqlValue::Text(hash)) => Ok(hash.clone()),
+        _ => Err(failure(
+            LedgerCode::LedgerRecordMismatch.code(),
+            LedgerLocation::VerifySqliteRecord.location(),
+        )),
+    }
+}
+
+/// `stored_record_hash`, `None` for a record without a row.
+fn find_record_hash(
+    connection: &Connection,
+    sequence: u64,
+    budget: ReadBudget,
+    bytes: &mut u64,
+) -> GlobalLedgerResult<Option<String>> {
     let rows = read_rows_bound(
         connection,
         "SELECT record_sha256 FROM ledger_events WHERE sequence=?",
@@ -5431,20 +5635,18 @@ fn stored_record_hash(
     )?;
     match rows.as_slice() {
         [row] => match row.as_slice() {
-            [SqlValue::Text(hash)] => Ok(hash.clone()),
+            [SqlValue::Text(hash)] => Ok(Some(hash.clone())),
             _ => Err(failure(
                 LedgerCode::LedgerRecordMismatch.code(),
                 LedgerLocation::VerifySqliteRecord.location(),
             )),
         },
-        _ => Err(failure(
-            LedgerCode::SequenceDiscontinuity.code(),
-            LedgerLocation::RecoverSequence.location(),
-        )),
+        _ => Ok(None),
     }
 }
 
 fn read_snapshot_connection(
+    database: &RuntimeDatabase,
     connection: &Connection,
     budget: ReadBudget,
 ) -> GlobalLedgerResult<RawSnapshot> {
@@ -5473,8 +5675,10 @@ fn read_snapshot_connection(
         &mut bytes,
         false,
     )?;
+    let format_version = format_version(connection)?;
+    let reclaimed = Reclaimed::snapshot(format_version, database, connection, budget, &mut bytes)?;
     Ok(RawSnapshot {
-        format_version: format_version(connection)?,
+        format_version,
         events,
         links,
         artifacts,
@@ -5482,6 +5686,7 @@ fn read_snapshot_connection(
         budget,
         bytes,
         bound: None,
+        reclaimed,
     })
 }
 
@@ -5639,9 +5844,10 @@ where
         head_hash: hash,
         ..
     } = verify_snapshot_records(database, raw)?;
-    let events = super::retention::restore_records(records, verifier, |count| {
-        check_read_budget(budget, bytes, count)
-    })?;
+    let events =
+        super::retention::restore_records(records, ReplayedRecords::Stored, verifier, |count| {
+            check_read_budget(budget, bytes, count)
+        })?;
     Ok((events, hash))
 }
 
@@ -5659,8 +5865,11 @@ fn verify_snapshot_unread(
     let mut check = move |count: usize| check_read_budget(budget, bytes, count);
     let started = Instant::now();
     let verified = verify_snapshot_records(database, raw).and_then(|verified| {
-        let retention =
-            super::retention::RetentionIndex::from_events_checked(&verified.metadata, &mut check)?;
+        let retention = RetentionIndex::from_events_checked(
+            &verified.metadata,
+            ReplayedRecords::Stored,
+            &mut check,
+        )?;
         Ok((verified.records, verified.head_hash, retention))
     });
     timing.verify_ms = elapsed_ms(started);
@@ -5684,12 +5893,7 @@ fn verify_snapshot_records(
     raw: RawSnapshot,
 ) -> GlobalLedgerResult<VerifiedSnapshotRecords> {
     let marker = SqliteMarker::parse(&raw.meta)?;
-    let expected_format = if marker.state == "ready" {
-        FORMAL_FORMAT_VERSION
-    } else {
-        0
-    };
-    if raw.format_version != expected_format {
+    if !marker.fits(raw.format_version) {
         return Err(failure(
             LedgerCode::LedgerFormatMarkerMismatch.code(),
             LedgerLocation::VerifyDatabaseFormat.location(),
@@ -5711,7 +5915,7 @@ fn verify_snapshot_records(
         }
         digest.finish()
     });
-    let mut ids = BTreeSet::new();
+    let mut reclaimed = raw.reclaimed;
     let mut next = 1;
     let mut head_hash: Option<String> = None;
     let VerifiedRows {
@@ -5726,7 +5930,7 @@ fn verify_snapshot_records(
         raw.bytes,
         &mut next,
         &mut head_hash,
-        &mut ids,
+        &mut reclaimed,
     )?;
     if raw.links != expected_links || raw.artifacts != expected_artifacts {
         return Err(failure(
@@ -5735,14 +5939,17 @@ fn verify_snapshot_records(
         ));
     }
     let last = events.last().map_or(0, StoredEventRecord::sequence);
-    match raw.bound {
-        // Workflow #363: a prefix read authenticates every row through its bound.
-        Some(bound) if last != bound.through => {
-            return Err(failure(
+    // Workflow #363: a prefix read authenticates every row through its bound. Workflow #285 R2: no
+    // row was read after it, and the records between the last one and it may be reclaimed.
+    if let Some(bound) = raw.bound {
+        reclaimed.require((last.saturating_add(1), bound.through), || {
+            failure(
                 LedgerCode::LedgerPrefixIncomplete.code(),
                 LedgerLocation::VerifySqlitePrefix.location(),
-            ));
-        }
+            )
+        })?;
+    }
+    match raw.bound {
         // The keyed head row, authenticated in this read transaction before any history row,
         // records a head after the prefix; the later rows were not read.
         Some(bound) if bound.through < bound.head => {}
@@ -5758,7 +5965,11 @@ fn verify_snapshot_records(
             }
         }
     }
-    marker.verify_records(&events, prefix.as_ref())?;
+    if marker.prefix_reclaimed(&events, StoredEventRecord::sequence) {
+        marker.verify_completion(&events)?;
+    } else {
+        marker.verify_records(&events, prefix.as_ref())?;
+    }
     Ok(VerifiedSnapshotRecords {
         records: events,
         metadata,
@@ -5775,9 +5986,10 @@ struct VerifiedRows {
     artifacts: Vec<SqlRow>,
 }
 
-/// The per-row checks shared by full and tail verification: record schema, sequence
-/// continuity from `next`, unique event ids, and each row equal to its projection over
-/// the stored bytes chained from `head_hash`. Budget event counts are those of `rows`.
+/// The per-row checks of full verification: record schema, sequence continuity from `next`, unique
+/// event ids, and each row equal to its projection over the stored bytes chained from `head_hash`.
+/// Budget event counts are those of `rows`. Workflow #285 R2: a sequence without its row must be one
+/// of `reclaimed`, and the row after it goes on with the hash it was chained with.
 fn verify_event_rows(
     database: &RuntimeDatabase,
     rows: Vec<SqlRow>,
@@ -5785,8 +5997,9 @@ fn verify_event_rows(
     read_bytes: u64,
     next: &mut u64,
     head_hash: &mut Option<String>,
-    ids: &mut BTreeSet<EventId>,
+    reclaimed: &mut Reclaimed<'_>,
 ) -> GlobalLedgerResult<VerifiedRows> {
+    let mut ids = BTreeSet::new();
     let mut events = Vec::with_capacity(rows.len());
     let mut metadata = Vec::with_capacity(rows.len());
     let mut expected_links = Vec::new();
@@ -5840,12 +6053,15 @@ fn verify_event_rows(
                 LedgerLocation::RecoverSqliteSequence.location(),
             ));
         }
-        if event.sequence() != *next {
-            return Err(failure(
-                LedgerCode::SequenceDiscontinuity.code(),
-                LedgerLocation::RecoverSequence.location(),
-            ));
+        if event.sequence() < *next {
+            return Err(sequence_discontinuity());
         }
+        if event.sequence() != *next {
+            reclaimed.require((*next, event.sequence() - 1), sequence_discontinuity)?;
+            *head_hash = Some(chained_with(&row)?);
+            *next = event.sequence();
+        }
+        reclaimed.refuse(event.sequence())?;
         if !ids.insert(*event.event_id()) {
             return Err(failure(
                 LedgerCode::DuplicateEventId.code(),
