@@ -49,8 +49,9 @@ the copyright line upstream states, copied word for word, or `null` when it stat
 line its template holds for a copyright (`<year>`), and fails the build with it.
 `Assert-ReleaseLicenses.ps1` checks each staged artifact for the two files and for the name of
 every program. `Assert-ImageOrigin.ps1` reads the `Origin:` line of `NOTICE.md`, "Images and fonts
-of the documentation": while the origin is not stated, a pre-release, a release candidate and a
-release from v1.0.0 on fail before they build, and any other build gives a warning.
+of the documentation": while the origin is not stated, a release candidate and a release from
+v1.0.0 on fail before they build, and any other build gives a warning, a v0.Y.Z release published
+as a pre-release among them.
 `Test-ThirdPartyNotices.ps1` checks the three scripts against made-up crates and files.
 
 Before it compiles anything, the build fetches

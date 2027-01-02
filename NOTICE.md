@@ -132,7 +132,7 @@ The 15 images are used by the README and reference pages only; no release artifa
 - `architecture-overview`, `evidence-plane` and `request-lifecycle` in `docs/assets/readme/`, each in English and Chinese, as SVG and PNG (12 files);
 - `docs/assets/runtime-architecture.png` and `docs/assets/self-maintaining-loop.png`.
 
-Origin: to be added (来源待补). Where the icon and the diagrams come from is for the owner to state, in this line. Until then the Windows build of a pre-release, of a release candidate (`vX.Y.Z-rc.N`) and of any release from v1.0.0 on fails before it compiles, a dry run too; every other build gives a warning (`scripts/windows-tools/Assert-ImageOrigin.ps1`).
+Origin: to be added (来源待补). Where the icon and the diagrams come from is for the owner to state, in this line. Until then the Windows build of a release candidate (`vX.Y.Z-rc.N`) and of any release from v1.0.0 on fails before it compiles, a dry run too; every other build gives a warning, a v0.Y.Z release published as a pre-release among them (`scripts/windows-tools/Assert-ImageOrigin.ps1`).
 
 ## Rust crate dependencies
 

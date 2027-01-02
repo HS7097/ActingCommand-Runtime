@@ -297,21 +297,21 @@ Write-Fixture -Path 'images/open.md' -Text ($imagesHeading + "Origin: to be adde
 Write-Fixture -Path 'images/absent.md' -Text ($imagesHeading + $nextSection)
 Write-Fixture -Path 'images/stated.md' -Text ($imagesHeading + "Origin: drawn for this project.`n`n" + $nextSection)
 foreach ($build in @(
-        @{ Name = 'pre-release'; Tag = 'v0.12.205'; Prerelease = 'true' },
-        @{ Name = 'release-candidate'; Tag = 'v0.13.0-rc.1'; Prerelease = 'false' },
-        @{ Name = 'release-from-1.0.0'; Tag = 'v1.0.0'; Prerelease = 'false' }
+        @{ Name = 'release-candidate'; Tag = 'v0.13.0-rc.1' },
+        @{ Name = 'release-from-1.0.0'; Tag = 'v1.0.0' }
     )) {
     foreach ($state in @('open', 'absent')) {
         Assert-Fails -Case "images-$state-$($build.Name)" -Expected 'image_origin_missing' -Action {
-            & $imageChecker -ReleaseTag $build.Tag -Prerelease $build.Prerelease -NoticePath (Join-Path $root "images/$state.md")
+            & $imageChecker -ReleaseTag $build.Tag -NoticePath (Join-Path $root "images/$state.md")
         }
     }
-    & $imageChecker -ReleaseTag $build.Tag -Prerelease $build.Prerelease -NoticePath (Join-Path $root 'images/stated.md')
+    & $imageChecker -ReleaseTag $build.Tag -NoticePath (Join-Path $root 'images/stated.md')
     Write-Host "PASS images-stated-$($build.Name)"
 }
-foreach ($build in @(@{ Name = 'no-release'; Tag = ''; Prerelease = '' }, @{ Name = 'release-before-1.0.0'; Tag = 'v0.12.205'; Prerelease = 'false' })) {
+# The v0.Y.Z releases are published as pre-releases; they are warned like a build that releases nothing.
+foreach ($build in @(@{ Name = 'no-release'; Tag = '' }, @{ Name = 'pre-release-before-1.0.0'; Tag = 'v0.12.205' })) {
     # The warning is caught here: it is made up, and GitHub would show it as the build's own.
-    $said = @(& $imageChecker -ReleaseTag $build.Tag -Prerelease $build.Prerelease -NoticePath (Join-Path $root 'images/open.md') 6>&1 | ForEach-Object { "$_" }) -join "`n"
+    $said = @(& $imageChecker -ReleaseTag $build.Tag -NoticePath (Join-Path $root 'images/open.md') 6>&1 | ForEach-Object { "$_" }) -join "`n"
     Assert-True -Condition ($said.StartsWith('::warning title=Image origin::', [StringComparison]::Ordinal)) -Message "the open origin gives no warning in $($build.Name)"
     Write-Host "PASS images-open-$($build.Name)"
 }

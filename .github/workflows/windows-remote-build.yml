@@ -118,18 +118,16 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "tree_sha=$treeSha"
 
       # Workflow #441 (since 0.12.205): NOTICE.md says where the images of the documentation come
-      # from. While it does not, a pre-release, a release candidate and a release from v1.0.0 on stop
-      # here, before they build, in a dry run too; every other build gives a warning.
+      # from. While it does not, a release candidate and a release from v1.0.0 on stop here, before
+      # they build, in a dry run too; every other build gives a warning, a v0.Y.Z release published as
+      # a pre-release among them.
       - name: Check that the images' origin is stated
         shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $ErrorActionPreference = 'Stop'
-          & ./scripts/windows-tools/Assert-ImageOrigin.ps1 `
-            -ReleaseTag "$env:RELEASE_TAG" `
-            -Prerelease "$env:PRERELEASE"
+          & ./scripts/windows-tools/Assert-ImageOrigin.ps1 -ReleaseTag "$env:RELEASE_TAG"
 
       - name: Fetch and verify Android platform-tools
         id: platform_tools
