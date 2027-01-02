@@ -1807,7 +1807,7 @@
     "mumu_manager_launch_error": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "Check the launch error a polled instance reports while a start waits for it. The vendor tool's own launch time-out fails the start only at the end of that wait, any other launch error at once. A stop checks none."

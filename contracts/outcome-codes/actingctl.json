@@ -3499,7 +3499,7 @@
         "alias": "required",
         "live_view_tap_stop": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The Lab row live-view control opened a device window of alias and sent the Runtime no tap, although the Runtime refused nothing; live_view_tap_stop says why. Nothing was pressed. The row then closed the window, which cancels a takeover that still waits and returns a device that was held; the answer's handed_back says whether the Runtime confirmed that.",

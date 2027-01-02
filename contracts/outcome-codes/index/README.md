@@ -42,15 +42,15 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | `common_causes` and `handling` both written | 4148 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
-| `settled` | 4142 |
-| `pending` | 6 |
+| `settled` | 4148 |
+| `pending` | 0 |
 | all active codes | 4148 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 219 | 200 | 200 | 199 |
+| [actingctl](actingctl.md) | 219 | 200 | 200 | 200 |
 | [actingd](actingd.md) | 158 | 144 | 144 | 144 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 46 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
@@ -75,9 +75,9 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
 | [runtime-database](runtime-database.md) | 52 | 52 | 52 | 52 |
-| [runtime-host](runtime-host.md) | 1352 | 1262 | 1262 | 1257 |
+| [runtime-host](runtime-host.md) | 1352 | 1262 | 1262 | 1262 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4363 | 4148 | 4148 | 4142 |
+| all | 4363 | 4148 | 4148 | 4148 |

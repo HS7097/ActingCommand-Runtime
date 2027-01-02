@@ -6915,7 +6915,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "An emulator start reached the running state and its reported ADB port was bound, but adbd on that port did not answer within the ADB wait, or a shutdown request ended the wait. The launch was made and the emulator most likely runs; whether the instance becomes usable is not confirmed. No connection preparation, device.connected fact or startup package follows, and the binding keeps the reported port. A restart whose Stop was confirmed fails with this code as it stands. launch_error_code is there when MuMuManager still carried a launch error for the instance although it said that the start finished; elapsed_ms is then the whole time the start was waited for.",
@@ -6984,7 +6984,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A MuMuManager start or stop of an emulator instance failed for a reason other than an expired readiness wait. One such reason is still reported only when that wait has expired: MuMuManager's own launch time-out (launch_error_code) does not end a start's wait, since the emulator may come up after it, and fails the start at the end of the wait, elapsed_ms being the whole time. Unless MuMuManager could not be run at all, the command was sent and whether it still took effect is not confirmed. On the receipt, stage names the step that failed and device_category its kind; the ledger's runtime.failed record carries device_category but keeps its lifecycle stage in stage, and names the step in its diagnostic detail. As a caused_by link it is no failure of its own: under emulator_control_timeout_settled the step counted as done, and under emulator_restart_stop_failed or emulator_restart_start_failed it names the failed phase and carries neither value.",
@@ -24355,7 +24355,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "Recovery skipped the return-home rung on a device that several applications share, because the device did not report the instance's own application in front. The return-home package was not run and nothing was pressed. With application_foreground_unknown as its cause the device did not say what was in front; without a cause it said that another application or the home screen was. The recovery looks before every run of the package, one after a wait too.",
@@ -25106,7 +25106,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The emulator's vendor tool says that the Android of the instance's emulator has not started and still carries the launch error launch_error_code, while its own state says that the start finished and it gives adb_port. The Runtime asked ADB at that port. running true: ADB answered, and the emulator is taken as running and used as any other. running false: ADB did not answer, and the emulator is taken as not running, as the tool says; the caused_by link is ADB's failure. Recorded once for as long as the tool goes on so and ADB's answer stays the same.",
@@ -27764,7 +27764,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The iPhone of alias was looked at and is not as its window needs it; live_view_phone_state says what of it. At live_view_open no window opened. At live_view_control the controller's refresh or gesture was not carried out and the control was given back, except for unread: a look without an answer leaves the control where it is. Nothing was sent to the phone's screen. A pause or a run of the application is not touched.",

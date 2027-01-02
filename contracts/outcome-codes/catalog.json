@@ -13671,7 +13671,7 @@
     },
     "live_view_phone_state": {
       "description": "What the Runtime found of an iPhone when it looked at it before its window opened or before an action of the window's controller: the value live_view_phone_state of live_view_phone_unready. Each look only reads.",
-      "review": "pending",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "LiveViewPhoneState"
@@ -13733,7 +13733,7 @@
     },
     "live_view_tap_stop": {
       "description": "Why the Lab row live-view control sent the Runtime no tap although the Runtime refused nothing: the value live_view_tap_stop of lab_live_view_tap_not_sent (since 0.12.205). Nothing was pressed under any of these words. A refusal of the Runtime, a point outside the picture among them, keeps the Runtime's own code.",
-      "review": "pending",
+      "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
         "enum": "LiveViewTapStop"
