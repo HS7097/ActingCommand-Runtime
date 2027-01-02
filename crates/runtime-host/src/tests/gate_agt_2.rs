@@ -46,7 +46,7 @@ fn rule(id: &str, kind: &str, codes: &[&str], cooldown_ms: u64, daily_cap: u64) 
 }
 
 // A whole section: no coalescing, no cool-down unless a rule says one, no gap, no quiet.
-fn section(rules: Value) -> Value {
+pub(super) fn section(rules: Value) -> Value {
     json!({
         "enabled": true,
         "summary": {"max_chars": 2048},
@@ -94,7 +94,7 @@ fn delivered() -> ForwardOutcome {
     }
 }
 
-fn delivering(count: usize) -> Arc<FakeForward> {
+pub(super) fn delivering(count: usize) -> Arc<FakeForward> {
     Arc::new(FakeForward::new((0..count).map(|_| delivered())))
 }
 
@@ -184,11 +184,11 @@ fn append(host: &RuntimeHost, record: WakeRecordForTest) -> PersistedEvent {
         .expect("the record is committed")
 }
 
-fn step(host: &RuntimeHost) {
+pub(super) fn step(host: &RuntimeHost) {
     host.agent_wake_step_for_test().expect("an iteration");
 }
 
-fn rows(host: &RuntimeHost) -> Vec<WakeRow> {
+pub(super) fn rows(host: &RuntimeHost) -> Vec<WakeRow> {
     host.agent_wake_rows_for_test().expect("the rows")
 }
 
@@ -297,9 +297,14 @@ fn each_first_kind_wakes_with_its_code_and_instance() {
         assert_eq!(body["trigger"]["sequence"], json!(committed.sequence()));
         bed.clock.advance(1_000);
     }
-    // A failed run's body starts its reads from the run's handle.
+    // A failed run's body starts its reads from the run's handle, by the tool and the parameter the
+    // Lab serves (`contracts/lab-operations.json`, `run show`).
     let body = bed.body(&rows(&host)[2]);
-    assert_eq!(body["next_reads"][0]["tool"], json!("ac_get_run"));
+    assert_eq!(body["next_reads"][0]["tool"], json!("ac_run_show"));
+    assert_eq!(
+        body["next_reads"][0]["args"],
+        json!({"id": body["trigger"]["request_id"]})
+    );
     assert_eq!(body["next_reads"][1]["tool"], json!("ac_events"));
     assert_eq!(body["next_reads"][1]["args"]["instance"], json!(ALIAS));
 }

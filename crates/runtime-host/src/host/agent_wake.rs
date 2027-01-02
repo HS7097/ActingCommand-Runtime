@@ -20,6 +20,9 @@
 //!   per rule, instance and code and the day caps, per rule and over all rules, hold the rest:
 //!   counted from the rows by the host's local day, so a restart forgets none. A used-up cap is
 //!   said once a day (`agent_budget_exhausted`).
+//! - **What went wrong** (since 0.12.205, `agent_wake/anomalies.rs`): the tap offers the first record of
+//!   each such matter too, and the start itself; a rule names each kind. What is no instance's gathers
+//!   in a burst of its own.
 //! - **The daily summary** (AGT-2b) is no record's: a `daily_summary` rule's summary of its own
 //!   local day is made once that day's minute has come, the feature is on and nothing quiet covers
 //!   now, unless the rows hold it already or the budget is used up. Its body holds what
@@ -967,14 +970,11 @@ impl HostShared {
         let joined = self.burst_joined_by(&trigger, alias.as_deref(), &config.rules);
         let left_out = {
             let mut memory = self.agent_wake.memory();
-            let burst = memory
-                .pending
-                .entry(joined)
-                .or_insert_with(|| Burst {
-                    opened_at_unix_ms: now_unix_ms,
-                    instance_alias: alias,
-                    candidates: Vec::new(),
-                });
+            let burst = memory.pending.entry(joined).or_insert_with(|| Burst {
+                opened_at_unix_ms: now_unix_ms,
+                instance_alias: alias,
+                candidates: Vec::new(),
+            });
             if burst.candidates.len() < bound {
                 burst.candidates.push(trigger);
                 false
@@ -2271,6 +2271,11 @@ impl RuntimeHost {
                 AuditInput::new(),
             ))
         };
+        // A record with an outcome has its category's severity, whatever is asked for here.
+        let severity = match &record {
+            WakeRecordForTest::StopAsked | WakeRecordForTest::RunSucceeded => EventSeverity::Info,
+            _ => EventSeverity::Error,
+        };
         let (links, payload) = match record {
             WakeRecordForTest::LadderExhausted => (
                 links,
@@ -2356,9 +2361,53 @@ impl RuntimeHost {
                     AuditInput::new(),
                 )),
             ),
+            WakeRecordForTest::Observed(outcome) => (
+                links,
+                EventPayloadDraft::from(RuntimePayloadDraft::lifecycle_observed(
+                    shared.owner_epoch,
+                    RuntimeLifecyclePhase::DeviceStateObserved { outcome },
+                    AuditInput::new(),
+                )),
+            ),
+            WakeRecordForTest::FailedOfNoInstance(outcome) => {
+                (shared.events.system_links()?, runtime_failed(outcome))
+            }
+            WakeRecordForTest::StopAsked => (
+                links,
+                EventPayloadDraft::from(CommandPayloadDraft::received(
+                    EventAction::ApplicationStop,
+                    AuditInput::new(),
+                )),
+            ),
+            WakeRecordForTest::RunSucceeded => (
+                links
+                    .with_task_id(
+                        issuer
+                            .mint_task_id()
+                            .map_err(|_| runtime_identifier_error())?,
+                    )
+                    .with_run_id(
+                        issuer
+                            .mint_run_id()
+                            .map_err(|_| runtime_identifier_error())?,
+                    ),
+                EventPayloadDraft::from(TaskPayloadDraft::semantic(
+                    TaskSemanticFact::TerminalCommitted {
+                        task_result: TaskOutcome::Success,
+                        final_page: None,
+                        executed_steps: Some(1),
+                        outcome: None,
+                        failure_severe: false,
+                        scheduling_disposition: None,
+                        task_timing: None,
+                        external_result: None,
+                    },
+                    AuditInput::new(),
+                )),
+            ),
         };
         shared.append_event_raw(
-            EventSeverity::Error,
+            severity,
             EventSource::Runtime,
             OriginModule::Runtime,
             EventActor::Runtime,
@@ -2390,4 +2439,14 @@ pub(crate) enum WakeRecordForTest {
     RunFailed(Outcome),
     /// Another writer's `task.failed` (the Lab's, the evidence export's), which is no terminal.
     OtherTaskFailed,
+    /// Since 0.12.205: a `device_state_observed` with `outcome`, as the idle check and the pauses
+    /// write theirs.
+    Observed(Outcome),
+    /// Since 0.12.205: `runtime.failed` with `outcome` and no instance, as the disk gate and the
+    /// policy's evaluations write theirs.
+    FailedOfNoInstance(Outcome),
+    /// Since 0.12.205: the stop of the instance's application was asked for, as a switch does.
+    StopAsked,
+    /// Since 0.12.205: a run's successful terminal.
+    RunSucceeded,
 }

@@ -4487,6 +4487,20 @@ tests = [
 ]
 incident = ["#432 AGT-2b"]
 
+# What went wrong, by kind (since 0.12.205; contracts/agent-wake.md; actingd-config 83): a rule may name each of the nine kinds, needs no code for it, and no default names one (config). Each matter makes one wake with its kind's word and its code and points at the records from its own on; its later records make none and hold none back; the next matter of the kind makes another, for a row of failures, an application left stopped and a series told once alike. With no section, and with one that names a kind of before, a start after a crash, one with another build and every one of those records make no fact, no file, no row and no message. A start wakes after an owner that never closed and with another build than the last start that looked, once, and not for the same build, a first look or a build it does not know. The real disk gate wakes as it closes and not while it stays closed; a page for a person once for as long as the instance waits; an emulator the real start withholds from two applications of one device once, and twice where they are two devices or no rule covers both
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_agt_3::a_rule_may_name_each_kind_of_what_went_wrong_and_no_default_does",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::each_matter_wakes_once_with_its_word_and_code_and_the_next_one_again",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::nothing_is_recorded_written_or_sent_until_a_rule_names_a_kind",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::a_start_wakes_after_a_crash_and_with_another_build_and_not_otherwise",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::the_disk_gate_wakes_as_it_closes_and_not_while_it_stays_closed",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::a_page_for_a_person_wakes_once_for_as_long_as_the_instance_waits",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::an_emulator_withheld_from_several_applications_is_one_wake",
+]
+incident = ["#517", "#526", "#374"]
+
 # AGT-T1 (Workflow #432, 0.12.37; design rd-1031/agt/model-agt-v2.md section 10; register section 1.247; contracts/agent-forward.md): a write past its deadline or asked to stop is cancelled in the calling thread; the frame is the auth line then the user line and is in no detail; a bad pipe name, a missing record, a dead owner and another server all end before the intent, and a write error after it is unknown; the hook stores nothing for a session that is no channel, fails loud for a channel, and its end clears the blob only for the owner. The real-pipe tests use a local server with an invented name and an invented token.
 [[gate]]
 coverage = "Y"
