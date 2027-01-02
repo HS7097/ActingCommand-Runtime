@@ -1417,8 +1417,10 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
   A ledger has the number and all four, or neither; anything else, and any later format, is
   `ledger_schema_incomplete`, as an older build answers format 3. New roots stay format 2, where
   nothing here is read and nothing changes. The ledger's interface revision
-  ([component-interfaces.md](component-interfaces.md)) is raised by the change that first writes
-  format 3, not by this one.
+  ([component-interfaces.md](component-interfaces.md)) is not raised for reading format 3. It is
+  raised at the latest in the version that can put a ledger of format 3 in the place of a Runtime's
+  own: from then on one may be in use, and the installer compares the revisions alone, never the
+  format, so nothing else keeps it from going back to a build that refuses it.
   - `ledger_reclaimed`: a row for each segment of 65,536 sequences (§11.10) with reclaimed records:
     one bit for each sequence, how many are set, the version of the rules that chose them, the time,
     and a keyed tag over all of it.
@@ -1443,17 +1445,30 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
   4. a bit set for a record whose row is there is `ledger_index_mismatch`, with `table=ledger_reclaimed
      sequence=<n>` in its detail;
   5. the head's record always stays, so the stored rows still end at the head.
+- **A subscription's replay** ends at a lost record, that subscription alone, as it always did. A page
+  that finds no record after the lost one hands out what it read before it, and the next page is
+  refused (`subscription_replay_invalid`); one that reads a record after it is refused whole
+  (`sequence_discontinuity`, or `subscription_replay_invalid` when the sequence right before that
+  record is a reclaimed one).
 - **An unreadable row** of `ledger_reclaimed` (its form, its length, its tag or its count is wrong)
   leaves its segment unknown: a record missing there is not reported, for nothing tells the two kinds
   apart. It stops no start and no reader. Each pass of the scrub says it once, as
   `ledger_reclaimed_unreadable` (warning), a record and the line `actingd:
   ledger_reclaimed_unreadable table=ledger_reclaimed segment=<n> check=<…> first_sequence=<…>
-  last_sequence=<…>`.
+  last_sequence=<…>`. An offline read that passes over such a segment says how many there are:
+  `"reclaimed_unreadable_segments": <n>` in the `ledger` of `verify`'s receipt, with and without
+  `--full`, and in `actingledger`'s `open` report and export. A read of a page, a range or one event
+  type does not say it.
 - **What is no longer checked.** The identity of an imported prefix is taken over all its records: once
   one of them is reclaimed, a complete read checks the import's completion record alone, and the storage
-  status says `"prefix_reclaimed": true` (left out otherwise). The retention state that a complete read
-  rebuilds applies the records that are left as the writer's open does, without checking each against
-  earlier ones that may be gone.
+  status says `"prefix_reclaimed": true`. The retention state that a complete read rebuilds applies the
+  records that are left as the writer's open does, and checks none of them against the earlier ones:
+  some of the checks go by a record that is named, others by which records there are at all, and these
+  would refuse a sound ledger. `verify --full`'s receipt and `actingledger`'s `open` report and export
+  say so, and why: `"retention_unchecked": "records_reclaimed"`. Where they do, a pass proves nothing
+  about how the retention records fit together.
+- Each of these members is left out of a receipt when there is nothing to say, so the receipts of a
+  ledger with every record are what they were.
 - **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
   their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 

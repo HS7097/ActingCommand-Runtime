@@ -220,7 +220,10 @@ start completes that eviction, as it always does.
 **The default writes nothing.** It takes none of the writer's steps after that check: no view or
 index build, no frame index fill or mark, no retention completion, no dump import and no record.
 The root stays as it was but for the owner journal's records that every maintenance pass appends.
-Its receipt's `ledger` is the authenticated head, head hash and migration record.
+Its receipt's `ledger` is the authenticated head, head hash and migration record. Since 0.12.206 it
+also has `reclaimed_unreadable_segments` when a row that says which records were reclaimed cannot be
+trusted: of how many segments a missing record was not told from a lost one
+([ledger-observer.md](ledger-observer.md) §11.12). The verification passes all the same.
 
 **`--full`** reports `verified-sqlite` and is the complete read described under the limits below:
 the checked open's whole-file `quick_check(1)`, the State validation and digest, every record with
@@ -228,9 +231,12 @@ the migrated prefix, the frame index rows, and the refusal of an unsettled evict
 S2b: it also compares the run index rows inside their extent with the verified records and fails
 on a difference (`ledger_index_mismatch` of `verify_ledger_run_facts`, with the sequence); it
 resets nothing, and a root without the run index is not compared
-([ledger-observer.md §11.9](ledger-observer.md)). An imported prefix of which records were reclaimed
-(§11.12 there) has no identity left to compare: the receipt's `ledger` then says `"prefix_reclaimed":
-true`, which no other receipt has. `--frame-query`
+([ledger-observer.md §11.9](ledger-observer.md)). Of a ledger some of whose records were reclaimed
+(§11.12 there) it says in the receipt's `ledger` what it did not check: an imported prefix without
+some of its records has no identity left to compare (`"prefix_reclaimed": true`), and the retention
+records are not checked against the earlier ones (`"retention_unchecked": "records_reclaimed"`); and,
+as the default does, `reclaimed_unreadable_segments`. No receipt of a ledger with every record has any
+of the three. `--frame-query`
 is `--full` with its check. The installer and `acsetup` never pass them.
 
 **On a large ledger `--full` is refused before the read** (#285 S2, since 0.12.205). When the main
@@ -454,7 +460,10 @@ byte snapshots, repair counts and tail observations are explicitly not applicabl
 
 On an SQLite root, forensics open/events/chain/tail/repairs/performance open the
 ledger with the same record authentication but read no artifact material; open
-reports `artifact_material_complete` as `null`. Stability, task-evidence and export
+reports `artifact_material_complete` as `null`. Of a ledger some of whose records were
+reclaimed, open and export also say what was not told and not checked, as `verify`'s
+receipt does (`reclaimed_unreadable_segments`, `retention_unchecked`, since 0.12.206;
+[ledger-observer.md](ledger-observer.md) §11.12). Stability, task-evidence and export
 verify each artifact separately. An artifact whose file does not exist (Workflow #375
 R5b: a frame deleted by hand) is listed once in `material_missing` (export: a
 `material_missing:` line) and is neither a failure nor a gap; the reports and the

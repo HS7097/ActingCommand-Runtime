@@ -2753,7 +2753,7 @@ tests = [
 ]
 incident = ["#285 S2"]
 
-# The OCR of a saved frame whose closed source ledger is without some records (#285 R2, since 0.12.206; contracts/ledger-observer.md section 11.12): with two records before the frame's and the one its declared prefix ends with reclaimed, the frame's three records are found by their sequences and the OCR completes; with the same records lost the source is refused with sequence_discontinuity and the host goes on
+# The OCR of a saved frame whose closed source ledger is without some records (#285 R2, since 0.12.206; contracts/ledger-observer.md section 11.12): with two records before the frame's and the one its declared prefix ends with reclaimed, the frame's three records are found by their sequences and the OCR completes; with the same records lost, in either format of the ledger, the source is refused with sequence_discontinuity and the host goes on
 [[gate]]
 coverage = "Y"
 tests = [
