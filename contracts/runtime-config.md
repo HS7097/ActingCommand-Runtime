@@ -1662,7 +1662,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 | `install.hold_after_start` | boolean | `true` | a composite update ends held (INST-2) |
 | `install.hot.idle_wait_ms` | milliseconds `0..=3600000` | `600000` | hot placement's idle wait (INST-4) |
 | `install.rollback.open_margin_ms` | milliseconds `0..=600000` | `20000` | the rollback gate's open-time part |
-| `install.guard.min_available_memory_mb` | integer `0..=1048576` | `10000` | guard `memory` (INST-2) |
+| `install.guard.min_available_memory_mb` | integer `0..=1048576` | `2000` (`10000` until 0.12.204) | guard `memory` (INST-2) |
 | `install.guard.before_next_start_ms` | milliseconds `0..=86400000` | `900000` | guard `schedule_near`, informational: what is due within it is listed, never refused (INST-2; Alice's decision 75 of 10-27) |
 | `install.guard.blocked_windows` | list | `[]` | **retired in revision 18** (since v0.12.19, Alice's decision 75 of 10-27): accepted when it is a list, no effect; every installer command notes it (below) |
 | `install.guard.adb_timeout_ms` | milliseconds `1000..=60000` | `15000` | guard `adb` (INST-2) |
@@ -1677,7 +1677,7 @@ v0.12.19, Workflow #421 INST-2) adds the keys marked "revision 18" below and ret
 | `install.start.sample_interval_ms` | milliseconds `1000..=600000` | `30000` | how often the installer's start journals a progress sample: the start log's size, the starting Runtime's reads (INST-2, revision 18, since v0.12.19) |
 | `install.start.stall_after_ms` | milliseconds `60000..=3600000` | `720000` | the stall rule's detection: a start log that did not grow for this long is the caveat `start_stalled`; nothing is killed (INST-2, revision 18, since v0.12.19) |
 | `install.start.stall_read_bytes` | integer `0..=1099511627776` | `53687091200` | the stall rule's detection: a starting Runtime that read more than this before it was ready is the caveat `start_stalled`; nothing is killed (INST-2, revision 18, since v0.12.19) |
-| `install.start.memory_wait_ms` | milliseconds `0..=3600000` | `120000` | how long a start attempt waits for guard `memory` to pass (the pages of a Runtime that just stopped are released over time) before it refuses (INST-2 fix round 1, revision 18, since v0.12.19) |
+| `install.start.memory_wait_ms` | milliseconds `0..=3600000` | `30000` (`120000` until 0.12.204) | how long a start attempt waits for guard `memory` to pass (the pages of a Runtime that just stopped are released over time) before it refuses (INST-2 fix round 1, revision 18, since v0.12.19) |
 | `install.stop.busy_wait_ms` | milliseconds `0..=3600000` | `300000` | how long the hold waits for an instance's queued requests to clear when the Runtime refuses its pause, before it pauses it again once (a run in flight is left to the pause's own drain) (INST-2 fix round 1, revision 18, since v0.12.19); it never makes the pause step outlast `install.stop.drain_timeout_ms`: the wait is cut at the end of the step's drain, and the pause sent again asks only for what is left of it (HOLD-WAIT fix round 1) |
 
 A child still running at its `install.child.*` deadline is left running, never killed (the

@@ -1585,6 +1585,14 @@ tests = [
 ]
 incident = ["#374"]
 
+# The install section's defaults as the defaults file ships them (contracts/runtime-config.md, "The install section"), since 0.12.205 2000 MB for the memory guard and 30000 ms for a start's wait for it; a value out of range and an unknown member are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::install::tests::inst1_it_14_the_install_section_defaults_apply_and_bad_members_are_refused",
+]
+incident = ["#374"]
+
 # gate_color_evidence: the evidence of the two color judgements (`ledger` 19; the coordinator's rulings of 12-26, question 1; contracts/component-interfaces.md, the ledger row of revision 19; contracts/task-diagnostic-stream.md, the `target` row), shape and reader only, no writer: a target row without `color_share` and `color_compare` is byte for byte the literal a Runtime of revision 18 writes and reads back to itself (c1); a row with the share, with the comparison in luma and with the one per channel reads back typed and writes the same bytes (c2); in each a member too many, a member of the other measure and a missing one are refused, and an unknown measure (c3).
 [[gate]]
 coverage = "Y"

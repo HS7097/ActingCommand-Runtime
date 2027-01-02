@@ -4821,3 +4821,20 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_434_lab3::deploy_steps_in_order",
 ]
 incident = ["#374"]
+
+# The post-start checks' row ready shows how long the start took as the Runtime's report says it (Workflow #374, since 0.12.205, runtime-client 55; contracts/install-cli.md, "The post-start checks"), judged by nothing, and has no such member where the report has none.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_4_each_post_start_check_passes_and_fails",
+]
+incident = ["#374"]
+
+# A start no longer waits for free memory a small machine never has (since 0.12.205, the owner's ruling that available memory is no gate; contracts/runtime-config.md, install.guard.min_available_memory_mb 2000 and install.start.memory_wait_ms 30000, 10000 and 120000 before): on the fake clock a machine with 5 000 MB available starts at once with no wait noted, one with 1 000 MB is refused after the 30 s; before a stop the running Runtime's working set still counts as available, and the start still waits for pages that come back (f_6).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_3_start_refuses_low_memory_reaches_readiness_and_leaves_a_timed_out_start_running",
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_f_6_memory_counts_the_runtime_waits_at_the_start_and_its_ack_is_the_stops_only",
+]
+incident = ["#374"]

@@ -445,9 +445,13 @@ fn inst2_d_3_start_refuses_low_memory_reaches_readiness_and_leaves_a_timed_out_s
         json!({"install": {"start": {"ready_timeout_ms": 60_000}}}),
     );
 
-    // Memory below `install.guard.min_available_memory_mb` (10 000 MB): nothing is spawned.
-    host.memory_mb.set(5_000);
+    // Memory below `install.guard.min_available_memory_mb` (2 000 MB since 0.12.205) for all of
+    // `install.start.memory_wait_ms` (30 s since then): nothing is spawned.
+    host.memory_mb.set(1_000);
+    let asked_at = host.now_unix_ms();
     let refused = run(&host, &["start", "--root", word(&root)]);
+    let waited_ms = host.now_unix_ms() - asked_at;
+    assert!((30_000..60_000).contains(&waited_ms), "{waited_ms}");
     assert_refused(&refused, "install_start", "guard_failed");
     assert_eq!(
         refused.outcome.value("install_guards"),
@@ -455,14 +459,19 @@ fn inst2_d_3_start_refuses_low_memory_reaches_readiness_and_leaves_a_timed_out_s
     );
     assert!(calls(&host).is_empty(), "{:?}", calls(&host));
 
-    // Ready 3 s after the spawn, on the fake clock.
-    host.memory_mb.set(64_000);
+    // Ready 3 s after the spawn, on the fake clock; a machine with 5 000 MB available, which
+    // waited two minutes before every start until 0.12.204, waits for no memory.
+    host.memory_mb.set(5_000);
     host.runtime
         .starts
         .borrow_mut()
         .push_back(FakeStart::Ready { after_ms: 3_000 });
     let started = run(&host, &["start", "--root", word(&root)]);
     assert_done(&started, "install_start");
+    let memory = &started.members["start"]["attempts"][0]["memory"];
+    assert_eq!(memory["result"], "pass", "{memory}");
+    assert_eq!(memory["values"]["available_mb"], 5_000, "{memory}");
+    assert_eq!(memory["values"].get("waited_ms"), None, "{memory}");
     let ready_ms = started.members["start"]["ready_ms"]
         .as_u64()
         .expect("ready_ms");
@@ -1541,13 +1550,13 @@ fn inst2_f_6_memory_counts_the_runtime_waits_at_the_start_and_its_ack_is_the_sto
     let host = FakeHost::new(&temp.path().join("work"));
     let root = prepared(temp.path(), "memory", &host, json!({}));
     host.runtime.boot(&["node.a"]);
-    // 8 000 MB available and 4 000 MB the running Runtime releases: 12 000 against 10 000. After
+    // 1 200 MB available and 4 000 MB the running Runtime releases: 5 200 against 2 000. After
     // the stop the pages come back over two more reads.
-    host.memory_mb.set(8_000);
+    host.memory_mb.set(1_200);
     host.working_set_mb.set(Some(4_000));
     host.memory_reads
         .borrow_mut()
-        .extend([8_000, 6_000, 7_000, 12_000]);
+        .extend([1_200, 600, 900, 5_200]);
     let answer = composite(&host, &root, "deploy-f6", &[]);
     assert_done(&answer, "install_update_apply");
     let journal = journal_of(&root, &operation_id(&answer));
@@ -1562,7 +1571,7 @@ fn inst2_f_6_memory_counts_the_runtime_waits_at_the_start_and_its_ack_is_the_sto
         "{memory}"
     );
     assert_eq!(
-        answer.members["start"]["attempts"][0]["memory"]["values"]["available_mb"], 12_000,
+        answer.members["start"]["attempts"][0]["memory"]["values"]["available_mb"], 5_200,
         "{answer:?}"
     );
 
@@ -1571,7 +1580,7 @@ fn inst2_f_6_memory_counts_the_runtime_waits_at_the_start_and_its_ack_is_the_sto
     let host = FakeHost::new(&temp.path().join("work-ack"));
     let root = prepared(temp.path(), "memory-ack", &host, json!({}));
     host.runtime.boot(&["node.a"]);
-    host.memory_mb.set(5_000);
+    host.memory_mb.set(1_000);
     let answer = composite(&host, &root, "deploy-f6", &["--ack-guard", "memory"]);
     assert_refused(&answer, "install_update_apply", "guard_failed");
     assert_eq!(
@@ -2640,7 +2649,7 @@ fn inst_undo_edge_5_a_failed_start_counts_only_when_a_process_spawned() {
     assert_undo_refused_unchanged(&host, &root, &operation_id(&answer));
 
     let (host, root) = undo_edge_root(&temp, "memory", json!({}), &one_way_target());
-    host.memory_mb.set(5_000);
+    host.memory_mb.set(1_000);
     let answer = composite(
         &host,
         &root,
