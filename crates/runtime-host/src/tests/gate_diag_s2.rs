@@ -52,7 +52,7 @@ use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage, i
 use crate::host::DECLARATIONS_READ_FOR_TEST;
 use crate::pack_admission::PackAdmissionHold;
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Outcome, RemedyProblem};
 use actingcommand_contract::{
     EventLinksDraft, FactValue, PolicyConditionSettlement, PolicyFailureRecord,
     PolicyJournalDispatchRecord, RuntimePayload, scheduled_failure_code_str,
@@ -278,9 +278,11 @@ const SHAPE_TASKS: u64 = 9;
 const SHAPE_PAIRS: u64 = SHAPE_INSTANCES * SHAPE_TASKS;
 /// The histories: the rounds of the pairs' runs before their latest one, and the capture records
 /// after it. Even the short one holds more old records than the last page of a walk or of a look
-/// back takes, so that both reports read the same rows.
-const SHORT_HISTORY: (u64, u64) = (2, 1_000);
-const LONG_HISTORY: (u64, u64) = (8, 4_000);
+/// back takes, so that both reports read the same rows: a look back takes 64 dispatches of a task,
+/// two rounds of it, and one that reached the first round would read the ledger's first record, whose
+/// check reads one row less than any other's, for no record is before it.
+const SHORT_HISTORY: (u64, u64) = (3, 1_000);
+const LONG_HISTORY: (u64, u64) = (12, 4_000);
 
 /// The SQLite steps and rows of a report on a root of the large shape whose pairs ran
 /// `earlier_rounds` times before their latest run and whose ledger goes on with `later_records`
@@ -367,10 +369,16 @@ fn diag_s2_c_the_reports_work_follows_its_pairs_and_not_the_ledgers_length() {
     );
 }
 
-/// The outcome of a remedy round's stop: its text values are not needed, for the entry then names
-/// its record alone.
-fn stop() -> Outcome {
+/// The outcome of the stop of a remedy round of [`REPEATED`], with the values its code requires.
+fn stop(round: &str) -> Outcome {
     Outcome::new(PolicyCode::PolicyRemedyUnchosen)
+        .task_id(REPEATED)
+        .instance_id(POLICY_INSTANCE_ALIAS)
+        .decision_id(format!("decision.diag-s2.{round}"))
+        .outcome_key("fixture_blocked")
+        .need("fixture_need")
+        .remedy_problem(RemedyProblem::NoChoice)
+        .remedy_inputs_digest(format!("sha256:{}", "a".repeat(64)))
 }
 
 /// A closed state root whose pairs ran for the last time ten days before its head, with a daemon
@@ -434,7 +442,7 @@ fn aged_root(started_at_unix_ms: u64) -> TempDir {
             NOW_UNIX_MS - hours * HOUR_MS,
             &format!("signal:remedy:stopped:{round}"),
             REPEATED,
-            stop(),
+            stop(round),
         );
     };
     signal(239, "ten-days");
@@ -569,7 +577,8 @@ fn assert_unread_is_named(report: &Value, complete: &Value, ahead: u64) {
         for row in part.as_array().into_iter().flatten() {
             assert!(
                 of_whole.iter().any(|known| {
-                    known["task_id"] == row["task_id"] && known["signal_id"] == row["signal_id"]
+                    known["task_id"] == row["task_id"]
+                        && known["recorded_sequence"] == row["recorded_sequence"]
                 }),
                 "{ahead}: {table}: {report:#}"
             );
@@ -625,25 +634,21 @@ fn diag_s2_e_an_old_pair_is_found_by_the_indexes_and_old_signals_are_not_read() 
     assert_eq!(latest - previous, 4 * 7, "the pair's own run: {report:#}");
     assert_eq!(unrecorded["previous"], Value::Null, "{report:#}");
 
-    let rounds = |report: &Value| {
+    let stopped_at = |report: &Value| {
         report["remedies"]
             .as_array()
             .unwrap_or_else(|| panic!("the remedy stops: {report:#}"))
             .iter()
             .map(|stop| {
-                stop["signal_id"]
-                    .as_str()
-                    .expect("a record's id")
-                    .to_owned()
+                stop["recorded_at_unix_ms"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("a stop that reads back: {report:#}"))
             })
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        rounds(&report),
-        [
-            "signal:remedy:stopped:one-day",
-            "signal:remedy:stopped:sixty-hours"
-        ],
+        stopped_at(&report),
+        [NOW_UNIX_MS - 24 * HOUR_MS, NOW_UNIX_MS - 60 * HOUR_MS],
         "{report:#}"
     );
     assert_eq!(
@@ -659,8 +664,8 @@ fn diag_s2_e_an_old_pair_is_found_by_the_indexes_and_old_signals_are_not_read() 
     // The latest start lies within them: the last 48 h are read, before the start too.
     let report = report_within(&aged_root(NOW_UNIX_MS - HOUR_MS), whole());
     assert_eq!(
-        rounds(&report),
-        ["signal:remedy:stopped:one-day"],
+        stopped_at(&report),
+        [NOW_UNIX_MS - 24 * HOUR_MS],
         "{report:#}"
     );
 }
@@ -766,7 +771,7 @@ fn outcome_of(end: End, count: u16, at_unix_ms: u64, decision_id: &str) -> Polic
         }
     }
     if end == End::Maintenance {
-        failure.outcome = Outcome::new(MaintenanceCode::RunEnded);
+        failure.outcome = Outcome::new(MaintenanceCode::RunEnded).page_id("fixture/maintenance");
         failure.failure_identity = Some(not_accumulating("contained_task_maintenance"));
         failure.condition = Some(PolicyConditionSettlement {
             refunded: true,
@@ -804,7 +809,7 @@ fn diag_s2_f_a_lagging_run_index_tells_nothing_of_a_pair_and_never_shows_it_lift
     let late_links = appender.run_links();
     let late = "decision.diag-s2.late";
     let intent_sequence = appender.intent(at(2), &late_links, pair, late);
-    let refused = appender.refusal(at(2), &late_links);
+    let refused = appender.refusal(at(2), &late_links, pair);
     let execution = appender.execution(
         &late_links,
         FixtureRun {
@@ -988,7 +993,11 @@ impl Mix {
         let pair = &mut self.pairs[run.pair];
         let count = pair.failures.settle(run.end);
         if run.end == End::Late {
-            self.appender.refusal(run.at_unix_ms, &run.links);
+            self.appender.refusal(
+                run.at_unix_ms,
+                &run.links,
+                (pair.task_id.as_str(), pair.instance_id.as_str()),
+            );
         }
         let execution = self.appender.execution(
             &run.links,

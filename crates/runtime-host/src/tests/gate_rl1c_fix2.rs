@@ -335,9 +335,15 @@ impl Appender {
         )
     }
 
-    /// The record of a start that refused to settle the run with the links `links`
+    /// The record of a start that refused to settle the run with the links `links`, a run of the pair
+    /// (`task_id`, `instance_id`), which the outcome names as its code requires
     /// (`policy_settlement_dispatch_unsettled`); its sequence.
-    pub(super) fn refusal(&self, at_unix_ms: u64, links: &EventLinksDraft) -> u64 {
+    pub(super) fn refusal(
+        &self,
+        at_unix_ms: u64,
+        links: &EventLinksDraft,
+        (task_id, instance_id): (&str, &str),
+    ) -> u64 {
         const AT: HostLocation = HostLocation::HoldUnsettledDispatches;
         self.append(
             at_unix_ms,
@@ -346,7 +352,9 @@ impl Appender {
             RuntimePayloadDraft::failed(
                 DiagnosticCode::RuntimeDiagnostic,
                 EffectDisposition::NotPerformed,
-                Outcome::new(HostCode::PolicySettlementDispatchUnsettled),
+                Outcome::new(HostCode::PolicySettlementDispatchUnsettled)
+                    .task_id(task_id)
+                    .instance_id(instance_id),
                 DiagnosticDetailDraft::new("fixture", AT, "runtime_host", AT.as_str()),
                 AuditInput::new(),
             )
