@@ -3112,7 +3112,8 @@ reported in `config.parameters.agent_wake`, and the keys are `hidden` in the con
 `actingd-config` revision 25 (Workflow #432 AGT-2b, 0.12.38) adds a rule's `on.at_minute_of_day` and
 `on.utc_offset_minutes`, the time of a `daily_summary` rule, inside the list `agent_wake.rules`; no
 key is added. Revision 82 (#285 S12, 0.12.205) adds the word `storage_low` to a rule's `on.kinds`; no
-key is added.
+key is added. Revision 83 (since 0.12.205) adds nine words of a rule's `on.kinds` there, the kinds of
+what went wrong; no key and no default is added.
 - The Runtime compares package ids for equality only; no store is named in code, defaults or
   tests. The operator adds the official store's package id once Alice confirmed it (question 95).
 

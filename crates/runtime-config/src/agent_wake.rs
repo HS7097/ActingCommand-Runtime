@@ -101,6 +101,27 @@ pub const KIND_DAILY_SUMMARY: &str = "daily_summary";
 pub const KIND_STORAGE_LOW: &str = "storage_low";
 /// A person's test of the delivery.
 pub const KIND_DELIVERY_TEST: &str = "delivery_test";
+// Interface anchor `actingd-config` revision 83 (contracts/component-interfaces.md): a Runtime before
+// it refuses a rule that names one of the nine kinds below (`kind_unknown`); a file that names none
+// keeps its revision. Since 0.12.205; `contracts/agent-wake.md`, "What went wrong, by kind".
+/// An instance's standby package was set aside.
+pub const KIND_STANDBY_SET_ASIDE: &str = "standby_set_aside";
+/// A device of several could not be moved to the member it is told to rest on.
+pub const KIND_REST_HERE_FAILED: &str = "rest_here_failed";
+/// The application such a move had stopped did not come back.
+pub const KIND_APPLICATION_NOT_BACK: &str = "application_not_back";
+/// A realtime takeover was handed over, or reached its deadline, and its battle was not seen running.
+pub const KIND_TAKEOVER_UNRESUMED: &str = "takeover_unresumed";
+/// The switch before an instance's runs keeps failing and waits for a person.
+pub const KIND_SWITCH_FAILING: &str = "switch_failing";
+/// The Runtime is up again after a crash, or up with another build. It is no instance's.
+pub const KIND_RUNTIME_STARTED: &str = "runtime_started";
+/// The disk capacity gate closed: nothing new is let in. It is no instance's.
+pub const KIND_DISK_GATE_CLOSED: &str = "disk_gate_closed";
+/// The start left an instance without its emulator.
+pub const KIND_EMULATOR_WITHHELD: &str = "emulator_withheld";
+/// Something waits for a person, other than a fence and a failing switch, which have their kinds.
+pub const KIND_AWAITING_PERSON: &str = "awaiting_person";
 /// The kinds a rule may name: configuration and body words, closed here and not the ledger's
 /// `AgentWakeKind`.
 pub const KINDS: &[&str] = &[
@@ -110,6 +131,15 @@ pub const KINDS: &[&str] = &[
     KIND_DAILY_SUMMARY,
     KIND_STORAGE_LOW,
     KIND_DELIVERY_TEST,
+    KIND_STANDBY_SET_ASIDE,
+    KIND_REST_HERE_FAILED,
+    KIND_APPLICATION_NOT_BACK,
+    KIND_TAKEOVER_UNRESUMED,
+    KIND_SWITCH_FAILING,
+    KIND_RUNTIME_STARTED,
+    KIND_DISK_GATE_CLOSED,
+    KIND_EMULATOR_WITHHELD,
+    KIND_AWAITING_PERSON,
 ];
 
 /// The word of a rule's `instances` that matches every instance.

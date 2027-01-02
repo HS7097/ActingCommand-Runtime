@@ -3309,7 +3309,7 @@ impl RuntimeHost {
             stages.end(StartStage::Recovery);
 
             shared.check_install_preparation()?;
-            append_runtime_start_event(
+            let started = append_runtime_start_event(
                 &shared.ledger,
                 &shared.events,
                 &config.state_root,
@@ -3466,6 +3466,9 @@ impl RuntimeHost {
             // `unknown` and is never sent again. A record this build cannot read never stops a
             // start.
             shared.restore_agent_wake()?;
+            // Since 0.12.205: with a rule that names `runtime_started`, this start is a candidate itself
+            // after a crash or with another build; nothing without one.
+            shared.offer_start_wake(&started, takeover, config.runtime_commit.as_deref())?;
             // Workflow #369 E3 (coordinator ruling on #670, safety net): each dispatch the start
             // could not settle is recorded and its instance paused, after the persisted pauses
             // are restored and before any instance is prepared. Incident 12-27: it waives the reply

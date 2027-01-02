@@ -83,7 +83,8 @@ A rule is `{id, on: {kinds, codes?, at_minute_of_day?, utc_offset_minutes?}, ins
 cooldown_ms, daily_cap}`. `id` is 1 to 64 bytes of letters, digits, `_` and `-`. `kinds` come from
 the closed list `ladder_exhausted`, `instance_fenced`, `run_failed`, `daily_summary`,
 `storage_low` (#285 S12, since 0.12.205; `actingd-config` revision 82),
-`delivery_test` and (HELD, not built yet; Workflow #438 HELD-2) `task_held`; these are
+`delivery_test`, the nine kinds of "What went wrong, by kind" below (since 0.12.205;
+`actingd-config` revision 83) and (HELD, not built yet; Workflow #438 HELD-2) `task_held`; these are
 configuration words, not the ledger's `AgentWakeKind`. A Runtime before HELD-2 refuses a rule that
 names `task_held` (`agent_wake_config_invalid`, `kind_unknown`), so the word raises `actingd-config`
 ([component-interfaces.md](component-interfaces.md), "Planned: Workflow #438 HELD"). `codes` applies to
@@ -161,6 +162,30 @@ The worker's own codes (`agent_wake_*`) and `agent_budget_exhausted` are never c
 delivery failure or a used-up budget cannot make a wake. `daily_summary` is no record's kind: its
 rule's clock makes it ("The daily summary").
 
+**What went wrong, by kind** (since 0.12.205). What a takeover or a rest left undone, and what stops
+the Runtime's own work. None is on by default: a rule names each, and until one does nothing is
+recorded, written or sent for it. None needs `codes`, which stay `run_failed`'s alone.
+
+| Kind | Word | Its codes | One matter |
+|---|---|---|---|
+| `standby_set_aside` | 待机搁置 | `instance_idle_standby_set_aside`: an instance's standby package did not leave it on its screen | the package's failures in a row; the first wakes |
+| `rest_here_failed` | 设备未挪 | `instance_idle_rest_here_set_aside`: a device of several could not be moved to the member it is told to rest on | its failures in a row, until a run of that member succeeds; the first recorded wakes |
+| `application_not_back` | 应用未回 | `instance_idle_rest_here_not_back`: the application such a move had stopped was not put back | from that stop until the application is stopped anew, which says that it had come back |
+| `takeover_unresumed` | 代打未续 | `realtime_hand_over_unresumed`: a realtime takeover ended and its battle was not seen running, by a request (its own record) or at the deadline (the cause of `realtime_hand_over_at_deadline`) | the takeover |
+| `switch_failing` | 切换失败 | `instance_switch_failing_awaiting_person` | the series, told once |
+| `runtime_started` | 重新启动 | `runtime_started_after_crash`: the Runtime before this one never closed: it was killed or crashed, the power went, it gave a ledger write up, which ends the process, or its close was not clean. One that met a fatal error of its own and then closed counts as closed; `runtime_started_after_update`: it had closed, and this one is another build | the start; its trigger is the start's own record, `runtime.takeover` or `runtime.started` |
+| `disk_gate_closed` | 磁盘停派 | `capacity_gate_closed` | the closing, until the gate opens |
+| `emulator_withheld` | 缺模拟器 | the code the start refused the instance's entry with (`instance_discovery_no_match`, `_ambiguous`, `_conflict`), or `emulator_name_mismatch`, at a start and while the Runtime runs | the emulator: the applications of one device recorded within `delivery.coalesce_ms` of the first are one wake, the others in `related`, unless a rule covers one of them and not the first; one recorded later is a wake of its own |
+| `awaiting_person` | 等人处理 | `instance_unavailable_awaiting_person`, `instance_entry_blocked_awaiting_person`, `instance_entry_task_failing_awaiting_person`, `policy_evaluation_awaiting_person`, and a run that ended on a page only a person can deal with (`contained_task_person_required`, a `run_failed` candidate besides) | each is told once; the page for as long as the instance's wait lasts; `instance_unavailable_awaiting_person` is the device's, one wake for its applications as `emulator_withheld` is. A fence and a failing switch have their own kinds |
+
+`runtime_started`, `disk_gate_closed` and `policy_evaluation_awaiting_person` are the Runtime's own and
+have no instance link, which the first triggers need: a rule that names the kind gets them whatever its
+`instances` covers, and their row, body and message name no instance. A start begins every matter anew; within a rule's `cooldown_ms` the same
+code of the same instance is held all the same, and a matter whose one record a cool-down or a cap held
+is not told later. A plain restart of the same build wakes no one. What a start compares its build with
+is the runtime fact `host.agent_wake_build`, which only a start with a rule that names
+`runtime_started` writes; so the first such start tells no update.
+
 **Rules.** A rule matches a candidate of one of its `kinds` on an instance its `instances` covers;
 `run_failed` also needs the candidate's code in the rule's `codes`: no list, no wake. A candidate no
 rule matches is dropped and not counted. A `task_held` rule (HELD, not built yet; HELD-2; settled
@@ -178,9 +203,13 @@ rule that names both `run_failed` and `task_held` reads its one list for both.
 **Coalescing.** One instance's matched candidates are gathered for `delivery.coalesce_ms` from the
 first one (0: those taken in the same pass). Then each channel receives at most one wake: of the rules
 that send to it, the one whose matched candidate is the strongest (`ladder_exhausted`, then
-`instance_fenced`, then `run_failed`, then, the weakest (HELD, not built yet), `task_held`; the
-earlier one on a tie, then the rule written first). The
-burst's other candidates are listed in the body's `related` as `{kind, event_id, code}`. A ladder's
+`instance_fenced`, then `run_failed`, then `storage_low` and the kinds of what went wrong, one as
+strong as the other, then, the weakest (HELD, not built yet), `task_held`; the
+earlier one on a tie, then the rule written first). Since 0.12.205 what a guard below holds is left out
+before that choice, so a held candidate takes no other one of its burst with it. The Runtime's own
+matters are gathered together, as one instance's are. The
+burst's other candidates, held ones among them, are listed in the body's `related` as
+`{kind, event_id, code}`. A ladder's
 end followed by its fence's wait for a person is therefore one wake; the burst is by instance, not by
 correlation, because the person-wait record has fresh links. A burst holds at most
 `delivery.queue_capacity` candidates; past that a stronger one takes the weakest one's place, and the
@@ -196,8 +225,8 @@ restart forgets none of them:
 3. **Budget:** at most `budget.daily_cap` wakes per local day over all rules.
 
 A day is the **host's local day**: the machine's zone at that instant, daylight saving time included.
-A held candidate is counted in `suppressed_today` and never recorded. A person's test skips the
-guards and counts toward no cap.
+Each held candidate is counted in `suppressed_today`, once for a channel unless another rule's wake
+there is of it, and never recorded. A person's test skips the guards and counts toward no cap.
 
 **A used-up cap is said once a day.** The wake that fills a rule's cap, or the budget, writes one
 `agent_budget_exhausted` (a warning with no instance link: `config_key` `agent_wake.rules` with
@@ -210,7 +239,8 @@ candidates wait in the queue.
 
 **The body of an automatic wake** carries `rule`, `instance_alias`, `trigger` (the record's type, id,
 sequence and links, its outcome codes only) and `related`, and `next_reads`: for a failed run first
-`ac_get_run` with the run's request id, then `ac_events` with the instance and `after_sequence` just
+`ac_run_show` with the run's request id as `id` (until 0.12.204 `ac_get_run`, a tool no MCP server
+serves any more), then `ac_events` with the instance, where there is one, and `after_sequence` just
 before the burst's first record. For a `storage_low`: first `ac_status` with the section `storage`, then
 `ac_events` with no instance. For a held record (HELD, not built yet): first `ac_schedule` with
 the instance (the not-run explanation of that instance, whose row carries the hold's
@@ -282,8 +312,9 @@ ActingCommand to <channel>
   `daily_summary` 今日汇总, `storage_low` 空间不足, `delivery_test` 发送测试, and (HELD, not built yet) `task_held` 任务滞留,
   four characters as the others, so the floor of every channel is unchanged. A build before HELD-2
   that meets an open row of kind `task_held` (after a rollback) closes it `failed` with the problem
-  `kind_unknown`, loudly (`agent_wake_delivery_failed`). A wake with no instance omits the alias:
-  `发送测试 正文 <path>`. A daily summary names its date there: `今日汇总 2026-11-03 正文 <path>`.
+  `kind_unknown`, loudly (`agent_wake_delivery_failed`). The words of "What went wrong, by kind" are four
+  characters too, and a build before 0.12.205 closes an open row of theirs in the same way. A wake with
+  no instance omits the alias: `发送测试 正文 <path>`. A daily summary names its date there: `今日汇总 2026-11-03 正文 <path>`.
 - **The limit counts the whole message in Unicode scalars,** header included.
 - **Only the alias (a summary's date) is ever cut,** ending in `…`; the body holds it whole. With no
   room for a space and the mark it goes altogether. The kind word and the path are never cut.
@@ -309,7 +340,7 @@ SHA-256 and the counts, never the body's or the message's text.
                "code": "…", "category": "…",
                "outcome": { "…": "the outcome envelope, codes only" } },
   "related": [ { "kind": "run_failed", "event_id": "…", "code": "…" } ],
-  "next_reads": [ { "tool": "ac_get_run", "args": { "handle": "<request_id>" } } ],
+  "next_reads": [ { "tool": "ac_run_show", "args": { "id": "<request_id>" } } ],
   "dropped": [] }
 ```
 

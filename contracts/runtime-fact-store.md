@@ -983,6 +983,14 @@ the backend self-check facts (source `device-proxy` or `capture`).
   *Each further row*, fourteen at most, is an earlier reading the growth is measured from: `at_unix_ms`,
   `database_bytes` and, where the materials lay on the same volume and were counted, `materials_bytes`.
   A reader passes over a member it does not know. No row names a path, an instance or a game.
+- `host.agent_wake_build` (since 0.12.205; [agent-wake.md](agent-wake.md), "What went wrong, by kind")
+  — runtime scope, a text, no lifetime, source `runtime`: the commit of the build that ran last, as a
+  start notes it whose `agent_wake` section has a rule that names `runtime_started`, when it knows its
+  build and another or none is noted. Without such a rule nothing writes or reads it. The next such
+  start compares its own build with it and wakes the rule when they differ. It is not in the default
+  `tag.workbench_patterns`, whose list is every installation's: today's start replays it with the
+  program facts, and one that loads only tagged facts would find none and tell no update. A value of
+  another shape counts as none.
 - `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
   coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
   `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source

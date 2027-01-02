@@ -24727,6 +24727,38 @@
       "common_causes": "Preparing a wake brought the applicable daily row count to the configured cap.",
       "handling": "Use config_key, limit_count and any label to identify the exhausted budget. Check delivery separately and wait for renewed allowance before expecting more automatic wakes."
     },
+    "runtime_started_after_crash": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. A Runtime that met a fatal error of its own and then closed is none of these: the start after it does not have this code. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.takeover. No record of the ledger has it as its outcome.",
+      "common_causes": "A process ended by hand or by the watchdog's restart, a power loss, a restart of the machine that did not wait for the Runtime to close, a ledger write given up, which ends the process at once, or a close that could not confirm that its resources were released.",
+      "handling": "The Runtime runs: read its status first. Then read the ledger's records just before the trigger and the daemon's log of the run before it for what ended it. Nothing has to be started again; work that was under way is settled by the start."
+    },
+    "runtime_started_after_update": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Runtime is up with another build than the last start that looked, after one that had closed. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.started. The build a start compares with is the runtime fact host.agent_wake_build, which only a start with such a rule writes. No record of the ledger has this code as its outcome.",
+      "common_causes": "A release was installed, or the one before it was put back.",
+      "handling": "Nothing has to be done. Read the status to see that the Runtime works as expected with the new build."
+    },
     "recovery_ladder_drill_already_running": {
       "category": "error",
       "ladder_class": "none",
@@ -27811,10 +27843,10 @@
         "alias": "required",
         "due_at_unix_ms": "required"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.196",
-      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed. Since 0.12.197 also of a takeover that its deadline handed over: there is no request then, so it is the cause of the application's realtime_hand_over_at_deadline and one line in the daemon's log.",
+      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed. Since 0.12.205 it is also one runtime.lifecycle_observed record of severity warning under the instance and that request, unless the takeover's deadline replaced the holds first. Since 0.12.197 also of a takeover that its deadline handed over: there is no request then, so it is the cause of the application's realtime_hand_over_at_deadline and one line in the daemon's log.",
       "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed). At a deadline also a failure before anything was seen: no frame could be captured, or the package did not load.",
       "handling": "Do not hand the takeover over again: it is over. The Runtime looks at the game every scheduling.realtime.look_interval_ms and presses the resume of a paused battle again while rounds of scheduling.realtime.resume_rounds are left. To end it sooner, bring the game out of the battle by hand or resume the application's scheduling. If the linked cause repeats, correct the package's pages or the game's realtime.json."
     },

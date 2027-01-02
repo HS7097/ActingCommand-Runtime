@@ -657,6 +657,8 @@ mod gate_agt_1b;
 mod gate_agt_2;
 // Workflow #432 AGT-2b: the daily summary, a timer rule's wake.
 mod gate_agt_2b;
+// Since 0.12.205: the kinds of what went wrong and of the Runtime's own start, one wake a matter.
+mod gate_agt_3;
 // CAP-IDX (since 0.12.27): capture takes the MuMu index from the discovery binding; a shifted
 // port is checked against MuMu's report before capture opens.
 mod gate_cap_idx;

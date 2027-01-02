@@ -4,6 +4,11 @@ use super::*;
 use crate::codes::HostLocation;
 use actingcommand_contract::outcome::Outcome;
 
+/// The detail category of the start's record of an instance without its emulator
+/// ([`HostShared::record_unresolved_emulator`]), by which the wake of it knows the record: its outcome
+/// has the code the entry was refused with.
+pub(super) const UNRESOLVED_EMULATOR_DETAIL: &str = "startup_discovery";
+
 impl RuntimeLifecycleFailureStage {
     /// The stage's registered location: the `stage` of its lifecycle failure's outcome and of
     /// its record's diagnostic detail (Workflow #378 A2-P; the detail kept the dotted
@@ -163,7 +168,7 @@ impl HostShared {
                 EffectDisposition::NotPerformed,
                 refusal.clone(),
                 DiagnosticDetailDraft::new(
-                    "startup_discovery",
+                    UNRESOLVED_EMULATOR_DETAIL,
                     HostLocation::AdbEndpointUnresolved,
                     "mumu_manager",
                     actingcommand_contract::codes::ContractLocation::DiscoverInstances.as_str(),
@@ -736,13 +741,15 @@ impl HostShared {
     }
 }
 
+/// The start's own record: `runtime.started`, or `runtime.takeover` when the Runtime before it never
+/// closed; since 0.12.205 answered, for the wake of a start (`agent_wake/anomalies.rs`).
 pub(super) fn append_runtime_start_event(
     ledger: &GlobalLedger,
     events: &RuntimeEvents,
     state_root: &Path,
     takeover: bool,
     device_diagnostic_mode: actingcommand_contract::DeviceDiagnosticMode,
-) -> RuntimeHostResult<()> {
+) -> RuntimeHostResult<PersistedEvent> {
     let payload = RuntimePayloadDraft::start_with_device_diagnostics(
         takeover,
         device_diagnostic_mode,
@@ -759,7 +766,6 @@ pub(super) fn append_runtime_start_event(
     let draft = events.sanitize(draft)?;
     ledger
         .append(draft)
-        .map(|_| ())
         .map_err(|_| ledger_error(HostLocation::AppendRuntimeStart))
 }
 

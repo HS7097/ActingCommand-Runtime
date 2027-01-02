@@ -32,6 +32,23 @@ pub(crate) fn kind_word(kind: &str) -> Option<&'static str> {
         KIND_DAILY_SUMMARY => Some("今日汇总"),
         KIND_STORAGE_LOW => Some("空间不足"),
         KIND_DELIVERY_TEST => Some("发送测试"),
+        other => anomaly_word(other),
+    }
+}
+
+/// Since 0.12.205: the word of each kind of what went wrong, and of the Runtime's own start.
+fn anomaly_word(kind: &str) -> Option<&'static str> {
+    use actingcommand_runtime_config::agent_wake as kinds;
+    match kind {
+        kinds::KIND_STANDBY_SET_ASIDE => Some("待机搁置"),
+        kinds::KIND_REST_HERE_FAILED => Some("设备未挪"),
+        kinds::KIND_APPLICATION_NOT_BACK => Some("应用未回"),
+        kinds::KIND_TAKEOVER_UNRESUMED => Some("代打未续"),
+        kinds::KIND_SWITCH_FAILING => Some("切换失败"),
+        kinds::KIND_RUNTIME_STARTED => Some("重新启动"),
+        kinds::KIND_DISK_GATE_CLOSED => Some("磁盘停派"),
+        kinds::KIND_EMULATOR_WITHHELD => Some("缺模拟器"),
+        kinds::KIND_AWAITING_PERSON => Some("等人处理"),
         _ => None,
     }
 }

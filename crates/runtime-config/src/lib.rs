@@ -412,6 +412,10 @@ mod gate_agt_1a;
 #[cfg(test)]
 mod gate_agt_2b;
 
+// Since 0.12.205: a wake rule's kinds of what went wrong.
+#[cfg(test)]
+mod gate_agt_3;
+
 // #402 HS-1 (register §1.267): the two backend rows and the whole-instance backend check.
 #[cfg(test)]
 mod gate_hs1;

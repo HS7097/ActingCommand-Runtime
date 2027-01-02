@@ -18,6 +18,10 @@
 //! | the resume not pressed, or not confirmed | nothing, or the resume | replaced | completed, `realtime_hand_over_unresumed` the cause, caused by that shortfall |
 //! | no frame could be taken before a press | nothing | stand | that failure |
 //!
+//! Since 0.12.205 `realtime_hand_over_unresumed` of a request is a record of the ledger too
+//! (`device_state_observed`, as every moment of a pause), so that what reads the ledger learns of it
+//! as it does of one at a deadline.
+//!
 //! Holds that stand are released by the caller as they always were (`ResumeScheduling`). Under a
 //! normal takeover the action answers `normal` at once: nothing is read, pressed or replaced.
 //!
@@ -351,6 +355,7 @@ impl HostShared {
         } = judged?;
         let mut run_out = None;
         let mut unwatched = None;
+        let mut replaced_here = false;
         if !judgements.found_no_battle() {
             let pressed = judgements.pressed();
             #[cfg(test)]
@@ -362,6 +367,7 @@ impl HostShared {
                 Ok((begun, warning)) => {
                     run_out = Some(begun);
                     unwatched = warning;
+                    replaced_here = true;
                 }
                 Err(failure) if ends_request(&action, &failure) => return Err(failure),
                 Err(failure) => {
@@ -401,6 +407,20 @@ impl HostShared {
             (Some(first), Some(unwatched)) => Some(first.link(CauseRelation::Secondary, unwatched)),
             (first, unwatched) => first.or(unwatched),
         };
+        // Since 0.12.205 the ledger says it too, under this request's links: the terminal record holds
+        // the answer, not its warning. Where the deadline replaced the holds, its own record says it.
+        if replaced_here
+            && let Some(unresumed) = outcome
+                .as_ref()
+                .filter(|outcome| outcome.is(RealtimeCode::HandOverUnresumed))
+        {
+            self.record_pause_moment(
+                Ok(context
+                    .request
+                    .event_links(Some(instance_id), Some(lease_id), None)),
+                unresumed.clone(),
+            );
+        }
         self.recorded(
             context,
             (instance_id, lease_id, package_id),

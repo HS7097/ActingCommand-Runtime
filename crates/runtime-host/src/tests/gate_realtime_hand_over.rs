@@ -19,7 +19,8 @@
 //! - d: under a normal takeover the action answers `normal` and changes nothing; under none, and under
 //!   a hold still handing the device back, it is refused before anything is looked at.
 //! - e: a resume not pressed, not confirmed, or followed by a failed capture replaces the hold all the
-//!   same: completed, `realtime_hand_over_unresumed` the cause, caused by the shortfall.
+//!   same: completed, `realtime_hand_over_unresumed` the cause, caused by the shortfall, and since
+//!   0.12.205 one record of the ledger with the same outcome; a, whose battle ran, has none.
 //! - f: no frame before any press: the request fails with the capture's own code and the hold stands.
 //! - g: a reader of the pauses never finds A without one while its hold is replaced.
 //! - h: two looks one after another outside the battle end the pause, with one `realtime_battle_left`; one
@@ -298,6 +299,10 @@ fn hand_over_a_a_paused_battle_is_resumed_and_its_hold_replaced_until_a_deadline
     assert_eq!(judgement(&answer).presses, 1);
     assert_eq!(answer.run_out.expect("replaced").instance_aliases, [A]);
     assert!((from + RUN_OUT_MS..=to + RUN_OUT_MS).contains(&due));
+    assert!(
+        moments(&held, RealtimeCode::HandOverUnresumed.as_str()).is_empty(),
+        "nothing fell short"
+    );
     assert_eq!(inputs(&held), [RESUME_TAP]);
     assert_eq!(
         held.host
@@ -498,6 +503,17 @@ fn hand_over_e_a_resume_that_falls_short_replaces_the_hold_and_says_so() {
             capture_fails.is_none(),
             "the failed capture: {warning:?}"
         );
+        // Since 0.12.205 a record of the ledger says it too, once, as one says it at a deadline.
+        let said = moments(&held, RealtimeCode::HandOverUnresumed.as_str());
+        let [said] = said.as_slice() else {
+            panic!("one record: {said:?}");
+        };
+        assert_eq!(said.value("alias"), Some(&json!(A)));
+        assert_eq!(said.value("due_at_unix_ms"), Some(&json!(due)));
+        let [why] = said.causes() else {
+            panic!("the shortfall: {said:?}");
+        };
+        assert_eq!(why.outcome().code().as_str(), shortfall.as_str());
         assert_eq!(inputs(&held), sent);
         assert_eq!(watched(&held), Some((rounds_left, 0)));
         held.close();
