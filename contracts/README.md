@@ -201,6 +201,12 @@ instance, lease, task and run identity and valid lifecycle order. Multiple
 competing single-source records remain ambiguous; no nearest-event selection
 fills an absent edge.
 
+Since 0.12.206 a frame stored for a press on a window's live video is `linked` although it is
+recorded behind the press's intent, and for every press of the same lease on that frame, which is
+stored once: under the request of one of them, and again under a later one's when the first time
+failed. It is told by its own records: written under the request of an input no run sent, while the
+lease of the press held the same instance.
+
 Relations outside a bounded page are `outside_window_or_missing`, and the
 window remains incomplete without declaring those sources absent. Legacy
 intents without provenance remain readable as `not_recorded`. Missing sources
