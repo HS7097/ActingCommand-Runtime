@@ -8123,8 +8123,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
-    /// The registration pin shared by windows and requests. A guarded phone replacement
-    /// seals the old pin under queue order before publishing the new registration.
+    /// The registration pin shared by windows and requests. A change that gives the instance
+    /// another registration seals the old pin under queue order before publishing the new one
+    /// (`HostShared::seal_registrations`).
     window_registration: Arc<OnceLock<()>>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,

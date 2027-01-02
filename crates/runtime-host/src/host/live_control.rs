@@ -530,7 +530,8 @@ impl HostShared {
 
 impl HostShared {
     /// A control can be attached before it queues, or still returning its old target after
-    /// the lease ended. Neither interval is available for a guarded phone replacement.
+    /// the lease ended. Neither interval is available for another registration of the device's
+    /// applications (`HostShared::seal_registrations`).
     pub(super) fn pending_phone_control(&self, instance: InstanceId) -> RuntimeHostResult<bool> {
         Ok(lock(&self.live_controls, CONTROL)?
             .get(&instance)

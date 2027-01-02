@@ -211,7 +211,9 @@ impl HostShared {
             return Err(refuse(refused));
         }
         let ids = members.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        if let Some(refused) = self.seal_phone_bindings(device, alias, &ids, dry_run)? {
+        if let Some(refused) =
+            self.seal_registrations(device, alias, &ids, LastLook::Confirmed, dry_run)?
+        {
             return Err(refuse(refused));
         }
         let Some(links) = links else {

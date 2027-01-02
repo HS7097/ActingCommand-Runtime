@@ -1607,7 +1607,11 @@ emulator the file names, for one renumbered in the vendor's tool; the emulator m
 follows the file alone: an emulator that got another number with the file unchanged, one an entry names by
 its name too, is not followed; what is under its old number then holds the instance
 ([provider-startup.md](provider-startup.md), "The emulator under a number"), which this change ends. Two
-emulators that exchanged their numbers are two entries changed (`not_single_instance`). An apply completes an entry bound by discovery as a start does,
+emulators that exchanged their numbers are two entries changed (`not_single_instance`); without a restart
+they are followed by one change at a time through a third number that no entry names: the first entry to
+it, the second to the number the first left, the first to the one the second left, both paused until the
+last is made. The vendor's tool must report an emulator under the number of each step, the third too. An
+apply completes an entry bound by discovery as a start does,
 from one discovery of the Runtime's own (a dry run looks for nothing): a number or a name it does not
 find, a name several emulators have and a tool that does not answer are `discovery_failed`
 (`instance_discovery_no_match`, `instance_discovery_ambiguous`, `instance_discovery_unavailable` the
@@ -1681,6 +1685,17 @@ The apply leaves what a start of the two files would:
 - **Asleep.** One whose emulator the idle action had stopped still sleeps, and wakes on a phone by its startup
   package alone ([runtime-config.md](runtime-config.md), "What wakes an idle instance"). The emulator left is
   neither started nor stopped.
+
+**A request that comes meanwhile** (since 0.12.205; of a handset bound anew, of a changed emulator and of an
+emulator and a phone; no code is new). The close of the session takes time, and a request may join the
+device's queue in it. What waits is looked at once more after the close, the last question before anything
+is recorded. A person's or a client's request that waits by then refuses the change `instance_not_quiet`:
+the session is closed, everything else is as it was, and the request is served on the device it was asked
+for; ask for the change again after it. With none waiting, no request is taken any more on the word of the
+registration before: one that had named the instance before the change and reaches the queue after that look
+is Denied `runtime_instance_identity_mismatch` (`runtime_busy`), nothing of it sent to either device, and
+asked again it goes to the device of after. The routine entries the quiet lets wait keep or lose their
+place as the change says.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
