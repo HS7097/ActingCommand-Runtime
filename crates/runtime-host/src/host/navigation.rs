@@ -300,6 +300,7 @@ impl RuntimeContainedTask<'_> {
         let required_pages = prepared
             .navigation_entry_pages()
             .ok_or_else(entry_pages_missing)?;
+        self.first_entry_pages = Some(required_pages.clone());
         self.retain_entry_scene = true;
         let initial = prepared.recognize_navigation_entry(self);
         self.retain_entry_scene = false;
