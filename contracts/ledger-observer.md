@@ -544,7 +544,8 @@ its own.
   which the watchdog considers a start (§8.2). The writer says itself what it has in hand and when
   that began: a command, a flush's wait for its next batch, a batch; and it says when that moved: an
   attempt ended, a read of its history begins or goes on to its next page, a retry's wait is over.
-  (A read with a work budget says nothing between its pages: it stops at `read_budget_ms`.) How long
+  (A read with a work budget says nothing between its pages: it stops at `read_budget_ms`. The read of
+  the tagged state says it at each row, for a start's has no budget, §11.5.) How long
   a caller has waited counts for nothing. So a long drain, a settlement of many reads or a read of
   many pages is stuck only when one step of it is; a commit is one step, judged from its own start:
   one of 21 s is slow, one past the limit is stuck.
@@ -1006,6 +1007,16 @@ time L that D2 needs (D2 A-7) is the end of step 7.
   replay would make; today's reducer applies records and triggers in ledger order. The read
   volume is the index rows, their point reads and those trigger reads. Steps 5 and 6, lineages,
   seeding and the other stores are not LN-2's; the decision memory and the monitor are LN-4's.
+- **The read budget** (since 0.12.206): steps 1 to 3 of the instance store are one writer command, and
+  `read_budget_ms` no longer stops it: a slow disk makes the start late, not failed. That holds for the
+  first `GlobalLedger::tagged_state` of an opened ledger, which is its start's; a later one stops at the
+  budget as every read does (`ledger_read_budget_exceeded`), so a running Runtime has none without it. A
+  row that disagrees with its record or has none stops the start as before. While its rows go on, the
+  load is no stuck writer (§9.1); one step of it that lasts longer than `flush_attempt_stall_ms` is. A
+  load that took the budget or longer has a line of its own in the start's log, before
+  `actingd startup_recovery`: `actingd fact_store_load read_ms=… read_budget_ms=… over_ms=… segments=1`
+  (how long the command took, the budget, how far past it, in how many commands). The other index reads
+  of a start (`GlobalLedger::index_records`, below) still stop at the budget, which fails the start.
 
 - **As built by LN-4** (Workflow #422, register §1.184; LEAN-L model §3.2 step 5):
   - The start reads the `lifecycle` row `tagged_state_enabled` first.
@@ -1683,7 +1694,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `probe_sample_keys` | 1 024 | integer | keys per T1 sample: the whole instance store plus a workbench sample | AO-8, 0.12.x |
 | `request_index_records` | 4 096 | integer | ring size of `request` rows (X3) | AO-2 (rows), AO-6 (read), v0.12.0 |
 | `status_gap_window_ms` | 86 400 000 | ms | window of "recent gaps" in status | AO-8, 0.12.x |
-| `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`; below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
+| `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`, but for a start's one load of the instance facts, which since 0.12.206 goes on and says how far (§11.5); below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
 | `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end, since 0.12.197 the replies of the deferred appends included, and since 0.12.193, within the same wait, for the end of the log's background copy (§15); then `ledger_close_timeout` (#411 A51); since 0.12.193 also how long it waits, before the writer, for a probe at its dump (§8.2) | A51, 0.12.9 |
 | `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); since 0.12.193 it does not hold the read of every owner record, which ends with the history and says how far it is in the daemon's log (ledger-store.md, "Open, ownership and append durability"); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
