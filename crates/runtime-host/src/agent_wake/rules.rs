@@ -5,14 +5,16 @@
 //! makes. Pure: the worker hands the section's rules and the burst.
 //!
 //! A rule matches a candidate of one of its `kinds`, on an instance its `instances` covers; a
-//! `run_failed` candidate also needs its code in the rule's `codes` (no list, no wake). A burst
-//! makes at most one wake per channel: of the rules that send to a channel, the one whose matched
-//! candidate is the strongest (`ladder_exhausted` before `instance_fenced` before `run_failed`;
-//! the earlier one on a tie; the rule written first on a tie of both), and every other candidate
-//! of the burst is listed as related.
+//! `run_failed` candidate also needs its code in the rule's `codes` (no list, no wake). Since
+//! 0.12.205 a `storage_low` candidate is the machine's and of no instance: a rule that names the kind
+//! matches it whatever its `instances` covers. A burst makes at most one wake per channel: of the
+//! rules that send to a channel, the one whose matched candidate is the strongest
+//! (`ladder_exhausted` before `instance_fenced` before `run_failed`; the earlier one on a tie; the
+//! rule written first on a tie of both), and every other candidate of the burst is listed as related.
 
 use actingcommand_runtime_config::agent_wake::{
-    KIND_INSTANCE_FENCED, KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, WakeInstances, WakeRule,
+    KIND_INSTANCE_FENCED, KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, KIND_STORAGE_LOW, WakeInstances,
+    WakeRule,
 };
 
 /// How strong a kind is when one instance's candidates are coalesced: the stronger one wakes.
@@ -28,6 +30,7 @@ pub(crate) fn strength(kind: &str) -> u8 {
 /// Whether `rule` matches a candidate of `kind` and code `spelling` on the instance `alias`.
 pub(crate) fn matches(rule: &WakeRule, kind: &str, spelling: &str, alias: Option<&str>) -> bool {
     let covered = match &rule.instances {
+        _ if kind == KIND_STORAGE_LOW => true,
         WakeInstances::All => true,
         WakeInstances::Listed(aliases) => {
             alias.is_some_and(|alias| aliases.iter().any(|listed| listed == alias))

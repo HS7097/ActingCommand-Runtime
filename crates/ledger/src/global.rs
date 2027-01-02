@@ -1745,7 +1745,8 @@ pub struct GlobalLedger {
     closing_reports: Vec<LedgerStorageReport>,
     /// #422 LN-7c Q: the database the frame cleaner's queries read on their own connection (a
     /// formal writer's), and how often a query looks at its stop inside a statement
-    /// (`ledger_observer.read_check_vm_steps`).
+    /// (`ledger_observer.read_check_vm_steps`). Since 0.12.205 also the one whose size
+    /// [`Self::database_usage`] reads.
     frame_query_database: Option<Arc<actingcommand_runtime_database::RuntimeDatabase>>,
     read_check_vm_steps: u32,
     /// #422 QR-1: the reader pool that reads the view pages (#422 RA-1: and resolves the
@@ -2627,6 +2628,25 @@ impl GlobalLedger {
             reports.extend(wal.take_reports());
         }
         reports
+    }
+
+    /// Since 0.12.205 (`contracts/capacity-admission.md`, "How much is stored and how long the disk
+    /// lasts"): how large this writer's database is now, read for `operation` from its first page and
+    /// its files' lengths on a read-only connection of its own
+    /// ([`RuntimeDatabase::file_usage`](actingcommand_runtime_database::RuntimeDatabase::file_usage)):
+    /// no record is read, whatever the history holds. `None` for a writer without a database of its
+    /// own (only a formal one has it). Does not enqueue a writer command.
+    pub fn database_usage(
+        &self,
+        operation: Location,
+    ) -> Option<
+        actingcommand_runtime_database::RuntimeDatabaseResult<
+            actingcommand_runtime_database::DatabaseFileUsage,
+        >,
+    > {
+        self.frame_query_database
+            .as_ref()
+            .map(|database| database.file_usage(operation))
     }
 
     /// #422 LN-7c Q (final-query §1.2): a frame query on its own read-only connection to this

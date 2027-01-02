@@ -2828,6 +2828,100 @@
       "common_causes": "Space was freed on the volume, a volume that had not answered can be read again, or capacity_thresholds.hard_bytes was lowered or cleared.",
       "handling": "Nothing has to be done for the tasks. A request that was refused while the gate was closed has to be sent again. When the gate closes and opens again and again, the free space stands at the hard line: free more."
     },
+    "capacity_free_low": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "free_bytes": "required",
+        "limit_bytes": "required",
+        "elapsed_ms": "required",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The volume the state root lies on has less free space than the warning line. Nothing is refused, stopped or deleted for it: new work is refused only below the hard line (capacity_gate_closed). free_bytes is the free space, limit_bytes the line (storage.free_warn_bytes) and elapsed_ms how long it has been low, 0 the first time. It is said once as it begins, again each storage.warn_repeat_ms while it lasts, and a restart does not say it sooner. Each is one runtime.lifecycle_observed record of severity warning and one WARN line of the daemon's log; an agent_wake rule of the kind storage_low sends it to a channel.",
+      "common_causes": "The ledger's database and the materials grew, its write-ahead log grew during a check of a large table, or other programs filled the volume. storage.free_warn_bytes may have been raised.",
+      "handling": "Read the block storage of the Lab's status: how large the database, its log and the materials are and how fast they grow. Free space on the volume, or plan a larger one, before it falls to capacity_thresholds.hard_bytes. Do not delete files of the state root by hand. Lower storage.free_warn_bytes, or set it to 0 for no warning, when the line does not fit the disk."
+    },
+    "capacity_free_recovered": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "limit_bytes": "required",
+        "elapsed_ms": "required",
+        "free_bytes": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The volume the state root lies on has at least a tenth more free space than the warning line again, or the line was set to 0 (limit_bytes), which ends capacity_free_low. elapsed_ms is how long it was low; free_bytes is absent when the free space is not known. It is one runtime.lifecycle_observed record of severity info and one INFO line of the daemon's log.",
+      "common_causes": "Space was freed on the volume, the write-ahead log was removed by a clean stop, or storage.free_warn_bytes was lowered or set to 0.",
+      "handling": "Nothing has to be done. When it comes and goes, the free space stands near the line: free more, or set another line."
+    },
+    "capacity_days_low": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "days_left": "required",
+        "days_left_limit": "required",
+        "free_bytes": "required",
+        "growth_bytes_per_day": "required",
+        "elapsed_ms": "required",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "At the growth of the last day, the free space of the volume the state root lies on lasts for fewer days than the line. Nothing is refused, stopped or deleted for it. days_left is free_bytes divided by growth_bytes_per_day, an estimate that other programs on the volume and a busier day shorten; days_left_limit is the line (storage.days_left_warn) and elapsed_ms how long it has been so, 0 the first time. It is said as capacity_free_low is: once as it begins and again each storage.warn_repeat_ms while it lasts.",
+      "common_causes": "The ledger's database and the materials grow faster than the disk was planned for, or the free space became small. A single busy day gives a short estimate that the next days lengthen.",
+      "handling": "Read the block storage of the Lab's status for what grows. Plan space before the days are used up: free some, move other data off the volume, or a larger disk. Set storage.days_left_warn to another number, or to 0 for no warning, when the line does not fit."
+    },
+    "capacity_days_recovered": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "days_left_limit": "required",
+        "elapsed_ms": "required",
+        "days_left": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The free space of the volume the state root lies on lasts for at least a tenth more days than the line again, the ledger's database and the materials no longer grow (days_left is absent then), or the line was set to 0 (days_left_limit), which ends capacity_days_low. elapsed_ms is how long it was so.",
+      "common_causes": "Space was freed, less was recorded than on the days before, or storage.days_left_warn was lowered or set to 0.",
+      "handling": "Nothing has to be done."
+    },
+    "capacity_usage_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The Runtime could not read how large the ledger's database is. The block storage of the Lab's status then leaves the database's numbers and the growth out, and the days the disk lasts are not judged; the free space still is. The linked cause is the database's failure. It is said once until a reading goes through. The ledger itself is not touched by it.",
+      "common_causes": "A read-only connection to the database could not be opened or answered in time, or the length of the database file or of its write-ahead log could not be read.",
+      "handling": "Read the linked cause. The next reading tries again by itself. If it stays, check the access to the state root and the volume."
+    },
     "capacity_projection_poisoned": {
       "category": "error",
       "ladder_class": "none",

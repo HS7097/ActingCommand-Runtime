@@ -62,7 +62,8 @@ use actingcommand_contract::{
 };
 use actingcommand_runtime_config::agent_wake::{
     BUDGET_DAILY_CAP, KIND_DAILY_SUMMARY, KIND_DELIVERY_TEST, KIND_INSTANCE_FENCED,
-    KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, RULES, WakeInstances, WakeRule, body_folder_text,
+    KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, KIND_STORAGE_LOW, RULES, WakeInstances, WakeRule,
+    body_folder_text,
 };
 use actingcommand_runtime_config::{AgentWakeConfig, EffectiveConfig};
 use serde_json::{Map, Value, json};
@@ -101,9 +102,10 @@ pub(super) struct TestWake {
 /// A committed record of a first trigger, as the tap took it (Workflow #432 AGT-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TriggerCandidate {
-    /// `ladder_exhausted`, `instance_fenced` or `run_failed`.
+    /// `ladder_exhausted`, `instance_fenced`, `run_failed` or (since 0.12.205) `storage_low`.
     kind: &'static str,
-    instance_id: InstanceId,
+    /// `None` for a `storage_low`, which is no instance's.
+    instance_id: Option<InstanceId>,
     /// The code a rule matches: a failed run's failure code (a relayed spelling the catalog does
     /// not register is its `raw_code`), else the record's own.
     code: CodeStr,
@@ -169,17 +171,28 @@ struct WakeDraft {
 /// (`instance_resources_fence_awaiting_person`): its own record and the failure of the work that
 /// met it carry `instance_resources_fenced`. A run wakes by its failed terminal; other writers of
 /// `task.failed` write no terminal. A record with no instance link, and a code of a delivery
-/// failure or a used-up budget, is never one.
+/// failure or a used-up budget, is never one; but since 0.12.205 each warning of the storage watch
+/// is (`storage_watch.rs`), which is the machine's and names no instance.
 fn wake_trigger(event: &PersistedEvent) -> Option<TriggerCandidate> {
-    let instance_id = *event.links().instance_id()?;
-    let (kind, outcome, spelling) = match event.payload() {
-        EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) if !value.drill() => {
+    let instance_id = event.links().instance_id().copied();
+    let storage = match event.payload() {
+        EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) => {
+            value.outcome().filter(|outcome| {
+                outcome.is(HostCode::CapacityFreeLow) || outcome.is(HostCode::CapacityDaysLow)
+            })
+        }
+        _ => None,
+    };
+    let (kind, outcome, spelling) = match (storage, event.payload()) {
+        (Some(outcome), _) => (KIND_STORAGE_LOW, outcome, outcome.code().clone()),
+        _ if instance_id.is_none() => return None,
+        (_, EventPayload::Runtime(RuntimePayload::LifecycleObserved(value))) if !value.drill() => {
             let outcome = value
                 .outcome()
                 .filter(|outcome| outcome.is(HostCode::RecoveryLadderExhausted))?;
             (KIND_LADDER_EXHAUSTED, outcome, outcome.code().clone())
         }
-        EventPayload::Runtime(RuntimePayload::Failed(value))
+        (_, EventPayload::Runtime(RuntimePayload::Failed(value)))
             if value
                 .outcome()
                 .is(HostCode::InstanceResourcesFenceAwaitingPerson) =>
@@ -187,7 +200,7 @@ fn wake_trigger(event: &PersistedEvent) -> Option<TriggerCandidate> {
             let outcome = value.outcome();
             (KIND_INSTANCE_FENCED, outcome, outcome.code().clone())
         }
-        EventPayload::Task(TaskPayload::Semantic(value)) => match value.fact() {
+        (_, EventPayload::Task(TaskPayload::Semantic(value))) => match value.fact() {
             TaskSemanticFact::TerminalCommitted {
                 task_result: TaskOutcome::Failure,
                 outcome: Some(outcome),
@@ -231,10 +244,13 @@ fn related_entry(candidate: &TriggerCandidate) -> Value {
     Value::Object(entry)
 }
 
-/// Where a woken session starts reading: a failed run's handle, then the instance's records from
-/// the burst's first one, always with `after_sequence`.
+/// Where a woken session starts reading: a failed run's handle, or what is stored and how long the
+/// disk lasts; then the instance's records from the burst's first one, always with `after_sequence`.
 fn wake_next_reads(trigger: &TriggerCandidate, burst: &Burst) -> Vec<Value> {
     let mut reads = Vec::new();
+    if trigger.kind == KIND_STORAGE_LOW {
+        reads.push(json!({"tool": "ac_status", "args": {"sections": ["storage"]}}));
+    }
     if trigger.kind == KIND_RUN_FAILED
         && let Some(request_id) = &trigger.request_id
     {
@@ -318,9 +334,9 @@ struct WakeMemory {
     worker: Option<AgentWakeWorkerState>,
     quiet: Option<AgentWakeQuiet>,
     registry_unreadable: bool,
-    /// Each instance's burst of candidates while its `delivery.coalesce_ms` runs. Memory only: a
-    /// crash loses it, as it loses the queue.
-    pending: BTreeMap<InstanceId, Burst>,
+    /// Each instance's burst of candidates while its `delivery.coalesce_ms` runs, and under `None`
+    /// that of those of no instance. Memory only: a crash loses it, as it loses the queue.
+    pending: BTreeMap<Option<InstanceId>, Burst>,
     /// The host's local day `suppressed_today` counts, and its count.
     suppressed_day: u64,
     suppressed_today: u32,
@@ -941,7 +957,10 @@ impl HostShared {
         config: &AgentWakeConfig,
         now_unix_ms: u64,
     ) -> RuntimeHostResult<()> {
-        let alias = self.wake_alias(trigger.instance_id)?;
+        let alias = match trigger.instance_id {
+            Some(instance_id) => self.wake_alias(instance_id)?,
+            None => None,
+        };
         let matched = config.rules.iter().any(|rule| {
             rules::matches(rule, trigger.kind, trigger.code.as_str(), alias.as_deref())
         });

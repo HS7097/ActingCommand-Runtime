@@ -406,6 +406,57 @@ fn a_reader_behind_another_walk_walks_again_after_a_move() {
     assert_eq!(walks(&root), seen + 2);
 }
 
+// Since 0.12.205 (contracts/capacity-admission.md, "How much is stored and how long the disk
+// lasts"): the cleaner's own walk of the live store sums what it meets, with or without the JSON
+// objects' key, and the kept listing's sizes are summed from the listing alone.
+#[test]
+fn the_live_walk_and_the_kept_listing_say_how_large_the_materials_are() {
+    let (_temp, root) = canonical_root();
+    assert_eq!(
+        list_live_objects(&root, false)
+            .expect("an empty store")
+            .size,
+        MaterialSize::default()
+    );
+    frame(&root, b"a live frame");
+    let moved = frame(&root, b"an error frame");
+    let shard = root.join("artifacts").join("aa");
+    fs::create_dir_all(shard.join("a folder")).expect("a shard folder");
+    fs::write(shard.join("artifact_0a.json"), b"{}").expect("a JSON object");
+    fs::write(shard.join("left.part"), b"stray").expect("a stray file");
+    for json in [false, true] {
+        let listing = list_live_objects(&root, json).expect("the walk");
+        assert_eq!(listing.frames.len(), 2, "the key changes no frame");
+        assert_eq!(
+            listing.size,
+            MaterialSize {
+                files: 4,
+                bytes: 12 + 14 + 2 + 5
+            },
+            "every file, whatever it is called"
+        );
+    }
+
+    assert_eq!(move_into_leaf(&root, &moved), FrameFileOutcome::Moved);
+    let live = list_live_objects(&root, false).expect("the walk").size;
+    let kept = MaterialSize::of_kept(&list_kept_folders(&root).expect("the kept listing"));
+    assert_eq!(
+        kept,
+        MaterialSize {
+            files: 1,
+            bytes: 14
+        }
+    );
+    assert_eq!(
+        live,
+        MaterialSize {
+            files: 3,
+            bytes: 12 + 2 + 5
+        }
+    );
+    assert_eq!(live.plus(kept).bytes, 12 + 14 + 2 + 5);
+}
+
 /// Model v4.3 note: a `kept\` that is a junction is never followed and never taken for an
 /// empty folder: the lookup fails loud.
 #[cfg(windows)]

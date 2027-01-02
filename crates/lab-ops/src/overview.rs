@@ -83,6 +83,13 @@
 //! the time it was recorded (`observed_at_unix_ms`). Absent where the Runtime keeps no gate, which is
 //! while the adb server is on adb's own port. MCP cuts `refused` before anything else and never the
 //! rest. The gate's own answer, asked now, is the `watchdog` block's `adb_gate`.
+//!
+//! Since 0.12.205 (#285 S12): the block `storage` is how much the Runtime stores and how long the disk
+//! lasts, from the program fact `host.storage`: the fact's first row as the Runtime recorded it
+//! (`contracts/runtime-fact-store.md`) with the time of that reading (`observed_at_unix_ms`). Nothing is
+//! measured for an answer, however much there is. `archive_bytes` and `migration_peak_bytes` are `null`:
+//! the two numbers a later release fills. Absent until the Runtime made its first reading, and MCP never
+//! cuts it.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -99,10 +106,11 @@ use actingcommand_contract::{
     CONFIG_SELECTION_FACT_KEY, ConfigCatalog, FactScalar, FactValue, InstanceId,
     RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRefreshStatus, RuntimeFactScope,
     RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeMonitorInstanceStatus,
-    RuntimePerformanceStatus, RuntimeScheduleExplanation,
+    RuntimePerformanceStatus, RuntimeScheduleExplanation, STORAGE_FACT_KEY,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::convert::identity;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -111,7 +119,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host, adb_gate (default all); daemon and incomplete are always answered";
+const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host, adb_gate, storage (default all); daemon and incomplete are always answered";
 /// The run window: the last 24 h.
 const RUN_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// `<root>\runtime\BUILD-MANIFEST.json` is read whole up to this size.
@@ -152,10 +160,12 @@ pub enum Section {
     EmulatorHost,
     /// Since 0.12.197: how the adb gate the Runtime keeps stands.
     AdbGate,
+    /// Since 0.12.205 (#285 S12): how much the Runtime stores and how long the disk lasts.
+    Storage,
 }
 
 impl Section {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::GlobalPause,
         Self::Instances,
         Self::RunWindow,
@@ -169,6 +179,7 @@ impl Section {
         Self::AgentWake,
         Self::EmulatorHost,
         Self::AdbGate,
+        Self::Storage,
     ];
 
     /// The block's member name in the answer.
@@ -187,6 +198,7 @@ impl Section {
             Self::AgentWake => "agent_wake",
             Self::EmulatorHost => "emulator_host",
             Self::AdbGate => "adb_gate",
+            Self::Storage => "storage",
         }
     }
 
@@ -205,21 +217,22 @@ impl Section {
             Self::AgentWake => 10,
             Self::EmulatorHost => 11,
             Self::AdbGate => 12,
+            Self::Storage => 13,
         }
     }
 }
 
 /// The blocks one overview answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections([bool; 13]);
+pub struct Sections([bool; 14]);
 
 impl Sections {
     /// Every block: `--sections` / `sections` omitted.
-    pub const ALL: Self = Self([true; 13]);
+    pub const ALL: Self = Self([true; 14]);
 
     /// The blocks `names` names, each once or more; `None` when one of them names no block.
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut sections = [false; 13];
+        let mut sections = [false; 14];
         for name in names {
             let section = Section::ALL
                 .into_iter()
@@ -398,6 +411,7 @@ pub fn read(
         Section::Catalog,
         Section::ConfigGeneration,
         Section::AdbGate,
+        Section::Storage,
     ]
     .into_iter()
     .any(|section| sections.contains(section))
@@ -534,6 +548,14 @@ pub fn read(
             .as_ref()
             .filter(|_| sections.contains(Section::AdbGate))
             .and_then(adb_gate_block),
+    );
+    insert(
+        &mut result,
+        Section::Storage,
+        facts
+            .as_ref()
+            .filter(|_| sections.contains(Section::Storage))
+            .and_then(storage_block),
     );
     // Workflow #384 D2-S5 (D2 model §6 S5): what the fact refresh waits for; a read that fails
     // leaves a warning and no block, never an empty one. #422 OV-24K: a read the call budget
@@ -840,23 +862,52 @@ fn adb_gate_block(facts: &RuntimeFactSnapshot) -> Option<Value> {
     let FactValue::RecordList(rows) = &record.value else {
         return None;
     };
-    let plain = |value: &FactScalar| match value {
-        FactScalar::Boolean(value) => json!(value),
-        FactScalar::Integer(value) => json!(value),
-        FactScalar::String(value) => json!(value),
-        FactScalar::TimestampMs(value) | FactScalar::DurationMs(value) => json!(value),
-    };
-    let mut rows = rows.iter().map(|row| {
-        row.iter()
-            .map(|(member, value)| (member.clone(), plain(value)))
-            .collect::<Map<_, _>>()
-    });
+    let mut rows = rows.iter().map(plain_row);
     let mut block = rows.next()?;
     if block.get("answers") == Some(&json!(true)) {
         block.insert(
             ADB_GATE_REFUSED.to_owned(),
             Value::Array(rows.map(Value::Object).collect()),
         );
+    }
+    block.insert(
+        "observed_at_unix_ms".to_owned(),
+        json!(record.observed_at_unix_ms),
+    );
+    Some(Value::Object(block))
+}
+
+/// One row of a record list as an object, each value in its plain form.
+fn plain_row(row: &BTreeMap<String, FactScalar>) -> Map<String, Value> {
+    let plain = |value: &FactScalar| match value {
+        FactScalar::Boolean(value) => json!(value),
+        FactScalar::Integer(value) => json!(value),
+        FactScalar::String(value) => json!(value),
+        FactScalar::TimestampMs(value) | FactScalar::DurationMs(value) => json!(value),
+    };
+    row.iter()
+        .map(|(member, value)| (member.clone(), plain(value)))
+        .collect()
+}
+
+/// The numbers of the block `storage` that no build records yet, answered as `null`: how large what was
+/// taken out of the database is, and how much room taking it out needs at most.
+const STORAGE_LATER: [&str; 2] = ["archive_bytes", "migration_peak_bytes"];
+
+/// Since 0.12.205 (#285 S12): how much the Runtime stores and how long the disk lasts, the first row of
+/// `host.storage` with the time of that reading; the earlier readings behind it are for the Runtime's
+/// own use. `None` without the fact: a Runtime that made no reading yet, or one before it had the
+/// watch.
+fn storage_block(facts: &RuntimeFactSnapshot) -> Option<Value> {
+    let record = facts.records.iter().find(|record| {
+        record.scope == RuntimeFactScope::Runtime && record.key == STORAGE_FACT_KEY
+    })?;
+    let FactValue::RecordList(rows) = &record.value else {
+        return None;
+    };
+    let mut block = plain_row(rows.first()?);
+    for member in STORAGE_LATER {
+        block.entry(member).or_insert(Value::Null);
     }
     block.insert(
         "observed_at_unix_ms".to_owned(),
@@ -1387,10 +1438,11 @@ const BACKEND_SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
 /// provenance, the instances' parameters (Workflow #515 INSTANCE-FACTS: every instance's own
 /// `config.parameters.instance.<instance id>`, the template allowance), and each instance's
 /// foreground package, device system, binding and backend self-checks; since 0.12.197 also how the adb
-/// gate stands.
-fn overview_fact_prefixes() -> [String; 10] {
+/// gate stands, and since 0.12.205 how much is stored.
+fn overview_fact_prefixes() -> [String; 11] {
     [
         ADB_GATE_FACT_KEY.to_owned(),
+        STORAGE_FACT_KEY.to_owned(),
         CONFIG_SELECTION_FACT_KEY.to_owned(),
         CONFIG_CATALOG_FACT_KEY.to_owned(),
         actingcommand_contract::CONFIG_CATALOG_WARNINGS_FACT_KEY.to_owned(),
@@ -1557,7 +1609,8 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
 /// answer does not fit its caller's budget. A slice that adds an overview block registers its
 /// place here in the same PR; a block the answer does not hold is passed over. Workflow #432
 /// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut, nor
-/// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read. #428
+/// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read, nor since 0.12.205
+/// `storage`, a few numbers. #428
 /// CW-1: `catalog.compile_warnings.items` is cut just before `catalog`; #428 SCHED-C1b:
 /// `catalog.benefit_provenance.items` just before that. Since 0.12.197: `adb_gate.refused` goes before
 /// all of them, a list `facts` gives whole, and the rest of `adb_gate`, a few members, is never cut.
@@ -2622,6 +2675,65 @@ mod tests {
             Sections::parse(["adb_gate"]).is_some_and(|named| named.contains(Section::AdbGate))
         );
         assert!(overview_fact_prefixes().contains(&"provider.adb_gate".to_owned()));
+    }
+
+    // #285 S12 (contracts/runtime-fact-store.md, `host.storage`): `status` shows the last reading of how
+    // much is stored as the Runtime recorded it, with the time it was made, never the earlier readings
+    // behind it; the two numbers no build records yet are `null`. It is a few numbers that no budget
+    // cuts. A Runtime that made no reading, or that is older than the watch, has no fact and so no
+    // block, and every other block is as before.
+    #[test]
+    fn s12_l1_the_status_shows_the_last_reading_of_what_is_stored() {
+        let recorded = |value| {
+            facts(vec![RuntimeFactRecord {
+                scope: RuntimeFactScope::Runtime,
+                key: "host.storage".to_owned(),
+                value,
+                observed_at_unix_ms: 9_000,
+                source: OriginModule::Runtime,
+                ttl_ms: None,
+            }])
+        };
+        let reading = BTreeMap::from([
+            ("free_bytes".to_owned(), FactScalar::Integer(4_096)),
+            ("database_bytes".to_owned(), FactScalar::Integer(1_024)),
+            ("growth_bytes_per_day".to_owned(), FactScalar::Integer(-512)),
+            (
+                "free_low_since_unix_ms".to_owned(),
+                FactScalar::TimestampMs(8_000),
+            ),
+        ]);
+        let earlier = BTreeMap::from([
+            ("at_unix_ms".to_owned(), FactScalar::TimestampMs(1_000)),
+            ("database_bytes".to_owned(), FactScalar::Integer(1_536)),
+        ]);
+        let block = json!({
+            "free_bytes": 4_096,
+            "database_bytes": 1_024,
+            "growth_bytes_per_day": -512,
+            "free_low_since_unix_ms": 8_000,
+            "archive_bytes": null,
+            "migration_peak_bytes": null,
+            "observed_at_unix_ms": 9_000,
+        });
+        assert_eq!(
+            storage_block(&recorded(FactValue::RecordList(vec![reading, earlier]))),
+            Some(block.clone())
+        );
+        for (case, unreadable) in [
+            ("no fact", facts(Vec::new())),
+            ("an empty list", recorded(FactValue::RecordList(Vec::new()))),
+            ("another shape", recorded(FactValue::Integer(1))),
+        ] {
+            assert_eq!(storage_block(&unreadable), None, "{case}");
+        }
+
+        let mut answer = json!({"storage": block, "host": {"one": 1}});
+        cut_to_fit(&mut answer, |_| false);
+        assert_eq!(answer["truncated"], json!(["/host"]));
+        assert_eq!(answer["storage"]["free_bytes"], json!(4_096));
+        assert!(Sections::parse(["storage"]).is_some_and(|named| named.contains(Section::Storage)));
+        assert!(overview_fact_prefixes().contains(&"host.storage".to_owned()));
     }
 
     /// The four self-check facts one recorded open of `entry` leaves for its instance, as the

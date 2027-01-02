@@ -359,6 +359,13 @@ pub(super) struct ActingdConfigFile {
     // a file that does not name it keeps its revision.
     #[serde(default)]
     artifact_store: Option<actingcommand_runtime_config::artifact_store::ArtifactStoreFile>,
+    /// #285 S12: how often the Runtime reads how much it stores, and the two lines it warns at
+    /// (`storage.*`), each member optional; the defaults file holds every default.
+    // Interface anchor `actingd-config` revision 82 (contracts/component-interfaces.md): a Runtime
+    // before it refuses a file that names the section, because the file denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default)]
+    storage: Option<Box<actingcommand_runtime_config::StorageFile>>,
     /// IDLE-1 (Alice's ruling 41): what the Runtime does with an instance that has no task soon
     /// (`idle.*`), each member optional; the defaults file holds every default.
     // Interface anchor `actingd-config` revision 12 (contracts/component-interfaces.md): a Runtime
@@ -2303,6 +2310,8 @@ impl ActingdConfigFile {
             "execution": serde_json::to_value(&self.execution)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "artifact_store": serde_json::to_value(&self.artifact_store)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "storage": serde_json::to_value(&self.storage)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "idle": serde_json::to_value(&self.idle)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,

@@ -14,7 +14,7 @@
 //! `frame_retention_evidence_max_age_days`; Workflow #421 INST-1 adds `install`; RB-2 adds
 //! `host`; STORE-FG-2 adds `store_foreground`; Workflow #407 PF-1 adds `artifact_store`;
 //! Workflow #511 HOSTDESK-2 adds `emulator_host`; the console's live view, S2, adds `live_view`;
-//! the adb gate, S0, adds `adb_gate`).
+//! the adb gate, S0, adds `adb_gate`; #285 S12 adds `storage`).
 
 use crate::adb_gate::AdbGateFile;
 use crate::artifact_store::ArtifactStoreFile;
@@ -36,6 +36,7 @@ use crate::resolve::member;
 use crate::scheduling::SchedulingFile;
 use crate::standard_packs::StandardPacksDefaultsFile;
 use crate::startup_discovery::StartupDiscoveryFile;
+use crate::storage::StorageFile;
 use crate::store_foreground::StoreForegroundFile;
 use crate::table::find_row;
 use crate::touch::TouchFile;
@@ -122,6 +123,10 @@ pub struct DefaultsFile {
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.
     #[serde(default)]
     pub artifact_store: Option<ArtifactStoreFile>,
+    /// #285 S12: a reading every half hour, a warning below 32 GiB and below thirty days, said
+    /// again once a day.
+    #[serde(default)]
+    pub storage: Option<StorageFile>,
     /// Since 0.12.195: adb's own server port, 5037; since 0.12.197: a gate before another port refuses
     /// who does not pass (`enforce`), and nobody is on its list (`[]`).
     #[serde(default)]

@@ -103,6 +103,11 @@ pub const DEVICE_LINK_FACT_KEY: &str = "device.link";
 /// (`contracts/runtime-fact-store.md`). Its family is observed anew by
 /// every start. One name for its writer, the runtime host, and its reader, the Lab's `status`.
 pub const ADB_GATE_FACT_KEY: &str = "provider.adb_gate";
+/// Since 0.12.205 (#285 S12): key of the Runtime-scoped fact that says how much the Runtime stores and
+/// how long the disk lasts, its first row, and the readings its growth is measured from, a row each
+/// (`contracts/runtime-fact-store.md`). Tagged, so a start goes on from it. One name for its writer, the
+/// runtime host, and its reader, the Lab's `status`.
+pub const STORAGE_FACT_KEY: &str = "host.storage";
 /// Key families accepted for runtime facts. None of them overlaps the
 /// instance-fact families validated by `crate::fact`.
 pub const RUNTIME_FACT_FAMILIES: [&str; 9] = [

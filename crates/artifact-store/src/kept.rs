@@ -325,6 +325,40 @@ pub struct LiveObjectListing {
     pub frames: std::collections::BTreeSet<String>,
     /// `artifacts\<shard>\artifact_<hex>.json`, by artifact id.
     pub json: std::collections::BTreeSet<String>,
+    /// Since 0.12.205: every file the walk met in the shard folders, whatever its name.
+    pub size: MaterialSize,
+}
+
+/// Since 0.12.205 (`contracts/capacity-admission.md`, "How much is stored and how long the disk
+/// lasts"): how many files a walk met and the bytes they hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MaterialSize {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+impl MaterialSize {
+    fn add(&mut self, bytes: u64) {
+        self.files = self.files.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+
+    /// The sum of this and `other`.
+    pub const fn plus(self, other: Self) -> Self {
+        Self {
+            files: self.files.saturating_add(other.files),
+            bytes: self.bytes.saturating_add(other.bytes),
+        }
+    }
+
+    /// The kept frame files of a listing ([`list_kept_folders`]), which carries their sizes.
+    pub fn of_kept(leaves: &[KeptLeafListing]) -> Self {
+        let mut size = Self::default();
+        for file in leaves.iter().flat_map(|leaf| &leaf.files) {
+            size.add(file.byte_count);
+        }
+        size
+    }
 }
 
 /// The artifact id of an object file name `artifact_<hex>.json`, a JSON object of the live store
@@ -342,6 +376,11 @@ pub(crate) fn json_object_id(object_file: &str) -> Option<&str> {
 /// It reads no file contents and tells no JSON kind apart. A root without `artifacts\`, and a
 /// shard folder that vanishes meanwhile, hold no object; a name that is neither object file name
 /// is skipped; any other listing error is returned, the same with or without `json`.
+///
+/// Since 0.12.205 it sums the sizes of the files it meets ([`LiveObjectListing::size`]), so that
+/// nobody walks the store once more to know how large it is. On Windows a folder's listing carries
+/// each file's size with its name, and nothing more is asked of the disk for it; a file that
+/// vanishes before its size is known is not counted.
 pub fn list_live_objects(root: &Path, json: bool) -> std::io::Result<LiveObjectListing> {
     let mut listing = LiveObjectListing::default();
     let shards = match fs::read_dir(root.join(OBJECT_DIRECTORY)) {
@@ -361,6 +400,12 @@ pub fn list_live_objects(root: &Path, json: bool) -> std::io::Result<LiveObjectL
         };
         for file in files {
             let file = file?;
+            match file.metadata() {
+                Ok(metadata) if metadata.is_file() => listing.size.add(metadata.len()),
+                Ok(_) => {}
+                Err(error) if vanished(&error) => {}
+                Err(error) => return Err(error),
+            }
             let name = file.file_name();
             let Some(name) = name.to_str() else {
                 continue;
