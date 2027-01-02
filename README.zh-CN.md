@@ -12,14 +12,14 @@
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.204"><img src="https://img.shields.io/badge/release-v0.12.204%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.204 预发布"></a>
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.205"><img src="https://img.shields.io/badge/release-v0.12.205%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.205 预发布"></a>
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand/blob/main/README.zh-CN.md">项目总览</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.204">下载 Runtime / Tools</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.205">下载 Runtime / Tools</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI/blob/main/README.zh-CN.md">监控台</a> ·
   <a href="distribution/windows/INSTALL.md">Windows 安装</a> ·
   <a href="apps/actinglab-mcp/MANUAL.md">MCP 手册</a> ·
@@ -32,7 +32,7 @@
 
 ## 发布与单根安装
 
-[Runtime v0.12.204](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.204)（预发布）。同版两个 ZIP 的 `<sha>` 是完整提交号。`SHA256SUMS` 校验归档，各自的 `BUILD-MANIFEST.json` 绑定源码、文件和接口。
+[Runtime v0.12.205](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.205)（预发布）。同版两个 ZIP 的 `<sha>` 是完整提交号。`SHA256SUMS` 校验归档，各自的 `BUILD-MANIFEST.json` 绑定源码、文件和接口。
 
 | 归档 | 交付物 |
 |---|---|
@@ -75,13 +75,13 @@ $lab = "$PWD\AC\tools\actinglab.exe"
 
 ## 兼容与升级
 
-[UI v0.12.95 预发布版](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.95) 构建时依赖 Runtime v0.12.202 的库，含 `acui.exe`、`acsetup.exe`，不含安装集。单根安装的[接口交集](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.95/component-interfaces.json)支持普通预览。[设备窗口](contracts/live-view.md)的只读查看需要 `runtime-client` 47，显式接管需要 48，均超出 UI v0.12.95 的支持范围。
+[UI v0.12.96 预发布版](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.96) 构建时依赖 Runtime 在提交 [3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022) 上的库（已包含在 v0.12.204 中），含 `acui.exe`、`acsetup.exe`，不含安装集。单根安装的[接口交集](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.96/component-interfaces.json)支持普通预览和[设备窗口](contracts/live-view.md)（只读查看需要 `runtime-client` 47，显式接管需要 48）。待机读面（`runtime-client` 53）、iOS 手机的专窗（54）和启动报告的分段计时（55）超出 UI v0.12.96 的支持范围。
 
-| 接口 | Runtime / Tools v0.12.204 | 与 UI v0.12.95 共有 |
+| 接口 | Runtime / Tools v0.12.205 | 与 UI v0.12.96 共有 |
 |---|---|---|
-| `actingd-config` | `[5, 79]` | `[5, 78]` |
+| `actingd-config` | `[5, 83]` | `[5, 79]` |
 | `ledger` | `[3, 21]` | `[3, 21]` |
-| `runtime-client` | `[18, 52]` | `[18, 46]` |
+| `runtime-client` | `[18, 55]` | `[18, 50]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
 [完整声明](distribution/windows/component-interfaces.json)另含 `package [3, 59]`、`external-proxy [1, 1]`、`install-selection [0, 0]`、`install-control [0, 0]`。标准包声明的 `package` 上限须在安装器和 Runtime 支持范围内。自 v0.12.168 起不再分发 `actingctl` 和第一代 MCP 入口。
