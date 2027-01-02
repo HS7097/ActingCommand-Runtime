@@ -47,7 +47,10 @@
 // - O9: so do the opens after three starts in turn that ended before their start record, and after
 //   each of the next three starts.
 // Workflow #285 R1: on every root whose bounded open is compared with the full read (O1, O3 to O6, O8,
-// O9) a reclaim plan finds the first record of the same owners (`compared`).
+// O9) a reclaim plan finds the first record of the same owners (`compared`). #285 R4: and on each of them
+// the open reads no owner row before the place from which on the plan keeps them (`read_back_by_start`),
+// which is the first record where the open reads every one; on O2's histories it lies at most two pages
+// before the two latest epochs, however long the history is.
 // #394: O8 and O9 also check the actual closes: one or several first records alone must not hide
 // the last published owner, nor a partial close an interrupted start was resuming.
 //
@@ -575,6 +578,19 @@ fn compared(name: &str, root: &Root) -> (OwnerState, bool) {
             .min(),
         "{name}: a reclaim plan keeps the records of the same owners"
     );
+    // #285 R4: and it knows from where on that open reads owner rows, here with pages of `PAGE_ROWS`.
+    let (read, _) = owner_rows_read(root, false);
+    let read_from = reclaim::owners_read_from_for_test(&root.database, PAGE_ROWS as u64)
+        .expect("how far back the open reads");
+    let before = read.range(..read_from).collect::<Vec<_>>();
+    assert!(
+        before.is_empty(),
+        "{name}: the open reads before {read_from}, where a reclaim plan says it begins: {before:?}"
+    );
+    assert!(
+        !bounded.1 || read_from == 1,
+        "{name}: an open that reads every owner record reads from the first on: {read_from}"
+    );
     bounded
 }
 
@@ -865,6 +881,14 @@ fn ln7c_o2_the_owner_rows_read_at_open_stay_in_the_two_latest_epochs_whatever_th
                 .range(previous..tail)
                 .all(|sequence| read.contains(sequence)),
             "{records} records: every owner row of the two latest epochs is read"
+        );
+        // #285 R4: the place from which on a reclaim plan keeps owner rows is no later than that and
+        // no more than a page earlier, whatever came before.
+        let read_from = reclaim::owners_read_from_for_test(&root.database, PAGE_ROWS as u64)
+            .expect("how far back the open reads");
+        assert!(
+            (below - PAGE_ROWS as u64..=below).contains(&read_from),
+            "{records} records: {read_from} is not where the read back to {previous} begins"
         );
         assert_eq!(
             every,

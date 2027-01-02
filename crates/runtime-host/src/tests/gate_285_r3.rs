@@ -115,7 +115,7 @@ fn assert_refused(fixture: &Fixture, position: u64, ask_from: u64) {
 }
 
 /// The store as a start loads it.
-pub(super) fn loaded(fixture: &Fixture) -> FactStoreView {
+fn loaded(fixture: &Fixture) -> FactStoreView {
     InstanceFactStore::recover(&fixture.ledger, Arc::clone(&fixture.state))
         .expect("the start's load")
         .view_for_test()

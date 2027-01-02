@@ -202,6 +202,9 @@ first record of that owner, and keeps the owner record right before it. A retain
 whose records precede that point (the owner it ended, when a start still closes its
 scopes, or when it is the owner before the latest) is read back the same way, from its
 last record to its first. So is an owner further back whose closes a later start resumed.
+The last chunk of each goes on past that first record; what it reads there is dropped, and a
+reclaim keeps it all the same ([ledger-maintenance.md](ledger-maintenance.md), rule
+`read_back_by_start`), so whoever changes this read changes that rule.
 Between published starts, an intervening owner placed by capture number 1 may have stopped
 before it wrote any such close. The read follows a resumed import or close across that
 gap only as far as the preceding start's block, then the same placement rules apply.

@@ -35,6 +35,8 @@ pub use compare::{
     LedgerReclaimCheck, LedgerReclaimCheckResult, LedgerReclaimCompareInputs,
     LedgerReclaimComparison, LedgerReclaimSide,
 };
+#[cfg(test)]
+pub(in crate::global) use judge::owners_read_from_for_test;
 pub use plan::{
     LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimBits, LedgerReclaimClass,
     LedgerReclaimFileCounts, LedgerReclaimKept, LedgerReclaimKind, LedgerReclaimLines,

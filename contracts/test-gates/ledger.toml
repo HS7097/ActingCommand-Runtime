@@ -1628,11 +1628,19 @@ tests = [
 ]
 incident = ["#285 R4"]
 
-# Workflow #285 R4, what a start looks at beside the latest record of a fact (rule version 4; contracts/ledger-maintenance.md, rule `looked_at_by_start`): of a key whose last record is a fact.invalidated, the last publication between its trigger and it stays, and where the ledger has not the trigger the last one before it; of two after the trigger the earlier goes, and so do the one before a trigger that none follows, the one beside an adjustment's fact.invalidated and the one beside the end of a key that was published again since; the owner's page names the rule, a plan of rule version 3 is refused, and a key's last fact.invalidated that does not decode refuses the plan; and on the same ledger, as its writer wrote it, the records the load of a start reads, as start_read_log_path tells them, are the latest record of each key and exactly those the rule keeps, and none of what goes
+# Workflow #285 R4, what a start looks at beside the latest record of a fact (rule version 4; contracts/ledger-maintenance.md, rule `looked_at_by_start`): of a key whose last record is a fact.invalidated, the last publication between its trigger and it stays, and where the ledger has not the trigger the last one before it; of two after the trigger the earlier goes, and so do the one before a trigger that none follows, the one beside an adjustment's fact.invalidated and the one beside the end of a key that was published again since; the owner's page names the rule, a plan of the rule version before the present one is refused, and a key's last fact.invalidated that does not decode refuses the plan; and on the same ledger, as its writer wrote it, the records the load of a start reads, as start_read_log_path tells them, are the latest record of each key and exactly those the rule keeps, and none of what goes
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_k12_the_publication_a_start_looks_at_beside_the_end_of_a_fact_stays",
     "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_k12_what_the_load_of_a_start_reads_beside_the_latest_records_is_what_the_rule_keeps",
+]
+incident = ["#285 R4"]
+
+# Workflow #285 R4, what the open of a start reads back over before the start line (rule version 5; contracts/ledger-maintenance.md, rule `read_back_by_start`): on a ledger as its writer wrote it, whose last starts lie far apart and where the start before the last one closed what the owner before it left, the performance summaries that stand right before the start line stay by that rule alone, older ones that no open reads go and nothing else does, and the owner's page names the rule; what three opens as a start makes them read, with pages of the least, the default and the most rows, as start_read_log_path tells it, has every one of those summaries and nothing that goes, and with it the new database passes start_reads_present and has them. That the place from which on the rule keeps is never after where the open begins to read is held on every root of `ln7c_o1`, `o3` to `o6`, `o8` and `o9`, and on the histories of `o2` that it lies at most two pages before the two latest epochs, however long they are
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_k13_what_the_open_of_a_start_reads_back_over_stays_and_is_in_the_new_database",
 ]
 incident = ["#285 R4"]
