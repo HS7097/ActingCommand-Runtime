@@ -954,10 +954,11 @@ fn s6_v5_a_frame_too_old_is_refused_and_one_the_screen_stands_still_on_is_not() 
     pressed(&video.press(control_id, &behind, TAP));
     stream.late_by(Duration::ZERO);
 
-    // What is right as it is asked for can be wrong by the time the finger would come down.
+    // What is right as it is asked for can be wrong by the time the finger would come down. From here on
+    // the console keeps its window: all of this takes longer than the window's lease.
     let taps = gestures(&video.managed).len();
     let shown = video.shows(FRAME, 22);
-    video.managed.clock.advance(2 * LAG_MS);
+    video.pass(2 * LAG_MS);
     let meanwhile = Arc::clone(&stream);
     video.meanwhile(move || {
         meanwhile.publish(FRAME, 23);
@@ -965,7 +966,7 @@ fn s6_v5_a_frame_too_old_is_refused_and_one_the_screen_stands_still_on_is_not() 
     let refused = video.press(control_id, &shown, hold(LAG_MS + 1));
     video.assert_held_back(control_id, &refused, code, &late("gesture", LAG_MS + 1));
     let shown = video.shows(FRAME, 24);
-    video.managed.clock.advance(2 * LAG_MS);
+    video.pass(2 * LAG_MS);
     let meanwhile = Arc::clone(&stream);
     video.meanwhile(move || {
         meanwhile.late_by(Duration::from_millis(LAG_MS + 1));
