@@ -1027,9 +1027,12 @@ time L that D2 needs (D2 A-7) is the end of step 7.
   ones read the records of at most 255 rows each, one fewer than a read visits before it looks at its
   clock. So neither the number of rows nor a slow disk fails such a read, and the writer does what else
   waits for it between two of the commands: one of them holds it for the listing or for 255 records, no
-  longer. The answer is the one of the listing's position, whatever is written meanwhile. And a paged
-  read whose page the budget stops (`history_page_rows` above 256 makes such pages) is read again with
-  half as many events.
+  longer. The answer is the one of the listing's position, whatever is written meanwhile. That takes it
+  that nobody deletes or rewrites a record while the ledger is open, which holds as long as a reclaim
+  makes a new database beside a stopped ledger's (§11.12): one that worked on an open ledger could
+  delete a listed record whose key got a newer one since, and this read, which would then stop with
+  `ledger_tag_index_mismatch`, has to change with it. And a paged read whose page the budget stops
+  (`history_page_rows` above 256 makes such pages) is read again with half as many events.
 
   `writer_largest_read_events` of `actingd startup_recovery` is the most records one command of the
   writer read back in that window. Since 0.12.206 the line's last member, `writer_largest_read_step`,

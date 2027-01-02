@@ -5,12 +5,18 @@
 // index read by itself the ledger crate's `gate_index_read`).
 // - (h1) With a value record each of more pairs than a read visits between two looks at its clock, a
 //   start past the budget that takes the pairs' break-ins from them (it seeds: nothing else holds them)
-//   and one that loads them both start, with the decision memory of a start within the budget; and the
-//   start says that its largest read was the policy host's. (Red when one command reads all rows: both
-//   starts fail with `ledger_read_budget_exceeded`.)
+//   and one that loads them both start, with the decision memory of a start within the budget; and in
+//   none of the three does one command read as many records as there are pairs. (Red when one command
+//   reads all rows: the starts past the budget fail with `ledger_read_budget_exceeded`, and where no
+//   budget stops that command it reads them all.) The one that seeds also names the policy host as the
+//   step of its largest read. (Red when a start counts that step's reads as another's. It says nothing
+//   of the pairs: the largest read there is a full page of the look for planning signals, 256 records of
+//   any type; no step before it reads as many.)
 // - (h2) With history pages of more events than that (`ledger_observer.history_page_rows` 512), and as
-//   many workbench facts to rebuild, a start past the budget starts and has the newest of them. (Red
-//   when a page the budget stopped is not read again with half as many events: the start fails.)
+//   many workbench facts to rebuild, a start within the budget reads at least as many events in one
+//   command as there are facts (red when the setting does not reach the pages, which then have 256 at
+//   most), and one past the budget starts and has the newest of them. (Red when a page the budget
+//   stopped is not read again with half as many events: the start fails.)
 //
 // Past the budget is a clock that moves 1 ms each time it is read, under a budget of 1 ms, so that every
 // look at it finds the budget spent; within it is a clock that stands. The Runtime's own clock is the
@@ -29,10 +35,11 @@ use actingcommand_ledger::LedgerMonotonicClock;
 use std::cell::Cell;
 
 /// More records than a read visits between two looks at its clock (`READ_BUDGET_CHECK_ROWS` of the
-/// ledger, 256): the pairs of (h1) and the facts of (h2).
+/// ledger, 256), and than any page of a start has unless it is set (256 at most): the pairs of (h1) and
+/// the facts of (h2).
 const PAIRS: usize = 300;
 const FACTS: u64 = 300;
-/// The history page of (h2).
+/// The history page of (h2): more events than [`FACTS`].
 const PAGE_ROWS: i64 = 512;
 const BUDGET: Duration = Duration::from_millis(1);
 /// The workbench key of (h2): a neutral fixture word.
@@ -109,6 +116,16 @@ fn decision_memory(host: &RuntimeHost) -> BTreeMap<String, PolicyValueRecord> {
         .0
 }
 
+/// No command of the writer read as many records as there are pairs while the start of `host` recovered:
+/// the pairs' records came in batches, whatever the budget would have let one command read.
+fn assert_read_in_batches(host: &RuntimeHost) {
+    let recovery = host.startup_recovery_for_test();
+    assert!(
+        recovery.writer.largest_read_events < PAIRS as u64,
+        "{recovery}"
+    );
+}
+
 /// The value record of the pair `pair`, whose break-in alone it holds: a start that seeds replays the
 /// dispatch records, which hold none, and takes it from here.
 fn value_record(pair: usize) -> PolicyControlStateRecord {
@@ -159,6 +176,7 @@ fn ir_h1_a_runtime_seeds_and_loads_more_pairs_than_one_read_visits_past_the_read
     // It takes the break-ins from the records the rows name, and writes each pair's record again.
     let seeding = root.start(past_the_budget);
     let seeded = decision_memory(&seeding);
+    assert_read_in_batches(&seeding);
     assert_eq!(
         seeding.startup_recovery_for_test().largest_read_step,
         Some(RecoveryStep::PolicyHost)
@@ -172,6 +190,7 @@ fn ir_h1_a_runtime_seeds_and_loads_more_pairs_than_one_read_visits_past_the_read
         "the start before it seeded"
     );
     let within = decision_memory(&loading);
+    assert_read_in_batches(&loading);
     loading.close().expect("close the start within the budget");
     let expected = (0..PAIRS)
         .map(|pair| {
@@ -184,6 +203,7 @@ fn ir_h1_a_runtime_seeds_and_loads_more_pairs_than_one_read_visits_past_the_read
 
     let loading = root.start(past_the_budget);
     assert_eq!(decision_memory(&loading), within);
+    assert_read_in_batches(&loading);
     loading.close().expect("close the start past the budget");
 }
 
@@ -221,11 +241,24 @@ fn ir_h2_a_runtime_with_long_history_pages_starts_past_the_read_budget() {
     }
     appender.close();
 
+    // Within the budget no page is cut, so the first page of the facts has at least as many events as
+    // there are facts. A page the setting did not reach has 256 at most.
+    let uncut = root.start(|config| within_the_budget(with_long_pages(config)));
+    let recovery = uncut.startup_recovery_for_test();
+    assert!(
+        recovery.writer.largest_read_events >= FACTS,
+        "no page of more than 256 events: {recovery}"
+    );
+    uncut.close().expect("close the start within the budget");
+
     let _ = RuntimeHost::take_last_runtime_fact_replay_for_test();
     let host = root.start(|config| past_the_budget(with_long_pages(config)));
     let (_, read) =
         RuntimeHost::take_last_runtime_fact_replay_for_test().expect("the start read the facts");
-    assert!(read as u64 >= FACTS, "setup: {read} events in one page");
+    assert!(
+        read as u64 >= FACTS,
+        "setup: {read} events in all its pages together"
+    );
     let newest = host
         .runtime_fact_snapshot()
         .expect("the workbench facts")

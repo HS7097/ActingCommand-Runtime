@@ -16,6 +16,12 @@
 //! command looks at the index, and a row names its record by sequence, event id and hash, which no
 //! later record has. (An artifact's availability alone is told as of the record's own command; no
 //! record this is asked for names an artifact.)
+//!
+//! That takes it that nobody deletes or rewrites a record while the ledger is open. Nobody does: a
+//! reclaim writes a new database beside a stopped ledger's (`sqlite/reclaim/mod.rs`). Should one ever
+//! work on an open ledger, this read has to change with it: a key that gets a new record after the
+//! rows were listed leaves the listed one named by no row, and if that one is then deleted before its
+//! batch is read, the read stops with `ledger_tag_index_mismatch` although nothing is damaged.
 
 use super::read_work::{READ_BUDGET_CHECK_ROWS, ReadWork};
 use super::storage::{DurableStorage, EventStore};
