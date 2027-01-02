@@ -5172,6 +5172,21 @@ ruling = "Workflow #285, ledger holds (contracts/component-interfaces.md, runtim
 reason = "Renamed for the declared range [18, 56] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so, in the same apps.toml row."
 
+# Control on a window's live video (runtime-client [18, 57]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_56"
+ruling = "Control on a window's live video (contracts/component-interfaces.md, runtime-client revision 57: take_over_video, press, presence)"
+reason = "Renamed for the declared range [18, 57]; the previous consoles [18, 55] and [18, 56] still pair."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_57, in the same apps.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so"
+ruling = "Control on a window's live video (contracts/component-interfaces.md, runtime-client revision 57: take_over_video, press, presence)"
+reason = "Renamed for the declared range [18, 57] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_57_and_its_rows_say_so, in the same apps.toml row."
+
 # The release gate asks the vocabularies too (since 0.12.205).
 [[retired]]
 fragment = "contract"
