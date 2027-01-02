@@ -352,7 +352,7 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `kept_frame` | Of a run with a frame below `kept`, the steps and what is at Warning or above, and every record that names the frame. |
 | `lab` | What the Lab wrote. |
 | `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
-| `fact` | Of each key the last `fact.published`, whatever follows it, and the last `fact.invalidated` as of the steps' cutoff, each by its sequence; every one after the cutoff; and one that names a stored file. Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
+| `fact` | Each key's last `fact.published` and its last `fact.invalidated` as of the steps' cutoff, each by its sequence and whatever follows it; every one after the cutoff; and one that names a stored file. What reads the facts afterwards relies on it ([ledger-observer.md](ledger-observer.md) §11.12, `facts_before_sequence`). Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
 | `held` | What a person marked: every record of a run that is held or reaches into a range that is held, and every record of that range, by the Runtime's fact `host.ledger_holds` in the database and the request's `holds_file`. A mark that says neither a run nor a range refuses the plan. |
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 
@@ -378,7 +378,8 @@ but the owners' of the latest starts and the head's place in the chain.
 `rule_version` in `plan.json` says by which rules it was made. A build carries out plans of its own
 version alone: a plan of another is refused (`ledger_reclaim_plan_mismatch`, `field` `/plan/rule_version`),
 so what an earlier build let go has to be planned again. 2: the line of `time_out_of_order` and the marks;
-3: `fact` keeps both the latest publication and the latest invalidation of a key.
+3: `fact` keeps each key's last `fact.published` and its last `fact.invalidated`, not the later of the two
+alone.
 
 ## A database without the reclaimed records (since 0.12.206)
 

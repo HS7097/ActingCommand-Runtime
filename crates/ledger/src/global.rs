@@ -2745,9 +2745,10 @@ impl GlobalLedger {
 
     /// Workflow #285 R3 (since 0.12.206; `contracts/ledger-observer.md` §11.12): from which position on
     /// the facts can be told in a ledger that may be without some of its records. Of the fact records
-    /// through it only the latest of each key is sure to be there, and every one after it is. 0 when
-    /// none of them was reclaimed; `None` for a ledger that has every record: one of format 2, and a
-    /// candidate's, which alone has no connection of its own. As [`Self::sequence_at`] otherwise.
+    /// through it each key's last `fact.published` and its last `fact.invalidated` are always there,
+    /// and every one after it is. 0 when none of them was reclaimed; `None` for a ledger that has every
+    /// record: one of format 2, and a candidate's, which alone has no connection of its own. As
+    /// [`Self::sequence_at`] otherwise.
     pub fn facts_kept_from(&self) -> GlobalLedgerResult<Option<u64>> {
         self.frame_query_database
             .as_deref()

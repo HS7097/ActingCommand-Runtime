@@ -27,8 +27,15 @@
 //!   nothing reads. The first is compared again without being written again, and still may not be used.
 //! - r4_h8: a dump that came after the plan keeps every record: that is told before anything is written,
 //!   and nothing is.
+//! - r4_h9 (the facts of `contracts/instance-fact-store.md`, "History without some records"): from the
+//!   plan's watermark on the new database tells the facts the old one told, and a start loads the same
+//!   from both. Of the facts through it a mark keeps one from among those that go, and two readings were
+//!   published between what ended the one before them and its `fact.invalidated`, one of which comes
+//!   after the watermark.
 
+use super::super::gate_285_r3::{ONE, ends, loaded, published, snapshots, told};
 use super::super::gate_285_r6::{change, changed, lab};
+use super::super::gate_422_ln2::{BASE_MS, Fixture};
 use super::*;
 use crate::{
     LEDGER_RECLAIM_BUILD_FILE, LEDGER_RECLAIM_WRITTEN_FILE, LedgerReclaimBuildReceipt,
@@ -679,6 +686,155 @@ fn r4_h8_a_root_that_keeps_everything_now_is_told_first_and_nothing_is_written()
 
     fs::remove_file(&dump).expect("the next start took it");
     build(&root, &members).expect("the same request, and the folder is still empty");
+}
+
+#[test]
+fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told() {
+    let mut fixture = Fixture::formal();
+    let (one, two) = ((ONE, fixture.instance()), fixture.instance());
+    // A snapshot published, replaced and published again: the mark keeps the first publication, which
+    // then stands right before the last one of its snapshot.
+    let marked = published(&fixture, 20, one, &["env.alpha"], "seed", Vec::new());
+    let mut gone = vec![published(
+        &fixture,
+        30,
+        one,
+        &["env.alpha"],
+        "other",
+        Vec::new(),
+    )];
+    published(&fixture, 40, one, &["env.alpha"], "seed", Vec::new());
+    // A new reading between what ended the old one and its `fact.invalidated`, and a step of another
+    // application between those two.
+    gone.push(published(
+        &fixture,
+        50,
+        one,
+        &["env.beta"],
+        "beta-1",
+        ends(),
+    ));
+    gone.push(fixture.step_finished(60, one.1).sequence());
+    published(&fixture, 70, one, &["env.beta"], "beta-2", Vec::new());
+    gone.push(fixture.step_finished(80, two).sequence());
+    fixture.persist_pending(90, &["env.beta"]);
+    // Another, whose `fact.invalidated` comes after the watermark.
+    gone.push(published(
+        &fixture,
+        100,
+        one,
+        &["env.delta"],
+        "delta-1",
+        ends(),
+    ));
+    gone.push(fixture.step_finished(110, one.1).sequence());
+    published(&fixture, 120, one, &["env.delta"], "delta-2", Vec::new());
+    // The watermark, and a reading at it that ends after it.
+    let kept_from = published(&fixture, 130, one, &["env.gamma"], "gamma-1", ends());
+    fixture.step_finished(300, one.1);
+    fixture.persist_pending(310, &["env.delta", "env.gamma"]);
+    let written = published(&fixture, 330, one, &["env.gamma"], "gamma-2", Vec::new());
+    let root = fixture.closed();
+    // The start line of a ledger lies after what ran before its latest starts.
+    five_starts_on(&root, instance_id());
+
+    // Every position through what was written above; and after it those of the fact records of the
+    // Runtimes, where alone an answer changes: no reading active from there on lists what ends it.
+    let source = Fixture::on(root);
+    let mut positions = (kept_from..=written).collect::<Vec<_>>();
+    for event_type in [EventType::FactPublished, EventType::FactInvalidated] {
+        let later = source
+            .ledger
+            .query(EventQuery {
+                event_type: Some(event_type),
+                from_sequence: Some(written + 1),
+                ..EventQuery::default()
+            })
+            .expect("the later fact records");
+        positions.extend(later.iter().map(|event| event.sequence()));
+    }
+    assert!(
+        positions.len() as u64 > written - kept_from + 1,
+        "the Runtimes published facts too"
+    );
+    let told_by = |fixture: &Fixture| {
+        positions
+            .iter()
+            .map(|position| {
+                told(fixture, *position)
+                    .unwrap_or_else(|error| panic!("the facts at {position}: {error:?}"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let (before, load) = (told_by(&source), loaded(&source));
+    let at_the_watermark = ["seed", "beta-2", "delta-2", "gamma-1"];
+    assert_eq!(snapshots(&source, kept_from), at_the_watermark);
+    let root = source.closed();
+
+    let desk = TempDir::new().expect("a folder for the list");
+    let list = desk.path().join("holds.json");
+    let exported = LedgerHoldsFile::new(vec![LedgerHold {
+        name: "one-fact".to_owned(),
+        held: LedgerHeld::Range {
+            instance_id: None,
+            from_sequence: marked,
+            to_sequence: marked,
+            from_unix_ms: 1,
+            to_unix_ms: 1,
+        },
+        reason: LedgerHoldReason::new("fixture").expect("a reason"),
+        marked_by: "lab".to_owned(),
+        marked_at_unix_ms: 1,
+    }]);
+    fs::write(
+        &list,
+        serde_json::to_vec(&exported).expect("the exported list"),
+    )
+    .expect("the list of holds");
+    let folder = TempDir::new().expect("an empty folder");
+    let mut of_plan = super::before(folder.path(), BASE_MS + 200);
+    of_plan["holds_file"] = serde_json::json!(list);
+    let planned = plan(&root, of_plan).expect("a plan");
+    assert_eq!(
+        stored(folder.path())["plan"]["fact_watermark"],
+        serde_json::json!(kept_from)
+    );
+    assert_eq!(goes(folder.path()), gone, "the marked one is none of them");
+
+    let out = TempDir::new().expect("an empty folder");
+    let members = serde_json::json!({
+        "plan_dir": folder.path(),
+        "plan_sha256": planned.plan_sha256,
+        "out_dir": out.path(),
+        "no_frames_in": FRAME_FOLDERS,
+        "holds_file": list,
+    });
+    let receipt = build(&root, &members).expect("a new database");
+    assert!(receipt.qualified, "{receipt:?}");
+    assert_eq!(receipt.removed.records, gone.len() as u64);
+
+    // In the place of the old one, with the key and everything else of its root.
+    let place = TempDir::new().expect("a root of its own");
+    write_files(place.path(), files(root.path()));
+    fs::copy(
+        out.path().join(DATABASE_FILE),
+        place.path().join(DATABASE_FILE),
+    )
+    .expect("put it in place");
+    let rebuilt = Fixture::on(place);
+    assert_eq!(
+        rebuilt.ledger.facts_kept_from().expect("its state"),
+        Some(kept_from)
+    );
+    assert_eq!(snapshots(&rebuilt, kept_from), at_the_watermark);
+    let after = told_by(&rebuilt);
+    for ((position, before), after) in positions.iter().zip(&before).zip(&after) {
+        assert_eq!(after, before, "at {position}");
+    }
+    assert_eq!(loaded(&rebuilt), load);
+    let refused = told(&rebuilt, kept_from - 1).expect_err("before the watermark nothing is told");
+    assert_eq!(refused.code(), "fact_history_reclaimed");
+    rebuilt.ledger.close().expect("close the new ledger");
 }
 
 #[test]

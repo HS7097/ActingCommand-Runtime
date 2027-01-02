@@ -1438,10 +1438,11 @@ is read.
   - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
     to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
     one was made from. `facts_before_sequence` is the last sequence whose fact records
-    (`fact.published`, `fact.invalidated`) may have been reclaimed: of those through it the last
-    publication of each key and its last invalidation are sure to be there, every one after it is. NULL
-    when none was reclaimed. A reclaiming writes it in the transaction that takes the first of them out;
-    `reclaim-build` writes the plan's watermark itself, no one added to it or taken from it.
+    (`fact.published`, `fact.invalidated`) may have been reclaimed: of those through it each key's last
+    `fact.published` and its last `fact.invalidated` are always there, and every one after it is. What
+    reads the facts of such a ledger relies on it. NULL when none was reclaimed. A reclaiming writes it
+    in the transaction that takes the first of them out; `reclaim-build` writes the plan's watermark
+    itself, no one added to it or taken from it.
 - **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
   set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
   were never recorded. No row and no bit: damage.

@@ -21,7 +21,7 @@ use actingcommand_ledger::{
 };
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, RuntimeDatabase};
 
-const BASE_MS: u64 = 1_750_000_000_000;
+pub(super) const BASE_MS: u64 = 1_750_000_000_000;
 
 fn load_and_replay(
     ledger: &GlobalLedger,
@@ -103,7 +103,7 @@ fn ln2_a_the_tagged_load_equals_the_replay_on_the_synthetic_ledger() {
 // A ledger with a State store and a live fact store that follows it as the host's does: the
 // fixture appends records and persists only the pending invalidations a scenario names.
 pub(super) struct Fixture {
-    _root: TempDir,
+    root: TempDir,
     pub(super) database: Arc<RuntimeDatabase>,
     pub(super) state: Arc<RuntimeStateStore>,
     pub(super) ledger: GlobalLedger,
@@ -131,6 +131,11 @@ impl Fixture {
     pub(super) fn formal() -> Self {
         let root = TempDir::new().expect("the state root");
         super::lean_scale::formal_root(root.path());
+        Self::on(root)
+    }
+
+    // One over the formal root `root`, which whoever wrote to it last has closed.
+    pub(super) fn on(root: TempDir) -> Self {
         let database = Arc::new(
             RuntimeStateStore::open_database(root.path(), super::lean_scale::SALT)
                 .expect("the State database"),
@@ -153,7 +158,7 @@ impl Fixture {
             Arc::new(RuntimeStateStore::from_database(Arc::clone(&database)).expect("state store"));
         let live = InstanceFactStore::recover(&ledger, Arc::clone(&state)).expect("the live store");
         Self {
-            _root: root,
+            root,
             database,
             state,
             ledger,
@@ -162,6 +167,12 @@ impl Fixture {
             fingerprinter: Sha256SecretFingerprinter::new(b"ln2-fixture-specification-salt")
                 .expect("salt"),
         }
+    }
+
+    // Closes the ledger and everything else that holds the root, and gives the root back.
+    pub(super) fn closed(self) -> TempDir {
+        self.ledger.close().expect("close the ledger");
+        self.root
     }
 
     pub(super) fn instance(&self) -> IssuedInstanceId {

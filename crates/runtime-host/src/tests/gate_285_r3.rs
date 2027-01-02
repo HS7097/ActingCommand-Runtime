@@ -8,26 +8,38 @@
 //   a formal ledger tell what a replay of every record tells.
 // - (b) The triggers reclaimed, each `fact.invalidated` kept: every position tells what it told with
 //   them, the ones between a trigger and its `fact.invalidated` too, and so does a start's load.
-// - (c) Publications and triggers reclaimed through a position, of each key's fact records only the
-//   latest kept: from that position on every one tells what it told, a key whose `fact.invalidated`
-//   has lost its publication having no reading; an earlier one is refused, not fatal, with that
+// - (c) Publications and triggers reclaimed through a position, of each key's publications only the
+//   last kept: from that position on every one tells what it told, a key whose `fact.invalidated` has
+//   lost its publication keeping the later reading; an earlier one is refused, not fatal, with that
 //   position; and a start's load is the same.
 // - (d) Reclaimed records on both sides of a position, one of them the trigger: where publications
 //   after the position tell that it came later the position is told, where nothing tells it is refused.
 // - (e) A Runtime whose ledger is without a trigger starts, projects its policy inputs at the positions
 //   around it as it did before, denies an earlier position in both of its projections and goes on.
-// - (f) to (i) Older records of a key left beside the latest one, as a hold leaves them. From the kept
+// - (f) to (i) Older records of a key left beside the last ones, as a hold leaves them. From the kept
 //   position on every one tells what it told, in each of the three scopes where the scope can matter:
 //   (f) a snapshot published, replaced and published again, the one between gone; two publications of
 //   one snapshot after the kept position with nothing between them are fatal still. (g) The one between
 //   ended by a trigger that is there, which the earlier publication lists too; the snapshot ends later
 //   by a trigger of its own. (h) The second publication gone as well, and its `fact.invalidated` naming
-//   a trigger the first does not list. (i) The `fact.invalidated` of a snapshot with another reading
-//   active: an older one ends with it although the snapshot was seen before it; a newer one stays,
-//   told by its trigger, or by nothing being gone between the two.
+//   a trigger the first does not list, which is no damage. (i) The `fact.invalidated` of a snapshot with
+//   another reading active: that one stays, be the trigger there or gone; where it is the older of the
+//   two, the last publication of the key has replaced it by the kept position.
 // - (j) A trigger of a type no reclaiming takes today, gone all the same: every position tells what it
 //   told.
 // - (k) A trigger that is neither there nor reclaimed: damage, by its own code, and not fatal.
+// - (l) The trigger of an old reading is gone, and so is a record between the new reading and the old
+//   one's `fact.invalidated`, in each of the three scopes and on both sides of the kept position: the
+//   new reading stays. This is what the last publication of each key being there is needed for.
+// - (m) While no fact record is gone, a reading whose trigger is gone ends by its own
+//   `fact.invalidated` also where a newer one replaced it first; a `fact.invalidated` whose publication
+//   was lost is fatal, with another reading active or none, with the code of a ledger of format 2.
+// - (n) After the kept position what does not fit the active reading is damage, also where that one was
+//   published before it: its snapshot published again with nothing between, or after its trigger.
+//
+// Of the fact records through the kept position, each key's last `fact.published` and its last
+// `fact.invalidated` are left in every one of them, and the `fact.invalidated` of each State tombstone:
+// no reclaiming takes those (`contracts/ledger-observer.md` §11.12).
 //
 // All but (e) write a ledger as the host does, on the fixture of `gate_422_ln2` and its own times; (e)
 // runs Runtimes, and the trigger it loses is the first one's, before every place a start reads back to.
@@ -39,13 +51,13 @@ use actingcommand_contract::{IssuedInstanceId, ProjectDecisionPageCursor};
 use actingcommand_ledger::{ReclaimForTest, reclaim_facts_through_for_test, reclaim_for_test};
 use actingcommand_runtime_database::RuntimeDatabase;
 
-const ONE: &str = "alias-one";
+pub(super) const ONE: &str = "alias-one";
 const TWO: &str = "alias-two";
 const REFUSED: &str = "fact_history_reclaimed";
 
 /// What ends the facts of these histories: a step's end, whose records may be reclaimed, and a
 /// takeover, whose records never are.
-fn ends() -> Vec<EventType> {
+pub(super) fn ends() -> Vec<EventType> {
     vec![EventType::TaskStepFinished, EventType::RuntimeTakeover]
 }
 
@@ -54,7 +66,7 @@ fn head(fixture: &Fixture) -> u64 {
 }
 
 /// The facts at `position` as a project view reads them, which a policy projection reads the same.
-fn told(fixture: &Fixture, position: u64) -> RuntimeHostResult<Vec<FactRecord>> {
+pub(super) fn told(fixture: &Fixture, position: u64) -> RuntimeHostResult<Vec<FactRecord>> {
     let records = InstanceFactStore::active_records_at(&fixture.ledger, &fixture.state, position);
     let store = fixture.live.at_position(&fixture.ledger, position);
     match (&records, &store) {
@@ -81,7 +93,7 @@ fn told_from(fixture: &Fixture, from: u64) -> Vec<(u64, Vec<FactRecord>)> {
 }
 
 /// The snapshots active at `position`, by key.
-fn snapshots(fixture: &Fixture, position: u64) -> Vec<String> {
+pub(super) fn snapshots(fixture: &Fixture, position: u64) -> Vec<String> {
     told(fixture, position)
         .expect("the facts at the position")
         .into_iter()
@@ -102,7 +114,7 @@ fn assert_refused(fixture: &Fixture, position: u64, ask_from: u64) {
 }
 
 /// The store as a start loads it.
-fn loaded(fixture: &Fixture) -> FactStoreView {
+pub(super) fn loaded(fixture: &Fixture) -> FactStoreView {
     InstanceFactStore::recover(&fixture.ledger, Arc::clone(&fixture.state))
         .expect("the start's load")
         .view_for_test()
@@ -138,7 +150,7 @@ fn assert_told_without(fixture: &Fixture, gone: &[u64], kept_from: u64) {
 
 /// Publishes `keys` of the application `alias`, which `instance` is, under `snapshot`, observed ten
 /// milliseconds before, and answers the publication's sequence.
-fn published(
+pub(super) fn published(
     fixture: &Fixture,
     at_ms: u64,
     (alias, instance): (&str, IssuedInstanceId),
@@ -294,17 +306,18 @@ fn r3_c_from_the_kept_position_on_the_facts_are_told_without_the_records_before_
     let (one, two) = ((ONE, fixture.instance()), (TWO, fixture.instance()));
     let mut gone = Vec::new();
 
-    // One key of a pair is adjusted, and its next reading ends: the pair stays for its other key
-    // alone, and of the adjusted key only the last `fact.invalidated`. The one before it goes here
-    // beyond what a reclaiming may take (a State tombstone names it): no position looks it up.
+    // One key of a pair is adjusted, its next reading ends and a last one follows: the pair stays for
+    // its other key alone, and of the adjusted key the last reading and each `fact.invalidated`, of
+    // which the second has lost its publication.
     let keys = ["resource.alpha", "env.beta"];
     let pair = published(&fixture, 20, one, &keys, "pair", Vec::new());
     let step = fixture.step_finished(50, one.1).sequence();
     fixture.invalidate_adjusted(60, ONE, keys[0], pair, step);
-    gone.extend([step, head(&fixture)]);
+    gone.push(step);
     gone.push(published(&fixture, 80, one, &keys[..1], "alpha-2", ends()));
     gone.push(fixture.step_finished(100, one.1).sequence());
     fixture.persist_pending(110, &keys[..1]);
+    published(&fixture, 120, one, &keys[..1], "alpha-3", Vec::new());
     // One reading replaced by another.
     gone.push(published(
         &fixture,
@@ -339,8 +352,8 @@ fn r3_c_from_the_kept_position_on_the_facts_are_told_without_the_records_before_
     let (before, load) = (told_from(&fixture, kept_from), loaded(&fixture));
     assert_eq!(
         snapshots(&fixture, kept_from),
-        ["pair", "gamma-2", "delta-2"],
-        "the adjusted key has no reading there"
+        ["pair", "gamma-2", "alpha-3", "delta-2"],
+        "the last reading of each key"
     );
 
     reclaim(&fixture, &gone);
@@ -444,7 +457,8 @@ fn r3_g_a_trigger_that_ended_a_reclaimed_reading_does_not_end_the_one_before_it(
 fn r3_h_the_end_of_a_reclaimed_publication_ends_the_earlier_one_of_its_snapshot() {
     let mut fixture = Fixture::formal();
     let one = (ONE, fixture.instance());
-    // Only the second publication of the snapshot lists what ended it.
+    // Only the second publication of the snapshot lists what ended it: to the first, which alone is left
+    // of the two, its `fact.invalidated` does not fit.
     published(&fixture, 20, one, &["env.alpha"], "seed", Vec::new());
     let gone = [
         published(&fixture, 40, one, &["env.alpha"], "other", Vec::new()),
@@ -452,21 +466,22 @@ fn r3_h_the_end_of_a_reclaimed_publication_ends_the_earlier_one_of_its_snapshot(
         fixture.step_finished(80, one.1).sequence(),
     ];
     fixture.persist_pending(90, &["env.alpha"]);
+    published(&fixture, 100, one, &["env.alpha"], "last", Vec::new());
     let kept_from = published(&fixture, 110, one, &["env.plain"], "plain", Vec::new());
 
     assert_told_without(&fixture, &gone, kept_from);
-    assert_eq!(snapshots(&fixture, kept_from), ["plain"]);
+    assert_eq!(snapshots(&fixture, kept_from), ["last", "plain"]);
     fixture.ledger.close().expect("close the ledger");
 }
 
 #[test]
-fn r3_i_the_place_of_its_trigger_tells_whether_a_snapshot_ended_before_the_active_reading() {
+fn r3_i_the_end_of_another_snapshot_leaves_the_last_reading_of_the_key() {
     let mut fixture = Fixture::formal();
     let (one, two) = ((ONE, fixture.instance()), (TWO, fixture.instance()));
     let mut gone = vec![fixture.step_finished(10, two.1).sequence()];
 
-    // `alpha-1` is published again after `alpha-2` and ended: `alpha-2` is the older, and there is no
-    // reading. Of the second publication and its trigger nothing is left.
+    // `alpha-1` is published again after `alpha-2` and ended: `alpha-2` is the older of the two. Of the
+    // second publication and its trigger nothing is left; `alpha-3`, the last, is there.
     published(&fixture, 20, one, &["env.alpha"], "alpha-1", ends());
     published(&fixture, 40, one, &["env.alpha"], "alpha-2", Vec::new());
     gone.push(published(
@@ -479,6 +494,7 @@ fn r3_i_the_place_of_its_trigger_tells_whether_a_snapshot_ended_before_the_activ
     ));
     gone.push(fixture.step_finished(80, one.1).sequence());
     fixture.persist_pending(90, &["env.alpha"]);
+    published(&fixture, 100, one, &["env.alpha"], "alpha-3", Vec::new());
 
     // `beta-2` is published after the trigger of `beta-1` and before its `fact.invalidated`, which
     // follows at once: it is the newer although the trigger is gone.
@@ -512,7 +528,7 @@ fn r3_i_the_place_of_its_trigger_tells_whether_a_snapshot_ended_before_the_activ
     assert_told_without(&fixture, &gone, kept_from);
     assert_eq!(
         snapshots(&fixture, kept_from),
-        ["beta-2", "gamma-2", "plain"]
+        ["alpha-3", "beta-2", "gamma-2", "plain"]
     );
     fixture.ledger.close().expect("close the ledger");
 }
@@ -560,6 +576,119 @@ fn r3_k_a_lost_trigger_is_told_as_damage_not_as_reclaimed_and_stops_nothing() {
         assert!(!damaged.is_fatal(), "at {position}: {damaged:?}");
     }
     fixture.ledger.close().expect("close the ledger");
+}
+
+#[test]
+fn r3_l_a_new_reading_stays_when_nothing_tells_where_the_trigger_of_the_old_one_lay() {
+    let mut fixture = Fixture::formal();
+    let (one, two) = (fixture.instance(), fixture.instance());
+    // One step ends the old reading of two keys, and each new one is published before the
+    // `fact.invalidated` of the old. A step of another application lies between the two.
+    let mut gone = published_everywhere(&fixture, 20, one, "alpha-1", &ends());
+    gone.push(published(
+        &fixture,
+        30,
+        (ONE, one),
+        &["env.beta"],
+        "beta-1",
+        ends(),
+    ));
+    gone.push(fixture.step_finished(40, one).sequence());
+    published_everywhere(&fixture, 50, one, "alpha-2", &[]);
+    gone.push(fixture.step_finished(60, two).sequence());
+    fixture.persist_pending(70, &["env.alpha"]);
+    // Of the other key the `fact.invalidated` comes after the kept position.
+    let kept_from = published(
+        &fixture,
+        80,
+        (ONE, one),
+        &["env.beta"],
+        "beta-2",
+        Vec::new(),
+    );
+    gone.push(fixture.step_finished(90, two).sequence());
+    fixture.persist_pending(100, &["env.beta"]);
+
+    assert_told_without(&fixture, &gone, kept_from);
+    for position in [kept_from, head(&fixture)] {
+        assert_eq!(
+            snapshots(&fixture, position),
+            ["alpha-2", "beta-2", "alpha-2", "alpha-2"],
+            "at {position}"
+        );
+    }
+    fixture.ledger.close().expect("close the ledger");
+}
+
+#[test]
+fn r3_m_while_no_fact_is_reclaimed_an_end_nothing_accounts_for_is_damage() {
+    // A trigger is gone, and the new reading took the old one away before its `fact.invalidated`.
+    let mut fixture = Fixture::formal();
+    let (one, two) = ((ONE, fixture.instance()), (TWO, fixture.instance()));
+    published(&fixture, 20, one, &["env.alpha"], "alpha-1", ends());
+    let trigger = fixture.step_finished(40, one.1).sequence();
+    published(&fixture, 50, one, &["env.alpha"], "alpha-2", Vec::new());
+    fixture.step_finished(60, two.1);
+    fixture.persist_pending(70, &["env.alpha"]);
+    let before = told_from(&fixture, 1);
+    reclaim(&fixture, &[trigger]);
+    assert_eq!(told_from(&fixture, 1), before);
+    assert_eq!(snapshots(&fixture, head(&fixture)), ["alpha-2"]);
+    fixture.ledger.close().expect("close the ledger");
+
+    // A publication is lost: a ledger that tells of its reclaimed records, none of them a fact, answers
+    // as one of format 2, which has every record.
+    for (reclaiming, older) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut fixture = Fixture::formal();
+        let (one, two) = ((ONE, fixture.instance()), (TWO, fixture.instance()));
+        if older {
+            published(&fixture, 10, one, &["env.alpha"], "alpha-0", Vec::new());
+        }
+        let lost = published(&fixture, 20, one, &["env.alpha"], "alpha-1", ends());
+        // What is read here does not follow the lost record directly, which would tell of it first.
+        fixture.step_finished(30, two.1);
+        fixture.step_finished(40, one.1);
+        fixture.persist_pending(50, &["env.alpha"]);
+        if reclaiming {
+            reclaim(&fixture, &[]);
+        }
+        reclaim_for_test(&fixture.database, &[lost], ReclaimForTest::Lost)
+            .expect("lose the publication");
+        let damaged = told(&fixture, head(&fixture)).expect_err("nothing was published to end");
+        assert_eq!(
+            damaged.code(),
+            "fact_invalidation_source_mismatch",
+            "{reclaiming} {older}: {damaged:?}"
+        );
+        assert!(damaged.is_fatal(), "{reclaiming} {older}: {damaged:?}");
+        fixture.ledger.close().expect("close the ledger");
+    }
+}
+
+#[test]
+fn r3_n_after_the_kept_position_what_does_not_fit_an_old_reading_is_damage() {
+    for (ended, code) in [
+        (false, "fact_source_snapshot_identity_conflict"),
+        (true, "fact_source_snapshot_republished"),
+    ] {
+        let fixture = Fixture::formal();
+        let one = (ONE, fixture.instance());
+        let gone = published(&fixture, 20, one, &["env.alpha"], "other", Vec::new());
+        let kept_from = published(&fixture, 40, one, &["env.alpha"], "seed", ends());
+        if ended {
+            fixture.takeover(60);
+        }
+        // No record of the key is gone between this one and the one at the kept position.
+        published(&fixture, 80, one, &["env.alpha"], "seed", ends());
+        reclaim(&fixture, &[gone]);
+        reclaim_facts_through_for_test(&fixture.database, kept_from).expect("name the position");
+
+        assert_eq!(snapshots(&fixture, kept_from), ["seed"]);
+        let damaged = told(&fixture, head(&fixture)).expect_err("the snapshot is published again");
+        assert_eq!(damaged.code(), code, "{damaged:?}");
+        assert!(damaged.is_fatal(), "{damaged:?}");
+        fixture.ledger.close().expect("close the ledger");
+    }
 }
 
 fn started(root: &TempDir, instance: InstanceId) -> RuntimeHost {
