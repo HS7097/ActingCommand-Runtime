@@ -79,7 +79,8 @@ const ID_B: &str = "instance_0000000000000000000000000000000b";
 /// The application id the game root declares for [`SERVER`] (`applications.json`).
 const DECLARED: &str = "neutral.application";
 /// The `runtime-client` range of a Runtime that applies an added instance, and of one before it.
-const APPLIES: [u64; 2] = [12, 21];
+/// Workflow #453 P3 fix round 1: `gate_453_p3` adds to this file's roots too ([`running`], [`guarded`]).
+pub(super) const APPLIES: [u64; 2] = [12, 21];
 const BEFORE: [u64; 2] = [12, 20];
 
 fn entry(alias: &str, instance_id: &str, index: u16) -> Value {
@@ -116,7 +117,7 @@ fn file_hash(root: &Path) -> String {
 /// application [`DECLARED`] for it, as `gate_453_s3` makes it. The Runtime runs `neutral.a` and
 /// `neutral.b`, its next start registers [`ADDED`], it reads the root's files for
 /// `ApplyInstanceChange` and it uses the live file (`config.selection`).
-fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
+pub(super) fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
     let mut build = BuildSpec::new(C1);
     for half in [&mut build.runtime, &mut build.tools] {
         half.speaks["runtime-client"] = json!(client);
@@ -417,7 +418,7 @@ fn without_added_pause(restart: &[String]) -> Vec<String> {
 
 /// The next start that comes ready holds the new instance with `instance.added`, as a Runtime
 /// holds an entry that declares `start_paused` at its first start.
-fn holds_added_at_start(host: &FakeHost) {
+pub(super) fn holds_added_at_start(host: &FakeHost) {
     host.runtime
         .pauses_at_start
         .borrow_mut()
@@ -509,7 +510,7 @@ fn request_words(host: &FakeHost) -> Vec<String> {
         .collect()
 }
 
-fn guarded(base: &Path, name: &str, client: [u64; 2]) -> (FakeHost, PathBuf) {
+pub(super) fn guarded(base: &Path, name: &str, client: [u64; 2]) -> (FakeHost, PathBuf) {
     let host = FakeHost::new(&base.join(format!("work-{name}")));
     let root = running(base, name, &host, client);
     for (alias, id) in [("neutral.a", ID_A), ("neutral.b", ID_B)] {

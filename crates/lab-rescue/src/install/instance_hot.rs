@@ -349,6 +349,17 @@ fn absent(path: &Path) -> Result<bool, Outcome> {
     }
 }
 
+/// Workflow #453 P3 fix round 1: the end of a command refused with `refusal` before anything was opened:
+/// the refusal alone, or, when the recognition package the command took by itself is its cause, with
+/// what `said` says of that package (`instance_add::DEFAULT_PACKAGE`). Words only, no `next`: whether to
+/// restart the Runtime after all is for whoever asked for `--hot-only` to decide.
+fn refused_saying(refusal: Outcome, said: Option<Value>) -> Result<Answer, Outcome> {
+    match said {
+        Some(said) => Answer::new(refusal).with(instance_add::DEFAULT_PACKAGE, said),
+        None => Err(refusal),
+    }
+}
+
 /// The first load only supplies the wait. Re-read the installation under its
 /// writer, then hold the same lock through check-config, dry run and delivery.
 pub(crate) fn change(
@@ -409,10 +420,13 @@ pub(crate) fn change(
     }
     // Workflow #453 P3: what the answer of an instance added notes (`instance_add::Added::notes`).
     let mut notes = Vec::new();
+    // Fix round 1: and the packages the command took by itself, of which a refusal below may be.
+    let mut packages: Option<instance_add::DefaultPackages> = None;
     let (mut record, bytes, id) = match edit {
         Edit::Add(asked) => {
             let composed = instance_add::compose_starting_paused(host, paths, &loaded, asked)?;
             notes = composed.added.notes();
+            packages = composed.added.default_packages.clone();
             (
                 composed.added.value(),
                 composed.bytes,
@@ -447,7 +461,7 @@ pub(crate) fn change(
     };
     let part = instance_add::stage(host, paths, &bytes)?;
     let sha = files::sha256_bytes(&bytes);
-    let candidate = config_swap::candidate(
+    let checked = config_swap::candidate(
         host,
         paths,
         &loaded,
@@ -455,7 +469,16 @@ pub(crate) fn change(
         &paths.root.join(&part),
         Some(&sha),
         None,
-    )?;
+    );
+    let candidate = match checked {
+        Ok(candidate) => candidate,
+        Err(refusal) => {
+            let said = packages
+                .as_ref()
+                .and_then(|packages| packages.refused_by_check(alias, &refusal));
+            return refused_saying(refusal, said);
+        }
+    };
     let guard = Guard {
         peers: view.peers(alias)?,
         pause,
@@ -483,10 +506,12 @@ pub(crate) fn change(
     )? {
         instance_change::DryRun::Applies(change) => change,
         instance_change::DryRun::Restart(refused) => {
-            return Err(
-                super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
-                    .joined(CauseRelation::CausedBy, refused),
-            );
+            let said = packages
+                .as_ref()
+                .and_then(|packages| packages.first_in_use(&refused, true));
+            let refusal = super::refusal(command, InstallRefusal::ConfigRefusedByTarget)
+                .joined(CauseRelation::CausedBy, refused);
+            return refused_saying(refusal, said);
         }
     };
     guard.check(&observe(host, paths, &loaded, command)?, false, None)?;

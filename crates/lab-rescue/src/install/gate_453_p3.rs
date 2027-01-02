@@ -24,11 +24,27 @@
 // - `p3_an_answer_that_fails_after_the_swap_notes_it_too`: a start that does not register the instance
 //   and a refused pause of it each fail the command, its answer naming the instance as added and
 //   carrying the caveat. (`gate_513_b1_2`, `b12_t1`, has the two paths without a restart.)
+// Fix round 1, the first two on the roots of `gate_513_b1_2`, whose Runtime applies an added instance and
+// whose two instances name no package:
+// - `p3_the_first_recognition_package_is_said_to_need_one_restart`: a dry run refused as the Runtime
+//   refuses the first recognition package (`subsystems_changed` naming `recognition_packages`:
+//   `gate_513_b1_1a`, `b1_1a_5`, has that refusal). `hot_only` ends refused with nothing changed, and
+//   without it the restart follows; either answer says that it is the first such package and needs one
+//   restart, the refused one what to do (without `--hot-only`, or with the Runtime stopped) and no
+//   `next`. Another subsystem's refusal says nothing of the package;
+// - `p3_a_later_recognition_package_is_added_without_a_restart`: with a Runtime that takes the addition,
+//   `hot_only` adds the instance with the two declared packages, and nothing is said of a restart;
+// - `p3_a_refused_recognition_package_is_said_to_be_the_commands_own_choice`: check-config refuses the
+//   new instance's recognition package, on the restart path, with the Runtime stopped, of a handset and
+//   with `hot_only`: the command ends refused with nothing changed, and the answer says which package it
+//   is, that nobody named it, and what to do. Nothing is said where it refuses another instance's, and
+//   with `--like`.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep; every root is a
 // temporary folder with neutral files.
 
-use super::fixture::{FakeHost, write_json};
+use super::fixture::{FakeChange, FakeHost, write_json};
 use super::gate_479_inst_h::{listed_key, rescue_line, running};
+use super::gate_513_b1_2 as hot;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +65,10 @@ const OTHER_READ: &str = "neutral.other.read";
 const OTHER_MARK: &str = "neutral.other";
 const CONFIG: &str = "actingd.config.json";
 const UNDECLARED: &str = "default_packages_undeclared";
+/// What a Runtime's refusal `subsystems_changed` names when the instance brings the first recognition
+/// package it would use, and when a change is of another subsystem.
+const RECOGNITION_SUBSYSTEM: &[&str] = &["recognition_packages"];
+const OTHER_SUBSYSTEM: &[&str] = &["neutral_subsystem"];
 
 /// A maintenance declaration: the package, its server and its uses.
 type Declared = (&'static str, &'static str, &'static [&'static str]);
@@ -515,5 +535,221 @@ fn p3_an_answer_that_fails_after_the_swap_notes_it_too() {
         );
         assert_eq!(line["added"]["alias"], ADDED, "{name}: {line}");
         assert_noted(&line, &["startup_package", "recognition_package"], name);
+    }
+}
+
+/// A root of `gate_513_b1_2` whose running Runtime takes `hot_only`, its bundle declaring [`OWN`].
+fn applying(base: &Path, name: &str) -> (FakeHost, PathBuf) {
+    let (host, root) = hot::guarded(base, name, hot::APPLIES);
+    declare(&packs_of(base, name), &OWN);
+    (host, root)
+}
+
+/// The bytes of the live configuration.
+fn bytes_of(root: &Path) -> Vec<u8> {
+    fs::read(root.join(CONFIG)).expect("the configuration")
+}
+
+/// `said` is of the recognition package this server declares, its note holding each of `words`.
+fn assert_said(said: &Value, words: &[&str], case: &str) {
+    assert_eq!(
+        names_of(said),
+        ["member", "package_id", "declared_in", "note"],
+        "{case}: {said}"
+    );
+    assert_eq!(said["member"], "recognition_package", "{case}: {said}");
+    assert_eq!(said["package_id"], READ, "{case}: {said}");
+    assert!(
+        said["declared_in"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("bundle.json")),
+        "{case}: {said}"
+    );
+    let note = said["note"].as_str().unwrap_or_default();
+    for word in words {
+        assert!(note.contains(word), "{case}: {word}: {note}");
+    }
+}
+
+/// `line` is a refusal of `instance add` by the target whose cause has the code `cause`.
+fn assert_refused(line: &Value, exit: u8, cause: &str, case: &str) {
+    assert_eq!(exit, 1, "{case}: {line}");
+    let values = &line["outcome"]["values"];
+    assert_eq!(values["operation"], "install_instance_add", "{case}");
+    assert_eq!(
+        values["install_refusal"], "config_refused_by_target",
+        "{case}: {line}"
+    );
+    assert_eq!(
+        line["outcome"]["causes"][0]["code"], cause,
+        "{case}: {line}"
+    );
+}
+
+#[test]
+fn p3_the_first_recognition_package_is_said_to_need_one_restart() {
+    let temp = TempDir::new().expect("tempdir");
+    for (name, keys, first) in [
+        ("first", RECOGNITION_SUBSYSTEM, true),
+        ("another", OTHER_SUBSYSTEM, false),
+    ] {
+        let answer = FakeChange::RefusedNaming("subsystems_changed", keys);
+
+        // With `hot_only`: refused, the file as it was, the dry run alone asked.
+        let (host, root) = applying(temp.path(), &format!("only-{name}"));
+        let old = bytes_of(&root);
+        host.runtime.changes.borrow_mut().push_back(answer);
+        let params = emulator(ADDED, 2, json!({"hot_only": true}));
+        let (line, exit) = rescue_line(&host, &root, "instance add", params);
+        assert_refused(&line, exit, "instance_change_refused", name);
+        assert_eq!(bytes_of(&root), old, "{name}");
+        let asked = host.runtime.calls.borrow().clone();
+        assert!(
+            matches!(asked.as_slice(), [one] if one.starts_with("dry run ")),
+            "{name}: {asked:?}"
+        );
+        assert!(line.get("next").is_none(), "{name}: {line}");
+        if first {
+            let words = [
+                "the first recognition package",
+                "needs one restart",
+                "again without --hot-only",
+                "stop the Runtime first",
+            ];
+            assert_said(&line["default_package"], &words, name);
+        } else {
+            assert!(line.get("default_package").is_none(), "{name}: {line}");
+        }
+
+        // Without it: the restart follows, its reason said beside the keys.
+        let restart = format!("restart-{name}");
+        let host = FakeHost::new(&temp.path().join(format!("{restart}-work")));
+        let root = hot::running(temp.path(), &restart, &host, hot::APPLIES);
+        declare(&packs_of(temp.path(), &restart), &OWN);
+        hot::holds_added_at_start(&host);
+        host.runtime.changes.borrow_mut().push_back(answer);
+        let params = emulator(ADDED, 2, json!({}));
+        let (line, exit) = rescue_line(&host, &root, "instance add", params);
+        assert_eq!(exit, 0, "{name}: {line}");
+        let both = json!({"startup_package": START, "recognition_package": READ});
+        assert_eq!(line["added"]["default_packages"], both, "{name}: {line}");
+        let result = line["steps"]
+            .as_array()
+            .and_then(|steps| steps.iter().find(|step| step["step"] == "dry_run"))
+            .map(|step| &step["result"])
+            .unwrap_or_else(|| panic!("{name}: no dry run: {line}"));
+        assert_eq!(result["restart_keys"], json!(keys), "{name}: {line}");
+        if first {
+            let words = [
+                "the first recognition package",
+                "needs one restart",
+                "goes on with it",
+            ];
+            assert_said(&result["default_package"], &words, name);
+        } else {
+            assert!(result.get("default_package").is_none(), "{name}: {line}");
+        }
+    }
+}
+
+#[test]
+fn p3_a_later_recognition_package_is_added_without_a_restart() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root) = applying(temp.path(), "later");
+    let params = emulator(ADDED, 2, json!({"hot_only": true}));
+    let (line, exit) = rescue_line(&host, &root, "instance add", params);
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["runtime_restarted"], json!(false), "{line}");
+    let both = json!({"startup_package": START, "recognition_package": READ});
+    assert_eq!(line["added"]["default_packages"], both, "{line}");
+    assert!(line.get("default_package").is_none(), "{line}");
+    let config = config_of(&root);
+    let game_root = packs_of(temp.path(), "later").join(GAME);
+    assert_eq!(
+        entry_of(&config, ADDED)["recognition_package"],
+        json!({"package": game_root.join(READ)})
+    );
+}
+
+#[test]
+fn p3_a_refused_recognition_package_is_said_to_be_the_commands_own_choice() {
+    let temp = TempDir::new().expect("tempdir");
+    let hot_only = || emulator(ADDED, 2, json!({"hot_only": true}));
+    let other = "neutral.a";
+    // The root: one whose Runtime takes `hot_only` (`None`), or one with the Runtime running or not.
+    for (name, live, params, whose, said) in [
+        (
+            "running",
+            Some(true),
+            emulator(ADDED, 2, json!({})),
+            ADDED,
+            true,
+        ),
+        (
+            "stopped",
+            Some(false),
+            emulator(ADDED, 2, json!({})),
+            ADDED,
+            true,
+        ),
+        ("phone", Some(false), handset(ADDED, json!({})), ADDED, true),
+        ("only", None, hot_only(), ADDED, true),
+        (
+            "another",
+            Some(true),
+            emulator(ADDED, 2, json!({})),
+            other,
+            false,
+        ),
+        ("another-only", None, hot_only(), other, false),
+        (
+            "like",
+            Some(false),
+            emulator(ADDED, 2, json!({"like": other})),
+            ADDED,
+            false,
+        ),
+    ] {
+        let (host, root) = match live {
+            Some(live) => {
+                let host = FakeHost::new(&temp.path().join(format!("{name}-work")));
+                let root = root_of(temp.path(), name, &host, live, &OWN);
+                (host, root)
+            }
+            None => applying(temp.path(), name),
+        };
+        let old = bytes_of(&root);
+        // As check-config refuses a recognition package it cannot read: the instance, the package.
+        *host.programs.check_config_line.borrow_mut() = Some((
+            1,
+            json!({
+                "schema_version": "actingcommand.actingd.check-config.v2",
+                "outcome": {
+                    "schema_version": "actingcommand.outcome.v1",
+                    "code": "fact_reader_binding_invalid",
+                    "category": "error",
+                    "values": {
+                        "instance_id": whose,
+                        "path": "neutral-package",
+                        "reader_problem": "package_unreadable",
+                    },
+                },
+            }),
+        ));
+        let (line, exit) = rescue_line(&host, &root, "instance add", params);
+        assert_refused(&line, exit, "fact_reader_binding_invalid", name);
+        assert_eq!(bytes_of(&root), old, "{name}");
+        assert!(line.get("added").is_none(), "{name}: {line}");
+        if said {
+            let words = [
+                "nobody named this package",
+                "declares for the server",
+                "Mend it first",
+                "--like <alias>",
+            ];
+            assert_said(&line["default_package"], &words, name);
+        } else {
+            assert!(line.get("default_package").is_none(), "{name}: {line}");
+        }
     }
 }

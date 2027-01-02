@@ -577,6 +577,20 @@ pub(crate) fn restart_result(refused: &Outcome) -> Value {
     refused_keys(refused).map_or(Value::Null, |keys| json!({ RESTART_KEYS: keys }))
 }
 
+/// Workflow #453 P3 fix round 1: the subsystem a Runtime's manifest has only once its configuration names
+/// a recognition package, on once it can use one; its refusal of a change names it in `keys`.
+const RECOGNITION_PACKAGES: &str = "recognition_packages";
+
+/// Workflow #453 P3 fix round 1 (`contracts/install-cli.md`, "The packages its server declares"): whether
+/// `refused`, the Runtime's refusal of an instance added, says that the instance brings the first
+/// recognition package the Runtime would use: the subsystem [`RECOGNITION_PACKAGES`] is not there, or off,
+/// until then, and a change that turns a subsystem on takes a restart.
+pub(crate) fn brings_first_recognition_package(refused: &Outcome) -> bool {
+    refused_keys(refused)
+        .and_then(Value::as_array)
+        .is_some_and(|keys| keys.iter().any(|key| key == RECOGNITION_PACKAGES))
+}
+
 /// Workflow #513 B1-4: the dry run of `candidate`, staged as `part` beside the configuration file, for
 /// `config replace` or `config restore`. Only a change of one instance's entry takes the hot path. An
 /// instance added or removed so, the external runners alone (which this command applies only with a

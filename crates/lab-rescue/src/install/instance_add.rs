@@ -98,7 +98,8 @@
 //!   ([`DefaultPackages`]); the record and the answer name both by package id (`default_packages`). One
 //!   the server does not declare is `null` there and not written: the instance is added all the same, and
 //!   the answer notes it ([`Added::notes`]). With `--like` the candidate, the record and the answer are
-//!   those of before.
+//!   those of before. Fix round 1: when the declared recognition package is why the addition needs a
+//!   restart, or why check-config refused it, the answer says so and what to do ([`DEFAULT_PACKAGE`]).
 //! - **Beside another application of its phone** (Workflow #513 hot slice 5, since 0.12.198;
 //!   `contracts/install-cli.md`, "The applications of one phone"): of a handset added with
 //!   `--device-group`. Its id is larger than every other one of the group ([`mint`]), since the
@@ -390,6 +391,31 @@ const MAX_DEVICE_GROUP_BYTES: usize = 64;
 const HANDSET_KIND: &str = "handset";
 /// Workflow #479 INST-H: the members of an entry a handset takes from the `--like` entry.
 const LIKE_MEMBERS: [&str; 2] = ["startup_package", "recognition_package"];
+/// Workflow #453 P3 fix round 1 (`contracts/install-cli.md`, "The packages its server declares"): the
+/// member of an answer (of its step `dry_run` where the command goes on with a restart) that says what the
+/// recognition package the command took by itself has to do with it: `{member, package_id, declared_in,
+/// note}`, the entry's member, the package, the `bundle.json` that declares it, and one of the three notes.
+pub(crate) const DEFAULT_PACKAGE: &str = "default_package";
+/// The Runtime takes the addition only with a restart, which the command goes on with.
+const FIRST_PACKAGE_NOTE: &str = "this is the first recognition package this Runtime would use, and it takes \
+                                  its first one only at a start: this addition needs one restart, and the \
+                                  command goes on with it. The next instance with a recognition package \
+                                  needs none for that";
+/// The same under `--hot-only`, which ends the command there.
+const FIRST_PACKAGE_HOT_ONLY_NOTE: &str = "this is the first recognition package this Runtime would use, and \
+                                           it takes its first one only at a start: this addition needs one \
+                                           restart, which --hot-only forbids, so nothing in use was changed. \
+                                           Run the command again without --hot-only, which restarts the \
+                                           Runtime once, or stop the Runtime first (down, the command \
+                                           without --hot-only, up). The next instance with a recognition \
+                                           package needs no restart for that";
+/// check-config refused the package.
+const REFUSED_PACKAGE_NOTE: &str = "nobody named this package: without --like the command takes the one the \
+                                    game's bundle.json declares for the server. check-config refused it, so \
+                                    nothing in use was changed. Mend it first (the cause says what is wrong \
+                                    with it; place puts a good bundle of the game in place), then run the \
+                                    command again, or take the packages of another instance's entry with \
+                                    --like <alias>";
 /// Workflow #513 B0: the members of an entry an emulator takes from the `--like` entry, in the
 /// order it writes them.
 const EMULATOR_LIKE_MEMBERS: [&str; 4] = [
@@ -732,6 +758,55 @@ impl DefaultPackages {
                 .names(left)
         })
     }
+
+    /// Fix round 1: what an answer says of the declared recognition package, as its member
+    /// [`DEFAULT_PACKAGE`], with `note`; nothing when the server declares none.
+    fn recognition_said(&self, note: &str) -> Option<Value> {
+        let [_, member] = LIKE_MEMBERS;
+        let package_id = self.recognition_package.as_deref()?;
+        Some(json!({
+            "member": member,
+            "package_id": package_id,
+            "declared_in": files::plain(&self.bundle),
+            "note": note,
+        }))
+    }
+
+    /// Fix round 1: [`DEFAULT_PACKAGE`] of an addition whose dry run the Runtime refused with `refused`
+    /// because the declared recognition package is the first it would use; `hot_only` when the command
+    /// may not restart it. Nothing for a refusal of any other cause.
+    pub(crate) fn first_in_use(&self, refused: &Outcome, hot_only: bool) -> Option<Value> {
+        if !super::instance_change::brings_first_recognition_package(refused) {
+            return None;
+        }
+        self.recognition_said(if hot_only {
+            FIRST_PACKAGE_HOT_ONLY_NOTE
+        } else {
+            FIRST_PACKAGE_NOTE
+        })
+    }
+
+    /// Fix round 1: [`DEFAULT_PACKAGE`] of the addition of `alias` whose candidate was refused with
+    /// `refusal` because of the declared recognition package ([`reader_refused`]). Nothing for a refusal
+    /// of any other cause, another instance's package among them.
+    pub(crate) fn refused_by_check(&self, alias: &str, refusal: &Outcome) -> Option<Value> {
+        if !reader_refused(alias, refusal) {
+            return None;
+        }
+        self.recognition_said(REFUSED_PACKAGE_NOTE)
+    }
+}
+
+/// Workflow #453 P3 fix round 1: whether `outcome`, or a cause below it, is check-config's refusal of the
+/// recognition package the entry of `alias` names (`fact_reader_binding_invalid`), found by the problem it
+/// carries beside the instance.
+fn reader_refused(alias: &str, outcome: &Outcome) -> bool {
+    (outcome.value("reader_problem").is_some()
+        && outcome.value("instance_id").and_then(Value::as_str) == Some(alias))
+        || outcome
+            .causes()
+            .iter()
+            .any(|link| reader_refused(alias, link.outcome()))
 }
 
 /// Workflow #513 hot slice 5: an entry of the configuration the candidate gives the device group of the

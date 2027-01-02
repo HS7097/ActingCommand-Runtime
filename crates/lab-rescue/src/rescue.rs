@@ -1700,6 +1700,10 @@ struct Adding {
     /// Workflow #453 P3: what the answers that carry `record` note beside their outcome
     /// (`instance_add::Added::notes`); none for `instance device`.
     notes: Vec<Outcome>,
+    /// Workflow #453 P3 fix round 1: the packages the command took by itself, of which the answer speaks
+    /// when one of them is why the Runtime restarts or the candidate is refused
+    /// (`instance_add::DEFAULT_PACKAGE`); none with `--like` and for `instance device`.
+    default_packages: Option<instance_add::DefaultPackages>,
 }
 
 /// Since 0.12.201: what an `instance device` has beyond the [`Adding`] of its restart path: the record its
@@ -1753,6 +1757,7 @@ impl Adding {
             binding,
             moved: None,
             notes: added.notes(),
+            default_packages: added.default_packages.clone(),
         }
     }
 
@@ -1787,6 +1792,7 @@ impl Adding {
                     .then(|| instance_device::kept_answer(&json!(changed.screen_kept))),
             }),
             notes: Vec::new(),
+            default_packages: None,
         }
     }
 
@@ -1983,7 +1989,7 @@ fn commit(
         .adding
         .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
     let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
-    let candidate = config_swap::candidate(
+    let judged = config_swap::candidate(
         context.host,
         paths,
         loaded,
@@ -1991,7 +1997,24 @@ fn commit(
         commit.file,
         commit.sha,
         bindings.as_ref().map(|swap| swap.part.as_path()),
-    )?;
+    );
+    let candidate = match judged {
+        Ok(candidate) => candidate,
+        // Workflow #453 P3 fix round 1: refused for the recognition package the command took by itself,
+        // the answer says that nobody named it and what to do.
+        Err(refusal) => {
+            let said = commit.adding.and_then(|adding| {
+                let packages = adding.default_packages.as_ref()?;
+                packages.refused_by_check(&adding.alias, &refusal)
+            });
+            let Some(said) = said else {
+                return Err(refusal);
+            };
+            let mut members = Map::new();
+            members.insert(instance_add::DEFAULT_PACKAGE.to_owned(), said);
+            return Ok(composite_exit(context, Vec::new(), refusal, members));
+        }
+    };
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
     if let Some(swap) = &bindings {
         checked["device_bindings"] = json!(files::plain(&swap.part));
@@ -2044,8 +2067,16 @@ fn commit(
                 }
             }
             instance_change::DryRun::Restart(refused) => {
-                let keys = instance_change::restart_result(&refused);
-                steps.push(step("dry_run", &refused, keys));
+                let mut result = instance_change::restart_result(&refused);
+                // Workflow #453 P3 fix round 1: the restart is for the recognition package the command
+                // took by itself, the first this Runtime would use: said beside the keys.
+                let packages = adding.default_packages.as_ref();
+                if let Some(said) =
+                    packages.and_then(|packages| packages.first_in_use(&refused, false))
+                {
+                    result[instance_add::DEFAULT_PACKAGE] = said;
+                }
+                steps.push(step("dry_run", &refused, result));
             }
         }
     }

@@ -1386,18 +1386,31 @@ restore` ([lab-operations.json](lab-operations.json)).
     `default_packages` `{startup_package, recognition_package}`, each the package's id or `null`. One the
     server does not declare is `null` and not written, the instance added all the same, and every answer
     of the command that has `added` notes the caveat `default_packages_undeclared` (`game`, `path` the
-    `bundle.json`, `names` the members not written). check-config judges the two as it judges any entry's: a declared
-    recognition package it refuses ends the command `config_refused_by_target`, nothing swapped. With
-    `--like` the candidate, the journal input and the answer are those of before, and a member the
-    `--like` entry does not name is not filled from the bundle.
+    `bundle.json`, `names` the members not written). check-config judges the two as it judges any entry's:
+    it opens the recognition package, and one it refuses ends the command `config_refused_by_target`,
+    nothing swapped; it does not open the startup package, so one that cannot be used shows only at its
+    first run. With `--like` the candidate, the journal input and the answer are those of before, and a
+    member the `--like` entry does not name is not filled from the bundle. Fix round 1: **the first
+    recognition package takes one restart.** The paths are not alike there: while the running Runtime
+    uses no recognition package (its configuration names none, or none it can use), it refuses the dry
+    run of an instance that brings one (`subsystems_changed`, its `keys` `recognition_packages`). So the
+    addition takes the restart path, and with `--hot-only` it is refused, nothing swapped; the next
+    instance with a recognition package needs no restart for that. The answer says so in
+    `default_package` `{member, package_id, declared_in, note}`, in the step `dry_run` beside its
+    `restart_keys` where the restart follows: the package, the `bundle.json` that declares it, and in
+    `note` the reason and, of the refusal, what to do, in words and never as a `next`: the command without
+    `--hot-only`, which restarts the Runtime once, or that command while the Runtime is stopped. A
+    declared recognition package check-config refuses has the same member, whose `note` says that nobody
+    named the package and what to do: mend it first (`place` of a good bundle), or `--like` another entry.
   - **Requiring a hot addition or removal** (Workflow #513). Add `--hot-only` to
     `instance add <alias> …` or `instance remove <alias>` (Lab serve and MCP:
     `hot_only: true`). Only one ungrouped emulator is eligible. The default behavior
     below applies without the switch. There is no offline commit, global pause, shutdown,
     start, change of the private binding file, or fallback to `config replace` with it.
     An unsupported Runtime, a different owner or selection, a rejected check-config or
-    dry run, or a change of another instance refuses the operation. An addition starts
-    paused (`instance.added`). A removal uses only its target's existing lasting pause
+    dry run, or a change of another instance refuses the operation; so does the first
+    recognition package the Runtime would use ("The packages its server declares", above).
+    An addition starts paused (`instance.added`). A removal uses only its target's existing lasting pause
     or takes one quiet pause (`instance.removing`). A deadline pause is not borrowed.
     A successful removal takes the target's pause and only its own run-time instructions
     with it. Every remaining instruction must still match in full. The owner lock must
