@@ -5164,3 +5164,18 @@ test = "actingcommand-outcome-guard::guard::gate_g10_a_pending_vocabulary_is_not
 ruling = "The coordinator's ruling of 2027-01-02: the release gate checks release candidates and vocabularies too; finals of the 0.12 series pass as before (contracts/runtime-outcomes.md, G10)"
 reason = "It held that the gate asks no vocabulary, which the ruling changes: a pending one now fails the release."
 covered_by = "actingcommand-outcome-guard::guard::gate_g10_a_pending_vocabulary_fails_the_release_as_a_code_does, in the same contract.toml row."
+
+# Control on a window's live video (actingd-config [5, 86], runtime-client [18, 57]).
+[[retired]]
+fragment = "exec"
+test = "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c1_the_four_keys_default_to_the_numbers_the_host_had_and_are_settable"
+ruling = "Control on a window's live video (contracts/component-interfaces.md, actingd-config revision 86: twelve more keys of live_view.control)"
+reason = "Renamed: the keys are sixteen now."
+covered_by = "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c1_the_keys_default_to_the_shipped_numbers_and_are_settable, in the same exec.toml row."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c4_an_instruction_sets_the_four_keys_and_is_held_to_the_same_bounds"
+ruling = "Control on a window's live video (contracts/component-interfaces.md, actingd-config revision 86: twelve more keys of live_view.control)"
+reason = "Renamed: the keys are sixteen now."
+covered_by = "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds, in the same exec.toml row."

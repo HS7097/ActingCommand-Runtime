@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // What a window that takes the device over goes by (since 0.12.206; `contracts/runtime-config.md`, "The
-// `live_view` section"; `contracts/live-view.md`, "Window control"; `actingd-config` revision 84): the
-// four keys `live_view.control.*`: their defaults in the shipped defaults file, the numbers the host
-// had as constants before; their bounds, an iPhone's picture never so young that nothing could be
-// pressed; the hold refused where the scheduler would not take it as a lease, in the file and by an
-// instruction alike.
+// `live_view` section"; `contracts/live-view.md`, "Window control"; `actingd-config` revisions 84 and
+// 86): the sixteen keys `live_view.control.*`: their defaults in the shipped defaults file, of the first
+// four the numbers the host had as constants before; their bounds, an iPhone's picture never so young
+// that nothing could be pressed; the hold refused where the scheduler would not take it as a lease, and
+// the frames of the video kept refused where they would be more than a window may keep, in the file and
+// by an instruction alike.
 
 use super::*;
 use crate::live_view::{
-    CONTROL_HOLD_MS, CONTROL_IOS_PICTURE_MAX_AGE_MS, CONTROL_PICTURE_MAX_AGE_MS,
-    CONTROL_REFRESHES_ALONE_MS,
+    CONTROL_CHANGED_GESTURE_MAX_MS, CONTROL_HOLD_MS, CONTROL_IOS_PICTURE_MAX_AGE_MS,
+    CONTROL_PICTURE_AFTER_MS, CONTROL_PICTURE_COARSE_STEP_MS, CONTROL_PICTURE_FINE_MS,
+    CONTROL_PICTURE_FINE_STEP_MS, CONTROL_PICTURE_KEEP_MS, CONTROL_PICTURE_MAX_AGE_MS,
+    CONTROL_PICTURE_QUEUE_MAX, CONTROL_PICTURE_STOP_WITHIN_MS, CONTROL_PRESENCE_ALONE_MS,
+    CONTROL_REFRESHES_ALONE_MS, CONTROL_VIDEO_LAG_WINDOW_MS, CONTROL_VIDEO_MAX_LAG_MS,
+    CONTROL_VIDEO_QUIET_MS,
 };
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, RuntimeConfigManifest,
@@ -18,11 +23,23 @@ use actingcommand_contract::{
 use serde_json::{Value, json};
 
 /// Each key, its bounds and its default.
-const KEYS: [(&str, i64, i64, i64); 4] = [
-    (CONTROL_HOLD_MS, 10_000, 1_800_000, 120_000),
+const KEYS: [(&str, i64, i64, i64); 16] = [
+    (CONTROL_HOLD_MS, 60_000, 1_800_000, 120_000),
     (CONTROL_REFRESHES_ALONE_MS, 0, 3_600_000, 300_000),
     (CONTROL_PICTURE_MAX_AGE_MS, 500, 30_000, 3_000),
     (CONTROL_IOS_PICTURE_MAX_AGE_MS, 4_000, 60_000, 10_000),
+    (CONTROL_PRESENCE_ALONE_MS, 0, 3_600_000, 300_000),
+    (CONTROL_VIDEO_MAX_LAG_MS, 200, 30_000, 3_000),
+    (CONTROL_VIDEO_QUIET_MS, 200, 30_000, 3_000),
+    (CONTROL_VIDEO_LAG_WINDOW_MS, 10_000, 3_600_000, 600_000),
+    (CONTROL_CHANGED_GESTURE_MAX_MS, 0, 60_000, 3_000),
+    (CONTROL_PICTURE_KEEP_MS, 0, 10_000, 3_000),
+    (CONTROL_PICTURE_FINE_MS, 0, 3_000, 600),
+    (CONTROL_PICTURE_FINE_STEP_MS, 10, 1_000, 50),
+    (CONTROL_PICTURE_COARSE_STEP_MS, 20, 2_000, 200),
+    (CONTROL_PICTURE_AFTER_MS, 0, 5_000, 400),
+    (CONTROL_PICTURE_QUEUE_MAX, 1, 32, 8),
+    (CONTROL_PICTURE_STOP_WITHIN_MS, 0, 9_000, 5_000),
 ];
 const DEVICE: DeviceBounds = DeviceBounds {
     application_stop_ms: 60_000,
@@ -96,21 +113,33 @@ fn member(key: &str) -> &str {
     key.rsplit('.').next().expect("a key's last segment")
 }
 
+/// The shipped settings.
+const SHIPPED: LiveViewControlSettings = LiveViewControlSettings {
+    hold_ms: 120_000,
+    refreshes_alone_ms: 300_000,
+    picture_max_age_ms: 3_000,
+    ios_picture_max_age_ms: 10_000,
+    presence_alone_ms: 300_000,
+    video_max_lag_ms: 3_000,
+    video_quiet_ms: 3_000,
+    video_lag_window_ms: 600_000,
+    changed_gesture_max_ms: 3_000,
+    picture_keep_ms: 3_000,
+    picture_fine_ms: 600,
+    picture_fine_step_ms: 50,
+    picture_coarse_step_ms: 200,
+    picture_after_ms: 400,
+    picture_queue_max: 8,
+    picture_stop_within_ms: 5_000,
+};
+
 #[test]
-fn lv_control_c1_the_four_keys_default_to_the_numbers_the_host_had_and_are_settable() {
+fn lv_control_c1_the_keys_default_to_the_shipped_numbers_and_are_settable() {
     let default = effective(json!({}));
     default
         .check(&context(HEARTBEAT_MS))
         .expect("the default passes");
-    assert_eq!(
-        control(&default),
-        LiveViewControlSettings {
-            hold_ms: 120_000,
-            refreshes_alone_ms: 300_000,
-            picture_max_age_ms: 3_000,
-            ios_picture_max_age_ms: 10_000,
-        }
-    );
+    assert_eq!(control(&default), SHIPPED);
     let parameters = default.manifest().parameters;
     for (key, _, _, _) in KEYS {
         let parameter = parameters
@@ -126,7 +155,13 @@ fn lv_control_c1_the_four_keys_default_to_the_numbers_the_host_had_and_are_setta
 fn lv_control_c2_each_key_keeps_its_bounds_and_an_iphones_picture_leaves_time_to_press() {
     for (key, low, high, _) in KEYS {
         for value in [low, high] {
-            effective(json!({member(key): value}))
+            // The shortest step over the shipped three seconds is more frames than a window keeps.
+            let written = if (key, value) == (CONTROL_PICTURE_COARSE_STEP_MS, low) {
+                json!({member(key): value, "picture_keep_ms": 1_000})
+            } else {
+                json!({member(key): value})
+            };
+            effective(written)
                 .check(&context(HEARTBEAT_MS))
                 .unwrap_or_else(|refused| panic!("{key} {value}: {refused:?}"));
         }
@@ -154,9 +189,9 @@ fn lv_control_c2_each_key_keeps_its_bounds_and_an_iphones_picture_leaves_time_to
 #[test]
 fn lv_control_c3_a_hold_the_scheduler_takes_as_no_lease_is_refused_in_the_file_and_when_set() {
     // Within the key's own range, and not above this scheduler's heartbeat bound.
-    const SLOW_HEARTBEAT_MS: u64 = 30_000;
+    const SLOW_HEARTBEAT_MS: u64 = 90_000;
     let slow = context(SLOW_HEARTBEAT_MS);
-    for (hold_ms, taken) in [(10_000, false), (30_000, false), (30_001, true)] {
+    for (hold_ms, taken) in [(60_000, false), (90_000, false), (90_001, true)] {
         let case = format!("{hold_ms} ms");
         let in_the_file = effective(json!({"hold_ms": hold_ms})).check(&slow);
         let set = effective(json!({}))
@@ -164,7 +199,7 @@ fn lv_control_c3_a_hold_the_scheduler_takes_as_no_lease_is_refused_in_the_file_a
             .map(|applied| control(&applied.config).hold_ms);
         if taken {
             in_the_file.unwrap_or_else(|refused| panic!("{case}: {refused:?}"));
-            assert_eq!(set.expect("a lease it takes"), 30_001, "{case}");
+            assert_eq!(set.expect("a lease it takes"), 90_001, "{case}");
         } else {
             for refused in [
                 in_the_file.expect_err("no lease"),
@@ -182,30 +217,67 @@ fn lv_control_c3_a_hold_the_scheduler_takes_as_no_lease_is_refused_in_the_file_a
 }
 
 #[test]
-fn lv_control_c4_an_instruction_sets_the_four_keys_and_is_held_to_the_same_bounds() {
+fn lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds() {
     let base = effective(json!({}));
+    let set = LiveViewControlSettings {
+        hold_ms: 600_000,
+        refreshes_alone_ms: 0,
+        picture_max_age_ms: 8_000,
+        ios_picture_max_age_ms: 20_000,
+        presence_alone_ms: 0,
+        video_max_lag_ms: 1_000,
+        video_quiet_ms: 2_000,
+        video_lag_window_ms: 60_000,
+        changed_gesture_max_ms: 0,
+        picture_keep_ms: 2_000,
+        picture_fine_ms: 300,
+        picture_fine_step_ms: 30,
+        picture_coarse_step_ms: 100,
+        picture_after_ms: 0,
+        picture_queue_max: 4,
+        picture_stop_within_ms: 0,
+    };
     let applied = base
         .apply(
             &[
-                change(CONTROL_HOLD_MS, json!(600_000)),
-                change(CONTROL_REFRESHES_ALONE_MS, json!(0)),
-                change(CONTROL_PICTURE_MAX_AGE_MS, json!(8_000)),
-                change(CONTROL_IOS_PICTURE_MAX_AGE_MS, json!(20_000)),
+                change(CONTROL_HOLD_MS, json!(set.hold_ms)),
+                change(CONTROL_REFRESHES_ALONE_MS, json!(set.refreshes_alone_ms)),
+                change(CONTROL_PICTURE_MAX_AGE_MS, json!(set.picture_max_age_ms)),
+                change(
+                    CONTROL_IOS_PICTURE_MAX_AGE_MS,
+                    json!(set.ios_picture_max_age_ms),
+                ),
+                change(CONTROL_PRESENCE_ALONE_MS, json!(set.presence_alone_ms)),
+                change(CONTROL_VIDEO_MAX_LAG_MS, json!(set.video_max_lag_ms)),
+                change(CONTROL_VIDEO_QUIET_MS, json!(set.video_quiet_ms)),
+                change(CONTROL_VIDEO_LAG_WINDOW_MS, json!(set.video_lag_window_ms)),
+                change(
+                    CONTROL_CHANGED_GESTURE_MAX_MS,
+                    json!(set.changed_gesture_max_ms),
+                ),
+                change(CONTROL_PICTURE_KEEP_MS, json!(set.picture_keep_ms)),
+                change(CONTROL_PICTURE_FINE_MS, json!(set.picture_fine_ms)),
+                change(
+                    CONTROL_PICTURE_FINE_STEP_MS,
+                    json!(set.picture_fine_step_ms),
+                ),
+                change(
+                    CONTROL_PICTURE_COARSE_STEP_MS,
+                    json!(set.picture_coarse_step_ms),
+                ),
+                change(CONTROL_PICTURE_AFTER_MS, json!(set.picture_after_ms)),
+                change(CONTROL_PICTURE_QUEUE_MAX, json!(set.picture_queue_max)),
+                change(
+                    CONTROL_PICTURE_STOP_WITHIN_MS,
+                    json!(set.picture_stop_within_ms),
+                ),
             ],
             &stamp(),
             &context(HEARTBEAT_MS),
         )
         .expect("each key is settable");
     assert!(applied.sections.contains("live_view"));
-    assert_eq!(
-        control(&applied.config),
-        LiveViewControlSettings {
-            hold_ms: 600_000,
-            refreshes_alone_ms: 0,
-            picture_max_age_ms: 8_000,
-            ios_picture_max_age_ms: 20_000,
-        }
-    );
+    assert_eq!(control(&applied.config), set);
     for (key, low, high, default) in KEYS {
         for value in [low - 1, high + 1] {
             let refused = base
@@ -218,9 +290,50 @@ fn lv_control_c4_an_instruction_sets_the_four_keys_and_is_held_to_the_same_bound
             assert_refused(&refused, key, ConfigValueProblem::OutOfRange, key);
         }
         let in_effect = base.value(key).expect("the row");
-        assert!(
-            matches!(in_effect, FactScalar::DurationMs(ms) if i64::try_from(*ms) == Ok(default)),
-            "{key}: {in_effect:?}"
+        let held = match in_effect {
+            FactScalar::DurationMs(ms) => i64::try_from(*ms).ok(),
+            FactScalar::Integer(count) => Some(*count),
+            _ => None,
+        };
+        assert_eq!(held, Some(default), "{key}: {in_effect:?}");
+    }
+}
+
+#[test]
+fn lv_control_c5_more_frames_than_a_window_may_keep_are_refused_in_the_file_and_when_set() {
+    // Twelve steps of fifty milliseconds, then 9.4 seconds: 105 steps of 90, or 106 of 89.
+    let at = context(HEARTBEAT_MS);
+    for (coarse_step_ms, taken) in [(90, true), (89, false)] {
+        let case = format!("steps of {coarse_step_ms} ms");
+        let in_the_file = effective(json!({
+            "picture_keep_ms": 10_000,
+            "picture_coarse_step_ms": coarse_step_ms,
+        }))
+        .check(&at);
+        let set = effective(json!({"picture_keep_ms": 10_000})).apply(
+            &[change(
+                CONTROL_PICTURE_COARSE_STEP_MS,
+                json!(coarse_step_ms),
+            )],
+            &stamp(),
+            &at,
         );
+        if taken {
+            in_the_file.unwrap_or_else(|refused| panic!("{case}: {refused:?}"));
+            let applied = set.unwrap_or_else(|refused| panic!("{case}: {refused:?}"));
+            assert_eq!(control(&applied.config).picture_coarse_step_ms, 90);
+        } else {
+            for refused in [
+                in_the_file.expect_err("too many"),
+                set.map(drop).expect_err("too many"),
+            ] {
+                assert_refused(
+                    &refused,
+                    CONTROL_PICTURE_KEEP_MS,
+                    ConfigValueProblem::SectionCheck,
+                    &case,
+                );
+            }
+        }
     }
 }

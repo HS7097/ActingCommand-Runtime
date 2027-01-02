@@ -5989,14 +5989,15 @@ tests = [
 ]
 incident = ["live view S6"]
 
-# gate_live_view_control (configuration): what a window that takes the device over goes by (since 0.12.206; actingd-config revision 84; contracts/runtime-config.md, "The live_view section"), the four keys live_view.control.*: from the shipped defaults file hold_ms 120000, refreshes_alone_ms 300000, picture_max_age_ms 3000 and ios_picture_max_age_ms 10000, the numbers the host had as constants, each row settable and of source default (c1); each passes at both its bounds and is out_of_range one past either, a text wrong_type, at rendering, and an iPhone's age of 0, 2999 and 3000 ms, which would leave no time to press, out_of_range (c2); with a scheduler heartbeat bound of 30 s a hold of 10 s and one of 30 s are section_check naming the key, in the file and by an instruction, and 30001 ms passes both ways (c3); an instruction sets the four in one request and is refused one past each bound, the defaults staying (c4)
+# gate_live_view_control (configuration): what a window that takes the device over goes by (since 0.12.206; actingd-config revisions 84 and 86; contracts/runtime-config.md, "The live_view section"), the sixteen keys live_view.control.*: from the shipped defaults file hold_ms 120000, refreshes_alone_ms 300000, picture_max_age_ms 3000 and ios_picture_max_age_ms 10000, the numbers the host had as constants, and the twelve of control on the live video, each row settable and of source default (c1); each passes at both its bounds and is out_of_range one past either, a text wrong_type, at rendering, and an iPhone's age of 0, 2999 and 3000 ms, which would leave no time to press, out_of_range (c2); with a scheduler heartbeat bound of 90 s a hold of 60 s and one of 90 s are section_check naming the key, in the file and by an instruction, and 90001 ms passes both ways (c3); an instruction sets all in one request and is refused one past each bound, the defaults staying (c4); spans and steps that would keep 120 frames of a window pass and those of 121 are section_check naming picture_keep_ms, in the file and by an instruction (c5)
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c1_the_four_keys_default_to_the_numbers_the_host_had_and_are_settable",
+    "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c1_the_keys_default_to_the_shipped_numbers_and_are_settable",
     "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c2_each_key_keeps_its_bounds_and_an_iphones_picture_leaves_time_to_press",
     "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c3_a_hold_the_scheduler_takes_as_no_lease_is_refused_in_the_file_and_when_set",
-    "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c4_an_instruction_sets_the_four_keys_and_is_held_to_the_same_bounds",
+    "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c4_an_instruction_sets_each_key_and_is_held_to_the_same_bounds",
+    "actingcommand-runtime-config::lib::gate_live_view_control::lv_control_c5_more_frames_than_a_window_may_keep_are_refused_in_the_file_and_when_set",
 ]
 incident = ["live view window control"]
 
