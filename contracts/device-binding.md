@@ -450,7 +450,10 @@ restart.
 
 Since 0.12.205 one such handset stops neither a start nor an update of the installation: check-config
 notes it and passes, so the Lab's `up`, `deploy` and `rollback` and every change of another instance go
-on. That a handset comes with its binding is asked where one is added: the Lab's `instance add
+on, and say so ([install-cli.md](install-cli.md), "A handset without a phone"). The Lab's `status` shows
+it: the row of an Android handset has `device` `{kind: "handset", system: "android", bound}`, as an iOS
+handset's does, where the install's Runtime declares `runtime-client` 50 or later. That a handset comes
+with its binding is asked where one is added: the Lab's `instance add
 --handset` and `instance device --handset` refuse their own instance without one
 ([install-cli.md](install-cli.md), "A handset"). Which build judges matters on the way back: a build
 before 0.12.205 refuses the same configuration, so a rollback to one needs the handset bound, or its
@@ -1000,8 +1003,9 @@ preparation").
   nothing is attempted, and no failure, ladder or stability count arises from it. What the ledger
   says of it is the availability withdrawal above, information and no failure, and the program
   facts `device.system` (`ios`) and `device.bound` (boolean), which the Lab's status shows on its
-  row as `device` `{kind: "handset", system, bound}` (nothing of these for an Android handset or an
-  emulator). Fix round 2, when they are written: on change, the rule every other availability
+  row as `device` `{kind: "handset", system, bound}` (neither fact is recorded for an Android handset,
+  whose row has the member by another read: "Unbound handset", above; an emulator's has none). Fix
+  round 2, when they are written: on change, the rule every other availability
   withdrawal follows (Workflow #398 RD-1b's unbound handset, `device_link:unbound`, is the
   precedent; the device link's, the device state's and the backend self-check gate's at a start
   follow it too). The start's preparation, and the self-check gate wherever it decides again,
