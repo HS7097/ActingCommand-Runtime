@@ -9,9 +9,10 @@
 //! Each read that cuts or exports takes the budget in its own module (`within_budget`). `status`
 //! (`overview`), `diagnose`, `events`, `schedule`, `runs` (`run_list`), `run evidence`
 //! (`run_evidence`), `codes` (`code_lookup`) and (POOL-VIEW) `pools` cut their answer, each in its
-//! own order and with its own markers, `pools` never through the export; `facts`, `packs`, `remedy`
-//! and `summary` (`routine_summary`) write the whole answer through the caller's export and answer
-//! its header beside the export reference, one way for the four ([`exported`]), as the payload
+//! own order and with its own markers, `pools` never through the export; `facts`, `packs`, `remedy`,
+//! `summary` (`routine_summary`) and (since 0.12.206) `ledger_hold` write the whole answer through the
+//! caller's export and answer
+//! its header beside the export reference, one way for the five ([`exported`]), as the payload
 //! page of `events` and (since 0.12.197) `frames` do with a header of their own. MCP's
 //! server (`actingctl mcp-serve`) passes its measure of an answer as it sends it and its export
 //! directory; that measure, and the cursors bound to its connection, stay its own.

@@ -19297,6 +19297,34 @@
       "description": "The Runtime lifted the pause on the task and instance pair, using a new or existing release record. This does not start the task.",
       "common_causes": "The identified pause matched the request and its release was already recorded or could be recorded now.",
       "handling": "Check the returned pause, lift reason and whether this request recorded it. Watch the next eligibility evaluation; do not repeat the lift to force dispatch."
+    },
+    "request_ledger_hold_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The Runtime made a ledger hold, let one go or took in an exported list. The frame cleaner goes by the new list from its next round on.",
+      "common_causes": "The request named a run or a time the ledger has recorded, a hold there is, or holds that are all new or there already with the same contents.",
+      "handling": "Read the holds answered, how many were there already and the total. A hold brings nothing back that was deleted before it, and what a released one kept past its age the next cleaning deletes for good."
+    },
+    "request_ledger_hold_view_completed": {
+      "category": "success",
+      "ladder_class": "none",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The Runtime answered every ledger hold from memory, recording nothing.",
+      "common_causes": "A client listed the holds or exported them.",
+      "handling": "No action is needed. Where unread_rows is not 0, another build wrote those holds: each keeps what this one can read of it, and a release of its name takes it away."
     }
   },
   "locations": {
@@ -19903,6 +19931,22 @@
       "status": "active",
       "since": "0.12.35",
       "description": "The ReleasePlayerHold request: preparation, receipt checks or reconciliation of the release attempt, including a host refusal."
+    },
+    "ledger_hold": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The LedgerHold request: a ledger hold made, let go or taken in, from checking that the Runtime serves it to recording the new list."
+    },
+    "ledger_hold_view": {
+      "owner": "contract",
+      "layer": "contract",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The LedgerHoldView request: every ledger hold read from the Runtime's facts in memory."
     }
   }
 }

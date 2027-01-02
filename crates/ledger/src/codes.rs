@@ -558,6 +558,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #285 M1: the usage tally, its tables at the writer open, its counts' write with
         /// a batch and at the close, and its read.
         LedgerUsageTally => "ledger_usage_tally",
+        /// Workflow #285 (since 0.12.206): where a time stands among the ledger's records, or where a
+        /// run's records lie, by point reads on a read-only connection.
+        LedgerPointRead => "ledger_point_read",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",
         LockWriterWithoutMetadataWrite => "lock_writer_without_metadata_write",

@@ -28174,6 +28174,134 @@
       "description": "The unknown screen showed multiple declared button words. The run stopped without selecting any of them.",
       "common_causes": "At least two declared close or choice word occurrences were detected, including repeats or multiple words in one text block. A moving screen requires matching evidence across observations.",
       "handling": "Review close_words_shown, choice_words_shown and presses with the screen evidence. Resolve the choice or correct the pack before restarting and account for earlier input."
+    },
+    "ledger_hold_name_taken": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "name": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Another ledger hold has the name. The host wrote nothing; of an import, none of its holds was taken in.",
+      "common_causes": "A new hold was given a name in use, or an exported list has a hold of that name whose contents are not those of the one there.",
+      "handling": "List the holds and compare the one of that name. Give the new hold another name, or release the one there first if it is not needed any more."
+    },
+    "ledger_hold_unknown": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "name": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "No ledger hold has the name a release gives. The host changed nothing.",
+      "common_causes": "The name is misspelt, or the hold was released before.",
+      "handling": "List the holds and release the one meant by its name as it is listed."
+    },
+    "ledger_hold_limit_reached": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "count": "required",
+        "limit_count": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "There would be more ledger holds (count) than there may be (limit_count, storage.ledger_holds.max_holds in effect). The host wrote nothing; of an import, none of its holds was taken in.",
+      "common_causes": "The list is full, an import has more new holds than there is room for, or storage.ledger_holds.max_holds was lowered.",
+      "handling": "Keep several runs by one hold of the time they lie in, raise storage.ledger_holds.max_holds where it is below 256, or release holds nobody needs any more: what such a one kept past its age is then deleted for good."
+    },
+    "ledger_hold_run_unknown": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "name": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The ledger has no record of the run a hold is to keep. The host wrote nothing; of an import, none of its holds was taken in.",
+      "common_causes": "The run_id is of another Runtime's ledger or misspelt.",
+      "handling": "Take the run_id from a run of this Runtime. An import comes from an export of this same ledger."
+    },
+    "ledger_hold_range_unrecorded": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "name": "required",
+        "hold_range_problem": "required",
+        "at_unix_ms": "optional",
+        "ledger_sequence": "optional",
+        "head_sequence": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The ledger has not recorded the time a hold is to keep; hold_range_problem says what of it. The host wrote nothing; of an import, none of its holds was taken in.",
+      "common_causes": "The time is not over yet, lies before the ledger's first record or has no record in it, each with the end it is about in at_unix_ms; or an exported one begins after the ledger's last record, with the two sequences.",
+      "handling": "Go by hold_range_problem: give a time that is over and recorded, or hold the run itself by its run_id. An import comes from an export of this same ledger."
+    },
+    "ledger_hold_rows_unread": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "fact_key": "required",
+        "count": "required",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The frame cleaner read stored ledger holds that do not read whole. Each keeps what it says as far as it reads; the cleaner goes on with everything no hold keeps. Said once for each list it reads; no game fact ends by it.",
+      "common_causes": "Another build, usually a later one before a way back, wrote the holds with a member this one does not know.",
+      "handling": "List the holds: unread_names gives the rows' names. Update the Runtime; or make the hold anew under another name first and release this one only then, since what no hold keeps the next cleaning may delete."
     }
   },
   "locations": {
