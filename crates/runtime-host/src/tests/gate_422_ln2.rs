@@ -212,12 +212,35 @@ impl Fixture {
         invalidate_on: Vec<EventType>,
         scope_instances: &[IssuedInstanceId],
     ) -> PersistedEvent {
+        self.publish_in(
+            FactScope::Instance {
+                instance_id: alias.to_owned(),
+            },
+            at_ms,
+            keys,
+            snapshot,
+            observed_ms,
+            invalidate_on,
+            scope_instances,
+        )
+    }
+
+    // One observation of `keys` in `scope`, observed at `observed_ms`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn publish_in(
+        &self,
+        scope: FactScope,
+        at_ms: u64,
+        keys: &[&str],
+        snapshot: &str,
+        observed_ms: u64,
+        invalidate_on: Vec<EventType>,
+        scope_instances: &[IssuedInstanceId],
+    ) -> PersistedEvent {
         let records = keys
             .iter()
             .map(|key| FactRecord {
-                scope: FactScope::Instance {
-                    instance_id: alias.to_owned(),
-                },
+                scope: scope.clone(),
                 key: (*key).to_owned(),
                 content: FactContent::Inline {
                     value: ContractFactValue::Integer(7),
