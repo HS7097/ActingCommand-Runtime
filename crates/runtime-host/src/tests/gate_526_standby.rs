@@ -30,8 +30,9 @@ use crate::codes::{IdleCode, IdleLocation};
 use crate::idle_action::{IdleEnd, IdlePlan, IdlePlanner, IdleStep, IdleView, StandbySetAside};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigSettingChange, InstanceStandby, RuntimeInstanceStatus, RuntimeLifecyclePhase,
-    StandardPackRegistry, StandbyPackageSetAside, StandbyPlace, StandbyPlan, StandbyRest,
+    ConfigSettingChange, InstanceStandby, RuntimeControlPlaneStatus, RuntimeInstanceStatus,
+    RuntimeLifecyclePhase, StandardPackRegistry, StandbyPackageSetAside, StandbyPlace, StandbyPlan,
+    StandbyRest, StandbyUnread,
 };
 use actingcommand_execution_kernel::StandbyRoot;
 use actingcommand_runtime_config::{IdleAction, IdleConfig, instance_key};
@@ -322,9 +323,10 @@ type Miss = (&'static str, fn(&mut IdlePlanner));
 // r1 (Workflow #526 standby read), the planner's half: what a status is told of every state. Resting and
 // rested name the package, the return-home one while the named one is set aside, which is said with its
 // failures up to and with its hold's end. A look moves nothing, so the instance still rests; an act ends
-// it. A rest at home that did not get there, and a stretch a handset gave up, are missed, not rested,
-// while the planner holds both for the stretch's rest as before. The plan is the one noted last, a
-// reading counted as work, work due already at its evaluation.
+// it, at home too, where the planner goes on holding it for rested in the stretch, as before. A rest at
+// home that did not get there, and a stretch a handset gave up, are missed, not rested, while the planner
+// holds both for the stretch's rest as before. The plan is the one noted last, a reading counted as work,
+// work due already at its evaluation.
 #[test]
 fn sb_r1_a_status_is_told_each_state_of_a_rest_and_its_set_aside_package() {
     let mut planned = Planned::default();
@@ -383,13 +385,24 @@ fn sb_r1_a_status_is_told_each_state_of_a_rest_and_its_set_aside_package() {
         "at home meanwhile"
     );
     planned.acts += 1;
-    planned.planner.finished(NODE, IdleEnd::Done);
+    planned.planner.home_reached(NODE, planned.acts);
     let at_home = shown(&planned, until);
     assert_eq!(
         (at_home.rest, at_home.set_aside),
         (rested(StandbyPlace::ReturnHome), held)
     );
     assert_eq!(shown(&planned, until + 1).set_aside, None, "tried again");
+    // The first check finds nothing new, the next one an act.
+    for (acts, rest) in [
+        (0, rested(StandbyPlace::ReturnHome)),
+        (1, StandbyRest::NotResting),
+    ] {
+        planned.acts += acts;
+        now += 1_000;
+        assert_eq!(planned.check(Some(STANDBY), now, false), None, "{acts}");
+        assert!(planned.planner.rested(NODE), "{acts}: the stretch's rest");
+        assert_eq!(shown(&planned, now).rest, rest, "acts since: {acts}");
+    }
 
     // Two rests that did not get there.
     let misses: [Miss; 2] = [
@@ -500,6 +513,33 @@ fn make_it_spend(base: &Path) {
     fs::write(&task, serde_json::to_vec(&written).expect("task JSON")).expect("write the task");
 }
 
+/// Makes the return-home package one that knows the `done` screen as an activity still in progress, as
+/// the recovery ladder's gates have theirs (`gate_411_b37_entry`): from the screen as it is it ends at
+/// home, on `menu`, or on `done`, mapped `busy`.
+fn make_home_meet_an_activity(base: &Path) {
+    let task = base
+        .join("packages/neutral")
+        .join(RETURN_HOME)
+        .join("resources/operations/task/task.json");
+    let mut written: Value =
+        serde_json::from_slice(&fs::read(&task).expect("the task")).expect("task JSON");
+    written["entry_page"] = json!("any");
+    written["target_page"] = json!(["menu", "done"]);
+    written["scheduling_outcome"] = json!({
+        "mappings": [
+            {"outcome_key": "returned", "effect": "no_designated_effect",
+             "terminal_pages": ["menu"]},
+            {"outcome_key": "still_running", "effect": "no_designated_effect",
+             "terminal_pages": ["done"], "busy": true}
+        ]
+    });
+    written["operations"]
+        .as_array_mut()
+        .expect("its operations")
+        .retain(|operation| operation["from"] == "away");
+    fs::write(&task, serde_json::to_vec(&written).expect("task JSON")).expect("write the task");
+}
+
 fn instance_text(instance: InstanceId) -> String {
     match serde_json::to_value(instance).expect("instance id encodes") {
         Value::String(text) => text,
@@ -565,19 +605,39 @@ pub(super) fn text<'a>(outcome: &'a Outcome, key: &str) -> Option<&'a str> {
     outcome.value(key).and_then(Value::as_str)
 }
 
-/// The instances of the status `operation` reads.
-fn instances_read(host: &RuntimeHost, operation: RuntimeOperation) -> Vec<RuntimeInstanceStatus> {
+/// The status `operation` reads.
+fn status_read(host: &RuntimeHost, operation: RuntimeOperation) -> RuntimeControlPlaneStatus {
     let receipt = send(host, operation, 5_271);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status: {receipt:?}");
     };
-    status.instances().to_vec()
+    status.clone()
+}
+
+/// How many statuses are asked for until one has the standbys: each waits a little for an idle check
+/// that holds them, the sweep's own among them, which on a slow disk may take longer.
+const STANDBY_READS: usize = 100;
+
+/// The instances of a status that asks for their standbys and has them; with `others`, one that asks
+/// for the pending move and the pauses' deadlines too.
+fn instances_asked(host: &RuntimeHost, others: bool) -> Vec<RuntimeInstanceStatus> {
+    (0..STANDBY_READS)
+        .map(|_| status_read(host, RuntimeOperation::status_with_standby(others, others)))
+        .find(|status| status.standby_unread().is_none())
+        .expect("a status with the standbys")
+        .instances()
+        .to_vec()
 }
 
 /// Workflow #526 standby read: how the standby of every instance stands, by alias, as a status that
 /// asks for it answers.
 pub(super) fn standby_read(host: &RuntimeHost) -> BTreeMap<String, InstanceStandby> {
-    instances_read(host, RuntimeOperation::status_with_standby(false, false))
+    instances_asked(host, false)
         .iter()
         .map(|instance| {
             (
@@ -1263,20 +1323,19 @@ fn sb_r2_a_status_that_asks_says_where_an_instance_rests_and_no_other_does() {
     };
     assert_eq!(bench.shown().rest, rested);
 
-    let plain = instances_read(&bench.host, RuntimeOperation::status());
+    let plain = status_read(&bench.host, RuntimeOperation::status());
+    assert_eq!(plain.standby_unread(), None);
+    let plain = plain.instances();
     assert!(plain.iter().all(|instance| instance.standby().is_none()));
-    let asked = instances_read(
-        &bench.host,
-        RuntimeOperation::status_with_standby(true, true),
-    )
-    .into_iter()
-    .map(|instance| {
-        assert!(instance.standby().is_some(), "every instance has its own");
-        instance.with_standby(None)
-    })
-    .collect::<Vec<_>>();
+    let asked = instances_asked(&bench.host, true)
+        .into_iter()
+        .map(|instance| {
+            assert!(instance.standby().is_some(), "every instance has its own");
+            instance.with_standby(None)
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        serde_json::to_string(&plain).expect("the instances"),
+        serde_json::to_string(plain).expect("the instances"),
         serde_json::to_string(&asked).expect("the instances")
     );
 
@@ -1349,6 +1408,110 @@ fn sb_r3_a_status_says_a_package_set_aside_and_a_rest_at_home_that_did_not_get_t
         assert_eq!(bench.shown().set_aside, None);
         bench.close();
     }
+}
+
+// r4 (Workflow #526 standby read), through the host: the return-home package's run completes either way,
+// at home or on a page it marks `busy`, an activity still in progress. The rest is taken and recorded
+// alike and is the stretch's one; a status says X rested at home after the first and missed after the
+// second, and says the same once a check has counted what acted on X: the run itself and nothing else.
+#[test]
+fn sb_r4_a_rest_that_ends_while_an_activity_goes_on_is_not_said_to_be_at_home() {
+    let cases = [
+        (
+            AWAY,
+            1,
+            StandbyRest::Rested {
+                place: StandbyPlace::ReturnHome,
+            },
+        ),
+        (DONE, 0, StandbyRest::Missed),
+    ];
+    for (screen, inputs, rest) in cases {
+        let bench = Bench::new(None);
+        make_home_meet_an_activity(bench.root.path());
+        bench.show(screen, MENU);
+        let before = head(&bench.host);
+        bench.check();
+        bench.await_rest(1);
+        assert_eq!(bench.inputs(), inputs, "{rest:?}");
+        assert_eq!(bench.outcomes(before), [rest_record()], "{rest:?}");
+        assert_eq!(bench.failures(before), 0, "{rest:?}: the run completed");
+        assert_eq!(bench.shown().rest, rest);
+        bench.check();
+        assert!(bench.rested(), "{rest:?}: the stretch's rest");
+        assert_eq!(bench.shown().rest, rest, "after another check");
+        assert_eq!(claims_after(&bench.host, bench.x, before).len(), 1);
+        bench.close();
+    }
+}
+
+// r5 (Workflow #526 standby read), through the host: while an idle check holds what it keeps, as it does
+// for as long as one of its records waits for the ledger, a status that asks is answered all the same:
+// it says why no instance has its standby and is otherwise the one that does not ask. Once the check let
+// go, a status has them again.
+#[test]
+fn sb_r5_a_status_is_answered_without_the_standbys_while_an_idle_check_holds_them() {
+    let bench = Bench::new(None);
+    let (on_hold, held) = mpsc::channel();
+    let (read, go_on) = mpsc::channel::<()>();
+    let (plain, asked) = thread::scope(|scope| {
+        let host = &bench.host;
+        let check = scope.spawn(move || {
+            host.while_idle_planner_held_for_test(|| {
+                on_hold.send(()).expect("the test waits for the hold");
+                go_on.recv_timeout(GATE_WAIT).is_ok()
+            })
+            .expect("the idle planner")
+        });
+        held.recv_timeout(GATE_WAIT).expect("the planner is held");
+        let plain = status_read(host, RuntimeOperation::status());
+        let asked = status_read(host, RuntimeOperation::status_with_standby(false, false));
+        // One that waited for the planner comes when the hold has given the test up.
+        let _ = read.send(());
+        assert!(
+            check.join().expect("the check's thread"),
+            "both were answered while the planner was held"
+        );
+        (plain, asked)
+    });
+    assert_eq!(plain.standby_unread(), None, "it did not ask");
+    assert_eq!(asked.standby_unread(), Some(StandbyUnread::IdleCheckBusy));
+    assert!(
+        asked
+            .instances()
+            .iter()
+            .all(|instance| instance.standby().is_none())
+    );
+    assert_eq!(
+        serde_json::to_string(plain.instances()).expect("the instances"),
+        serde_json::to_string(asked.instances()).expect("the instances")
+    );
+    assert_eq!(bench.shown().rest, StandbyRest::NotResting, "read again");
+    bench.close();
+}
+
+// r6 (Workflow #526 standby read), through the host: X rested at home is no longer said to rest once a
+// person took it over, though nothing else about its rest changed: the stretch's rest stays spent and
+// nothing runs.
+#[test]
+fn sb_r6_an_instance_rested_at_home_and_taken_over_is_not_said_to_rest() {
+    let bench = Bench::new(None);
+    bench.show(AWAY, MENU);
+    let before = head(&bench.host);
+    bench.check();
+    bench.await_rest(1);
+    assert_eq!(
+        bench.shown().rest,
+        StandbyRest::Rested {
+            place: StandbyPlace::ReturnHome
+        }
+    );
+    let paused = pause(&bench.host, instance_scope(X_ALIAS), 5_272);
+    assert_eq!(paused.state(), RuntimeReceiptState::Completed, "{paused:?}");
+    bench.check();
+    assert_eq!(bench.shown().rest, StandbyRest::NotResting);
+    assert_eq!(bench.outcomes(before), [rest_record()]);
+    bench.close();
 }
 
 // h7: a handset whose screen went dark after the reading its rest was decided on, under

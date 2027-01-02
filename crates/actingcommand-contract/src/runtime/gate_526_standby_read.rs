@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #526 standby read (`runtime-client` 53; contracts/runtime-config.md, "Reading the standby
-// state"): the request member `Status.with_standby` and the status member
-// `RuntimeInstanceStatus.standby`.
+// state"): the request member `Status.with_standby` and the status members
+// `RuntimeInstanceStatus.standby` and `RuntimeControlPlaneStatus.standby_unread`.
 // - sr_c1: every `Status` of before encodes to the bytes it had, false is omitted, and a status read
 //   without the member is byte for byte what it was; the standby is asked for with the pending move
 //   and the pause deadlines in any combination.
 // - sr_c2: every word of the rest and of its place, the standby package and the move set aside, a
 //   plan with and without a time, and the member the device rests on, each in its wire form and read
 //   back; a member or a word the contract does not know is refused.
+// - sr_c3: a status that asked and got none says why in one member, `standby_unread`, with no
+//   instance's `standby`, every other byte what it was; it reads back, and a word the contract does
+//   not know is refused.
 
 use super::*;
 use serde_json::{Value, json};
@@ -276,4 +279,50 @@ fn sr_c2_each_state_of_a_standby_has_its_own_wire_form() {
             "{unknown}"
         );
     }
+}
+
+#[test]
+fn sr_c3_a_status_without_the_standbys_it_was_asked_for_says_why_once() {
+    let owner_epoch = *IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_owner_epoch()
+        .expect("owner epoch")
+        .transport();
+    let plain =
+        RuntimeControlPlaneStatus::new(owner_epoch, vec![instance("node.a"), instance("node.b")])
+            .expect("a status");
+    assert_eq!(plain.standby_unread(), None);
+    let told = BTreeMap::from([(
+        plain.instances()[0].instance_id(),
+        standby(StandbyRest::NotResting),
+    )]);
+    let unread = plain
+        .clone()
+        .with_standby(told.clone())
+        .with_standby_unread(StandbyUnread::IdleCheckBusy);
+    unread.validate().expect("a status without its standbys");
+    assert_eq!(unread.standby_unread(), Some(StandbyUnread::IdleCheckBusy));
+    assert!(
+        unread
+            .instances()
+            .iter()
+            .all(|instance| instance.standby().is_none())
+    );
+    assert_ne!(unread, plain);
+
+    let mut wire = serde_json::to_value(&plain).expect("a status");
+    wire["standby_unread"] = json!("idle_check_busy");
+    assert_eq!(serde_json::to_value(&unread).expect("a status"), wire);
+    assert_eq!(
+        serde_json::from_value::<RuntimeControlPlaneStatus>(wire.clone()).expect("read back"),
+        unread
+    );
+    wire["standby_unread"] = json!("asleep");
+    assert!(serde_json::from_value::<RuntimeControlPlaneStatus>(wire).is_err());
+
+    assert_eq!(
+        unread.with_standby(told).standby_unread(),
+        None,
+        "a status that has them says nothing of the kind"
+    );
 }

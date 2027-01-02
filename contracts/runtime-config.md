@@ -2555,33 +2555,53 @@ back to a Runtime before 0.12.193.
 ### Reading the standby state
 
 Workflow #526 standby read, since 0.12.205 (`runtime-client` revision 53). A `Status` with
-`with_standby: true` answers `standby` on every instance, on any channel. Send it only to a Runtime
-whose manifest includes 53; without it the request and the answer are those of before, byte for byte.
+`with_standby: true` answers `standby` on every instance, on any channel, or on none: an idle check
+holds what it is read from while it writes its records, and a status waits for that half a second at
+most. It is then answered as ever, without the member on any instance and with
+`standby_unread: "idle_check_busy"` beside `instances`. That says nothing of the instances: keep what
+was shown and ask again. Send `with_standby` only to a Runtime whose manifest includes 53; without it
+the request and the answer are those of before, byte for byte.
 
 | Member | Value | Absent |
 |---|---|---|
 | `rest` | `{state, place?}`, whether the instance rests now (below) | never |
 | `set_aside` | `{package_id, failures, until_unix_ms}`: the standby package the instance names is set aside after `failures` rests on it in a row did not complete; up to that time its rests go home | while none is set aside |
-| `plan` | `{evaluated_at_unix_ms, next_work_unix_ms?}`: the scheduler's plan as the latest idle check read it, and when the next work is due, a task or a fact reading. Of a device of several, the earliest over the instance and every other member a rest reads (not one that is paused, nor one nothing can be dispatched on). Work due already gives `evaluated_at_unix_ms`; `next_work_unix_ms` is absent while none with a time is planned | before the first evaluation the idle check read, and for an instance it does not look at |
+| `plan` | `{evaluated_at_unix_ms, next_work_unix_ms?}`: the scheduler's plan as the latest idle check read it, and when the next work is due, a task or a fact reading. Of a device of several, the earliest over the instance and every other member a rest reads (not one that is paused, nor one nothing can be dispatched on). Work due already gives `evaluated_at_unix_ms`; `next_work_unix_ms` is absent while none with a time is planned | before the first evaluation the idle check read, and for an instance it has not looked at since the start |
 | `device` | `{rests_on, set_aside?}`: the alias of the member the device is told to rest on, the same on every member's row; `set_aside` `{failures, until_unix_ms?}` while the move to it is held back after `failures` moves in a row failed or met a dark or locked screen, without the time once it is given up until the device's next work | for a device told nothing, and for an instance alone on its device |
 
 `rest.state` is one of:
 
-- `not_resting`: in use, or free and not rested yet, or its `idle.action` closed the application or
-  stopped the emulator.
+- `not_resting`: in use, or free and not rested yet, or rested at home and its device acted on since, or
+  its `idle.action` closed the application or stopped the emulator.
 - `moving`: the device is being moved to this member, the one it is told to rest on. It rests next.
 - `resting`: a rest is under way, its package waiting for the device or running; `place` says on what.
-- `rested`: the rest's package ran to its end and left the instance on `place`.
-- `missed`: the one rest of this idle stretch is spent and did not get there (its package did not run to
-  its end, none was declared, or the handset could not rest). None is tried before the next work.
+- `rested`: the rest's package ran to its end and left the instance on `place`, and its device was not
+  acted on since ("The standby package", "Not again", says what an act is: a press through the Runtime, a
+  takeover and its end among them).
+- `missed`: the one rest of this idle stretch is spent and did not get there: its package did not run to
+  its end, the return-home package ended on a page it marks `busy` (an activity still in progress), none
+  was declared, or the handset could not rest. None is tried before the next work, with one exception:
+  an instance that names a standby package rests on it again once it is no longer set aside, in the same
+  stretch, unless its handset could not rest.
 
 `place` is `{"kind": "return_home"}`, the game's home, or `{"kind": "standby", "package_id": …}`, the
 standby package's last screen: the words `idle_action` has for them in the records.
 
-It is what the Runtime holds in memory, at most about a second behind, and nothing is read from the
-device for it: `rested` says where the Runtime left the instance. It does not see a person's own touches,
-and a rest at home goes on being `rested` after a press no idle check met. A start knows of no rest. The
-Lab's `status` (and `ac_status`) shows the member on each instance row.
+It is what the Runtime holds in memory as of its latest idle check, and nothing is read from the device for
+it: `rested` says where the Runtime left the instance. The check comes about once a second, later while
+the scheduler is busy evaluating, since it does not wait for it. It does not see a person's own touches
+on the device, nor an emulator that stopped since. A start knows of no rest. The Lab's `status` (and
+`ac_status`) shows the member on each instance row, and `standby_unread` with `incomplete` when it has
+none to show.
+
+Read it beside the rest of the row: do not show `rested` while the instance shows an `activity` or a
+`pause`, while all scheduling is paused, or while its `emulator_state` is `off`. `plan` can mislead in
+three ways:
+
+- Work that is due but held back by a pause gives `evaluated_at_unix_ms`, as work about to run does.
+- Under `idle.action` `none`, `next_work_unix_ms` may be only a pool's next step, with no work due then.
+- An instance the check stopped looking at keeps what it showed last; `evaluated_at_unix_ms` then stands
+  still.
 
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 

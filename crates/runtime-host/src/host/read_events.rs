@@ -530,7 +530,9 @@ impl HostShared {
     /// the sampled projection, its member `emulator_host` ([`Self::emulator_host_status`]); FGBG-1:
     /// with `pending_move` when the request asked it (`with_pending_move`). Workflow #526 standby
     /// read: with the instances' `standby` when it asked that (`with_standby`), read inside the same
-    /// sampling ([`Self::standby_statuses`]); a request that does not ask takes none of its locks.
+    /// sampling ([`Self::standby_statuses`]), or, when an idle check kept them longer than a status
+    /// waits, with why in their place (`standby_unread`) and everything else as it is; a request that
+    /// does not ask takes none of its locks.
     pub(super) fn control_plane_status(
         &self,
         channel: Option<actingcommand_contract::ChannelBinding>,
@@ -549,7 +551,11 @@ impl HostShared {
                 let standbys = self
                     .standby_statuses(status.instances())
                     .map_err(RequestFailure::poison_without_terminal)?;
-                status.with_standby(standbys)
+                match standbys {
+                    Some(standbys) => status.with_standby(standbys),
+                    None => status
+                        .with_standby_unread(actingcommand_contract::StandbyUnread::IdleCheckBusy),
+                }
             } else {
                 status
             };

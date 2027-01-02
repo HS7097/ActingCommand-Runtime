@@ -5,7 +5,9 @@
 //! instance's status, which only a `Status` that asks for it (`with_standby`) is answered: whether
 //! the idle instance rests now and on what, the standby package set aside and until when, the next
 //! work, and the member its device of several is told to rest on. It is what the Runtime's idle
-//! check holds in memory: nothing is read from the device for it, and a start knows none of it.
+//! check holds in memory: nothing is read from the device for it, and a start knows none of it. A
+//! status waits for that check a bounded time; one that got nothing by then has no instance's
+//! `standby` and says why once, in its own member `standby_unread` ([`StandbyUnread`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +21,8 @@ pub struct InstanceStandby {
     /// Absent while none is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_aside: Option<StandbyPackageSetAside>,
-    /// The scheduler's plan as the latest idle check read it. Absent before the first evaluation the
-    /// check read, and for an instance no idle check looks at.
+    /// The scheduler's plan as the latest idle check that looked at the instance read it. Absent
+    /// before the first evaluation the check read, and for an instance none looked at since the start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<StandbyPlan>,
     /// The member the instance's device of several is told to rest on, the same for every member of
@@ -29,12 +31,24 @@ pub struct InstanceStandby {
     pub device: Option<StandbyDevice>,
 }
 
+/// Why a `Status` that asked for its instances' `standby` has none this time
+/// (`RuntimeControlPlaneStatus::standby_unread`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandbyUnread {
+    /// The idle check, or the end of a rest or an idle action, held what the member is read from for
+    /// as long as the status waited: one that writes its records waits for the ledger. Nothing else
+    /// of the status is missing; a later one reads it again.
+    IdleCheckBusy,
+}
+
 /// Whether an instance rests now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StandbyRest {
-    /// No rest stands: the instance is in use, or free and not rested yet, or its idle action closed
-    /// its application or stopped its emulator.
+    /// No rest stands: the instance is in use, or free and not rested yet, or its device was acted on
+    /// through the Runtime since it rested (pressed, taken over, handed back), or its idle action
+    /// closed its application or stopped its emulator.
     NotResting,
     /// Its device of several is being moved to it, which the device is told to rest on. It rests
     /// afterwards.
@@ -44,8 +58,10 @@ pub enum StandbyRest {
     /// The rest's package ran to its end and left the instance there.
     Rested { place: StandbyPlace },
     /// The one rest of this idle stretch is spent and did not get there: its package did not run to
-    /// its end, or there was none to run, or the handset could not rest. None is tried before the
-    /// instance's next work.
+    /// its end, or the return-home package ended on a page it marks `busy`, an activity still in
+    /// progress, or there was none to run, or the handset could not rest. None is tried before the
+    /// instance's next work, but for one on a standby package it names, once that is not set aside
+    /// (never on a handset that could not rest).
     Missed,
 }
 

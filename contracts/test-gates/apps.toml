@@ -492,7 +492,7 @@ tests = [
 ]
 incident = ["#429 R-0b2"]
 
-# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/runtime-interface.md, the overview rows): an instance row carries standby as the status answered it and has no member where the status did not ask; whether it may be asked is the last runtime-client revision the program root's manifest declares, none without a root, without a manifest, with another schema or with none declared, and none with the one warning install_build_manifest_unreadable, unless the install block says it, for a manifest that does not read; an answer too long loses it after the row's foreground and says so
+# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/runtime-interface.md, the overview rows): an instance row carries standby as the status answered it and has no member where the status did not ask; whether it may be asked is the last runtime-client revision the program root's manifest declares, none without a root, without a manifest, with another schema or with none declared, and none with the one warning install_build_manifest_unreadable, unless the install block says it, for a manifest that does not read; it is asked from revision 53 on, for the instances block alone and never by a process that prints for the console, the pending move asked as before; an answer too long loses it before the row's run and says so; a status asked and without it leaves the overview incomplete with standby_unread as the status says it
 [[gate]]
 coverage = "Y"
 tests = [

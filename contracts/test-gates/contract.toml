@@ -1481,12 +1481,13 @@ tests = [
 ]
 incident = ["PAUSE-EXPIRY"]
 
-# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/component-interfaces.md, the runtime-client row of revision 53), the contract: every Status of revision 52 encodes to the bytes it had and with_standby false is omitted, the standby is asked beside the pending move and the pause deadlines in any combination, and a status of two instances without it is, as text, the members of before and no other (sr_c1); each word of rest and place, the standby package and the move set aside, the latter with and without a time, and a plan with and without next work have their own wire form and read back, and an unknown word, an unknown member, a rest without its place and a standby without its rest are refused (sr_c2)
+# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/component-interfaces.md, the runtime-client row of revision 53), the contract: every Status of revision 52 encodes to the bytes it had and with_standby false is omitted, the standby is asked beside the pending move and the pause deadlines in any combination, and a status of two instances without it is, as text, the members of before and no other (sr_c1); each word of rest and place, the standby package and the move set aside, the latter with and without a time, and a plan with and without next work have their own wire form and read back, and an unknown word, an unknown member, a rest without its place and a standby without its rest are refused (sr_c2); a status that asked and has no instance's standby says why in standby_unread alone, every other member what it was, reads back, refuses an unknown word there and has no such member once it has the standbys (sr_c3)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-contract::lib::runtime::gate_526_standby_read::sr_c1_a_status_that_does_not_ask_is_byte_for_byte_what_it_was",
     "actingcommand-contract::lib::runtime::gate_526_standby_read::sr_c2_each_state_of_a_standby_has_its_own_wire_form",
+    "actingcommand-contract::lib::runtime::gate_526_standby_read::sr_c3_a_status_without_the_standbys_it_was_asked_for_says_why_once",
 ]
 incident = ["#526 standby read"]
 

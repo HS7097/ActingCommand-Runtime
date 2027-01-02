@@ -284,7 +284,8 @@ pub use standby::*;
 // Revision 52: only `ApplyInstanceChange.expected_group_binding` selects an entire named
 // group and answers `HandsetGroupBindingApplied`. Earlier requests keep their bytes: [18, 52].
 // Revision 53 (Workflow #526 standby read): only a Status with `with_standby` gets the instances'
-// `standby` (`standby.rs`). Earlier requests and their answers keep their bytes: [18, 53].
+// `standby`, or the status' `standby_unread` in their place (`standby.rs`). Earlier requests and
+// their answers keep their bytes: [18, 53].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -1906,7 +1907,8 @@ pub struct RuntimeInstanceStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unavailable: Option<InstanceUnavailable>,
     /// Workflow #526 standby read (`runtime-client` 53): how the instance's standby stands, from
-    /// memory; absent unless the `Status` asked for it, and then there for every instance.
+    /// memory; absent unless the `Status` asked for it, and then there for every instance, or for none
+    /// when `RuntimeControlPlaneStatus::standby_unread` says why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     standby: Option<InstanceStandby>,
 }
@@ -2329,6 +2331,10 @@ pub struct RuntimeControlPlaneStatus {
         deserialize_with = "read_handset_bindings"
     )]
     handset_bindings: Option<Box<[RuntimeHandsetBinding]>>,
+    /// Workflow #526 standby read (`runtime-client` 53): why no instance has its `standby` though the
+    /// `Status` asked for it; absent when they have it, and when the `Status` did not ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standby_unread: Option<StandbyUnread>,
     /// Workflow #429 R-7a (§2.6 O-7 2): `with_derived_control` was called, so a later change of a
     /// member derives `control` again. Not on the wire and not part of equality: a status read
     /// back equals the one written.
@@ -2346,6 +2352,7 @@ impl PartialEq for RuntimeControlPlaneStatus {
             && self.agent_wake == other.agent_wake
             && self.emulator_host == other.emulator_host
             && self.handset_bindings == other.handset_bindings
+            && self.standby_unread == other.standby_unread
     }
 }
 
@@ -2376,6 +2383,7 @@ impl RuntimeControlPlaneStatus {
             agent_wake: None,
             emulator_host: None,
             handset_bindings: None,
+            standby_unread: None,
             control_derived: false,
         };
         status.validate()?;
@@ -2411,7 +2419,23 @@ impl RuntimeControlPlaneStatus {
         for instance in &mut self.instances {
             instance.standby = standbys.remove(&instance.instance_id);
         }
+        self.standby_unread = None;
         self
+    }
+
+    /// Workflow #526 standby read (revision 53): this status with no instance's standby, though it
+    /// was asked for, and why.
+    #[must_use]
+    pub fn with_standby_unread(mut self, unread: StandbyUnread) -> Self {
+        for instance in &mut self.instances {
+            instance.standby = None;
+        }
+        self.standby_unread = Some(unread);
+        self
+    }
+
+    pub const fn standby_unread(&self) -> Option<StandbyUnread> {
+        self.standby_unread
     }
 
     /// The handset subset of this same registry read, ordered by instance alias.
@@ -8514,8 +8538,9 @@ mod gate_instance_device_46;
 #[cfg(test)]
 mod gate_pause_expiry;
 
-// Workflow #526 standby read: the request member `Status.with_standby` and the status member
-// `RuntimeInstanceStatus.standby` (`runtime-client` 53).
+// Workflow #526 standby read: the request member `Status.with_standby` and the status members
+// `RuntimeInstanceStatus.standby` and `RuntimeControlPlaneStatus.standby_unread` (`runtime-client`
+// 53).
 #[cfg(test)]
 mod gate_526_standby_read;
 
