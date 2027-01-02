@@ -464,6 +464,28 @@ them found first: a row or a segment by its place; of `frames_same` the file and
 database answered about it; of the Lab relations the run only one of them has; of `start_reads_present`
 how many records of each type are gone. It also has how long each pass took.
 
+**What a rehearsal looks at besides.** No check starts a Runtime on the new database. So on a copy, before
+any database is put in the place of a root's own:
+
+1. Start a Runtime once on the unchanged copy and once on a copy with the new database in place of the
+   old, and compare the instance facts one by one: the active ones, the ended ones, those whose
+   `fact.invalidated` is still to be written, and when each was last observed; above all the keys whose
+   last record is a `fact.invalidated`. **This is never left out**, `start_reads_present` or not. Where
+   what ended a reading was reclaimed, a start looks at the last `fact.published` before its
+   `fact.invalidated` ([ledger-observer.md](ledger-observer.md) §11.5 step 2), and that no older reading of
+   the key passes for a newer one then rests on the publication which that `fact.invalidated` names being
+   there still. The log of a start on the unchanged copy cannot tell: what ended the reading is still
+   there, so that start does not read this publication, and only the facts the two starts load show whether
+   it is missing.
+2. Count the keys whose last record is a `fact.invalidated`, and those of them where the record that ended
+   the reading is among the plan's. For each of these, see that the publication its `fact.invalidated`
+   names is in the new database.
+3. Read `fact_store_ms` in the `actingd startup_recovery` line of both starts, each of them cold. It has to
+   lie well below `ledger_observer.read_budget_ms` (1,000 by default): the facts are read as one command
+   under that budget, and a start that spends it fails with `fact_store_recovery_failed`.
+4. Compare the facts at `facts_before_sequence` and at some positions after it. At the position before it
+   the new database answers `fact_history_reclaimed`, and its Runtime goes on.
+
 **`build.json`** is the last thing written: `{"schema": "actingcommand.ledger-reclaim-build.v1", "qualified":
 true, "build_sha256", "build"}`, `build_sha256` the digest of the member `build` as compact JSON. `build` has
 `plan_sha256`, `rule_version`, `head_sequence`, `head_sha256`, `left` and `removed` (each `records` and
