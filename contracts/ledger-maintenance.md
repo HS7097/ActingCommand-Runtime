@@ -396,11 +396,13 @@ no time limit, says at every `progress_interval_ms` how far it is, and the first
 |---|---|
 | `schema` | `actingcommand.ledger-reclaim-build-request.v1` |
 | `plan_dir`, `plan_sha256` | The folder of the plan, and the digest of it that was approved. |
-| `out_dir` | An empty folder, or one that is not there yet, outside the state root; with `compare`, the folder of a database that passed. |
+| `out_dir` | An empty folder, or one that is not there yet, outside the state root; with `compare`, the folder of a database that was written to its end. |
 | `compare` | `true` only compares the two databases again and writes nothing; `false` by default. |
 | `files_list`, `no_frames_in`, `holds_file` | As for `reclaim-plan`, for the root as it is now. |
-| `temp_dir` | A folder that is there, where SQLite sorts what does not fit in memory; `out_dir` by default. |
-| `cache_bytes` | How much of the new database is held in memory at most; 1 GiB by default, 1 MiB to 64 GiB. |
+| `max_spared_percent` | How many of a hundred of the plan's records may stay; 10 by default, 0 to 100. Where more would, nothing is written ("What goes" below). |
+| `temp_dir` | A folder that is there, outside the state root, where SQLite sorts what does not fit in memory; `out_dir` by default. |
+| `cache_bytes` | How much of the new database is held in memory at most, and of what is sorted at a time, there up to 512 MiB; 1 GiB by default, 1 MiB to 64 GiB. |
+| `sort_threads` | How many threads help SQLite sort the indexes, each with as much memory as the one they help; 4 by default, 0 to 8. What is sorted comes out the same. |
 | `progress_interval_ms` | How long it is silent at most; 30,000 by default, 1,000 to 3,600,000. |
 | `approved_by`, `approved_at_unix_ms` | Who approved the plan, up to 64 characters, and when, for the new ledger to say; left out by default. |
 | `start_read_log` | What a rehearsed start read (`ledger_observer.start_read_log_path`, [ledger-observer.md](ledger-observer.md) §15): none of it may be gone. Not checked by default. |
@@ -411,14 +413,31 @@ that is the latest now and everything recorded after the plan stays; `spared_rec
 records that stayed. The plan has to be of this ledger: its head's record is still there with the same hash
 (`ledger_reclaim_plan_mismatch`).
 
+What that comes to is said on stderr before anything is written: `INFO actingd: ledger-maintenance
+reclaim-build judged the ledger as it is now: planned_records=… now_records=… least_records=… start_line=…
+owner_epochs=… contained_settlement=… planning_checkpoint=… fact_snapshot=… frame_index_whole=…
+dump_waits=…`, the last seven being the start line as it is now and what it is the least of (`unknown`
+where a place is not). Where fewer records go than `least_records`, which `max_spared_percent` gives and
+which is never less than one while the plan lets any go, the command ends there with
+`ledger_reclaim_shortfall` and the folder is still empty. A plan that lets nothing go is carried out.
+
 **How it is written.** An empty database with incremental auto-vacuum and then the write-ahead log; every
 record that stays with its link and artifact rows, in the ledger's order, each checked against its keyed
-hash on the way; every other table whole, but the frame index without the records that go; the four tables
-of [ledger-observer.md](ledger-observer.md) §11.12; the indexes and views; the format 3 last. The moment in
+hash on the way; every other table whole, but the frame index without the records that go and the usage
+tally (§11.10 of [ledger-observer.md](ledger-observer.md)), which is counted anew over every record of the
+old ledger; the four tables of §11.12 there; the indexes and views; the format 3 last. The moment in
 `ledger_reclaimed_runs` and `ledger_reclaimed` is when the command began. While it is written nothing is
-synchronized, so a crash leaves a file that is no ledger.
+synchronized: whether what a crash leaves looks like a ledger is not said. What can be relied on is that a
+folder without a whole `build.json` holds none to use.
 
-**What it has to pass**, each told in `checks` by its word. Both databases are read anew for it:
+**The usage tally** of the new ledger has, of every segment, type and side of warning, all records the
+ledger was given: those that are there and those of `ledger_reclaimed_counts` together. So what is there
+is the one less the other, also of segments written before 0.12.205, which the old ledger never counted.
+Where the old ledger has no tally at all the new one has none, and its first writer makes it.
+
+**What it has to pass**, each told in `checks` by its word. Both databases are read anew for it, and SQLite
+checks the structure of the new one meanwhile, on a connection of its own and with lines on stderr of its
+own (`pass=structure`):
 
 | `checks` | |
 |---|---|
@@ -426,33 +445,48 @@ synchronized, so a crash leaves a file that is no ledger.
 | `head_same` | The same head, its hash and its keyed row, and the rows end there. |
 | `records_accounted` | Every sequence has its row or its bit, never both, never neither; only the plan's have a bit. |
 | `records_same` | Every record that stays has the same row, link row and artifact rows, and no others are there. |
-| `tables_same` | Every other table has the same rows; the frame index those of the records that stay. |
+| `tables_same` | Every other table but the usage tally has the same rows; the frame index those of the records that stay. |
 | `reclaimed_told` | How much went, by segment and type, of which runs, by which plan and up to where, is as the old ledger has it. |
+| `usage_accounted` | The usage tally has of every segment and type what the old ledger's own records come to, read again for it: what is there, which `records_same` held row by row, and what `reclaimed_told` found told as gone. A segment the old ledger had counted whole has the same counts as there too. |
 | `named_present` | Every record the index table or the State projection names is there, and is the one it names. |
 | `latest_present` | Of each package and application the latest admission and the latest end of each kind, and the last frame of the latest failed run. |
 | `starts_same` | The next start reads back to the same record and reads the same runs, scopes and Lab relations. |
 | `start_reads_present` | No record of `start_read_log` is gone. Only when it was given. |
 | `frames_same` | The frame cleaner gets the same answers about every stored file. |
 | `structure_sound` | SQLite finds the whole new file sound ("The structure of the whole file" above). |
-| `file_same` | The file has the length and digest `build.json` names. Only with `compare`. |
+| `file_same` | The file has the length and digest `build.json` names. Only with `compare`, of one that has a `build.json`. |
 | `source_unchanged` | The old database file has the length and time of its last write it had before, and its log the same bytes. |
 
 A check that does not pass is `ledger_reclaim_build_mismatch`, with the first one's word as `name` and how
-many did not pass as `count`; one that could not be made did not pass.
+many did not pass as `count`; one that could not be made did not pass. The developer line has what each of
+them found first: a row or a segment by its place; of `frames_same` the file and what the old and the new
+database answered about it; of the Lab relations the run only one of them has; of `start_reads_present`
+how many records of each type are gone. It also has how long each pass took.
 
 **`build.json`** is the last thing written: `{"schema": "actingcommand.ledger-reclaim-build.v1", "qualified":
 true, "build_sha256", "build"}`, `build_sha256` the digest of the member `build` as compact JSON. `build` has
 `plan_sha256`, `rule_version`, `head_sequence`, `head_sha256`, `left` and `removed` (each `records` and
-`bytes`), `spared_records`, `built_at_unix_ms`, `approved_by`, `approved_at_unix_ms`, `database`
-(`relative_path`, `byte_count`, `sha256` of the new file) and `checks`. **A folder without a whole `build.json`
+`bytes`), `spared_records`, `built_at_unix_ms`, `approved_by`, `approved_at_unix_ms`; `source`, what it was
+made from: `root` (`stopped` or `copy`), `copied_at_unix_ms`, `database_bytes` and
+`database_modified_unix_ms` of the old file and `log` (`relative_path`, `byte_count`, `sha256`), each as
+before the first read; `database` (`relative_path`, `byte_count`, `sha256` of the new file); `checks`; and
+`steps` (`pass`, `elapsed_ms`) and `elapsed_ms`, how long the command was in each of its passes and in all,
+where `structure` ran beside `compare` and `frames`. **A folder without a whole `build.json`
 holds no database to use**, whatever else is in it: after a stop, a failure or a crash there is none, no
-file ever says `"qualified": false`, and the next run needs an empty folder. The integrity key is not
-copied; the new database is read with the key of its root. Beside it an empty `-wal` and its `-shm` may
-remain of the reading.
+file ever says `"qualified": false`, and the next one to be written needs an empty folder. The integrity
+key is not copied; the new database is read with the key of its root. Beside it an empty `-wal` and its
+`-shm` may remain of the reading.
+
+**`written.json`** (`"schema": "actingcommand.ledger-reclaim-written.v1"`) is there from the moment the
+database was written to its end, before it is compared: by which plan, from what (`source`) and how much.
+It says nothing of whether the database may be used. It is there so that one that did not pass, whose
+comparison was stopped or that broke off in it can be compared again without being written once more: the
+same request with `compare` `true`. Passing then qualifies nothing: the answer has `qualified` false, and no
+`build.json` is written.
 
 On success `status` is `reclaim-build-sqlite`, or `reclaim-compare-sqlite` with `compare`, with `qualified`
-true, `plan_sha256`, `head_sequence`, `left`, `removed`, `spared_records` (not with `compare`), `database`,
-`checks` and, of a copy, `copied_at_unix_ms`.
+(whether the folder has a `build.json`), `plan_sha256`, `head_sequence`, `left`, `removed`, `spared_records`
+(not with `compare`), `database`, `checks`, `steps`, `elapsed_ms` and, of a copy, `copied_at_unix_ms`.
 
 ## Frozen source and one transaction
 

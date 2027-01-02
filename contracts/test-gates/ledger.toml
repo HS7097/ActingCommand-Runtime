@@ -1553,12 +1553,13 @@ tests = [
 ]
 incident = ["#285"]
 
-# Workflow #285 R4, the database file (0.12.206; contracts/runtime-database.md, "A new file gives its free pages back", "A database written anew"): the file of a new root gives ten of the pages its deleted rows left back and is ten pages shorter, opened again by a start too, and the file of a root an earlier build made keeps its mode and every byte through both opens; a file written anew is one file, with no journal, no log and no copy of the key while it is filled and after it, is never written over, and is then in write-ahead log mode, gives its pages back and is read, and only read, with the key of the database it was made from
+# Workflow #285 R4, the database file (0.12.206; contracts/runtime-database.md, "A new file gives its free pages back", "A database written anew"): the file of a new root gives ten of the pages its deleted rows left back and is ten pages shorter, opened again by a start too, and the file of a root an earlier build made keeps its mode and every byte through both opens; a file written anew is one file, with no journal, no log and no copy of the key while it is filled and after it, is never written over, and is then in write-ahead log mode, gives its pages back and is read, and only read, with the key of the database it was made from; an index eight times as long as the memory it is given is sorted in files of the folder its caller names, with and without more threads to sort with, which are gone afterwards, and gives the rows in order
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-database::gate::new_files::gate_a_new_roots_file_gives_its_free_pages_back_and_an_older_one_stays_as_it_was_made",
     "actingcommand-runtime-database::gate::new_files::gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_was_made_by",
+    "actingcommand-runtime-database::gate::new_files::gate_what_does_not_fit_in_memory_is_sorted_in_the_folder_the_caller_names",
 ]
 incident = ["#285 R4"]
 
@@ -1582,6 +1583,17 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_d_a_stop_in_any_pass_leaves_nothing_that_is_a_ledger_or_passes",
     "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_e_each_check_finds_what_it_is_there_for",
     "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_f_a_plan_of_another_ledger_or_a_damaged_record_ends_it",
+]
+incident = ["#285 R4"]
+
+# Workflow #285 R4, what the rehearsal of `reclaim-build` needs (contracts/ledger-maintenance.md, "A database without the reclaimed records"): what of the plan goes now is told with the start line and its four places before a file is made, and where more of it stays than the request lets, or all of it (a place of the line not known, a dump that waits), it is ledger_reclaim_shortfall and no file is made, while a plan that lets nothing go is carried out (g); the usage tally of the new database has of every segment, type and side of warning what its own rows and ledger_reclaimed_counts come to together, also of a segment the old one had not counted or not whole, a count the old one had of a whole segment that its records do not come to is found, and an old ledger without the tally gives one without it (h); the frame cleaner's check names the first file and both answers, the start's check the run only one of the two relates to the Lab, and the check against a start's log how many records of each type are gone (i); the time of each pass is told once in the order they began, by a clock the test sets, and a watch beside another has passes of its own, one look and one stop (j)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_g_what_goes_now_is_told_first_and_too_little_of_the_plan_writes_nothing",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_h_the_usage_tally_has_of_every_segment_what_is_there_and_what_went",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_i_a_check_that_is_not_passed_names_the_file_the_run_and_the_types",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_j_the_time_of_each_pass_is_told_and_a_watch_beside_has_its_own",
 ]
 incident = ["#285 R4"]
 

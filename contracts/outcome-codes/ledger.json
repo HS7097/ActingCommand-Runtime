@@ -2744,8 +2744,27 @@
       "status": "active",
       "since": "0.12.206",
       "description": "ledger-maintenance reclaim-build compared the new database with the one it was made from, and it did not pass: name is the first check it failed (the words are those of checks in the contract ledger-maintenance.md) and count how many it failed. A check that could not be made counts as failed. The new database is none to use. After a build its folder has no build.json; with compare an earlier build.json stays and no longer holds. The state root was only read.",
-      "common_causes": "With source_unchanged, something wrote to the state root or the copy while the command ran. With file_same, the new database was changed after it had passed. With start_reads_present, the rehearsed start needed a record the plan lets go, or the log is of another ledger. Any other name: the plan is not of the compared pair, the disk returned other bytes than were written, or the command has a defect.",
-      "handling": "Do not put the new database in any place. Keep the folder and the developer line, which names the first thing that differs in each failed check. For source_unchanged make sure that nothing uses the root and build again into an empty folder. For start_reads_present keep the log and report it: the plan's rules miss a record. If another check fails again in an empty folder, report it as a defect."
+      "common_causes": "With source_unchanged, something wrote to the state root or the copy while the command ran. With file_same, the new database was changed after it had passed. With start_reads_present, the rehearsed start needed a record the plan lets go, or the log is of another ledger. With usage_accounted and counted_before in the developer line, the old ledger's own tally is not what its records come to. Any other name: the plan is not of the compared pair, the disk returned other bytes than were written, or the command has a defect.",
+      "handling": "Do not put the new database in any place. Keep the folder and the developer line, which names the first thing that differs in each failed check and how long each pass took. To look at it again without writing the database once more, run the same request with compare: it makes the comparison alone and qualifies nothing. For source_unchanged make sure that nothing uses the root and build again into an empty folder. For start_reads_present keep the log and report it with the types of the records: the plan's rules miss a reader. If another check fails again in an empty folder, report it as a defect."
+    },
+    "ledger_reclaim_shortfall": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "count": "required",
+        "limit_count": "required",
+        "ledger_sequence": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "ledger-maintenance reclaim-build judged the ledger as it is now, and too little of the approved plan goes: count of its records, where limit_count at least have to by the request's max_spared_percent, and one at least whatever that says. ledger_sequence is the start line as it is now: every record from there on stays, and at 1 none goes. No new database was written and the folder is still empty. The state root was only read.",
+      "common_causes": "A dump of records the ledger never took waits for the next start, or one of the four places the start line is the least of is not known: then the line is 1. Or a Runtime ran since the plan, and marks, facts or frames of today keep what the plan let go. The developer line has the numbers of the plan and of now, the four places and whether a dump waits.",
+      "handling": "Read the developer line first. With dump_waits true or a place that is unknown, start a Runtime on the root and let it close cleanly, which takes the dump in and records the places; then run the same request again. Otherwise make a new plan of the ledger as it is now and have that one approved. Raise max_spared_percent only to carry the plan out although less goes."
     },
     "ledger_reclaim_plan_mismatch": {
       "category": "error",
@@ -8417,7 +8436,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Carrying out, for ledger-maintenance reclaim-build, a plan into a new database in a folder of its own: reading the plan, judging the ledger again as it is now, copying every record that stays and every other table, making the indexes, writing what was reclaimed, and closing the file. The ledger it reads is never written."
+      "description": "Carrying out, for ledger-maintenance reclaim-build, a plan into a new database in a folder of its own: reading the plan, judging the ledger again as it is now and whether enough of the plan still goes, copying every record that stays and every other table, counting the usage tally, making the indexes, writing what was reclaimed, and closing the file. The ledger it reads is never written."
     },
     "ledger_reclaim_compare": {
       "owner": "ledger",

@@ -1428,7 +1428,8 @@ is read.
     one bit for each sequence, how many are set, the version of the rules that chose them, the time,
     and a keyed tag over all of it.
   - `ledger_reclaimed_counts`: by segment, event type and whether the severity is warning or above,
-    the records and bytes reclaimed.
+    the records and bytes reclaimed. The usage tally (§11.10) counts them too, so of a segment it has
+    whole, what is still there is the tally less these; `reclaim-build` counts every segment whole.
   - `ledger_reclaimed_runs`: by run and class of its records, whether their reclaiming is `marked`,
     `done` or `partial`, with how many records and when. The records are all of that class the run has
     lost until then, whatever the state and their severity, and a run that lost none has no row.

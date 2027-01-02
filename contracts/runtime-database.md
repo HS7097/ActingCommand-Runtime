@@ -124,7 +124,8 @@ file that is there when a root is opened stays as it was made, whatever opens it
 operation)` creates `runtime-state.sqlite` in an existing folder that has none, with the page size of the
 database it is made from and the setting above, and holds the one connection that fills it: without a
 journal and without waiting for the disk, for the file is worth nothing before its last row, with SQLite's
-temporary files in the folder the caller names and as much memory as it gives. `finish` puts it into
+temporary files in the folder the caller names, as much memory as it gives and as many more threads to
+sort with as it says. `finish` puts it into
 write-ahead log mode, closes it and waits until it is whole on the disk. The integrity key is not copied:
 `RuntimeDatabase::open_rebuilt(folder, operation)` opens the new file read-only with the key of the
 database it is called on.
