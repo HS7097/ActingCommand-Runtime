@@ -61,23 +61,56 @@ fields are separate measurements.
 
 ## The parts of an acquisition
 
-Since 0.12.205 (`ledger` 22) `capture.completed` carries beside `capture_acquire_us` the optional
-member `capture_timing` (`CaptureTiming`): what the backend measured while it took that frame, each
-number optional. It is read from what the capture does anyway: no frame is taken and no process
-started for it. A number is absent where the backend has no such part or could not measure it, and a
-measured 0 is 0; where none was measured the member is absent and the record is byte for byte the
-one before. The public projection does not expose it, no score reads it, and on any other record it
-is refused (`invalid_sanitized_payload`).
+Since 0.12.205 two backends also measure parts of an acquisition while they take a frame
+(`Frame::capture_timing`, `CaptureTiming`). The numbers are read from what the capture does anyway:
+no frame is taken and no process started for them. A number is absent where the backend has no such
+part or could not measure it, and a measured 0 is 0. No score reads them.
+
+They are summed up, and no record of one frame names them: `capture.completed` is byte for byte what
+it was, so the ledger's interface stays at revision 21. The summary is the info outcome
+`capture_timing_summarized` in a `runtime.lifecycle_observed` record of the phase
+`device_state_observed`, which takes any outcome:
+
+- `instance_id` is the application's alias, and `capture_purpose` what the captures were taken for.
+- `capture_measures` has one item for each of the numbers below that at least one frame gave
+  (`capture_measure`, which ends in the unit): `count`, how many frames gave it, and its least
+  (`measure_min`), its median (`measure_median`), its 95th percentile (`measure_p95`) and its greatest
+  value (`measure_max`). Both quantiles go by the nearest rank, so each is a value a frame gave; of
+  two values the median is the lower one. Past 1,024 values they are of an even sample of them
+  (every second one, then every fourth, and so on); the other three are of all.
+- A run has one record (`run`), at its end and under its links, before its terminal, whether it
+  succeeded or not. A run that ends with a failure that stops the Runtime has none.
+- The captures of no run are summed by application and purpose: the monitor's probes (`monitor`), the
+  frames a control window acts on (`live_control`) and every other observation (`observation`). Each
+  has one record a minute at most, written by the first performance tick a minute or more after the
+  last ones and linked to the instance; `elapsed_ms` is the time it covers. What was not written yet
+  when the Runtime stops is lost.
+- Captures of which none measured anything have no record.
+
+Consoles need not be upgraded first, whether they read public projections or records in full: no
+record gets a member or a closed word, and codes and value keys are open to a reader. That holds for
+these records alone. A later version that puts one of the numbers on a record raises the ledger's
+revision, and a console that reads records in full then has to be upgraded first.
+
+The numbers:
 
 - `frame_age_us` (`acipb`): how old the picture was when the backend gave the frame, decoding
-  included. It is counted from the earliest time the frame can have been taken at (the bound that
-  keeps a frame of before an input from passing for one of after it), which is early by about the
-  time the module takes to start, some half a second: the real age is at most this.
+  included; what comes after, the frame's storing and its recognition, is in the run's `task_timing`.
+  It is counted from the earliest time the frame can have been taken at (the bound that keeps a frame
+  of before an input from passing for one of after it), which is early by about the time the module
+  takes to start, some half a second: the real age is at most this. Within one stream it is too great
+  by the same amount but for the clocks' drift, never by more than that stream's
+  `stream_first_frame_us`; in another stream the amount is another. So:
+  - it does not say whether a frame was taken after an input. The backend has judged that by the same
+    bound before it gives the frame, so asking this number again always answers yes;
+  - it is not to be held against a fixed limit. A value below the limit is sure, one above it says
+    nothing: a picture 350 ms old can read 950 ms;
+  - where a later version counts from another time, its values and these are not to be compared.
 - `stream_first_frame_us` (`acipb`): from the start of the stream's adb to its first whole frame, on
-  the first frame given of each stream alone, so a record that has it is of a cold start. An open
+  the first frame given of each stream alone, so its `count` is the number of cold starts. An open
   takes a frame of its own; where that frame is given up for a newer one, the number is on the newer
-  one. A stream opened with no capture asked (an instance's resume, a start's preparation) is told on
-  no record.
+  one. A stream opened with no capture asked (an instance's resume, a start's preparation) is not
+  counted.
 - `decode_us` (`acipb`, `acib_screen_capture`): making the frame's pixels of the picture as it came,
   the conversion of its colors included.
 - `acib_request_ms`, `acib_command_ms` (`acib_screen_capture`): what the `acib` child that gave the
@@ -87,9 +120,10 @@ is refused (`invalid_sanitized_payload`).
 - `child_cpu_us` (`acib_screen_capture`): the CPU time, kernel and user, of every child this
   acquisition started, a refused ask's included, as the system says it once the child ended. The
   sampling behind `perf.summary` does not see a child that lives less than it. The system counts in
-  its clock's ticks (some 16 ms): sum it over many frames, one frame's is rough and can be 0. Not in
-  it: the Runtime's own CPU time, which the system's counter of its process has, and the children of
-  an input or of an `adb` capture.
+  its clock's ticks (some 16 ms), so one frame's is rough and can be 0. Not in it: the Runtime's own
+  CPU time, which the system's counter of its process has; the children of an input or of an `adb`
+  capture; and a process the system starts beside a child, as it usually starts a console host for
+  one of a console program without a window, so the capture's whole cost is somewhat more.
 
 ## Performance context
 

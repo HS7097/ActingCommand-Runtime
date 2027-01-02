@@ -174,6 +174,11 @@ mod blackout_silence;
 mod capped_episodes;
 #[cfg(test)]
 pub(crate) use capped_episodes::CAPPED_EPISODES_STORE_REFUSED_FOR_TEST;
+// Workflow #531: what captures measured of their own parts, summed up: one record a run, and at most
+// one a minute for each purpose of the captures of no run.
+mod capture_timing;
+#[cfg(test)]
+pub(crate) use capture_timing::CaptureTimings;
 // Workflow #411 B41: the resting pages and package entries the chain handover reads.
 mod chain_handover;
 pub(crate) use chain_handover::chain_entry_holds_page;
@@ -2577,6 +2582,7 @@ impl RuntimeHost {
             governance_write_gate: Mutex::new(()),
             connection_channels: Mutex::new(BTreeMap::new()),
             request_timings: request_timing::RequestTimings::new(),
+            capture_timings: Mutex::new(capture_timing::CaptureTimingWindow::default()),
             fact_write_gate: Mutex::new(()),
             backend_selfcheck_availability_gate: Mutex::new(()),
             signature_write_gate: Mutex::new(()),
@@ -8534,6 +8540,9 @@ struct HostShared {
     // What the clients' requests took since the last line of their times, by kind (memory only; its
     // lock is a leaf, taken once a request's handling has let go of every other).
     request_timings: request_timing::RequestTimings,
+    // Workflow #531: what the captures of no run measured of their own parts since the last
+    // summaries of them (memory only; a leaf lock).
+    capture_timings: Mutex<capture_timing::CaptureTimingWindow>,
     // Ledger append and fact projection commit are one ordered Runtime-owned transition.
     // Lock order (Workflow #191 L1): policy_outcome_gate -> policy -> fact_write_gate -> facts.
     fact_write_gate: Mutex<()>,

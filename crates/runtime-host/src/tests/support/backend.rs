@@ -174,8 +174,7 @@ pub(super) struct FakeState {
     opened_in_capture: std::sync::Mutex<Vec<actingcommand_device::BackendOpenObservation>>,
     // Workflow #531: what the next captures say they measured of their own parts, one each; a
     // capture past them says nothing.
-    capture_timings:
-        std::sync::Mutex<std::collections::VecDeque<actingcommand_contract::CaptureTiming>>,
+    capture_timings: std::sync::Mutex<VecDeque<actingcommand_device::CaptureTiming>>,
     // ISO-2 (#419): the next capture panics inside the instance's session thread, as a backend
     // that panics on a dead emulator does (taken once).
     panic_capture_once: AtomicBool,

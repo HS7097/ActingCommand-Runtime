@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #531 (since 0.12.205; `ledger` 22; contracts/performance-timing-signals.md, "The parts of
-// an acquisition"): what a capture of an Android handset's stream of frames says of its own parts,
+// Workflow #531 (since 0.12.205; contracts/performance-timing-signals.md, "The parts of an
+// acquisition"): what a capture of an Android handset's stream of frames says of its own parts,
 // and where each number comes from. Over S2c's scripted adb and scripted threads (`super`), on the
 // stage's time in milliseconds; no clock is read and nothing sleeps. A frame is 350 ms on its way,
 // and is told from another by its shade. No device is reached; the serial is a neutral fake.
@@ -16,10 +16,9 @@ use crate::capture::inputbridge::stream::{AcipbFrameStream, InputBridgeStreamHos
 use crate::capture::inputbridge::{InputBridgeLauncher, InputBridgeSource};
 use crate::capture::selected_explicit_primed;
 use crate::{
-    CaptureBackend, CaptureBackendChoice, CaptureBackendName, DeviceResourceCloseOutcome,
-    FrameMemoryBudget, acipb_capture_backend,
+    CaptureBackend, CaptureBackendChoice, CaptureBackendName, CaptureTiming,
+    DeviceResourceCloseOutcome, FrameMemoryBudget, acipb_capture_backend,
 };
-use actingcommand_contract::CaptureTiming;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

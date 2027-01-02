@@ -32,7 +32,7 @@
 //! (`capture_ios_retried`, [`AcibCaptureSource::with_warnings`]); a capture that still takes no
 //! frame after more than one ask says how many it made (`attempts`).
 
-use super::{CaptureBackend, CaptureBackendName, Frame, PixelFormat};
+use super::{CaptureBackend, CaptureBackendName, CaptureTiming, Frame, PixelFormat};
 use crate::codes::IosCaptureCode;
 use crate::{
     AcibProblem, AcibStage, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome,
@@ -41,7 +41,7 @@ use crate::{
 };
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource, CaptureTiming,
+    BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource,
 };
 use actingcommand_contract::{
     CaptureExtent, CaptureFrameShape, CaptureFrameTransform, CaptureGeometry,

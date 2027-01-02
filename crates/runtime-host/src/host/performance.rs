@@ -147,6 +147,8 @@ impl HostShared {
         self.record_performance_events(&events)?;
         self.record_capacity_gate()?;
         self.record_slow_signals(slow_records)?;
+        // Workflow #531: once a minute, what the captures of no run measured.
+        self.record_capture_timing_window(observed_at_unix_ms)?;
         self.reconcile_tick_control(observed_at_unix_ms, control_observation, pipeline)?;
         Ok(stop_sampling)
     }

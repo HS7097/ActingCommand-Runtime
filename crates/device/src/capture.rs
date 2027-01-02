@@ -16,7 +16,6 @@ use crate::{
     DeviceResourceQuiescence, DeviceResult, DeviceTarget, NemuResolutionContext,
     NemuResolutionCountKind, NemuResolutionReason,
 };
-use actingcommand_contract::CaptureTiming;
 pub use actingcommand_contract::{
     CaptureAdbDisplayMapping, CaptureBackendName, CaptureExtent, CaptureFrameTransform,
     CaptureGeometry, CaptureGeometryNotApplicable, CaptureGeometryObservation,
@@ -53,6 +52,8 @@ mod nemu_input;
 // #402 RD-3: the scrcpy continuous-stream backend, an explicit choice on a handset or (#402
 // SCRCPY-EMU) an emulator.
 mod scrcpy;
+// Workflow #531: what a backend measured of a frame's acquisition.
+mod timing;
 pub use acib::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
     ACIB_APPLICATION_WAY, ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, ACIB_GESTURE_LIMIT_MS,
@@ -93,6 +94,7 @@ pub use scrcpy::{
     SCRCPY_SERVER_SHA256, SCRCPY_SERVER_VERSION, ScrcpyBackend, ScrcpyConfig,
     open_scrcpy_display_stream,
 };
+pub use timing::CaptureTiming;
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const IHDR_LENGTH: [u8; 4] = [0, 0, 0, 13];

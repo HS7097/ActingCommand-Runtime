@@ -1629,13 +1629,11 @@ tests = [
 ]
 incident = ["the gate the scheduled task could not start, 12-28"]
 
-# #531 capture timing, the contract's half (0.12.205; `ledger` 22; contracts/performance-timing-signals.md, "The parts of an acquisition"; contracts/component-interfaces.md, the ledger row of revision 22): a capture.completed whose backend measured no part is byte for byte the literal revision 21 wrote, whether it is given none or a timing that names nothing (c1); one with its six parts is written as the literal and reads back to the same bytes, and so does each part alone, 0 included (c2); a part of a later revision does not decode, and a timing that names no part, or stands on a recognition's completion, is refused invalid_sanitized_payload at capture_timing (c3); the public projection with the parts is the one without them (c4). Before revision 22 the member does not decode
+# #531 capture timing, the contract's half (0.12.205; contracts/performance-timing-signals.md, "The parts of an acquisition"): what a capture measures of its own parts raises no revision of the ledger. A capture.completed is byte for byte the literal the build before wrote, as its one constructor with a measured acquisition writes it and as it reads back (c1), and one that names the parts does not decode, so none can be written without a new revision (c2). That the build declares ledger [3, 21] is gate_503_factr's k (host.toml, #503 FACT-R)
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-contract::lib::event::tests::gate_531_capture_timing::ct_c1_a_completion_that_measured_no_part_keeps_its_bytes",
-    "actingcommand-contract::lib::event::tests::gate_531_capture_timing::ct_c2_a_completion_with_its_parts_reads_back_to_the_same_bytes",
-    "actingcommand-contract::lib::event::tests::gate_531_capture_timing::ct_c3_an_unknown_part_an_empty_timing_and_another_records_timing_are_refused",
-    "actingcommand-contract::lib::event::tests::gate_531_capture_timing::ct_c4_a_public_page_says_nothing_of_the_parts",
+    "actingcommand-contract::lib::event::tests::gate_531_capture_timing::ct_c1_a_completed_capture_keeps_its_bytes",
+    "actingcommand-contract::lib::event::tests::gate_531_capture_timing::ct_c2_a_completed_capture_that_names_its_parts_does_not_decode",
 ]
 incident = ["#531 capture timing"]

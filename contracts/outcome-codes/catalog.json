@@ -3469,6 +3469,42 @@
     "runner_host_problem": {
       "type": "vocab:runner_host_problem",
       "description": "What is wrong with the attachment (a zip and the SHA256SUMS that lists it) a host of external runners is placed from, on install_command_refused with install_refusal runner_host_attachment_invalid (External runners L3, contracts/install-cli.md \"The hosts placed in the root\", since 0.12.198)."
+    },
+    "capture_purpose": {
+      "type": "vocab:capture_purpose",
+      "description": "What the captures a capture_timing_summarized sums up were taken for (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
+    },
+    "capture_measure": {
+      "type": "vocab:capture_measure",
+      "description": "Which part of a frame's acquisition an item of capture_measures is about; the word ends in the unit of the item's four values (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
+    },
+    "measure_min": {
+      "type": "integer",
+      "description": "The least value of a capture_measure over the frames that gave it, in the unit its word ends in (since 0.12.205)."
+    },
+    "measure_median": {
+      "type": "integer",
+      "description": "The median of a capture_measure by the nearest rank, a value a frame gave, in the unit its word ends in; of an even number of values the lower of the two in the middle. Past 1024 values it is of an even sample of them (since 0.12.205)."
+    },
+    "measure_p95": {
+      "type": "integer",
+      "description": "The 95th percentile of a capture_measure by the nearest rank, a value a frame gave, in the unit its word ends in. Past 1024 values it is of an even sample of them (since 0.12.205)."
+    },
+    "measure_max": {
+      "type": "integer",
+      "description": "The greatest value of a capture_measure over the frames that gave it, in the unit its word ends in (since 0.12.205)."
+    },
+    "capture_measures": {
+      "type": "records",
+      "fields": {
+        "capture_measure": "required",
+        "count": "required",
+        "measure_min": "required",
+        "measure_median": "required",
+        "measure_p95": "required",
+        "measure_max": "required"
+      },
+      "description": "What the captures of a capture_timing_summarized measured of their own parts, one record per measure that at least one frame gave: how many frames gave it (count), and its least, median, 95th percentile and greatest value (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205)."
     }
   },
   "vocabularies": {
@@ -14076,6 +14112,56 @@
         },
         "written_differs": {
           "description": "What was unpacked into the root is not what the zip holds: the file at path, its place below the zip, is missing on the disk, another one, or one too many. Something else on the machine may have changed it, for example a virus scanner. No version folder was made, the operation ended, and the folder unpacked into is kept aside and named in the answer (abandoned)."
+        }
+      }
+    },
+    "capture_purpose": {
+      "description": "What the captures a capture_timing_summarized sums up were taken for (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205). Only a run has an end its one summary is written at; for the others one is written a minute, per application and word, while they take frames that measured something.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "CapturePurpose"
+      },
+      "tokens": {
+        "run": {
+          "description": "The captures of one run, whoever started it, from its first frame to its end; the record is under the run's links."
+        },
+        "monitor": {
+          "description": "The probes of the application's monitor."
+        },
+        "live_control": {
+          "description": "The frames a control window of a live view acts on."
+        },
+        "observation": {
+          "description": "The other frames taken outside a run: a client's observations, a Lab operation's frames and the Runtime's own looks at a screen, such as a recovery ladder's."
+        }
+      }
+    },
+    "capture_measure": {
+      "description": "The parts of a frame's acquisition a capture backend measures while it takes the frame, each word ending in its unit (contracts/performance-timing-signals.md \"The parts of an acquisition\", since 0.12.205). A backend that has no such part gives no value for it.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "CaptureMeasure"
+      },
+      "tokens": {
+        "frame_age_us": {
+          "description": "How old the picture was when the backend gave the frame, counted from the earliest time it can have been taken at (acipb). The real age is never more, and can be less by up to the time the frame's stream took to start: a small value is sure, a great one says little."
+        },
+        "stream_first_frame_us": {
+          "description": "From the start of a stream's adb to its first whole frame (acipb). Only the first frame given of each stream has it, so its count is the number of streams started."
+        },
+        "decode_us": {
+          "description": "Making the frame's pixels of the picture as it came (acipb, acib_screen_capture)."
+        },
+        "acib_request_ms": {
+          "description": "The device's picture request alone, as the acib child that gave the picture says (acib_screen_capture)."
+        },
+        "acib_command_ms": {
+          "description": "The whole command of that acib child up to its answer, as it says (acib_screen_capture)."
+        },
+        "child_cpu_us": {
+          "description": "The CPU time, kernel and user, of the acib children one capture started, together (acib_screen_capture). The system counts it in steps of some 16 ms, and a process it starts beside a child, such as a console's host, is not in it."
         }
       }
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #531 (since 0.12.205; `ledger` 22; contracts/performance-timing-signals.md, "The parts of
-// an acquisition"): what the capture of an iOS handset says of its own parts, and where each number
+// Workflow #531 (since 0.12.205; contracts/performance-timing-signals.md, "The parts of an
+// acquisition"): what the capture of an iOS handset says of its own parts, and where each number
 // comes from. `acib` is scripted behind the launcher, whose time moves on by one step each time it is
 // read, so nothing sleeps and no clock is read; the last test alone starts a real child, this test
 // executable on an ignored entry that works until the system counted enough CPU time of it. The

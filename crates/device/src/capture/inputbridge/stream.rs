@@ -61,14 +61,14 @@ use crate::codes::DeviceStage;
 use crate::{
     AcipbFailure, AcipbFrameSizes, AcipbProblem, BackendOpenObservation, CaptureBackend,
     CaptureBackendName, CaptureExtent, CaptureFloor, CaptureGeometry, CaptureGeometryObservation,
-    CaptureGeometryUnknownReason, DeviceCloseAuthority, DeviceError, DeviceErrorCategory,
-    DeviceErrorSensitivity, DeviceResourceCloseOutcome, DeviceResourceClosePhase,
-    DeviceResourceKind, DeviceResourceQuiescence, DeviceResult, Frame, FrameStreamStamp,
-    STREAM_FRAME_MAX_AGE, StreamCaptureCode,
+    CaptureGeometryUnknownReason, CaptureTiming, DeviceCloseAuthority, DeviceError,
+    DeviceErrorCategory, DeviceErrorSensitivity, DeviceResourceCloseOutcome,
+    DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence, DeviceResult, Frame,
+    FrameStreamStamp, STREAM_FRAME_MAX_AGE, StreamCaptureCode,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendObservationStatus, BackendOpenEntry, BackendOpenReport,
-    BackendOpenSource, CaptureTiming, LifecycleNativeDetail,
+    BackendOpenSource, LifecycleNativeDetail,
 };
 use std::collections::VecDeque;
 use std::io::{self, Read};

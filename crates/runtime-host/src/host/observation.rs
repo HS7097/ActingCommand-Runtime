@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::codes::{HostCode, HostLocation};
+use crate::codes::{CapturePurpose, HostCode, HostLocation};
 use crate::error::spelled;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::{
@@ -840,8 +840,8 @@ impl HostShared {
             observation.width(),
             observation.height(),
             capture_acquire_us,
-            capture_timing,
         )?;
+        self.note_capture_timing(instance_alias, CapturePurpose::Observation, capture_timing);
         let event = self.append_event(
             EventSeverity::Info,
             EventSource::Runtime,
@@ -998,7 +998,6 @@ impl HostShared {
         width: u32,
         height: u32,
         capture_acquire_us: Option<u64>,
-        capture_timing: Option<actingcommand_contract::CaptureTiming>,
     ) -> Result<PersistedEvent, RequestFailure> {
         self.append_event(
             EventSeverity::Info,
@@ -1006,13 +1005,12 @@ impl HostShared {
             OriginModule::Capture,
             EventActor::Runtime,
             links,
-            CapturePayloadDraft::completed_with_timing(
+            CapturePayloadDraft::completed_with_capture_acquire(
                 EventAction::CaptureObserve,
                 EffectDisposition::Performed,
                 width,
                 height,
                 capture_acquire_us,
-                capture_timing,
                 AuditInput::new(),
             ),
         )
