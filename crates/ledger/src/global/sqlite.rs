@@ -60,6 +60,9 @@ pub(super) mod run_facts;
 // Workflow #285 M1 (ledger-observer.md §11.10): the records and bytes of each event type, counted as
 // they are written.
 pub(super) mod usage_tally;
+// Workflow #285 (ledger-store.md, "Ledger holds"): where a time stands among the records and where a
+// run's lie, by point reads.
+pub(super) mod point_read;
 // Workflow #468 S4a (global-ledger-query.md): a `QueryRuns` page chosen by the run index.
 mod query_runs;
 // #422 LN-7c Q (final-query.md §1): the frame cleaner's ledger query.
@@ -6237,3 +6240,9 @@ mod gate_468_s4c;
 #[cfg(test)]
 #[path = "sqlite/gate_285_m1.rs"]
 mod gate_285_m1;
+
+// Workflow #285, ledger holds: where a time stands among the records (found by halving, times that
+// step back included) and where a run's records lie, and the plans of their statements.
+#[cfg(test)]
+#[path = "sqlite/gate_285_r6.rs"]
+mod gate_285_r6;

@@ -145,7 +145,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// clear` (`ac_standby_here_set`, `ac_standby_here_clear`), served in this process
 /// (`lab_ops::core_ops`), and `standby` (`ac_standby`) and `standby packages`
 /// (`ac_standby_packages`), which read packages, through a `serve` child.
-pub(crate) const ACTINGLAB_SLICES: [&str; 33] = [
+/// Workflow #285 (`LEDGER-HOLD`): its rows `ledger hold list`, `add`, `release`, `export` and `import`
+/// (`ac_ledger_hold_list` and so on), served in this process (`lab_ops::core_ops`).
+pub(crate) const ACTINGLAB_SLICES: [&str; 34] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -166,6 +168,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 33] = [
     "LAB-1",
     "LAB-1b",
     "LAB-2",
+    "LEDGER-HOLD",
     "LIVE-VIEW-PROBE",
     "PACK-BUILD",
     "PACK-TRIAL",

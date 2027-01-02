@@ -83,6 +83,8 @@ pub use sqlite::run_facts::LedgerRunFactsClockGate;
 pub use sqlite::usage_tally::{
     LedgerUsageCount, LedgerUsageSegment, LedgerUsageTally, LedgerUsageTallyLine,
 };
+// Workflow #285 (since 0.12.206): where a time stands among the records and where a run's lie.
+pub use sqlite::point_read::{LedgerRunSpan, LedgerSequenceAt};
 // #422 LN-7c Q (final-query §1): the frame cleaner's ledger query.
 pub use sqlite::frame_query::{
     DiagnosticAnswer, DiagnosticQueryAction, EvidenceCovers, EvidenceTarget, FrameChanges,
@@ -2691,6 +2693,39 @@ impl GlobalLedger {
         self.frame_query_database
             .as_ref()
             .map(|database| database.file_usage(operation))
+    }
+
+    /// Workflow #285 (since 0.12.206; `contracts/ledger-store.md`, "Ledger holds"): where the time
+    /// `at_unix_ms` stands among the records: a record no later than it whose next is later, found by
+    /// halving the sequences on a read-only connection of its own, one record's time a step (about 25
+    /// in thirty million records); the time index is not walked. Where neighbouring records' times step
+    /// back there is more than one such place, and it is one of them. What the writer has not committed
+    /// yet is not seen. Only a formal writer has the connection; any other answers
+    /// `writer_unavailable`. No failure of it is fatal. Does not enqueue a writer command.
+    pub fn sequence_at(&self, at_unix_ms: u64) -> GlobalLedgerResult<LedgerSequenceAt> {
+        sqlite::point_read::sequence_at(self.point_read_database()?, at_unix_ms)
+    }
+
+    /// Workflow #285 (since 0.12.206): the first and the last record of the run `run_id`, and the
+    /// application one of them names, by the run's link index on a read-only connection of its own;
+    /// `None` when the ledger has no record of it. As [`Self::sequence_at`] otherwise.
+    pub fn run_span(
+        &self,
+        run_id: actingcommand_contract::RunId,
+    ) -> GlobalLedgerResult<Option<LedgerRunSpan>> {
+        sqlite::point_read::run_span(self.point_read_database()?, run_id)
+    }
+
+    /// This writer's database, for its point reads.
+    fn point_read_database(
+        &self,
+    ) -> GlobalLedgerResult<&actingcommand_runtime_database::RuntimeDatabase> {
+        self.frame_query_database.as_deref().ok_or_else(|| {
+            GlobalLedgerError::request(
+                LedgerCode::WriterUnavailable.code(),
+                LedgerLocation::LedgerPointRead.location(),
+            )
+        })
     }
 
     /// #422 LN-7c Q (final-query §1.2): a frame query on its own read-only connection to this

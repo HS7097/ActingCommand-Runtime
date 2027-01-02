@@ -163,7 +163,8 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG §3.1�
    (#432 AGT-1b, [agent-wake.md](agent-wake.md)), `host.capped_episodes` (#428 SCHED-C1d,
    0.12.53), `host.state_root_installation` (Workflow #453 S11, 0.12.60),
    `host.start_pause_applied` (Workflow #453 S2, 0.12.60), `host.realtime_holds` (Realtime S2,
-   0.12.181) and `host.storage` (#285 S12, 0.12.205). Keys under
+   0.12.181), `host.storage` (#285 S12, 0.12.205) and `host.ledger_holds` (Workflow #285,
+   0.12.206). Keys under
    `ledger_observer.tag.reobserve_prefixes` (`device.`, `backend.`, `application.`, `lease.`,
    `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.`) are not
    loaded: this start observes or replays them again, so the takeover invalidation of
@@ -983,6 +984,14 @@ the backend self-check facts (source `device-proxy` or `capture`).
   *Each further row*, fourteen at most, is an earlier reading the growth is measured from: `at_unix_ms`,
   `database_bytes` and, where the materials lay on the same volume and were counted, `materials_bytes`.
   A reader passes over a member it does not know. No row names a path, an instance or a game.
+- `host.ledger_holds` (Workflow #285, since 0.12.206; [ledger-store.md](ledger-store.md), "Ledger holds")
+  — runtime scope, `record_list`, no lifetime, source `runtime`: what a person marked to be left where it
+  is, one row a hold, 256 at most, written whole by each `LedgerHold` that changes something. In the
+  default `tag.workbench_patterns`: a restart keeps it, and nothing else remembers a hold. Every row:
+  `name`, `kind` (`run` or `range`), `reason`, `marked_by` (strings) and `marked_at_unix_ms`; of a run
+  `run_id`; of a range `from_sequence` and `to_sequence` (integers), `from_unix_ms` and `to_unix_ms`, and
+  `instance_id` when it is of one application. Every time is a `timestamp_ms`. A row with a member more or
+  less does not read whole: it holds as far as it reads, and every change of the list keeps it as it is.
 - `host.agent_wake_build` (since 0.12.205; [agent-wake.md](agent-wake.md), "What went wrong, by kind")
   — runtime scope, a text, no lifetime, source `runtime`: the commit of the build that ran last, as a
   start notes it whose `agent_wake` section has a rule that names `runtime_started`, when it knows its

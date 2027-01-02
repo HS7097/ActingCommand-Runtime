@@ -193,7 +193,8 @@ fn mechanism_sections() -> Vec<&'static [KeyRow]> {
         display_safe_area::ROWS,
         frame_retention::ROWS,
         crate::artifact_store::ROWS,
-        // #285 S12: how often the Runtime reads how much it stores, and its two warning lines.
+        // #285 S12: how often the Runtime reads how much it stores, and its two warning lines; since
+        // 0.12.206 what its ledger holds go by.
         crate::storage::ROWS,
         install::ROWS,
         host::ROWS,

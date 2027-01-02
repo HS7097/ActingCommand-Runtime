@@ -53,8 +53,8 @@ use crate::table::Operation;
 use crate::wait::{Waited, wait_at_most};
 use crate::{
     binding_apply, capability_gap, code_lookup, configure, devices, diagnose, emulators, events,
-    evidence_read, fact_publish, facts, frames, ladder_drill, live_view_probe, material,
-    material_export, observe_export, overview, packs, perf_preset, pools, remedy, report,
+    evidence_read, fact_publish, facts, frames, ladder_drill, ledger_hold, live_view_probe,
+    material, material_export, observe_export, overview, packs, perf_preset, pools, remedy, report,
     routine_summary, run_evidence, run_list, run_show, schedule, scheduling, shutdown, standby,
     takeover, targets, task_lift, unresolved_readings, wait, wake_test,
 };
@@ -62,9 +62,11 @@ use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     ContainedTaskPrerequisitePath, ContainedTaskRecoveryBinding, ContainedTaskRequest,
-    LiveViewEdge, MAX_LIVE_VIEW_FPS, MAX_LIVE_VIEW_MAX_EDGE, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS,
-    MIN_LIVE_VIEW_MAX_EDGE, MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, OwnerEpoch, RealtimeMode,
-    RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseReason, TaskPauseLiftReason,
+    LedgerHoldAction, LedgerHoldReason, LedgerHoldTarget, LiveViewEdge, MAX_LIVE_VIEW_FPS,
+    MAX_LIVE_VIEW_MAX_EDGE, MAX_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, MIN_LIVE_VIEW_MAX_EDGE,
+    MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, OwnerEpoch, RealtimeMode, RequestId,
+    RuntimeReceiptState, RuntimeResult, SchedulingPauseReason, TaskPauseLiftReason,
+    ledger_hold_name_valid,
 };
 use actingcommand_runtime_client::{
     ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientConfig,
@@ -132,7 +134,8 @@ pub struct Caller<'a> {
     /// the command line prints. `Some`: handed to the step that shapes the answer of `status`,
     /// `diagnose`, `events`, `schedule`, `runs`, `run evidence`, `codes` and (POOL-VIEW) `pools`
     /// (each cuts it; `pools` is never exported) and of
-    /// `facts`, `config`, `packs`, `remedy`, `summary` and (since 0.12.197) `frames` (each writes
+    /// `facts`, `config`, `packs`, `remedy`, `summary`, (since 0.12.197) `frames` and (since
+    /// 0.12.206) the `ledger hold` rows but `export` (each writes
     /// it whole through the budget's export and answers its header, `answer_exported` the line's
     /// one warning, [`budget::line_members`]). Every other row answers whole whatever the budget.
     /// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `frame` with
@@ -277,6 +280,13 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // asked only of a Runtime that serves it.
     if name == task_lift::ROW {
         return match task_lift_line(params, &located, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // Workflow #285 (since 0.12.206): the `ledger hold` rows refuse what their words or their file say
+    // wrong before they connect, and are asked only of a Runtime that serves them.
+    if ledger_hold::serves(name) {
+        return match ledger_hold_line(name, params, &located, &state_root, caller) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -579,6 +589,142 @@ fn task_lift_line(
         members,
         &Outcome::new(ReceiptCode::LiftTaskPauseCompleted),
     ))
+}
+
+/// Workflow #285 (since 0.12.206; `runtime-client` 56; [`ledger_hold`]): the `ledger hold` rows. The
+/// row's words, an import's file and the install root's Runtime ([`ledger_hold::served`]) are judged
+/// before the Runtime is reached; a new range of one application then takes one status read, which
+/// resolves it. The answer is the holds changed, or every hold, beside the request's success code, an
+/// export the file it wrote; a refused change is its receipt beside its outcome.
+fn ledger_hold_line(
+    row: &str,
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    caller: &Caller<'_>,
+) -> Result<Exit, Exit> {
+    let out = match row {
+        ledger_hold::EXPORT => Some(ledger_hold_out(params)?),
+        _ => None,
+    };
+    let change = match row {
+        ledger_hold::ADD => Some(ledger_hold_added(params)?),
+        ledger_hold::RELEASE => Some(LedgerHoldAction::Release {
+            name: ledger_hold_name(params)?,
+        }),
+        ledger_hold::IMPORT => {
+            let holds = ledger_hold::read_file(Path::new(required_text(params, "file")?))
+                .map_err(|outcome| cli_line::refused(&outcome, Some(ledger_hold::FILE_TEXT)))?;
+            Some(LedgerHoldAction::Import { holds })
+        }
+        _ => None,
+    };
+    ledger_hold::served(place.root.as_deref())
+        .map_err(|outcome| cli_line::refused(&outcome, Some(ledger_hold::UNSERVED_TEXT)))?;
+    let client = connect(state_root, caller.connection)?;
+    let changes = change.is_some();
+    let (answer, code) = match change {
+        Some(mut action) => {
+            if let LedgerHoldAction::Add {
+                target: LedgerHoldTarget::Range { instance_alias, .. },
+                ..
+            } = &mut action
+            {
+                *instance_alias = optional_alias(&client, params)?;
+            }
+            match client.ledger_hold(action) {
+                Ok(change) => (
+                    serde_json::to_value(change),
+                    ReceiptCode::LedgerHoldCompleted,
+                ),
+                Err(error) => return receipt_refused(error),
+            }
+        }
+        None => {
+            let view = client
+                .ledger_holds()
+                .map_err(|error| client_failed(&error))?;
+            if let Some(out) = out {
+                let written = ledger_hold::write_out(&out, view)
+                    .map_err(|outcome| cli_line::refused(&outcome, None))?;
+                return Ok(completed(Value::Object(written)));
+            }
+            (
+                serde_json::to_value(view),
+                ReceiptCode::LedgerHoldViewCompleted,
+            )
+        }
+    };
+    let answer = answer.map_err(|error| output_failed(&error))?;
+    let members = ledger_hold::line_members(answer, changes, caller.budget)
+        .map_err(|outcome| cli_line::refused(&outcome, None))?;
+    Ok(cli_line::success(members, &Outcome::new(code)))
+}
+
+/// The name of a ledger hold: absent `required`, one no hold can have `unusable`.
+fn ledger_hold_name(params: Params<'_>) -> Result<String, Exit> {
+    let name = required_text(params, "name")?;
+    if ledger_hold_name_valid(name) {
+        Ok(name.to_owned())
+    } else {
+        Err(usage("<name>", ArgumentProblem::Unusable))
+    }
+}
+
+/// The file an export is written to, absolute; a folder that exists is `unusable`.
+fn ledger_hold_out(params: Params<'_>) -> Result<PathBuf, Exit> {
+    let out = text(params, "out").ok_or_else(|| usage("--out", ArgumentProblem::Required))?;
+    let out = std::path::absolute(out).map_err(|_| usage("--out", ArgumentProblem::Unusable))?;
+    if out.is_dir() {
+        return Err(usage("--out", ArgumentProblem::Unusable));
+    }
+    Ok(out)
+}
+
+/// The new hold `ledger hold add` asks for: of a run, or of a time, with which `--run` is
+/// `conflicting`; its reason is required. A range's application is filled in once the Runtime is
+/// reached.
+fn ledger_hold_added(params: Params<'_>) -> Result<LedgerHoldAction, Exit> {
+    let name = ledger_hold_name(params)?;
+    let reason =
+        text(params, "reason").ok_or_else(|| usage("--reason", ArgumentProblem::Required))?;
+    let reason =
+        LedgerHoldReason::new(reason).map_err(|_| usage("--reason", ArgumentProblem::Unusable))?;
+    let (from, to) = (
+        unsigned(params, "from_unix_ms")?,
+        unsigned(params, "to_unix_ms")?,
+    );
+    let target = match text(params, "run") {
+        Some(run) => {
+            if let Some(other) = ["instance", "from_unix_ms", "to_unix_ms"]
+                .into_iter()
+                .find(|name| params.contains_key(name))
+            {
+                return Err(usage(&flag_name(other), ArgumentProblem::Conflicting));
+            }
+            let run_id = run_evidence::parse_run_id(run)
+                .ok_or_else(|| usage("--run", ArgumentProblem::NotRecognised))?;
+            LedgerHoldTarget::Run { run_id }
+        }
+        None => {
+            let required = |name: &str| usage(&flag_name(name), ArgumentProblem::Required);
+            let from_unix_ms = from.ok_or_else(|| required("from_unix_ms"))?;
+            let to_unix_ms = to.ok_or_else(|| required("to_unix_ms"))?;
+            if to_unix_ms < from_unix_ms {
+                return Err(usage("--to-unix-ms", ArgumentProblem::Conflicting));
+            }
+            LedgerHoldTarget::Range {
+                instance_alias: None,
+                from_unix_ms,
+                to_unix_ms,
+            }
+        }
+    };
+    Ok(LedgerHoldAction::Add {
+        name,
+        target,
+        reason,
+    })
 }
 
 /// Workflow #526 standby (since 0.12.193; [`standby`]): `standby [<inst>] [--all]`: the settings in
