@@ -53,7 +53,9 @@ jobs:
     # request, the stable push, dispatches and the release call build as before.
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && contains(github.event.pull_request.head.ref, '-red-')) }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    # Since 0.12.205 the install walk follows a build of about half an hour (45 before it): its four
+    # steps take a few minutes, and up to 75 by their own limits.
+    timeout-minutes: 90
     steps:
       - name: Resolve exact source SHA
         id: source
@@ -1272,6 +1274,122 @@ jobs:
           path: ${{ steps.stage.outputs.tools_artifact_dir }}
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
+
+      # Workflow #453 P4 (since 0.12.205), the install walk: the two staged packages installed,
+      # upgraded to, broken off, resumed and undone by the installer's own commands
+      # (scripts/windows-tools/Test-InstallWalk.ps1 says what each walk does and checks). It comes
+      # before the release, which a red walk stops. The packages of a red walk can be looked at: the
+      # steps above uploaded them, but for a release run, which uploads nothing there and keeps them
+      # in the last step of this section. No device and no instance. The walks that upgrade start
+      # from the previous release; when it cannot be had they are skipped and a step says so, in its
+      # own name, as a warning and in the run's summary.
+      - name: Install walk (a new root)
+        id: install_walk
+        if: ${{ steps.boot_smoke.outputs.boot == 'ok' }}
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          RUNTIME_ARTIFACT_DIR: ${{ steps.stage.outputs.runtime_artifact_dir }}
+          TOOLS_ARTIFACT_DIR: ${{ steps.stage.outputs.tools_artifact_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/windows-tools/Test-InstallWalk.ps1 -Walk new `
+            -Repository $env:GITHUB_REPOSITORY -SourceSha $env:SOURCE_SHA `
+            -RuntimeArtifactDir $env:RUNTIME_ARTIFACT_DIR -ToolsArtifactDir $env:TOOLS_ARTIFACT_DIR `
+            -WorkRoot (Join-Path $env:RUNNER_TEMP 'install-walk')
+          $global:LASTEXITCODE = 0
+
+      - name: Fetch the previous release for the install walk
+        id: previous_release
+        if: ${{ steps.boot_smoke.outputs.boot == 'ok' }}
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $line = & ./scripts/windows-tools/Get-PreviousRelease.ps1 `
+            -Repository $env:GITHUB_REPOSITORY -SourceSha $env:SOURCE_SHA `
+            -OutputPath (Join-Path $env:RUNNER_TEMP 'install-walk-previous')
+          Write-Host "previous release: $line"
+          $previous = $line | ConvertFrom-Json
+          if ($previous.found -isnot [bool]) {
+            throw "install_walk_failed: the previous release was not answered: $line"
+          }
+          foreach ($output in @(
+              "found=$($previous.found ? 'true' : 'false')",
+              "dir=$($previous.dir)",
+              "reason=$($previous.reason)")) {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value $output
+          }
+          if ($previous.found) {
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Install walk: upgrades start from $($previous.tag) (``$($previous.commit)``)."
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: Install walk (the previous release upgraded, and an upgrade undone)
+        if: ${{ steps.previous_release.outputs.found == 'true' }}
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          RUNTIME_ARTIFACT_DIR: ${{ steps.stage.outputs.runtime_artifact_dir }}
+          TOOLS_ARTIFACT_DIR: ${{ steps.stage.outputs.tools_artifact_dir }}
+          PREVIOUS_RELEASE_DIR: ${{ steps.previous_release.outputs.dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/windows-tools/Test-InstallWalk.ps1 -Walk upgrade `
+            -Repository $env:GITHUB_REPOSITORY -SourceSha $env:SOURCE_SHA `
+            -RuntimeArtifactDir $env:RUNTIME_ARTIFACT_DIR -ToolsArtifactDir $env:TOOLS_ARTIFACT_DIR `
+            -WorkRoot (Join-Path $env:RUNNER_TEMP 'install-walk') `
+            -PreviousReleaseDir $env:PREVIOUS_RELEASE_DIR
+          $global:LASTEXITCODE = 0
+
+      - name: Install walk (an upgrade killed halfway, undone and resumed)
+        if: ${{ steps.previous_release.outputs.found == 'true' }}
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          RUNTIME_ARTIFACT_DIR: ${{ steps.stage.outputs.runtime_artifact_dir }}
+          TOOLS_ARTIFACT_DIR: ${{ steps.stage.outputs.tools_artifact_dir }}
+          PREVIOUS_RELEASE_DIR: ${{ steps.previous_release.outputs.dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/windows-tools/Test-InstallWalk.ps1 -Walk interrupted `
+            -Repository $env:GITHUB_REPOSITORY -SourceSha $env:SOURCE_SHA `
+            -RuntimeArtifactDir $env:RUNTIME_ARTIFACT_DIR -ToolsArtifactDir $env:TOOLS_ARTIFACT_DIR `
+            -WorkRoot (Join-Path $env:RUNNER_TEMP 'install-walk') `
+            -PreviousReleaseDir $env:PREVIOUS_RELEASE_DIR
+          $global:LASTEXITCODE = 0
+
+      - name: UPGRADES NOT WALKED, no previous release could be had
+        if: ${{ steps.previous_release.outputs.found == 'false' }}
+        shell: pwsh
+        env:
+          REASON: ${{ steps.previous_release.outputs.reason }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $said = "The upgrade, the killed upgrade, its resume and the undo were NOT walked on this build: $env:REASON."
+          Write-Host "::warning title=Install walk skipped its upgrades::$said"
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "**Install walk: upgrades not walked.** $said"
+
+      # A release run whose walk is red keeps both packages, as one build artifact and not as a
+      # release, so that they need no second build. The first walk runs only when everything before
+      # it passed, so a failure after it is one of this section's. The run stays red and the release
+      # below is not published.
+      - name: Keep the packages of a red install walk
+        if: ${{ inputs.release_tag && failure() && steps.install_walk.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unreleased-packages-${{ inputs.release_tag }}
+          path: |
+            ${{ steps.stage.outputs.runtime_artifact_dir }}
+            ${{ steps.stage.outputs.tools_artifact_dir }}
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish the release
         id: publish
