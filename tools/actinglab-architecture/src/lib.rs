@@ -1599,6 +1599,8 @@ pub const INPUT_BACKEND_READ_ONLY: &[&str] = &[
     // Workflow #515 ACIPB-WIRE: sends nothing to the device; it only keeps the shape of the frame
     // the next input rests on, which that input clears (each input is handed its own, or none).
     "rest_on",
+    // Since 0.12.206: asks the device which screen the presses land on and presses nothing.
+    "read_screen",
 ];
 
 /// Public `Adb` methods outside the write table: the constructor and read-only commands.
@@ -1653,6 +1655,7 @@ pub const FENCED_SHAPE_REQUIRED_ROWS: &[&str] = &[
     "InputBackend::segmented_swipe",
     "InputBackend::segmented_swipe_prepared",
     "InputBackend::segmented_swipe_prepared_in_frame",
+    "InputBackend::press_on_screen",
     "InputBackend::key",
     "InputBackend::text",
     "InputBackend::reset",
@@ -1663,6 +1666,7 @@ pub const FENCED_SHAPE_REQUIRED_ROWS: &[&str] = &[
     "Adb::launch_package",
     "Adb::run_write",
     "ExecutionKernel::input",
+    "ExecutionKernel::input_on_screen",
     "ExecutionKernel::control_application",
     "ExecutionSession::input",
     "ExecutionSession::control_application",

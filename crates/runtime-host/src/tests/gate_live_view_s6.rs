@@ -143,6 +143,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 // Since 0.12.205: the Lab's probe of a window's control, on this gate's phone (s6_l1, s6_l2) and on its
 // paired emulator (s6_l3).
 mod lab_control;
+// Since 0.12.206: what a window goes by is the configuration's (s6_k1, s6_k2).
+mod control_settings;
 
 /// The configured `retry_ms`, shorter than a view's longest lease.
 const RETRY_MS: u64 = 10_000;
@@ -150,8 +152,13 @@ const RETRY_MS: u64 = 10_000;
 const SHORT_RETRY_MS: u64 = 1_000;
 /// The shipped `linger_ms`.
 const LINGER_MS: u64 = 5_000;
-/// How long a window's grant lasts: the lease time of the tests' scheduler (`config`).
-const GRANT_MS: u64 = 5_000;
+/// How long a window's grant lasts here: `live_view.control.hold_ms` of this gate's configuration
+/// ([`manifest`]), the shortest it takes.
+const GRANT_MS: u64 = 10_000;
+/// How long everybody else's lease lasts: the lease time of the tests' scheduler (`config`).
+const LEASE_MS: u64 = 5_000;
+/// The shipped `live_view.control.picture_max_age_ms`.
+const PICTURE_MS: u64 = 3_000;
 /// Another application, on `ALIAS`'s device or on one of its own.
 const OTHER: &str = "node.b";
 /// The most a wait of the gate lasts, longer than any working keeper needs, and than the Runtime's
@@ -415,14 +422,20 @@ pub(super) fn values(line: &Outcome) -> Value {
 }
 
 /// The configuration a start renders from a file whose `live_view` section holds `stream` as its
-/// `display_stream`, over the shipped defaults.
+/// `display_stream`, and [`GRANT_MS`], over the shipped defaults.
 fn manifest(stream: Value) -> RuntimeConfigManifest {
+    section(json!({"display_stream": stream, "control": {"hold_ms": GRANT_MS}}))
+}
+
+/// The configuration a start renders from a file whose `live_view` section is `live_view`, over the
+/// shipped defaults. Read by `gate_535_ios_window` too.
+pub(super) fn section(live_view: Value) -> RuntimeConfigManifest {
     let (_, defaults) = DefaultsFile::shipped().expect("the defaults file parses");
     let mut parameters = render_parameters(
         &mechanism_rows(),
         &[],
         &defaults,
-        &json!({"live_view": {"display_stream": stream}}),
+        &json!({ "live_view": live_view }),
         &|_| None,
     )
     .expect("the section resolves");
@@ -595,6 +608,19 @@ fn host_of(
     stream: Value,
     phone: bool,
 ) -> RuntimeHost {
+    let settings = config(root).with_config_manifest(manifest(stream));
+    host_as(settings, clock, state, displays, log, phone)
+}
+
+/// [`host_of`] on `settings`, the configuration included.
+fn host_as(
+    settings: RuntimeHostConfig,
+    clock: &Arc<ManualRuntimeClock>,
+    state: Arc<FakeState>,
+    displays: &FakeDisplays,
+    log: &Arc<StreamLog>,
+    phone: bool,
+) -> RuntimeHost {
     let scripted: Arc<dyn FakeDisplayStreams> = Arc::new(displays.clone());
     *state.display_streams.lock().expect("fake display streams") = Some(scripted);
     let id = instance_id();
@@ -607,10 +633,9 @@ fn host_of(
     }
     let reporter: Arc<dyn RuntimeDaemonReporter> = Arc::clone(log) as _;
     let host = RuntimeHost::start(
-        config(root)
+        settings
             .with_runtime_clock(clock.clone())
             .with_stuck_recovery(recovery_off(&[ALIAS]))
-            .with_config_manifest(manifest(stream))
             .with_daemon_reporter(reporter),
         Arc::new(provider),
     )
@@ -870,18 +895,36 @@ impl Managed {
     }
 
     fn start_on(console: u64, stream: Value, phone: bool) -> Self {
+        Self::start_as(console, phone, |settings| {
+            settings.with_config_manifest(manifest(stream))
+        })
+    }
+
+    /// The fake phone on a host whose file holds `control` as `live_view.control`, on the tests'
+    /// settings (`config`) otherwise.
+    fn start_controlled(console: u64, control: Value) -> Self {
+        Self::start_as(console, true, |settings| {
+            settings.with_config_manifest(section(json!({ "control": control })))
+        })
+    }
+
+    /// A host on the tests' settings (`config`) as `arranged` changes them.
+    fn start_as(
+        console: u64,
+        phone: bool,
+        arranged: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         let clock = manual_clock();
         let state = configured_state();
         let displays = FakeDisplays::default();
         let log = Arc::new(StreamLog::default());
-        let host = host_of(
-            &root,
+        let host = host_as(
+            arranged(config(&root)),
             &clock,
             Arc::clone(&state),
             &displays,
             &log,
-            stream,
             phone,
         );
         Self {
@@ -1927,8 +1970,9 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
 
     // A gesture is not instantaneous. It must fit what is left of the window and of the grant,
     // both as it is asked for and once its touch is open: where the open spends the time, the
-    // frame and the grant are still current, with just one millisecond left. Half of the grant is
-    // left at the refresh, so neither the refresh nor the gesture renews it.
+    // frame and the grant are still current, with just one millisecond left: a picture is current
+    // here as long as a grant lasts. Half of the grant is left at the refresh, so neither the refresh
+    // nor the gesture renews it.
     let plan = InputBridgeGesture::Tap { at: (1, 1) }.planned().0;
     let hold_ms = u64::try_from(plan.as_millis()).expect("tap duration");
     let half = GRANT_MS / 2;
@@ -1944,7 +1988,10 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
         (30_000, half, 0, as_long_as_the_grant),
         (30_000, half, half - 1, tap),
     ] {
-        let managed = Managed::start_on(4_667, json!({}), true);
+        let managed = Managed::start_controlled(
+            4_667,
+            json!({"hold_ms": GRANT_MS, "picture_max_age_ms": GRANT_MS}),
+        );
         let host = &managed.host;
         host.close_session_for_test(ALIAS)
             .expect("fresh touch open");
@@ -2189,7 +2236,7 @@ fn s6_h3_no_stream_is_opened_for_what_may_have_none_and_the_view_shows_s2s_words
         "live_view_control_unsupported",
     );
     let aging = on_frame(refresh(), tap);
-    managed.clock.advance(3_001);
+    managed.clock.advance(PICTURE_MS + 1);
     assert_refused(&call(aging), "live_view_control_frame_stale");
     // Renewing the view does not renew the device lease.
     let renewal = send(
@@ -4204,13 +4251,22 @@ fn s6_h28_a_window_waits_as_long_as_the_run_ahead_can_keep_the_device_and_sends_
 
     host.release_host_claim_for_test(&run, &renewed)
         .expect("the run ends");
+    // Granted from the queue, for the window's own hold time as a grant at once is.
     assert_eq!(held(&call(Control::Poll { control_id })), control_id);
     assert_eq!(managed.claims(), (Some(ClaimKind::ClientLease), vec![]));
+    assert_eq!(
+        host.active_lease_end_for_test(ALIAS).expect("the lease"),
+        Some(managed.clock.monotonic_ms() + GRANT_MS)
+    );
     managed.host.close().expect("close host");
 }
 
 #[test]
 fn s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time() {
+    /// How old the picture is as the gesture comes: still current, and twice that is past half of a
+    /// grant.
+    const AGE_MS: u64 = PICTURE_MS - 400;
+
     let managed = Managed::start_on(4_695, json!({}), true);
     let host = &managed.host;
     let window = managed.window(managed.console);
@@ -4255,24 +4311,29 @@ fn s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time
     assert_eq!(polled(), GRANT_MS);
     keep_view(&managed, window.view_id);
     assert_eq!((end(), renewals()), (Some(GRANT_MS), 0));
+    refresh();
+    let first = managed.clock.monotonic_ms() + GRANT_MS;
+    assert_eq!((end(), renewals()), (Some(first), 1));
+    assert_eq!(polled(), first);
+    // So is a gesture on a current picture, which is sent under the renewed grant.
+    managed.clock.advance(AGE_MS);
     let frame = refresh();
-    assert_eq!((end(), renewals()), (Some(3_000 + GRANT_MS), 1));
-    assert_eq!(polled(), 3_000 + GRANT_MS);
-    // So is a gesture on that picture, which is sent under the renewed grant.
-    managed.clock.advance(2_600);
+    assert_eq!((end(), renewals()), (Some(first), 1), "more than half left");
+    managed.clock.advance(AGE_MS);
     let gesture = on_frame(frame, tap);
     let input = call(gesture);
     assert!(
         matches!(input.result(), Some(RuntimeResult::InputCommitted { .. })),
         "{input:?}"
     );
-    assert_eq!((end(), renewals()), (Some(5_600 + GRANT_MS), 2));
+    let last = managed.clock.monotonic_ms() + GRANT_MS;
+    assert_eq!((end(), renewals()), (Some(last), 2));
     // One on a picture already used is not: it can act on nothing.
-    managed.clock.advance(2_600);
+    managed.clock.advance(GRANT_MS / 2 + 1);
     assert_refused(&call(gesture), "live_view_control_frame_stale");
-    assert_eq!((end(), renewals()), (Some(5_600 + GRANT_MS), 2));
-    // Nobody acts any more: a lease time after the last act the device is given back.
-    managed.clock.advance(GRANT_MS - 2_600);
+    assert_eq!((end(), renewals()), (Some(last), 2));
+    // Nobody acts any more: a hold time after the last act the device is given back.
+    managed.clock.advance(GRANT_MS / 2 - 1);
     assert_refused(
         &call(Control::Poll { control_id }),
         "live_view_control_expired",
@@ -4291,7 +4352,12 @@ fn s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time
         "{other:?}"
     );
     let theirs = end();
-    managed.clock.advance(GRANT_MS / 2 + 1);
+    assert_eq!(
+        theirs,
+        Some(managed.clock.monotonic_ms() + LEASE_MS),
+        "the window's hold time is its own"
+    );
+    managed.clock.advance(LEASE_MS / 2 + 1);
     for action in [Control::Refresh { control_id }, gesture] {
         assert_refused(&call(action), "live_view_control_invalid");
     }
@@ -4303,12 +4369,12 @@ fn s6_h29_only_a_persons_act_renews_the_grant_and_an_unattended_one_ends_on_time
 
 #[test]
 fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_them_anew() {
-    /// How long refreshes alone renew a grant.
+    /// How long refreshes alone renew a grant: the shipped `live_view.control.refreshes_alone_ms`.
     const ALONE_MS: u64 = 300_000;
     /// Between two refreshes: less than half of the grant is left at each.
-    const STEP_MS: u64 = 4_000;
+    const STEP_MS: u64 = 6_000;
     /// When the gesture comes, after the second grant.
-    const GESTURE_MS: u64 = 20_000;
+    const GESTURE_MS: u64 = 24_000;
 
     let managed = Managed::start_on(4_697, json!({}), true);
     let host = &managed.host;
@@ -4374,6 +4440,9 @@ fn s6_h30_refreshes_alone_keep_the_grant_for_five_minutes_and_a_gesture_counts_t
 
 #[test]
 fn s6_h31_a_renewal_that_finds_the_lease_gone_ends_the_control_and_sends_nothing() {
+    /// How old the picture is as the gesture comes.
+    const AGE_MS: u64 = PICTURE_MS - 1_000;
+
     let managed = Managed::start_on(4_698, json!({}), true);
     let host = &managed.host;
     let window = managed.window(managed.console);
@@ -4385,9 +4454,10 @@ fn s6_h31_a_renewal_that_finds_the_lease_gone_ends_the_control_and_sends_nothing
     for press in [false, true] {
         let control_id = held(&call(Control::TakeOver {}));
         let refresh = Control::Refresh { control_id };
+        managed.clock.advance(GRANT_MS / 2 + 1 - AGE_MS);
         let gesture = on_frame(answer(&call(refresh)), Gesture::Tap { x: 1, y: 1 });
         // Less than half of the grant is left and the picture is still current: either act renews.
-        managed.clock.advance(GRANT_MS / 2 + 1);
+        managed.clock.advance(AGE_MS);
         let taken = captures();
         // The check before the renewal finds the lease; the scheduler, asked to renew it, does not.
         *refusal.lock().expect("the renewal's refusal") = Some(SchedulerError::LeaseMissing);

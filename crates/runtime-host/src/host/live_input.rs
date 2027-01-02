@@ -20,25 +20,26 @@ use actingcommand_device::{
 use actingcommand_execution_kernel::{
     CaptureDelivery, CaptureGeometrySessionRef, FrameOwner, HandsetEndpoint,
 };
+use actingcommand_runtime_config::LiveViewControlSettings;
+use actingcommand_runtime_config::live_view::MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS;
 use std::sync::Weak;
 
-const FRAME_MAX_AGE_MS: u64 = 3_000;
-/// How old an iPhone's picture may be as the finger lands on it. The picture and everything asked of
-/// the phone between it and the gesture are programs of their own, about a second each, so the three
-/// seconds of the other devices would leave a person no time to press.
-const IOS_PRESS_MAX_AGE_MS: u64 = 10_000;
+// Nothing of the picture's time is left to press in otherwise. The configuration refuses a smaller
+// value of its key as it is read; this holds the least it takes above what the program may take.
+const _: () = assert!(ACIB_WINDOW_SETUP_MS < MIN_CONTROL_IOS_PICTURE_MAX_AGE_MS);
 
-// Nothing of the picture's time is left to press in otherwise.
-const _: () = assert!(ACIB_WINDOW_SETUP_MS < IOS_PRESS_MAX_AGE_MS);
-
-/// How old a control frame may be as its gesture starts. An iPhone's finger lands up to
+/// How old a control frame may be as its gesture starts, by the window's settings. The picture of an
+/// iPhone and everything asked of the phone between it and the gesture are programs of their own,
+/// about a second each, so it has a time of its own, counted to the finger's landing. That is up to
 /// [`ACIB_WINDOW_SETUP_MS`] after its program started, and nothing calls that program back: what it
 /// may take is off the picture's age before it starts. The age counts from before the picture's own
 /// program started, which took as long to start as the gesture's does.
-const fn frame_max_age_ms(backend: CaptureBackendName) -> u64 {
+const fn frame_max_age_ms(backend: CaptureBackendName, settings: &LiveViewControlSettings) -> u64 {
     match backend {
-        CaptureBackendName::AcibScreenCapture => IOS_PRESS_MAX_AGE_MS - ACIB_WINDOW_SETUP_MS,
-        _ => FRAME_MAX_AGE_MS,
+        CaptureBackendName::AcibScreenCapture => settings
+            .ios_picture_max_age_ms
+            .saturating_sub(ACIB_WINDOW_SETUP_MS),
+        _ => settings.picture_max_age_ms,
     }
 }
 
@@ -334,7 +335,7 @@ impl HostShared {
         drop(admission);
         let expires_monotonic_ms = began
             .monotonic_ms
-            .saturating_add(frame_max_age_ms(backend))
+            .saturating_add(frame_max_age_ms(backend, control.settings()))
             .min(token.expires_at_monotonic_ms());
         let expires_at_unix_ms = unix_ms_at(expires_monotonic_ms, began).min(control.view_expiry());
         self.check_live_control(control, token)?;

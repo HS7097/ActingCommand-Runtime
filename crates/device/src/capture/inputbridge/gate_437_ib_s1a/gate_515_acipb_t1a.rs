@@ -210,11 +210,11 @@ fn t1a_2_a_busy_seat_at_the_handshake_is_its_own_cause_and_nothing_follows() {
 }
 
 /// The four steps of a session each run apart, on one session: open (hello and ping), the
-/// session's capabilities (the screen's size, its rotation and the most contacts read, nothing
-/// else), Workflow #515 FREE-TOUCH: the screen's step (the `capabilities` again, its screen the
-/// frame's, in the bind's place), two gestures and no unbind, then the close (exit 0, nothing
-/// met). Every request's id is once in the session and of 1 to 96 characters; no frame carries a
-/// binding's generation; the first gesture's frames share g1, the second's g2.
+/// session's capabilities (the screen's size, its rotation, its display since 0.12.206 and the most
+/// contacts read, nothing else), Workflow #515 FREE-TOUCH: the screen's step (the `capabilities`
+/// again, its screen the frame's, in the bind's place), two gestures and no unbind, then the close
+/// (exit 0, nothing met). Every request's id is once in the session and of 1 to 96 characters; no
+/// frame carries a binding's generation; the first gesture's frames share g1, the second's g2.
 #[test]
 fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id() {
     let launcher = ScriptedLauncher::with(vec![Script::session(vec![
@@ -236,6 +236,7 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
             height: 1080,
             rotation: 1,
             max_pointers: 10,
+            display_id: Some(0),
         })
     );
     assert!(!format!("{capabilities:?}").contains("neutral_touch"));
@@ -247,6 +248,7 @@ fn t1a_3_the_steps_run_apart_on_one_session_each_id_once_each_gesture_its_own_id
             height: 1080,
             rotation: 1,
             max_pointers: 10,
+            display_id: Some(0),
         }
     );
     let tapped = InputBridgePlan::of(&tap(1200, 540), FRAME).expect("a tap");

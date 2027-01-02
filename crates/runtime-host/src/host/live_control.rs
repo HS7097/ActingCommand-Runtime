@@ -6,12 +6,17 @@
 //!
 //! Since 0.12.205 (Workflow #535): it waits behind a run as long as that run can keep the
 //! device ([`Control::follow_run`]). A person's refresh or gesture renews the grant, the same lease,
-//! to the scheduler's lease time from then once less than half of it is left
-//! ([`HostShared::renew_window_lease`]), so it ends half a lease time to a whole one after the last;
+//! to the window's hold time from then once less than half of it is left
+//! ([`HostShared::renew_window_lease`]), so it ends half a hold time to a whole one after the last;
 //! a poll, the view's own renewal and a gesture on a stale picture renew nothing. Refreshes alone
-//! renew it for [`REFRESHES_ALONE_MS`] and no longer. It takes the device beside the Runtime's own
+//! renew it for a time of their own and no longer. It takes the device beside the Runtime's own
 //! pause under which a battle handed over runs out, which stays as it is; what the looks at that
 //! battle counted before is forgotten (`forget_run_out_counts`).
+//!
+//! Since 0.12.206 those times, and how old a picture may be, are the configuration's
+//! (`live_view.control.*`, [`LiveViewControlSettings`]), as the window read them when it opened: the
+//! scheduler grants the window's request for the hold time, at once or from the queue, so that the
+//! first `held` writes no renewal of its own.
 //!
 //! Only the owning connection changes the claim. A writer ending a view, or a binding
 //! change, revokes permission with one atomic store. The connection notices even while
@@ -26,18 +31,13 @@ use crate::codes::LiveViewCode;
 use actingcommand_contract::{
     HolderId, IssuedCausationId, LeasePriority, LiveViewControlAction, LiveViewControlAnswer,
 };
+use actingcommand_runtime_config::LiveViewControlSettings;
 use actingcommand_scheduler::ActiveLease;
 use std::io;
 use std::net::TcpStream;
 use std::sync::Weak;
 
 const CONTROL: ContractLocation = ContractLocation::LiveViewControl;
-
-/// How long after the window took the device, or after the last gesture on a current picture,
-/// refreshes alone still renew the grant: five minutes (the coordinator's ruling of 01-02). A console
-/// may refresh on a timer with nobody at the window, which the Runtime cannot tell from a person; a
-/// gesture is one. A refresh after that still gives its picture while the grant lasts.
-const REFRESHES_ALONE_MS: u64 = 5 * 60 * 1_000;
 
 pub(super) fn control_refusal(code: LiveViewCode) -> RequestFailure {
     RequestFailure::request(
@@ -91,13 +91,14 @@ pub(super) struct Control {
     queue_id: RequestId,
     cause: IssuedCausationId,
     holder: HolderId,
+    settings: LiveViewControlSettings,
     revoked: AtomicBool,
     in_use: AtomicBool,
     view_expiry: AtomicU64,
     deadline: AtomicU64,
     held: AtomicBool,
     /// When the window took the device, then when its last gesture on a current picture came, on the
-    /// Runtime's monotonic clock: [`REFRESHES_ALONE_MS`] counts from here. Set before `held`.
+    /// Runtime's monotonic clock: `refreshes_alone_ms` counts from here. Set before `held`.
     gesture_at: AtomicU64,
     target_confirmed: AtomicBool,
     /// The connection an iPhone was plugged in under at this takeover's first look at it.
@@ -166,6 +167,10 @@ impl Control {
 
     pub(super) fn alias(&self) -> &str {
         &self.alias
+    }
+
+    pub(super) const fn settings(&self) -> &LiveViewControlSettings {
+        &self.settings
     }
 
     pub(super) fn set_view_expiry(&self, expires_at_unix_ms: u64) {
@@ -513,6 +518,7 @@ impl HostShared {
         let (instance, expires) = self
             .control_window(connection, view_id, alias)?
             .ok_or_else(|| control_refusal(LiveViewCode::ControlUnavailable))?;
+        let settings = self.window_control_settings(connection, view_id)?;
         self.require_physical_instance_id(instance)?;
         self.live_input_capabilities(alias)?;
         let device = self.device_key(instance);
@@ -546,6 +552,7 @@ impl HostShared {
             queue_id: queued.request_id(),
             cause,
             holder,
+            settings,
             revoked: AtomicBool::new(false),
             in_use: AtomicBool::new(false),
             view_expiry: AtomicU64::new(expires),
@@ -813,10 +820,13 @@ impl HostShared {
             .map_err(|failure| self.fail_window_control(control, failure))?;
         let result = match action {
             LiveViewControlAction::Refresh { .. } => {
+                // A console may refresh on a timer with nobody at the window, which the Runtime
+                // cannot tell from a person; a gesture is one. After this time a refresh still gives
+                // its picture while the grant lasts.
                 let alone_ms = self
                     .monotonic_ms()?
                     .saturating_sub(control.gesture_at.load(Ordering::Acquire));
-                if alone_ms < REFRESHES_ALONE_MS {
+                if alone_ms < control.settings.refreshes_alone_ms {
                     token = self.renew_window_lease(control, token)?;
                 }
                 self.refresh_window_control(request, control, &token)
@@ -877,8 +887,8 @@ impl HostShared {
         }
     }
 
-    /// A person's refresh, within [`REFRESHES_ALONE_MS`], or gesture keeps the grant: the same lease,
-    /// renewed to the scheduler's lease time from now once less than half of it is left, so that one
+    /// A person's refresh, within `refreshes_alone_ms`, or gesture keeps the grant: the same lease,
+    /// renewed to the window's hold time from now once less than half of it is left, so that one
     /// act after another writes no record each. The renewal replaces the token, so it comes before the
     /// operation uses one; the control has no other step under way then ([`Control::enter`]). Only
     /// the lease this window holds can be renewed. Where the scheduler refuses, the grant has just
@@ -888,11 +898,11 @@ impl HostShared {
         control: &Arc<Control>,
         token: LeaseToken,
     ) -> Result<LeaseToken, RequestFailure> {
-        let lease_ttl_ms = lock(&self.scheduler, CONTROL)?.config().lease_ttl_ms;
+        let hold_ms = control.settings.hold_ms;
         let left_ms = token
             .expires_at_monotonic_ms()
             .saturating_sub(self.monotonic_ms()?);
-        if left_ms >= lease_ttl_ms / 2 {
+        if left_ms >= hold_ms / 2 {
             return Ok(token);
         }
         let renewal = self.control_request(
@@ -904,12 +914,11 @@ impl HostShared {
         let validated = renewal
             .validate()
             .map_err(|_| policy_contract_error(CONTROL))?;
-        let refused =
-            match self.renew_held_lease(&validated, &token, control.connection, lease_ttl_ms) {
-                Ok(renewed) => return Ok(renewed),
-                Err(failure) if failure.poison_runtime => return Err(private_failure(failure)),
-                Err(failure) => failure,
-            };
+        let refused = match self.renew_held_lease(&validated, &token, control.connection, hold_ms) {
+            Ok(renewed) => return Ok(renewed),
+            Err(failure) if failure.poison_runtime => return Err(private_failure(failure)),
+            Err(failure) => failure,
+        };
         let reason = match control.claim(self)? {
             Claim::Ended(reason) => reason,
             Claim::Waiting(_) | Claim::Granted(_) => LiveViewCode::ControlLost,

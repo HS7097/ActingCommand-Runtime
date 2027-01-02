@@ -159,6 +159,12 @@ impl NemuTouchPort for FakeDevice {
         Ok(self.size)
     }
 
+    /// Since 0.12.206: the same with no input's check.
+    fn touch_probe(&mut self) -> DeviceResult<(u32, u32)> {
+        resolve_display(self, None)?;
+        Ok(self.size)
+    }
+
     fn touch_require(&self, _call: NemuTouchCall) -> DeviceResult<()> {
         Ok(())
     }
