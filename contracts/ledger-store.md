@@ -733,16 +733,18 @@ ledger: a segment root is read whole by `open_evidence`, as before. `open`,
 `open_selected_within` and `open_range_within`). For a report that runs beside the Runtime and must
 answer by its deadline with what it read. The opening pins one head in one read transaction: the
 keyed meta row, the stored rows ending at its head, the head row against the meta head hash, the row
-of the latest time, the `ledger_index` rows the report names, each joined with its record's hash, and
-the run index's extent. It does not count the rows (`COUNT`, `MIN`, `MAX`), so it does not establish
+of the latest time, and the `ledger_index` rows the report names, each joined with its record's hash.
+It does not count the rows (`COUNT`, `MIN`, `MAX`), so it does not establish
 sequence contiguity, which a walk of the whole table costs; the background re-check and
 `ledger-maintenance verify --full` do. A root without the derived views is refused
 (`ledger_schema_incomplete`), and a segment root with it. Each further read is a short read
 transaction at that head: pages of one type, newest or oldest first; records at given sequences; the
-records a run or a frame links; the newest record of a type a run links; a task's dispatches by the
-run index, which says whether it holds the whole history. Each record is authenticated on its own, as
-`open_selected` authenticates its rows, and each statement is driven by an index with a key or a
-sequence bound. The deadline is looked at between rows and, every `check_vm_steps` SQLite steps,
+records a run or a frame links; the newest record of a type a run links; a task's dispatches below a
+sequence by the run index, whose extent is read with them: an index that ends before that sequence
+answers none of them (it lags the ledger, and one it lacks would be the newest), and one that does not
+start at the first record says that an earlier one may be missing. Each record is authenticated on its
+own, as `open_selected` authenticates its rows, and each statement is driven by an index with a key or
+a sequence bound. The deadline is looked at between rows and, every `check_vm_steps` SQLite steps,
 inside a statement; a read it stops keeps the pages read before it and says so, and is no error.
 
 Only the Ledger can construct its private `LedgerEventMetadata`. It retains the

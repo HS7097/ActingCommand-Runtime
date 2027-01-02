@@ -1533,7 +1533,13 @@ contiguity count, checks each record it reads on its own, and reads:
 - each pair's latest value record by the derived index (`decision_memory/<instance>/<task>` of
   `ledger_index`, [ledger-observer.md](ledger-observer.md)), its latest execution at the sequences
   that record names, and the execution before that one, for a failure that repeats, by the run index;
-  executions recorded after the latest value record by their type;
+  executions recorded after the latest value record by their type. Where the dispatches the record
+  names were all stopped or settled late, the latest execution that counts is looked for by the run
+  index too. That index may lag the ledger (a batch whose index rows failed, a gap the background
+  fill has not closed): one that ends before the dispatch it is asked behind tells nothing of the
+  pair, since an earlier run in place of the latest could show a pause as lifted that holds. The pair
+  is then not read, so `suspended` and `lifted` are `null` (only `repeating` for a pair without a
+  failure in a row, which is not paused);
 - the planning signals since the latest daemon start, and those within 48 h of the ledger's latest
   event, newest first. `signals_since` says that range: `daemon_start_sequence` (`null` when the
   start is unknown) and `unix_ms`. A stopped remedy round or an ended hold recorded before the range
@@ -1549,6 +1555,10 @@ the report then answers with what it read and the warning `ledger_read_incomplet
   rows that were read of it (absent without any). `through_sequence` is `null` when nothing was read;
 - a run left unread leaves its pair listed: the row's `run_failure`, `severity`, `detail` and `step`
   are `null` and its `frames` comparison is `unavailable` with `ledger_read_budget_exceeded`.
+
+Which pairs are paused and which of those are lifted is read first, before the planning signals, whose
+number follows the last two days and the time since the latest start; what the shown runs tell and
+their frames come last. So a deadline the signals use up leaves `suspended` and `lifted` read.
 
 The Lab's `diagnose` (`actinglab diagnose`, MCP `ac_diagnose`) passes its call's deadline less 2 s and
 ends the child still running at the deadline (`suspended_report_timeout`). The 60 s, the 2 s, and how
@@ -1583,7 +1593,10 @@ composed now as before, which reads every registered package, with those warning
 says so: `schedule` is `{"basis":"composed_now","why":"..."}` and the first warning
 `schedule_composed_now:<why>`, `why` being `no_active_generation`, `active_not_composed` (the active
 generation has no composition record this build reads) or `active_unverified` (it could not be read,
-or the ledger names another; `failure` is then that outcome). Otherwise `schedule` is
+or the ledger names another; `failure` is then that outcome). `--deadline-ms` bounds the report's
+reads and not this composition: with many registered packages a caller that ends the child at a time
+of its own, as `diagnose` does (24 s on the command line), may still end it there, and then answers
+`suspended_report_timeout` with no report, so without the `why`. Otherwise `schedule` is
 `{"basis":"active_generation","catalog_id":"...","catalog_version":1,"catalog_hash":"..."}`, or
 `{"basis":"configured_catalog"}` with `policy.catalog`.
 

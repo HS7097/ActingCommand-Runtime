@@ -39,7 +39,9 @@
 //! byte for byte. Fix round 1 (register §1.451, "Fix round 1"): the report's warning word goes in
 //! the root's `installation.report_warnings`; the answer's `warnings` holds outcomes only, the
 //! composition's warnings that concern the game; a pack the composed bindings bind no task to
-//! answers its own word, `no_task_bound`.
+//! answers its own word, `no_task_bound`. Since 0.12.205 a report whose `suspended` or `break_ins`
+//! was not read whole tells no pack's pairs (`suspended_pairs_not_read`): a table that was not read
+//! is never taken for one that holds nothing.
 
 use crate::codes::{
     AuthorizationUnrecorded, EnabledState, PackAuthorization, PairsUnread, ReadinessItem,
@@ -135,7 +137,8 @@ pub struct InstallationReading {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pairs_unread: Option<PairsUnread>,
     /// Beside `pairs_unread`: the outcome that says why, the child's own (as a diagnosis gives
-    /// it) or the bindings' reader's.
+    /// it) or the bindings' reader's; absent beside `suspended_pairs_not_read`, whose report names
+    /// the tables it did not read and not why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pairs_unread_outcome: Option<Outcome>,
 }
@@ -532,6 +535,10 @@ impl<'a> Installed<'a> {
             ),
             InstallationPairs::Read {
                 report,
+                bindings: Ok(_),
+            } if !tells_every_pair(report) => (Err(PairsUnread::SuspendedPairsNotRead), None, true),
+            InstallationPairs::Read {
+                report,
                 bindings: Ok(bindings),
             } => (
                 Ok(ReadPairs {
@@ -619,6 +626,20 @@ fn report_warnings(report: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The lists of the report a pack's pairs are read from.
+const PAIR_LISTS: [&str; 2] = ["suspended", "break_ins"];
+
+/// Since 0.12.205 (`contracts/policy-suspension.md`, "`actingd suspended`"): whether the report
+/// `report` names every pair that is suspended or in its break-in: both lists of [`PAIR_LISTS`] are
+/// there and its `unread` names neither. One it did not read whole is `null` and named there, and
+/// what it lacks is not known.
+fn tells_every_pair(report: &Value) -> bool {
+    PAIR_LISTS.iter().all(|list| {
+        report.get(*list).is_some_and(Value::is_array)
+            && !report_rows(report, "unread").any(|unread| unread.as_str() == Some(*list))
+    })
+}
+
 /// The rows of the report's list `list`; none where it has no such list.
 fn report_rows<'r>(report: &'r Value, list: &'static str) -> impl Iterator<Item = &'r Value> {
     report
@@ -628,7 +649,8 @@ fn report_rows<'r>(report: &'r Value, list: &'static str) -> impl Iterator<Item 
         .flatten()
 }
 
-/// Workflow #463 S3-15a: the pairs of the report `report` by package: each row of its `suspended`
+/// Workflow #463 S3-15a: the pairs of the report `report`, which tells every one
+/// ([`tells_every_pair`]), by package: each row of its `suspended`
 /// and of its `break_ins` whose catalog task (`task_id`) the composed bindings `bindings` bind to
 /// a package, one pair per task and instance (`instance_id`), with the row's pause cause and its
 /// break-in row. A row whose task no binding names belongs to no package of the installation's

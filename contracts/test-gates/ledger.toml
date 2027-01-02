@@ -886,7 +886,7 @@ tests = [
 ]
 incident = ["#411 RL-1c"]
 
-# A report's reads (since 0.12.205; contracts/ledger-store.md, "A report's reads"; LedgerReportReader, actingd suspended): every statement is driven by an index with a key or a sequence bound and none sorts what it selects (a); wherever the deadline passes, in the middle of a statement too, the next look stops the read, whole pages read before it stay and the read says it is not whole, and an opening it stops answers no reader and no error (b); four times the history behind the same policy records costs the same reads at most half as many SQLite steps again, and the same rows (c); a reader stays at the head it pinned while the writer commits (d); a task's dispatches come from the run index, newest first, and say when it does not hold the whole history (e)
+# A report's reads (since 0.12.205; contracts/ledger-store.md, "A report's reads"; LedgerReportReader, actingd suspended): every statement is driven by an index with a key or a sequence bound and none sorts what it selects (a); wherever the deadline passes, in the middle of a statement too, the next look stops the read, whole pages read before it stay and the read says it is not whole, and an opening it stops answers no reader and no error (b); four times the earlier runs of the same 288 pairs (dispatch intents, admissions, terminals, execution records, value records and planning signals) and four times the capture records after them cost the reads of a report at most half as many SQLite steps again, and the same rows (c); a reader stays at the head it pinned while the writer commits (d); a task's dispatches come from the run index, newest first, and say when it does not hold the whole history (e); an index that ends before the asked bound answers no dispatch, and one reset after the opening is not taken for a whole one (f)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -895,6 +895,7 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_c_the_steps_do_not_follow_the_history",
     "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_d_a_reader_stays_at_the_head_it_pinned",
     "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_e_a_tasks_dispatches_come_from_the_run_index_and_say_what_it_lacks",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_f_an_index_that_ends_before_the_bound_answers_no_dispatch",
 ]
 incident = ["#411 RL-1c"]
 
