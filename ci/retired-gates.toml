@@ -5053,6 +5053,21 @@ ruling = "Conditional handset binding (contracts/component-interfaces.md, runtim
 reason = "Renamed for the declared range [18, 51] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so, in the same apps.toml row."
 
+# Workflow #513: a phone without a binding stops neither a start nor an update (0.12.205).
+[[retired]]
+fragment = "host"
+test = "actingcommand-actingd::process::rd1b_t4_check_config_refuses_a_handset_without_a_binding"
+ruling = "Workflow #513 (contracts/device-binding.md, \"Unbound handset\", since 0.12.205)"
+reason = "Renamed with its expectation: check-config passes such a configuration and notes the handset, where it refused the whole."
+covered_by = "actingcommand-actingd::process::rd1b_t4_check_config_notes_a_handset_without_a_binding, in the same host.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_398_db1::db1_t2_check_config_with_install_root_refuses_before_the_bind_and_passes_after"
+ruling = "Workflow #513 (contracts/device-binding.md, \"Unbound handset\", since 0.12.205)"
+reason = "Renamed with its expectation: before the bind check-config passes the candidate with the note of its handset, where it refused it."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_398_db1::db1_t2_check_config_with_install_root_notes_the_handset_before_the_bind_and_not_after, in the same apps.toml row."
+
 # Conditional handset group binding (runtime-client [18, 52]).
 [[retired]]
 fragment = "apps"

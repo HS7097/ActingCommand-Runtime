@@ -536,6 +536,27 @@ pub(crate) fn handset_of(params: Params<'_>) -> Result<HandsetAsked, Outcome> {
     Ok(asked)
 }
 
+/// Since 0.12.205 (`contracts/install-cli.md`, "A handset"): the handset `alias` that `command` adds, or
+/// makes of an application, in the candidate `config` has its row in the private binding file that goes
+/// in with it (`part`, the file the command staged, else the live one). check-config only notes a
+/// handset without one, so the command asks for its own itself, after that check and before anything
+/// live changes: `instance_invalid` with the `alias` and the `config_key` `device_binding` without a
+/// row; a file that cannot be read is refused as `devices` refuses it.
+pub(crate) fn require_binding(
+    command: InstallLocation,
+    alias: &str,
+    config: &Path,
+    part: Option<&Path>,
+) -> Result<(), Outcome> {
+    let unbound = devices::unbound_handsets(config, part)?;
+    if unbound.iter().any(|handset| handset == alias) {
+        return Err(super::refusal(command, InstallRefusal::InstanceInvalid)
+            .alias(alias)
+            .config_key(actingcommand_contract::DEVICE_BINDING_MEMBER));
+    }
+    Ok(())
+}
+
 /// Workflow #452: the optional application id: absent none; of another type `wrong_type`; of a
 /// form the configuration's assembly refuses ([`application_id_form`]) `unusable`.
 pub(crate) fn application_id_of(params: Params<'_>) -> Result<Option<String>, Outcome> {

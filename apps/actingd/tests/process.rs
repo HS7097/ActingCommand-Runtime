@@ -3423,10 +3423,11 @@ fn n3a_8_a_configuration_with_a_retired_prerequisite_key_does_not_decode() {
 }
 
 /// Workflow #398 RD-1b, test row T4, check-config (model-398 v1.1 §3.6): a handset instance the
-/// private binding file binds no device to (here there is no file at all) fails the check with
-/// `device_binding_missing` at stage `assemble`, naming the instance.
+/// private binding file binds no device to (here there is no file at all) passes the check since
+/// 0.12.205, with the note `device_binding_missing` naming the instance (before, it failed at stage
+/// `assemble`); the report lists the handset without a host or port.
 #[test]
-fn rd1b_t4_check_config_refuses_a_handset_without_a_binding() {
+fn rd1b_t4_check_config_notes_a_handset_without_a_binding() {
     let root = TempDir::new().expect("tempdir");
     let config_path = root.path().join("actingd.json");
     let config = json!({
@@ -3451,15 +3452,25 @@ fn rd1b_t4_check_config_refuses_a_handset_without_a_binding() {
     )
     .expect("write config");
 
-    let (succeeded, report) = rd1b_check_config(&config_path);
-    assert!(!succeeded, "{report}");
-    // Workflow #378 A6a: check-config v2, the refusal's outcome names the stage and the instance
-    // (it was v1's `error {code, stage, detail}`).
-    assert_eq!(report["outcome"]["code"], "device_binding_missing");
-    assert_eq!(report["outcome"]["category"], "error");
+    let (succeeded, checked) = rd1b_check_config(&config_path);
+    assert!(succeeded, "{checked}");
+    assert_eq!(checked["outcome"]["code"], "check_config_passed");
+    let notes = checked["outcome"]["causes"]
+        .as_array()
+        .expect("the check's notes")
+        .iter()
+        .filter(|cause| cause["code"] == "device_binding_missing")
+        .collect::<Vec<_>>();
+    let [note] = notes.as_slice() else {
+        panic!("one note of the handset: {checked}");
+    };
+    assert_eq!(note["relation"], "note");
+    assert_eq!(note["values"], json!({"alias": "neutral.handset"}));
+    let instance = &checked["report"]["instances"][0];
+    assert_eq!(instance["alias"], "neutral.handset");
     assert_eq!(
-        report["outcome"]["values"],
-        json!({"stage": "config_assemble", "alias": "neutral.handset"})
+        (&instance["adb_host"], &instance["adb_port"]),
+        (&Value::Null, &Value::Null)
     );
 }
 

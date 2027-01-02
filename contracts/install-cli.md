@@ -1035,6 +1035,13 @@ not just the 4 MiB used to find the new start's open. A line over 4 MiB makes th
   operation's outcome notes the caveat `emulators_unresolved` (`count`, `names`). Correct the entry
   with `config replace`, or the emulator and restart.
 
+**A handset without a phone** (since 0.12.205). A handset the private binding file binds no device to
+refuses no start, update, rollback or change of the configuration; nothing is scheduled on it
+([device-binding.md](device-binding.md), "Unbound handset"). The answers of `up`, `deploy`, `rollback`,
+`config replace` and `config restore` name each at their top, `unbound_handsets: [<alias>]` (absent when
+none), with the caveat `handsets_unbound` (`count`, `names`), from the live files as the command ends; a
+binding file that cannot be read then is noted with its failure.
+
 What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): the
 owed idle wakes are not
 recorded before the stop (the Runtime derives them again after its start, IDLE-2; the caveat
@@ -1289,9 +1296,17 @@ restore` ([lab-operations.json](lab-operations.json)).
     `--touch-backend` or `--capture-backend`, or `--device-group`, `--device-key` or
     `--key-salt-env` without it, is `actingctl_usage_invalid` `conflicting` (so was `--like`
     before 0.12.129: "An emulator like another", below); `--device-key` is
-    required (a handset is never added unbound: check-config refuses an unbound handset,
-    `device_binding_missing`), of the key's form (`unusable` otherwise). The entry is `{alias,
-    instance_id, application_id, device: {kind: "handset", system: "ios"}}`, then `device_group`
+    required, of the key's form (`unusable` otherwise). These two commands, `instance add --handset`
+    and `instance device --handset`, never leave their own handset unbound: since
+    0.12.205, when check-config came to note an unbound handset (`device_binding_missing`) instead of
+    refusing it, the command itself looks, after that check and before anything live changes, for its
+    own instance's row in the binding file that goes in with the candidate, and without one is
+    `install_command_refused` `instance_invalid` with `alias` and `config_key` `device_binding`. Any
+    other handset of the file without a row is named in the step `check_config` (`unbound_handsets`)
+    and stops nothing. `config replace` and `config restore` put a file with an unbound handset in
+    place and say so ("A handset without a phone", above).
+    The entry is `{alias, instance_id, application_id, device: {kind: "handset", system: "ios"}}`,
+    then `device_group`
     and `idle: {action: "none"}` when a group is given, then the `startup_package` and
     `recognition_package` the `--like` entry names (an alias no entry of the same game has is
     `instance_invalid` with `aliases` and `game`), then `start_paused` as an emulator's; no
@@ -4541,6 +4556,9 @@ the fragment registers, names the command.
 - **An instance without an emulator** (since 0.12.200; "An instance the start left without an
   emulator"): `install_caveat` `emulators_unresolved` (`count`, `names` the aliases), a note of the
   outcome of every operation whose start left one, done or refused; no code, location or key is new.
+- **A handset without a phone** (since 0.12.205; the section of that name): `install_caveat`
+  `handsets_unbound` (`count`, `names` the aliases), a note of the outcome of `up`, `deploy`, `rollback`,
+  `config replace` and `config restore`; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

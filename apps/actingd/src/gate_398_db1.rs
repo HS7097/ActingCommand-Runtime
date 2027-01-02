@@ -18,9 +18,9 @@
 //   nothing else made in that state root, the located one untouched.
 // - db1_t2 (fix round 1): in the installer's order (the state root created empty, the programs
 //   laid, the candidate written), check-config with `--install-root`, as the installer runs it,
-//   refuses the candidate `device_binding_missing` (its alias) before the bind and passes whole
-//   after it (`check_config_passed`), writing nothing; the bind is the installer's (`bound_via`
-//   `ui`), its adb listing answered only for the install root's adb.
+//   passes the candidate before the bind with the note `device_binding_missing` (its alias; since
+//   0.12.205, refused with that code before) and after it without one, writing nothing; the bind is
+//   the installer's (`bound_via` `ui`), its adb listing answered only for the install root's adb.
 // - db1_t3: the candidate's refusals, the root's own configuration having the alias as a handset:
 //   an alias the candidate lacks `instance_unknown`, one that is no handset there
 //   `device_kind_unsupported`, a file that cannot be read `config_read_failed`, one that does not
@@ -424,13 +424,22 @@ fn db1_t1_a_root_without_a_selected_configuration_binds_against_the_candidate() 
 }
 
 #[test]
-fn db1_t2_check_config_with_install_root_refuses_before_the_bind_and_passes_after() {
+fn db1_t2_check_config_with_install_root_notes_the_handset_before_the_bind_and_not_after() {
+    let unbound = |checked: &Outcome| {
+        checked
+            .causes()
+            .iter()
+            .map(|link| link.outcome())
+            .filter(|note| note.code().as_str() == "device_binding_missing")
+            .map(|note| note.value("alias").cloned())
+            .collect::<Vec<_>>()
+    };
     let at = installer_root();
     let before = check_with_install_root(&at)
-        .expect_err("check-config refuses the candidate before the bind")
-        .outcome();
-    assert_eq!(before.code().as_str(), "device_binding_missing", "{before}");
-    assert_eq!(before.value("alias"), Some(&json!(ALIAS)), "{before}");
+        .unwrap_or_else(|error| panic!("check-config passes before the bind: {}", error.outcome()))
+        .outcome;
+    assert_eq!(before.code().as_str(), "check_config_passed", "{before}");
+    assert_eq!(unbound(&before), [Some(json!(ALIAS))], "{before}");
     assert!(names(&at.state_root).is_empty(), "the check writes nothing");
 
     bind_as_installer(&at, "TESTSERIAL0032");
@@ -438,7 +447,7 @@ fn db1_t2_check_config_with_install_root_refuses_before_the_bind_and_passes_afte
         assembled(&at.candidate),
         ("TESTSERIAL0032".to_owned(), DeviceBoundVia::Ui)
     );
-    // The same check now passes whole.
+    // The same check now has nothing to say of the handset.
     let after = check_with_install_root(&at)
         .unwrap_or_else(|error| panic!("check-config passes after the bind: {}", error.outcome()));
     assert_eq!(
@@ -447,6 +456,7 @@ fn db1_t2_check_config_with_install_root_refuses_before_the_bind_and_passes_afte
         "{}",
         after.outcome
     );
+    assert!(unbound(&after.outcome).is_empty(), "{}", after.outcome);
     assert!(after.data.contains_key("report"), "{:?}", after.data);
     assert_eq!(
         names(&at.state_root),

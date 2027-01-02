@@ -5,11 +5,12 @@
 // rd-1123/brief-479-inst-handset.md): check-config's `--device-bindings <file>` and what a start
 // makes of a configuration and a private file the Lab's two swaps leave half done.
 // - `insth_c1_check_config_reads_the_named_binding_file_in_place_of_the_private_file`: without the
-//   option an unbound iOS handset is `device_binding_missing` and a broken private file
-//   `device_binding_file_invalid` naming it, as before; with it the named file binds the handset
-//   and check-config passes, the state root's private file unread (a broken one too) and nothing
-//   written; a named file that is not there is `device_binding_file_invalid` `unreadable` naming
-//   it; the option twice is `check_config_option_invalid`.
+//   option an unbound iOS handset is noted `device_binding_missing` (since 0.12.205; refused
+//   before) and a broken private file is refused `device_binding_file_invalid` naming it, as
+//   before; with it the named file binds the handset and check-config passes without that note, the
+//   state root's private file unread (a broken one too) and nothing written; a named file that is
+//   not there is `device_binding_file_invalid` `unreadable` naming it; the option twice is
+//   `check_config_option_invalid`.
 // - `insth_c2_a_swap_stopped_between_the_two_files_leaves_a_handset_that_starts_unbound`: the
 //   state each direction's order leaves when the operation stops between its two swaps (the
 //   configuration new and the private file old when a handset is added or made one; the private
@@ -140,18 +141,24 @@ fn insth_c1_check_config_reads_the_named_binding_file_in_place_of_the_private_fi
     let named = temp.path().join("candidate-bindings.json");
     fs::write(&named, bindings_file(vec![ios_row(ADDED, 0)])).expect("the named file");
 
-    // Without the option: the state root's private file, which binds nothing.
-    let refused = check(&path, &[]);
-    assert_eq!(
-        refused.code().as_str(),
-        "device_binding_missing",
-        "{refused}"
-    );
-    assert_eq!(refused.value("alias"), Some(&json!(ADDED)), "{refused}");
+    // Without the option: the state root's private file, which binds nothing; since 0.12.205 a note.
+    let unbound = |checked: &Outcome| {
+        checked
+            .causes()
+            .iter()
+            .map(|link| link.outcome())
+            .filter(|note| note.code().as_str() == "device_binding_missing")
+            .map(|note| note.value("alias").cloned())
+            .collect::<Vec<_>>()
+    };
+    let passed = check(&path, &[]);
+    assert_eq!(passed.code().as_str(), "check_config_passed", "{passed}");
+    assert_eq!(unbound(&passed), [Some(json!(ADDED))], "{passed}");
 
     // With it: the named file binds the handset; nothing is written below the state root.
     let passed = check(&path, &[named.as_path()]);
     assert_eq!(passed.code().as_str(), "check_config_passed", "{passed}");
+    assert!(unbound(&passed).is_empty(), "{passed}");
     assert!(names(&state_root).is_empty(), "{:?}", names(&state_root));
 
     // A broken private file: refused without the option, naming it; not read with it.

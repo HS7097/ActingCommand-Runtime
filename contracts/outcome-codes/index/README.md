@@ -42,8 +42,8 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | `common_causes` and `handling` both written | 4131 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
-| `settled` | 4130 |
-| `pending` | 1 |
+| `settled` | 4129 |
+| `pending` | 2 |
 | all active codes | 4131 |
 
 ## By owner
@@ -51,7 +51,7 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
 | [actingctl](actingctl.md) | 218 | 199 | 199 | 199 |
-| [actingd](actingd.md) | 158 | 144 | 144 | 144 |
+| [actingd](actingd.md) | 158 | 144 | 144 | 143 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 46 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
@@ -80,4 +80,4 @@ locations are not in it, and 13 of the header's 43 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4346 | 4131 | 4131 | 4130 |
+| all | 4346 | 4131 | 4131 | 4129 |

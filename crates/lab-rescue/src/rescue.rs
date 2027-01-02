@@ -1278,14 +1278,15 @@ fn alive_and_release(
 /// `deploy` or `rollback` says at its top beside its steps, whichever way it ends once its checks
 /// ran: the takeovers' holds that ended before their deadline while it ran, as the checks after its
 /// start in `applied` name them (`takeovers_gone_early`); nothing when they name none. Since 0.12.200:
-/// and the instances that start left without an emulator ([`left_unresolved`]).
+/// and the instances that start left without an emulator, since 0.12.205 the handsets without a phone
+/// too ([`left_without_device`]).
 fn gone_early(applied: &Answer) -> Map<String, Value> {
     let gone = applied
         .members
         .get("post_check")
         .map(postcheck::takeovers_gone_early)
         .unwrap_or_default();
-    let mut noted = left_unresolved(applied);
+    let mut noted = left_without_device(applied);
     if !gone.is_empty() {
         noted.insert(
             postcheck::TAKEOVERS_GONE_EARLY.to_owned(),
@@ -1298,13 +1299,12 @@ fn gone_early(applied: &Answer) -> Map<String, Value> {
 /// Since 0.12.200 (`contracts/install-cli.md`, "An instance the start left without an emulator"): what
 /// the answer of a composite says at its top beside its steps of the instances the start of its
 /// operation `applied` left without an emulator: their aliases, as the operation's own answer names
-/// them (`emulators_unresolved`); nothing when it names none.
-fn left_unresolved(applied: &Answer) -> Map<String, Value> {
-    applied
-        .members
-        .get(postcheck::EMULATORS_UNRESOLVED)
-        .map(|aliases| (postcheck::EMULATORS_UNRESOLVED.to_owned(), aliases.clone()))
+/// them (`emulators_unresolved`); nothing when it names none. Since 0.12.205 ("A handset without a
+/// phone" there) of the handsets no device is bound to alike (`unbound_handsets`).
+fn left_without_device(applied: &Answer) -> Map<String, Value> {
+    [postcheck::EMULATORS_UNRESOLVED, deploy::UNBOUND_HANDSETS]
         .into_iter()
+        .filter_map(|member| Some((member.to_owned(), applied.members.get(member)?.clone())))
         .collect()
 }
 
@@ -1538,6 +1538,7 @@ fn applied_composite(
         .install_operation_id(operation_id)
         .installation_changed(true)
         .link(CauseRelation::Related, applied.outcome);
+    let done = noting_unbound(done, operation, &noted);
     let mut members = noted;
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     composite_exit(context, steps, done, members)
@@ -1978,6 +1979,7 @@ fn commit(
         .adding
         .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
     let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
+    let part = bindings.as_ref().map(|swap| swap.part.as_path());
     let candidate = config_swap::candidate(
         context.host,
         paths,
@@ -1985,9 +1987,15 @@ fn commit(
         command,
         commit.file,
         commit.sha,
-        bindings.as_ref().map(|swap| swap.part.as_path()),
+        part,
     )?;
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
+    // Since 0.12.205: check-config passes a file with a handset bound to nothing and notes it; the
+    // step says so. As above, a file this cannot read has none: check-config has just read both.
+    let unbound = devices::unbound_handsets(commit.file, part).unwrap_or_default();
+    if !unbound.is_empty() {
+        checked[deploy::UNBOUND_HANDSETS] = json!(unbound);
+    }
     if let Some(swap) = &bindings {
         checked["device_bindings"] = json!(files::plain(&swap.part));
     }
@@ -2003,10 +2011,22 @@ fn commit(
     if let Some(fixed) = &fixed {
         config_swap::binding_version(&loaded.state_root, Some(fixed), command)?;
     }
+    // Since 0.12.205 (`contracts/install-cli.md`, "A handset"): check-config no longer refuses the
+    // handset this command adds or makes when nothing binds it, so the command does.
+    if let Some(adding) = commit.adding
+        && matches!(adding.binding, Some(BindingChange::Bind(_)))
+    {
+        instance_add::require_binding(command, &adding.alias, commit.file, part)?;
+    }
     if candidate.sha256 == candidate.live_sha256 && bindings.is_none() {
         let done = install::done(command).installation_changed(false);
         let mut members = Map::new();
         members.insert("unchanged".to_owned(), Value::Bool(true));
+        // Since 0.12.205: no operation says it here, and the file the caller gave whole still has them.
+        if commit.adding.is_none() && !unbound.is_empty() {
+            members.insert(deploy::UNBOUND_HANDSETS.to_owned(), json!(unbound));
+        }
+        let done = noting_unbound(done, command, &members);
         return Ok(composite_exit(context, steps, done, members));
     }
     // Workflow #513 B1-2 (rulings 27 and 28): a candidate composed for a Runtime that applies an
@@ -2365,7 +2385,7 @@ fn commit(
     }
     steps.push(answer_step(context, "swap", &swapped));
     // Since 0.12.200: said at the top in every end from here on; the end above has it already.
-    let noted = left_unresolved(&swapped);
+    let noted = left_without_device(&swapped);
     // Workflow #453 S3: with no Runtime, no step `pause_added`: the next start holds the instance.
     if let Some(adding) = commit.adding.filter(|_| live) {
         let paused = pause_own(context, loaded, adding, held_by);
@@ -2401,6 +2421,7 @@ fn commit(
         done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
+    let done = noting_unbound(done, command, &noted);
     let mut members = noted;
     members.insert(
         "backup".to_owned(),
@@ -3261,23 +3282,48 @@ fn hot_change(
     members.insert("runtime_running".to_owned(), Value::Bool(true));
     members.insert("changed".to_owned(), record);
     // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened. Since
-    // 0.12.200: `device`, the emulator a changed entry was on and the one it is on now.
+    // 0.12.200: `device`, the emulator a changed entry was on and the one it is on now. Since 0.12.205:
+    // the handsets of the file without a phone.
     for member in [
         "hold",
         "next",
         instance_change::BACKENDS,
         instance_change::DEVICE,
+        deploy::UNBOUND_HANDSETS,
     ] {
         if let Some(value) = applied.members.get(member) {
             members.insert(member.to_owned(), value.clone());
         }
     }
+    let done = noting_unbound(done, command, &members);
     Ok(Some(composite_exit(
         context,
         std::mem::take(steps),
         done,
         members,
     )))
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "A handset without a phone"): the outcome `done` of the
+/// composite `command` with the caveat `handsets_unbound` on itself, not only on the operation's outcome
+/// linked below it, for the handsets `members` name ([`deploy::UNBOUND_HANDSETS`]); `done` as it is when
+/// they name none, as in the answer of a command that changes a single instance.
+fn noting_unbound(
+    done: Outcome,
+    command: InstallLocation,
+    members: &Map<String, Value>,
+) -> Outcome {
+    let aliases = members
+        .get(deploy::UNBOUND_HANDSETS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|alias| alias.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    if aliases.is_empty() {
+        return done;
+    }
+    plan::with_notes(done, &[deploy::unbound_caveat(command, &aliases)])
 }
 
 /// Since 0.12.201 (Workflow #513; the coordinator's rulings of 12-28; `contracts/install-cli.md`, "Between

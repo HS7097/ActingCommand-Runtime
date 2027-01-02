@@ -97,6 +97,7 @@ use crate::codes::{
 use crate::watchdog::decide::CLOCK_SLACK_MS;
 use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::{CauseRelation, Outcome, OutcomeEnvelope};
+use actingcommand_lab_ops::devices;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -108,6 +109,10 @@ const REPLACED_SHA256: &str = "replaced_sha256";
 /// LAB-DECOUPLE fix 1: the member of the answer of an update or a rollback that started the Runtime it
 /// closed again before it changed a file: what stayed ([`launch::BESIDE`] of its close).
 const BLOCKED_BY: &str = "blocked_by";
+/// Since 0.12.205: the member that names, by alias, the handsets of a configuration the private binding
+/// file binds no device to, absent when there are none: of an operation's answer ([`say_unbound`]) and
+/// of a commit's step `check_config` (`crate::rescue`).
+pub(crate) const UNBOUND_HANDSETS: &str = "unbound_handsets";
 
 /// How one INST-2 step ended.
 pub(crate) enum StepEnd {
@@ -1163,6 +1168,54 @@ fn say_unresolved(
             .count(unresolved.len())
             .names(unresolved),
     );
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "A handset without a phone"): what the answer of
+/// `operation` says of the handsets the private binding file binds no device to, which check-config
+/// passes and the Runtime schedules nothing on: their aliases among the answer's `members`
+/// ([`UNBOUND_HANDSETS`]) and the caveat `handsets_unbound` in `notes`; nothing when there are none. Of a
+/// start, an update, a rollback and a whole file put in place ([`names_unbound`]). Read from the live
+/// files as they are now, so that a resumed operation says it too and a phone bound meanwhile is not
+/// named; files that cannot be read are noted, never taken for none.
+fn say_unbound(
+    operation: &Operation<'_>,
+    members: &mut Map<String, Value>,
+    notes: &mut Vec<Outcome>,
+) {
+    let journal = operation.journal();
+    if !names_unbound(journal) {
+        return;
+    }
+    match devices::unbound_handsets(&operation.paths().config(), None) {
+        Ok(unbound) if unbound.is_empty() => {}
+        Ok(unbound) => {
+            members.insert(UNBOUND_HANDSETS.to_owned(), json!(unbound));
+            notes.push(unbound_caveat(journal.kind.location(), &unbound));
+        }
+        Err(unread) => notes.push(unread),
+    }
+}
+
+/// Since 0.12.205: whether the answer of the operation `journal` names the handsets without a phone: a
+/// start's, an update's, a rollback's, and a `config_replace`'s whose file the caller gave whole (`config
+/// replace`, `config restore`). One that changes a single instance or an external runner says what it
+/// changed alone.
+fn names_unbound(journal: &journal::Journal) -> bool {
+    use super::config_swap::{ADDED_INPUT, DEVICE_INPUT, REMOVED_INPUT, RUNNER_INPUT};
+    match journal.kind {
+        OperationKind::Start | OperationKind::Update | OperationKind::Rollback => true,
+        OperationKind::ConfigReplace => [ADDED_INPUT, DEVICE_INPUT, REMOVED_INPUT, RUNNER_INPUT]
+            .iter()
+            .all(|input| journal.inputs.get(*input).is_none()),
+        _ => false,
+    }
+}
+
+/// Since 0.12.205: the caveat `handsets_unbound` of the command `operation`, naming `aliases`.
+pub(crate) fn unbound_caveat(operation: InstallLocation, aliases: &[String]) -> Outcome {
+    super::caveat(operation, InstallCaveat::HandsetsUnbound)
+        .count(aliases.len())
+        .names(aliases.to_vec())
 }
 
 fn post_check(
@@ -2408,6 +2461,15 @@ pub(crate) fn end(
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
     say_unresolved(operation.journal(), &mut members, &mut notes);
+    // Since 0.12.205: of an operation refused before it started a Runtime nothing runs on the file yet.
+    let started = operation
+        .journal()
+        .steps
+        .iter()
+        .any(|step| step.kind == StepKind::Start && step.state == StepState::Done);
+    if started {
+        say_unbound(&operation, &mut members, &mut notes);
+    }
     // The operation's id on the family's own refusal; a fatal cause that tops it (the
     // fatal-link rule) keeps its own values.
     let refusal = if refusal.is(crate::codes::ActingctlCode::InstallCommandRefused) {
@@ -2782,6 +2844,7 @@ pub(crate) fn finish(
     }
     super::instance_change::say_moved(&journal, &mut members);
     say_unresolved(&journal, &mut members, &mut notes);
+    say_unbound(&operation, &mut members, &mut notes);
     let outcome = plan::with_notes(outcome, &notes);
     operation.finish(&outcome)?;
     Ok(Answer {
