@@ -46,7 +46,7 @@ const PREVIOUS_EPOCH_SETTLEMENT_OPERATION: HostLocation =
     HostLocation::SettlePreviousEpochContainedRuns;
 /// #411 A65 (R3): the runtime fact (Runtime scope, an integer) that names the start event
 /// sequence of the start that last completed the previous-epoch settlement of direct runs.
-pub(super) const CONTAINED_SETTLEMENT_FACT_KEY: &str = "host.contained_settlement";
+pub(crate) const CONTAINED_SETTLEMENT_FACT_KEY: &str = "host.contained_settlement";
 
 #[cfg(test)]
 thread_local! {

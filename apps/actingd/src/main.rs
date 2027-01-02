@@ -69,6 +69,10 @@ mod gate_ln_verify;
 // Test-only: `ledger-maintenance verify --structure`, its arguments, report and progress lines.
 #[cfg(test)]
 mod gate_ledger_structure;
+// Test-only: Workflow #285 R1, `ledger-maintenance reclaim-plan`, its arguments, report and progress
+// lines.
+#[cfg(test)]
+mod gate_285_reclaim_plan;
 
 #[cfg(test)]
 mod gate_369_s6c;

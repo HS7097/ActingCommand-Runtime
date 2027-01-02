@@ -477,6 +477,8 @@ pub(crate) use contained_task::{
     list_record_over_observation_bytes, require_contained_task_sampling_run_seed,
     resource_reading_bundle_hash, set_list_observation_bytes_for_test,
 };
+// Workflow #285 R1: the reclaim plan reads how far back the next start settles direct runs.
+pub(crate) use contained_task::CONTAINED_SETTLEMENT_FACT_KEY;
 use contained_task::{
     ContainedRunControl, RuntimeArtifactEventSink, RuntimeContainedTask, task_outcome_event_type,
     task_outcome_severity,
@@ -1948,6 +1950,25 @@ impl RuntimeHost {
         look: impl FnMut(crate::LedgerStructureProgress) -> bool + Send + 'static,
     ) -> Result<crate::LedgerStructureReceipt, crate::LedgerMaintenanceFailure> {
         crate::ledger_maintenance::structure::run(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            look,
+        )
+    }
+
+    /// Offline `actingd ledger-maintenance reclaim-plan` (Workflow #285 R1): which records of a stopped
+    /// root, or of a marked copy of one, a reclaim would let go; nothing is deleted. `look` is asked
+    /// before it begins and while it runs, and stops it with `true`; see
+    /// `contracts/ledger-maintenance.md`, "What a reclaim would let go".
+    pub fn ledger_reclaim_plan(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerReclaimPlanRequest,
+        look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+    ) -> Result<crate::LedgerReclaimPlanReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::reclaim::run(
             &config.state_root,
             config.installation_root.as_deref(),
             &config.secret_fingerprint_salt,

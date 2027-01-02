@@ -32,7 +32,7 @@ have a provably closed owner.
 
 Workflow #453 S11 (since 0.12.60, [state-root-installation.md](state-root-installation.md)): when
 the directory of `--config` holds the installer's own `install\state.json`, every pass (`dry-run`,
-`import`, `backup`, `restore`, `usage`, `archive-plan` and `verify`, with or without `--full` and `--frame-query`) first
+`import`, `backup`, `restore`, `usage`, `archive-plan`, `reclaim-plan` of a stopped root and `verify`, with or without `--full` and `--frame-query`) first
 reads the state root's installation record as a start does, before it takes the owner: every pass
 takes the owner and so writes to the state root (the owner journal's open and close records),
 `verify` without flags included. Another installation's record, or a record while the
@@ -49,10 +49,11 @@ actingd ledger-maintenance verify --config runtime.json [--full] [--frame-query]
 actingd ledger-maintenance verify --config runtime.json --structure
 actingd ledger-maintenance usage --config runtime.json
 actingd ledger-maintenance archive-plan --config runtime.json --after <u64> --through <u64>
+actingd ledger-maintenance reclaim-plan --config runtime.json --request request.json
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
 
-`usage` and `archive-plan` accept only their options shown above, each exactly once.
+`usage`, `archive-plan` and `reclaim-plan` accept only their options shown above, each exactly once.
 Extra flags are `maintenance_option_invalid`;
 the following flag rules apply to the other operations.
 
@@ -285,6 +286,74 @@ use, a page in the list of the free pages that a table uses all the same, and a 
 
 An error that is no damage of the file is the failure's own code
 (`database_maintenance_sql_failed`), as for every pass.
+
+## What a reclaim would let go (since 0.12.206)
+
+`reclaim-plan --config <config> --request <request.json>` (Workflow #285 R1) judges every record of a
+ledger once: whether it has outlived its look-back and may go, or which rule keeps it. **It deletes
+nothing**: it writes a plan for the owner to decide by. It has no time limit, says how far it is on
+stderr as `--structure` does, and the first Ctrl+C stops it (`maintenance_check_interrupted`, none of its
+files written).
+
+**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`.
+
+| Member | |
+|---|---|
+| `schema` | `actingcommand.ledger-reclaim-plan-request.v1` |
+| `out_dir` | An empty folder, or one that is not there yet, outside the state root. |
+| `profile` | `light`, `standard`, `detailed` or `developer`: its look-backs, counted from the time of the ledger's newest record, never from this machine's clock. |
+| `steps_before_unix_ms`, `observations_before_unix_ms`, `evidence_before_unix_ms` | Instead of `profile`, all three: the cutoffs themselves, `evidence` ≤ `steps` ≤ `observations` ≤ the newest record's time. |
+| `files_list` | Only for a copy, and required there: a UTF-8 text file with the relative path of every file below `artifacts` and `kept`, one a line. |
+| `progress_interval_ms` | How long it is silent at most; 30,000 by default, 1,000 to 3,600,000. |
+
+**A stopped root or a copy.** A stopped root is held as by every other pass, and its two frame folders
+are listed, names only. A copy taken of a running Runtime's root says that its writer is at work, which
+every pass refuses (`source_writer_not_closed`). The file `ledger-copy.json` directly below the root marks
+it as a copy: `{"schema": "actingcommand.ledger-copy.v1", "copied_at_unix_ms": …, "files": [{"relative_path",
+"byte_count", "sha256"}, …]}`, `files` being `runtime-state.sqlite` and, where there is one,
+`runtime-state.sqlite-wal`, and optionally `source` (what it was copied from, in the copier's words) and
+`source_head_sequence`. Whoever copies writes it last. With it
+the writer record is not asked, only the ledger's file lock is taken, and no owner journal is written; the
+lengths are compared (`ledger_copy_record_invalid`), the digests are for whoever checks the copy whole. Never
+put the file into a root a Runtime uses.
+
+**What may go** is told by the event type's class without its severity: the steps and the observations. The
+summaries (a failed or cancelled task among them) and every other type never go, whatever the cutoffs.
+A record goes once its look-back has passed: `observations` or `steps` by its class, `evidence` for a record
+at Warning or above and for the steps of a run that did not succeed. A run's records count from its
+terminal, or without one from the start after its last record; a record of no run, and one written after
+its run ended, from its own time. Of those, these stay, each counted under the first rule that holds
+(`kept` in `plan.json`):
+
+| `rule` | What stays |
+|---|---|
+| `within_look_back` | What has not outlived its look-back, or whose run is not settled. |
+| `after_start_line` | Everything from the start line on, the least of four places the next start reads back to: the first record of the owner epochs it still settles, the start that last settled direct runs, the planning signals' checkpoint, and the first part of the newest complete image of the Runtime's facts. Where one is not known, or the frame index does not cover every record, the line is 1 and **nothing goes**. |
+| `named_by_index`, `named_by_projection` | What a row of `ledger_index` or an entry of the State projection names. |
+| `unfinished_run` | Every record of a run that began something without a known end: more `task.effect_intent` than `task.effect_completed`, an admitted dispatch without its completion, an open intent in `ledger_index`, or an effect in a run that was cut (no terminal, or the cancellation a restart writes). |
+| `live_frame` | Every record of a run with a frame below `artifacts`, and every record that names such a frame. |
+| `kept_frame` | Of a run with a frame below `kept`, the steps and what is at Warning or above, and every record that names the frame. |
+| `lab` | What the Lab wrote. |
+| `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
+| `fact` | Of `fact.published` and `fact.invalidated`, the latest of each key as of the steps' cutoff, every one after it, and one that names a stored file. |
+| `held` | What a person marked. The command takes no marks yet. |
+| `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
+
+What cannot be judged (a type or severity this build does not know, no link row, a payload that does not
+decode) stays too and is counted apart (`unjudged`, in sum `undecided`).
+
+**The plan.** `plan.bits` has one bit for each sequence, the lowest bit of the first byte for sequence 1, set
+where the record would go. `plan.json` has the head, the cutoffs, the start line and its four places, the
+counts by type and rule, the digest of `plan.bits`, and `plan_sha256`, the digest of its member `plan` as
+compact JSON, which names the plan. `plan.md` is the owner's page. Nothing in them names a path or the time
+of the run: the same ledger and request give the same bytes. Bytes are those of the canonical records alone,
+without their share of the indexes. `plan.json` is written last; without it there is no plan.
+
+On success `status` is `reclaim-plan-sqlite`, with `plan_sha256`, `head_sequence`, `start_line_sequence`,
+`total`, `remove` and `undecided` (each `records` and `bytes`) and `copied_at_unix_ms`. Two things the rules
+leave to the reader: a dispatch completion that links no run leaves its run `unfinished_run`, which only
+keeps more; and only the rows the plan reads the payload of are checked to decode, none is authenticated
+but the owners' of the latest starts and the head's place in the chain.
 
 ## Frozen source and one transaction
 

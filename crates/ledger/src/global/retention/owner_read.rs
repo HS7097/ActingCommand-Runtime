@@ -165,6 +165,71 @@ fn closed_across_gap(
         .collect()
 }
 
+/// Workflow #285 R1: the starts whose owner records [`first_record_to_settle`] reads at first. The next
+/// start closes what the latest owner left and the subjects that one may have begun on; the owner
+/// before it had subjects of its own; and the first owner of the stretch is never seen whole.
+const STARTS_READ_AT_FIRST: usize = 4;
+
+/// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): the first
+/// record of the owner epochs the next start still settles: of the owners this ledger's writer keeps
+/// (`retained_owners`) and of those a writer that has written nothing yet closes
+/// (`prior_epoch_owners`). `starts` are the sequences of the starts in ledger order; `page` gives the
+/// next records of a type in `after < sequence <= through`, in ledger order, none once there is no
+/// more. It reads the owner records of the latest starts, and of twice as many until each of those
+/// owners is placed as the open places it (`RetentionIndex::placed`); of the whole history at last,
+/// which tells everything. `None`: no record names an owner.
+pub(in crate::global) fn first_record_to_settle(
+    starts: &[u64],
+    head: u64,
+    mut page: impl FnMut(EventType, (u64, u64)) -> GlobalLedgerResult<Vec<PersistedEvent>>,
+) -> GlobalLedgerResult<Option<u64>> {
+    let issuer = actingcommand_contract::IdentifierIssuer::new()
+        .map_err(|_| invalid(LedgerCode::PriorEpochIdentifierFailed.code()))?;
+    let next_writer = *issuer
+        .mint_owner_epoch()
+        .map_err(|_| invalid(LedgerCode::PriorEpochIdentifierFailed.code()))?
+        .transport();
+    let mut reach = STARTS_READ_AT_FIRST;
+    loop {
+        let after = starts
+            .len()
+            .checked_sub(reach)
+            .map_or(0, |index| starts[index]);
+        let mut records = Vec::new();
+        for event_type in OWNER_TYPES {
+            let mut cursor = after;
+            while cursor < head {
+                let read = page(event_type, (cursor, head))?;
+                let Some(last) = read.last().map(PersistedEvent::sequence) else {
+                    break;
+                };
+                cursor = last;
+                records.extend(
+                    read.into_iter()
+                        .filter(|event| recorded_owner(event).is_some()),
+                );
+            }
+        }
+        records.sort_by_key(PersistedEvent::sequence);
+        let index = RetentionIndex::owners_of(&records, starts);
+        let mut owners = index.retained_owners();
+        owners.extend(index.prior_epoch_owners(next_writer));
+        if after > 0
+            && !owners
+                .iter()
+                .all(|owner| index.names(*owner) && index.placed(*owner, &records, starts))
+        {
+            reach = reach.saturating_mul(2);
+            continue;
+        }
+        return Ok(owners
+            .iter()
+            .flat_map(|owner| index.owner_ranges(*owner, head))
+            .map(|(first, _)| first)
+            .min());
+    }
+}
+
 impl<B: DurableStorage> EventStore<B> {
     /// #422 LN-7c O: the owner records of the open (the module comment): those of the two latest
     /// owner epochs and of each older owner a start may still close, or, when a retained owner

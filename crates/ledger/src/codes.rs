@@ -553,6 +553,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #285 M1: the usage tally, its tables at the writer open, its counts' write with
         /// a batch and at the close, and its read.
         LedgerUsageTally => "ledger_usage_tally",
+        /// Workflow #285 R1: judging which records a reclaim would let go, on a stopped ledger or a
+        /// marked copy of one.
+        LedgerReclaimPlan => "ledger_reclaim_plan",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",
         LockWriterWithoutMetadataWrite => "lock_writer_without_metadata_write",
@@ -718,6 +721,8 @@ actingcommand_contract::outcome_locations! {
         WriteLedgerDump => "write_ledger_dump",
         /// #422 LN-7c R: writing a batch's frame index rows and extent in its transaction.
         WriteLedgerFrameRefs => "write_ledger_frame_refs",
+        /// Workflow #285 R1: writing the three files of a reclaim plan.
+        WriteLedgerReclaimPlan => "write_ledger_reclaim_plan",
         /// Workflow #468 S1: writing a batch's run index rows and extent in its transaction.
         WriteLedgerRunFacts => "write_ledger_run_facts",
         WriteWriterMetadata => "write_writer_metadata",

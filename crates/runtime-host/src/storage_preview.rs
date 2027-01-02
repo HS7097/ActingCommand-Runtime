@@ -23,8 +23,9 @@ const GIB: u64 = 1 << 30;
 /// measured.
 pub(crate) const MIN_GROWTH_MS: u64 = 6 * HOUR_MS;
 
-/// The profiles a person chooses between.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The profiles a person chooses between, by the names a request file gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum RetentionProfile {
     Light,
     Standard,

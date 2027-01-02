@@ -1271,6 +1271,31 @@ tests = [
 ]
 incident = ["#285 M1"]
 
+# Workflow #285 R1 (contracts/ledger-maintenance.md, "What a reclaim would let go"): the judgment of a reclaim plan, on formal roots whose columns the test sets. For each rule (the start line from each of its four places, the index table, the State projection, an unfinished run, a stored frame, a kept frame, the Lab, the first performance summary of a start with the last frame of a failed run, the facts, a hold, the first entry record of a run without an admission) records it keeps and, for each of them, one that differs in nothing but what the rule looks at and goes; a start line with a place unknown, without an owner record or with a frame index that misses a record lets nothing go; a failed task's terminal goes at no cutoff, at Warning as below it; a run's records count from its end, warnings and the steps of a run that did not succeed go by the evidence's cutoff, and the cutoff itself is not before it; what cannot be judged stays and is counted by its cause; two plans write the same three files, whose bits, digests and counts agree, and never over another plan; whoever asks stops it before it begins or in the middle; every statement passes the plan rule and sorts nothing; and a list of files is read by their folders and names
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k1_what_the_next_start_reads_back_to_stays",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_a_start_line_that_is_not_known_lets_nothing_go",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k2_k3_what_the_index_and_the_projection_name_stays",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k4_a_run_that_did_not_finish_what_it_began_stays_whole",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k5_a_run_whose_frame_is_still_stored_stays_whole",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k6_a_run_whose_frame_was_kept_keeps_its_steps_and_warnings",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k7_what_the_lab_wrote_stays",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k8_the_first_summary_of_a_start_and_the_last_frame_of_a_failed_run_stay",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k10_what_a_hold_covers_stays_with_its_run",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k11_the_only_trace_of_a_run_cut_before_its_admission_stays",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_a_failed_tasks_terminal_goes_at_no_cutoff",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_a_record_goes_by_the_end_of_its_run_and_by_how_it_ended",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_what_cannot_be_judged_stays_and_is_counted",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_two_plans_of_a_ledger_are_the_same_bytes_and_say_what_the_bits_say",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_whoever_asks_can_stop_the_plan",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_every_statement_of_the_plan_passes_the_plan_rule",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_a_list_of_files_is_read_by_their_folders_and_names",
+]
+incident = ["#285 R1"]
+
 # Workflow #468 S2a (contracts/ledger-observer.md section 11.9; no interface range moves, no configuration key): the run index's background fill on the Runtime's writer, at the scrub's rate, on a stepping clock of its own. An older root with many records and no run index is created after the head at the open, reading no record and saying nothing, and filled down to 1 with exactly each record's rows, one building and one complete line; the writer appends while the fill backfills and every batch commits and writes its rows; a fill closed half way goes on from its kept extent at the next start with no row twice; a gap an older build left is kept at the open without a line and filled up to the head; a batch whose index statement fails commits and is one stalled line with its code and operation for the stop, the fill's page fails too with one finding and is tried again after a wait that doubles, and once the fault is gone the gap is filled and the batches extend the extent; an untrusted extent is reset at the open with its line and filled back from the head; a record that fails its authentication stops the fill right before it with one non-fatal finding while the writer goes on; the close stops the fill inside its page, which is not written; the records looked at are exactly one page each page's pace and a new rate takes effect at the next page; every statement the fill adds passes the plan rule; a stall wakes the idle fill, whose gap page held while the writer appends moves the extent only to the head its snapshot saw, the lines being stalled, building, complete and the batches then extending the extent; a close whose writer is held in a commit while the fill waits for the shared connection ends at one bound and leaves the fill behind, which writes nothing; a stall is handed out only once its batch committed, not for an attempt whose commit failed; a read that fails in a record's authentication is tried again and stops no direction; a finding is said once per cause in each direction, again after that direction wrote a page
 [[gate]]
 coverage = "Y"

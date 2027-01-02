@@ -1259,6 +1259,9 @@ mod gate_ln_verify;
 // `ledger-maintenance verify --structure`: the whole-file structure check on a stopped Runtime, to its
 // end or said to be interrupted.
 mod gate_ledger_structure;
+// #285 R1 (since 0.12.206): `ledger-maintenance reclaim-plan` of a stopped root and of a marked copy:
+// the same three files every time, no file of the root changed, and what it refuses.
+mod gate_285_reclaim_plan;
 // #285 S1 (since 0.12.205): the Runtime's whole fact store is sealed into the ledger at most once per
 // `ledger_observer.fact_snapshot_interval_ms`, and a start between two seals rebuilds it as it was.
 mod gate_285_s1;

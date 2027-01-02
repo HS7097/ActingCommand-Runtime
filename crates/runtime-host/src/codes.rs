@@ -1215,6 +1215,10 @@ actingcommand_contract::outcome_codes! {
         /// the sum of the open's phases, `timeout_ms`: the deadline, `event_count`); actingd
         /// writes it as a daemon line right after `ledger_opened`.
         LedgerOpenSlow => "ledger_open_slow": warning / none,
+        /// Error (Workflow #285 R1). `ledger-copy.json` marks a state root as a copy taken of a
+        /// running Runtime's, and cannot be read as such a mark or does not match the root beside it
+        /// (key `field`, the member; empty: the file itself).
+        LedgerCopyRecordInvalid => "ledger_copy_record_invalid": error / none,
         /// Info. The start released the previous owner, whose process had exited (keys
         /// `owner_pid`, `at_unix_ms`: when that owner started).
         OwnerReleased => "owner_released": info / none,
@@ -2982,6 +2986,7 @@ actingcommand_contract::outcome_locations! {
         ReadLatestApprovalDecisions => "read_latest_approval_decisions",
         ReadLeaseConnection => "read_lease_connection",
         ReadLeaseEndStep => "read_lease_end_step",
+        ReadLedgerCopyRecord => "read_ledger_copy_record",
         ReadLifecycleDraining => "read_lifecycle_draining",
         ReadMonitorRegistry => "read_monitor_registry",
         ReadMonitorStatus => "read_monitor_status",

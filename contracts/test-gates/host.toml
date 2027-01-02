@@ -2765,6 +2765,18 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# `ledger-maintenance reclaim-plan` (Workflow #285 R1, since 0.12.206; contracts/ledger-maintenance.md, "What a reclaim would let go"), through RuntimeHost::ledger_reclaim_plan on roots real Runtimes wrote, no clock read: a stopped root after five starts gives the same three files twice with all four places of its start line known, the replaced observations of a fact among what goes, and no file of it but the owner journal changes (h1); a copy whose writer record says that the writer is at work is refused as source_writer_not_closed, with its mark it gives the plan of the root it was taken of and no file of it changes, and a mark that does not match it, or a request without the list of its files, is refused with the member (h2); the folder of the answer is made when it is not there, and refused when it holds anything or lies in the state root (h3); a wrong request is refused with its member, before the root is touched where the ledger is not needed to tell (h4); while a Runtime runs on the root it is owner_conflict, and a plan stopped before it begins is maintenance_check_interrupted, writes no file and gives the root back (h5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h1_a_stopped_root_gives_the_same_plan_twice_and_no_file_of_it_changes",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h2_a_marked_copy_is_planned_without_asking_its_writer",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h3_the_answer_goes_into_an_empty_folder_outside_the_root",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h4_a_wrong_request_is_refused_with_its_member",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h5_a_stopped_plan_says_so_and_a_running_runtime_refuses_it",
+]
+incident = ["#285 R1"]
+
 # Workflow #386 SR-4a3 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a3; frozen scheduling model v1.4.2 §5.2a, §5.3 rule 3, C-3, rows T17, T17b, T17c, T46; contracts/scheduling-blackout.md, "Complete silence"; register §1.189): inside a blackout the ladders of a task failure, a daemon-start preparation and a person's self-check are dropped, never queued (recovery_ladder_suppressed blackout until the end), and so is a ladder claim waiting for the key when it starts; the self-check itself runs; a climbing ladder starts no rung whose time limit plus quiet_margin_ms reaches the next blackout and ends with the same suppression, its key released; the startup package waits queued inside a blackout or when its deadline would reach the next one, and runs at the end; the monitor probe takes no frame and records nothing; an autostart claim inside a blackout gets no key and no Start, the same configuration outside one starts at once, and the first round after the end starts it once; a direct run and a Lab operation pass
 [[gate]]
 coverage = "Y"

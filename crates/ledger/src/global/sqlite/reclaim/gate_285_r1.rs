@@ -1,0 +1,1056 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): the judgment of
+// a reclaim plan.
+// - K1 to K11: for each rule, records it keeps, and for each of them one that differs in nothing but
+//   what the rule looks at, and goes: without the rule the first would go as well.
+// - A start line with one of its places unknown lets nothing go.
+// - A run whose effect, dispatch or intent is open, or that pressed something and was cut, is kept
+//   whole.
+// - A failed task's terminal goes at no cutoff, at Warning as below it.
+// - The look-backs: a run's records count from its end, the evidence's cutoff holds for warnings and
+//   for the steps of a run that did not succeed, and a cutoff itself is not before it.
+// - What cannot be judged stays and is counted by its cause.
+// - The three files are the same bytes every time, and a folder that holds one is refused.
+// - Whoever asks can stop it, before it begins and in the middle.
+// - Every statement passes the plan rule (`plan_check`).
+//
+// Real formal SQLite roots. Their records are neutral ones written at their sequences
+// (`SyntheticAppender`); the columns the plan reads are then set by hand, since it authenticates only
+// the owner records and the head. No clock, no sleep.
+
+use super::super::encode;
+use super::super::plan_check::check_plan;
+use super::judge::STATEMENTS;
+use super::*;
+use crate::PersistedEvent;
+use crate::global::{LedgerMaintenance, Sha256SecretFingerprinter, SyntheticAppender};
+use actingcommand_contract::{
+    AuditInput, CapacityPurpose, CapacityState, CapacityThresholds, CapacityVolumeSample,
+    CommandPayloadDraft, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
+    EventPayloadDraft, EventSeverity, EventSource, EventType, FactContent,
+    FactInvalidationEventData, FactPayloadDraft, FactRecord, FactScope, FactValue,
+    IdentifierIssuer, OriginModule, OwnerEpoch, PerformanceCapacitySample, PerformanceContext,
+    PerformancePayloadDraft, PerformanceSummaryEventData, RuntimeLifecyclePhase,
+    RuntimePayloadDraft,
+};
+use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, digest};
+use actingcommand_runtime_state::RuntimeStateStore;
+use std::collections::BTreeMap;
+use tempfile::TempDir;
+
+const STATE_KEY: &[u8] = b"gate-285-r1-fixture";
+const OWNER: &str = "gate-285-r1-fixture";
+const DAY_MS: u64 = 86_400_000;
+// The fixture's old records are of this time; its last ones of `NOW_MS`, 200 days later, which every
+// cutoff lies between.
+const AT_MS: u64 = 1_752_147_200_000;
+const NOW_MS: u64 = AT_MS + 200 * DAY_MS;
+// A step and an observation that no rule is about.
+const STEP: &str = "task.step_finished";
+const LOOK: &str = "recognition.completed";
+const CAPTURE: &str = "capture.completed";
+const INSTANCE: &str = "instance_000000000000000000000000000000b1";
+const OTHER_INSTANCE: &str = "instance_000000000000000000000000000000b2";
+// The terminal a start writes for a run its predecessor was cut in, and another cancellation.
+const CUT: &str = "contained_task_recovered_after_restart";
+const CANCELLED: &str = "contained_task_cancelled";
+
+fn runtime() -> EventOrigin {
+    EventOrigin::new(
+        EventSource::Runtime,
+        OriginModule::Runtime,
+        EventActor::Runtime,
+    )
+}
+
+fn artifact_text(number: u8) -> String {
+    format!("artifact_{number:032x}")
+}
+
+fn artifact(number: u8) -> ArtifactId {
+    identifier(&artifact_text(number)).expect("an artifact id")
+}
+
+fn instance(text: &str) -> InstanceId {
+    serde_json::from_value(serde_json::Value::String(text.to_owned())).expect("an instance id")
+}
+
+/// A ledger being laid out: neutral records at their sequences, and what is then set in their columns.
+struct Book {
+    database: Arc<RuntimeDatabase>,
+    root: TempDir,
+    ids: IdentifierIssuer,
+    fingerprinter: Sha256SecretFingerprinter,
+    first: u64,
+    events: Vec<PersistedEvent>,
+    sql: Vec<String>,
+}
+
+impl Book {
+    fn new() -> Self {
+        let root = tempfile::tempdir().expect("state root");
+        let database = Arc::new(
+            RuntimeStateStore::open_database(root.path(), STATE_KEY).expect("State database"),
+        );
+        let limits = MaintenanceLimits::default();
+        let maintenance = LedgerMaintenance::acquire(
+            root.path(),
+            true,
+            limits,
+            limits.deadline().expect("deadline"),
+        )
+        .expect("maintenance owner");
+        maintenance
+            .initialize_empty(&database)
+            .expect("formal ledger");
+        maintenance
+            .open_writer(Arc::clone(&database), OWNER.into())
+            .expect("formal writer")
+            .close()
+            .expect("close the formal writer");
+        let first = SyntheticAppender::open(&database)
+            .expect("the root's appender")
+            .next_sequence()
+            .expect("the next sequence");
+        Self {
+            database,
+            root,
+            ids: IdentifierIssuer::new().expect("identifier issuer"),
+            fingerprinter: Sha256SecretFingerprinter::new(STATE_KEY).expect("fingerprinter"),
+            first,
+            events: Vec::new(),
+            sql: Vec::new(),
+        }
+    }
+
+    fn owner(&self) -> OwnerEpoch {
+        *self
+            .ids
+            .mint_owner_epoch()
+            .expect("owner epoch")
+            .transport()
+    }
+
+    /// A record as it is written.
+    fn push(&mut self, at: u64, origin: EventOrigin, payload: EventPayloadDraft) -> u64 {
+        let sequence = self.first + self.events.len() as u64;
+        let draft = EventDraft::new(
+            self.ids.mint_event_id().expect("event id"),
+            at,
+            EventSeverity::Info,
+            origin,
+            EventLinksDraft::default(),
+            payload,
+        )
+        .sanitize(&self.fingerprinter)
+        .expect("a fixture record");
+        self.events
+            .push(PersistedEvent::from_sanitized(sequence, draft).expect("a record at its place"));
+        sequence
+    }
+
+    fn neutral(&mut self, at: u64) -> u64 {
+        self.push(
+            at,
+            EventOrigin::new(EventSource::Cli, OriginModule::Actingctl, EventActor::User),
+            CommandPayloadDraft::received(EventAction::RuntimeStart, AuditInput::new()).into(),
+        )
+    }
+
+    /// An old record of type `kind`, of `run` when it has one.
+    fn row(&mut self, kind: &str, run: Option<&str>) -> u64 {
+        let sequence = self.neutral(AT_MS);
+        self.set(sequence, "event_type", kind);
+        if let Some(run) = run {
+            self.sql.push(format!(
+                "UPDATE ledger_links SET run_id='{run}',instance_id='{INSTANCE}' WHERE sequence={}",
+                encode(sequence)
+            ));
+        }
+        sequence
+    }
+
+    fn set(&mut self, sequence: u64, column: &str, value: &str) {
+        self.sql.push(format!(
+            "UPDATE ledger_events SET {column}='{value}' WHERE sequence={}",
+            encode(sequence)
+        ));
+    }
+
+    fn at(&mut self, sequence: u64, unix_ms: u64) {
+        self.sql.push(format!(
+            "UPDATE ledger_events SET timestamp_unix_ms={} WHERE sequence={}",
+            encode(unix_ms),
+            encode(sequence)
+        ));
+    }
+
+    /// The terminal of `run`, as the run index lists it.
+    fn ends(&mut self, run: &str, kind: &str, code: Option<&str>) -> u64 {
+        let sequence = self.row(&format!("task.{kind}"), Some(run));
+        let code = code.map_or_else(|| "NULL".to_owned(), |code| format!("'{code}'"));
+        self.sql.push(format!(
+            "INSERT INTO ledger_run_facts(sequence,run_id,instance_id,kind,key,code,timestamp_unix_ms) VALUES({},'{run}','{INSTANCE}','{kind}',NULL,{code},{})",
+            encode(sequence),
+            encode(AT_MS)
+        ));
+        sequence
+    }
+
+    /// `sequence` stored the file `number` of the frame `frame_<number>`.
+    fn stored(&mut self, sequence: u64, number: u8, run: Option<&str>) {
+        let run = run.map_or_else(|| "NULL".to_owned(), |run| format!("'{run}'"));
+        self.sql.push(format!(
+            "INSERT INTO ledger_artifacts(sequence,ordinal,artifact_id,kind,run_id,frame_id,correlation_id,object_key,media_type,byte_count,sha256,created_at_unix_ms,producer,retention_class,redaction_state) VALUES({},0,'{}','capture.frame',{run},'frame_{number}',NULL,'fixture','image/png',{},'fixture',{},'fixture','fixture','fixture')",
+            encode(sequence),
+            artifact_text(number),
+            encode(1),
+            encode(AT_MS)
+        ));
+    }
+
+    /// The payload of `sequence` names the file `number`.
+    fn names(&mut self, sequence: u64, number: u8) {
+        self.sql.push(format!(
+            "INSERT INTO ledger_frame_refs(target_kind,target_id,sequence,pointer,run_id) VALUES('artifact','{}',{},'published_artifact',NULL)",
+            artifact_text(number),
+            encode(sequence)
+        ));
+    }
+
+    fn indexed(&mut self, sequence: u64, role: &str) {
+        self.sql.push(format!(
+            "INSERT INTO ledger_index(role,key,sequence,event_id,value_sha256) VALUES('{role}','fixture/{sequence}',{},'fixture','fixture')",
+            encode(sequence)
+        ));
+    }
+
+    /// A record that names `owner`.
+    fn observed(&mut self, owner: OwnerEpoch, at: u64) -> u64 {
+        let payload = RuntimePayloadDraft::lifecycle_observed(
+            owner,
+            RuntimeLifecyclePhase::ShutdownRequested,
+            AuditInput::new(),
+        );
+        self.push(at, runtime(), payload.into())
+    }
+
+    /// A performance summary that names `owner`.
+    fn measured(&mut self, owner: OwnerEpoch) -> u64 {
+        let summary = PerformanceSummaryEventData {
+            context: PerformanceContext::unavailable(AT_MS),
+            foreground: None,
+            pacing: None,
+            owned_processes: Vec::new(),
+            third_party_high_load: Vec::new(),
+            ledger_commits: None,
+            capacity: Some(PerformanceCapacitySample {
+                owner_epoch: owner,
+                observed_at_unix_ms: AT_MS,
+                observed_at_monotonic_ms: 1,
+                freshness_ms: 5_000,
+                thresholds: CapacityThresholds::default(),
+                volumes: vec![CapacityVolumeSample {
+                    volume_id: Some("fixture-volume".to_owned()),
+                    purposes: vec![
+                        CapacityPurpose::Installation,
+                        CapacityPurpose::State,
+                        CapacityPurpose::Artifact,
+                        CapacityPurpose::ArtifactStaging,
+                    ],
+                    available_bytes: Some(1 << 40),
+                    state: CapacityState::Sufficient,
+                    cause: None,
+                }],
+            }),
+        };
+        self.push(
+            AT_MS,
+            runtime(),
+            PerformancePayloadDraft::summary(summary, AuditInput::new()).into(),
+        )
+    }
+
+    fn start(&mut self, at: u64) -> u64 {
+        let payload = RuntimePayloadDraft::started(EventAction::RuntimeStart, AuditInput::new());
+        self.push(at, runtime(), payload.into())
+    }
+
+    fn published(&mut self, key: &str) -> u64 {
+        let record = FactRecord {
+            scope: FactScope::Instance {
+                instance_id: "fixture-instance-a".to_owned(),
+            },
+            key: format!("resource.{key}"),
+            content: FactContent::Inline {
+                value: FactValue::Integer(1),
+            },
+            observed_at_unix_ms: AT_MS,
+            expires_at_unix_ms: None,
+            ttl_policy: None,
+            confidence_milli: 1_000,
+            source_detector: "fixture-detector".to_owned(),
+            source_snapshot_id: "fixture-snapshot".to_owned(),
+            schema_version: "fact.v1".to_owned(),
+            resource_bundle_hash: "5".repeat(64),
+            invalidate_on: Vec::new(),
+        };
+        let payload = FactPayloadDraft::published(record, AuditInput::new());
+        self.push(AT_MS, runtime(), payload.into())
+    }
+
+    fn invalidated(&mut self, key: &str) -> u64 {
+        let invalidation = FactInvalidationEventData {
+            scope: FactScope::Instance {
+                instance_id: "fixture-instance-a".to_owned(),
+            },
+            key: format!("resource.{key}"),
+            source_snapshot_id: "fixture-snapshot".to_owned(),
+            invalidated_at_unix_ms: AT_MS,
+            invalidated_by_event_id: *self.ids.mint_event_id().expect("event id").transport(),
+            invalidated_by_event_type: EventType::TaskCompleted,
+        };
+        let payload = FactPayloadDraft::invalidated(invalidation, AuditInput::new());
+        self.push(AT_MS, runtime(), payload.into())
+    }
+
+    /// The ledger, after the records of its last start: the start line is that start's first record.
+    fn finish(mut self) -> Fixture {
+        let owner = self.owner();
+        let line = self.observed(owner, NOW_MS);
+        self.start(NOW_MS);
+        self.neutral(NOW_MS);
+        self.laid(line)
+    }
+
+    /// The ledger as it is, with every other place of the start line at `line`.
+    fn laid(self, line: u64) -> Fixture {
+        SyntheticAppender::open(&self.database)
+            .expect("the root's appender")
+            .append(&self.events)
+            .expect("the fixture's records");
+        // What the neutral records themselves left in the two indexes is not what the test is about.
+        let sql = format!(
+            "DELETE FROM ledger_index; DELETE FROM ledger_run_facts; {}",
+            self.sql.join("; ")
+        );
+        self.database
+            .connection(DatabaseLocation::OpenExistingDatabase.location())
+            .expect("the shared connection")
+            .execute_batch(&sql)
+            .expect("set the fixture's columns");
+        Fixture {
+            database: self.database,
+            _root: self.root,
+            line,
+            inputs: LedgerReclaimInputs {
+                cutoffs: LedgerReclaimCutoffs {
+                    observations_before_unix_ms: NOW_MS - 7 * DAY_MS,
+                    steps_before_unix_ms: NOW_MS - 30 * DAY_MS,
+                    evidence_before_unix_ms: NOW_MS - 90 * DAY_MS,
+                },
+                starts: LedgerReclaimStarts {
+                    contained_settlement: Some(line),
+                    planning_checkpoint: Some(line),
+                    fact_snapshot: Some(line),
+                },
+                projection_sequences: BTreeSet::new(),
+                files: LedgerReclaimFiles::default(),
+                holds: Vec::new(),
+                cut_run: Code::relayed(CUT).expect("a registered code"),
+            },
+        }
+    }
+}
+
+/// A closed ledger and what its plan is made with.
+struct Fixture {
+    database: Arc<RuntimeDatabase>,
+    _root: TempDir,
+    line: u64,
+    inputs: LedgerReclaimInputs,
+}
+
+impl Fixture {
+    fn plan(&self) -> LedgerReclaimPlan {
+        match super::plan(&self.database, &self.inputs, |_| false).expect("a plan") {
+            LedgerReclaimAnswer::Planned(plan) => *plan,
+            LedgerReclaimAnswer::Stopped => panic!("nobody stopped it"),
+        }
+    }
+
+    /// `rule` keeps `stays` and no rule keeps anything else, and `goes` is all that goes.
+    fn keeps(&self, rule: LedgerReclaimRule, stays: &[u64], goes: &[u64]) {
+        let plan = self.plan();
+        assert_eq!(
+            kept(&plan),
+            BTreeMap::from([(rule, stays.len() as u64)]),
+            "{plan:?}"
+        );
+        assert!(plan.unjudged.is_empty(), "{plan:?}");
+        for sequence in stays {
+            assert!(!plan.removes(*sequence), "{sequence} stays: {plan:?}");
+        }
+        for sequence in goes {
+            assert!(plan.removes(*sequence), "{sequence} goes: {plan:?}");
+        }
+        assert_eq!(plan.remove.records, goes.len() as u64, "{plan:?}");
+        assert!(plan.remove.bytes > 0, "{plan:?}");
+    }
+}
+
+/// The records each rule keeps, of both classes together.
+fn kept(plan: &LedgerReclaimPlan) -> BTreeMap<LedgerReclaimRule, u64> {
+    let mut rules = BTreeMap::new();
+    for kept in &plan.kept {
+        *rules.entry(kept.rule).or_default() += kept.kept.records;
+    }
+    rules
+}
+
+#[test]
+fn r1_k1_what_the_next_start_reads_back_to_stays() {
+    // The three places the host gives: each of them alone draws the line at the second record.
+    let mut book = Book::new();
+    let (goes, stays) = (book.row(STEP, None), book.row(LOOK, None));
+    let mut fixture = book.finish();
+    let line = fixture.line;
+    for place in 0..3 {
+        let at = |own: usize| Some(if own == place { stays } else { line });
+        fixture.inputs.starts = LedgerReclaimStarts {
+            contained_settlement: at(0),
+            planning_checkpoint: at(1),
+            fact_snapshot: at(2),
+        };
+        fixture.keeps(LedgerReclaimRule::AfterStartLine, &[stays], &[goes]);
+    }
+
+    // The owner epochs: with seven starts before the last one, the line is the first record of the
+    // owner before the last, however few of the owner records were read.
+    let mut book = Book::new();
+    let (mut steps, mut previous) = (Vec::new(), 0);
+    for _ in 0..7 {
+        let owner = book.owner();
+        previous = book.observed(owner, AT_MS);
+        book.start(AT_MS);
+        steps.push(book.row(STEP, None));
+        book.observed(owner, AT_MS);
+    }
+    let fixture = book.finish();
+    assert_eq!(fixture.plan().start_line.owner_epochs, Some(previous));
+    let (goes, stays) = steps.split_at(6);
+    fixture.keeps(LedgerReclaimRule::AfterStartLine, stays, goes);
+}
+
+#[test]
+fn r1_a_start_line_that_is_not_known_lets_nothing_go() {
+    let nothing_goes = |fixture: &Fixture, records: u64| {
+        let plan = fixture.plan();
+        assert_eq!(plan.start_line.sequence, 1, "{plan:?}");
+        assert_eq!(plan.remove, LedgerReclaimAmount::default(), "{plan:?}");
+        assert_eq!(
+            kept(&plan),
+            BTreeMap::from([(LedgerReclaimRule::AfterStartLine, records)]),
+            "{plan:?}"
+        );
+    };
+    let mut book = Book::new();
+    let steps = [book.row(STEP, None), book.row(LOOK, None)];
+    let mut fixture = book.finish();
+    let known = fixture.inputs.starts;
+    for starts in [
+        LedgerReclaimStarts {
+            contained_settlement: None,
+            ..known
+        },
+        LedgerReclaimStarts {
+            planning_checkpoint: None,
+            ..known
+        },
+        LedgerReclaimStarts {
+            fact_snapshot: None,
+            ..known
+        },
+    ] {
+        fixture.inputs.starts = starts;
+        nothing_goes(&fixture, 2);
+    }
+    fixture.inputs.starts = known;
+    assert!(steps.iter().all(|step| fixture.plan().removes(*step)));
+
+    // No record names an owner.
+    let mut book = Book::new();
+    book.row(STEP, None);
+    book.start(NOW_MS);
+    let line = book.neutral(NOW_MS);
+    nothing_goes(&book.laid(line), 1);
+
+    // The frame index does not tell of the first record.
+    let mut book = Book::new();
+    book.row(STEP, None);
+    book.sql.push(format!(
+        "UPDATE ledger_frame_refs_extent SET from_sequence={}",
+        encode(2)
+    ));
+    let fixture = book.finish();
+    assert!(!fixture.plan().start_line.frame_index_whole);
+    nothing_goes(&fixture, 1);
+}
+
+#[test]
+fn r1_k2_k3_what_the_index_and_the_projection_name_stays() {
+    let mut book = Book::new();
+    let (goes, stays) = (book.row(STEP, None), book.row(STEP, None));
+    book.indexed(stays, "state");
+    book.finish()
+        .keeps(LedgerReclaimRule::NamedByIndex, &[stays], &[goes]);
+
+    let mut book = Book::new();
+    let (goes, stays) = (book.row(STEP, None), book.row(STEP, None));
+    let mut fixture = book.finish();
+    fixture.inputs.projection_sequences = BTreeSet::from([stays]);
+    fixture.keeps(LedgerReclaimRule::NamedByProjection, &[stays], &[goes]);
+}
+
+/// The records `begun` of `run`, and after them its step and its observation.
+fn run(book: &mut Book, run: &str, begun: &[&str]) -> (Vec<u64>, [u64; 2]) {
+    let begun = begun.iter().map(|kind| book.row(kind, Some(run))).collect();
+    (
+        begun,
+        [book.row(STEP, Some(run)), book.row(LOOK, Some(run))],
+    )
+}
+
+#[test]
+fn r1_k4_a_run_that_did_not_finish_what_it_began_stays_whole() {
+    let mut book = Book::new();
+    let effect = ["task.effect_intent", "task.effect_completed"];
+
+    // An effect without its completion.
+    let (_, open_effect) = run(&mut book, "run_effect", &effect[..1]);
+    book.ends("run_effect", "completed", None);
+    // A dispatch that was admitted and never completed.
+    let (_, open_dispatch) = run(&mut book, "run_dispatch", &["policy.dispatch_admitted"]);
+    book.ends("run_dispatch", "completed", None);
+    // An effect whose intent the index table still holds open.
+    let (begun, open_intent) = run(&mut book, "run_intent", &effect);
+    book.indexed(begun[0], "open");
+    book.ends("run_intent", "completed", None);
+    // Cut by a restart after it pressed something; the same, as the run index lists nothing of it; and
+    // without any terminal.
+    let (_, cut) = run(&mut book, "run_cut", &effect);
+    book.ends("run_cut", "cancelled", Some(CUT));
+    let (_, perhaps_cut) = run(&mut book, "run_perhaps", &effect);
+    book.row("task.cancelled", Some("run_perhaps"));
+    let (_, lost) = run(&mut book, "run_lost", &effect);
+
+    // The same runs, with what they began finished or with nothing pressed.
+    let (_, whole) = run(
+        &mut book,
+        "run_whole",
+        &[
+            effect[0],
+            effect[1],
+            "policy.dispatch_admitted",
+            "policy.dispatch_completed",
+        ],
+    );
+    book.ends("run_whole", "completed", None);
+    let (_, stopped) = run(&mut book, "run_stopped", &effect);
+    book.ends("run_stopped", "cancelled", Some(CANCELLED));
+    let (_, idle) = run(&mut book, "run_idle", &[]);
+    book.ends("run_idle", "cancelled", Some(CUT));
+    let (_, gone) = run(&mut book, "run_gone", &[]);
+    book.start(AT_MS);
+
+    book.finish().keeps(
+        LedgerReclaimRule::UnfinishedRun,
+        &[
+            open_effect,
+            open_dispatch,
+            open_intent,
+            cut,
+            perhaps_cut,
+            lost,
+        ]
+        .concat(),
+        &[whole, stopped, idle, gone].concat(),
+    );
+}
+
+/// A ledger with a run whose frame is the file 1, one whose frame is the file 2, and three records of
+/// no run: one that names the file 1, one that names its frame, and one that names neither.
+struct Framed {
+    fixture: Fixture,
+    // Of the run of the file 1: its step, its observation, the same at Warning, and the capture.
+    step: u64,
+    look: u64,
+    warning: u64,
+    capture: u64,
+    // The records of no run that name the frame.
+    naming: [u64; 2],
+    // Everything else.
+    others: [u64; 3],
+}
+
+fn framed() -> Framed {
+    let mut book = Book::new();
+    let run = Some("run_framed");
+    let (step, look, warning) = (
+        book.row(STEP, run),
+        book.row(LOOK, run),
+        book.row(LOOK, run),
+    );
+    book.set(warning, "severity", "warning");
+    let capture = book.row(CAPTURE, run);
+    book.stored(capture, 1, run);
+    book.ends("run_framed", "completed", None);
+
+    let run = Some("run_other");
+    let (other_step, other_capture) = (book.row(STEP, run), book.row(CAPTURE, run));
+    book.stored(other_capture, 2, run);
+    book.ends("run_other", "completed", None);
+
+    let naming = [book.row(LOOK, None), book.row(LOOK, None)];
+    book.names(naming[0], 1);
+    book.sql.push(format!(
+        "UPDATE ledger_links SET frame_id='frame_1' WHERE sequence={}",
+        encode(naming[1])
+    ));
+    let free = book.row(LOOK, None);
+    Framed {
+        fixture: book.finish(),
+        step,
+        look,
+        warning,
+        capture,
+        naming,
+        others: [other_step, other_capture, free],
+    }
+}
+
+#[test]
+fn r1_k5_a_run_whose_frame_is_still_stored_stays_whole() {
+    let mut framed = framed();
+    framed.fixture.inputs.files.live_frames = BTreeSet::from([artifact(1)]);
+    let [by_file, by_frame] = framed.naming;
+    framed.fixture.keeps(
+        LedgerReclaimRule::LiveFrame,
+        &[
+            framed.step,
+            framed.look,
+            framed.warning,
+            framed.capture,
+            by_file,
+            by_frame,
+        ],
+        &framed.others,
+    );
+
+    // A frame of no run: its own record, and not another one's.
+    let mut book = Book::new();
+    let (goes, stays) = (book.row(CAPTURE, None), book.row(CAPTURE, None));
+    book.stored(goes, 2, None);
+    book.stored(stays, 1, None);
+    let mut fixture = book.finish();
+    fixture.inputs.files.live_frames = BTreeSet::from([artifact(1)]);
+    fixture.keeps(LedgerReclaimRule::LiveFrame, &[stays], &[goes]);
+}
+
+#[test]
+fn r1_k6_a_run_whose_frame_was_kept_keeps_its_steps_and_warnings() {
+    let mut framed = framed();
+    framed.fixture.inputs.files.kept_frames = BTreeSet::from([artifact(1)]);
+    let [by_file, by_frame] = framed.naming;
+    let [other_step, other_capture, free] = framed.others;
+    framed.fixture.keeps(
+        LedgerReclaimRule::KeptFrame,
+        &[
+            framed.step,
+            framed.warning,
+            framed.capture,
+            by_file,
+            by_frame,
+        ],
+        &[framed.look, other_step, other_capture, free],
+    );
+}
+
+#[test]
+fn r1_k7_what_the_lab_wrote_stays() {
+    let mut book = Book::new();
+    let (goes, stays) = (book.row(STEP, None), book.row(STEP, None));
+    book.set(stays, "origin_source", "lab");
+    book.finish()
+        .keeps(LedgerReclaimRule::Lab, &[stays], &[goes]);
+}
+
+#[test]
+fn r1_k8_the_first_summary_of_a_start_and_the_last_frame_of_a_failed_run_stay() {
+    let mut book = Book::new();
+    let failed = [CAPTURE, CAPTURE].map(|kind| book.row(kind, Some("run_failed")));
+    book.ends("run_failed", "failed", Some("capture_failed"));
+    let succeeded = book.row(CAPTURE, Some("run_succeeded"));
+    book.ends("run_succeeded", "completed", None);
+    book.finish().keeps(
+        LedgerReclaimRule::LastNamed,
+        &failed[1..],
+        &[failed[0], succeeded],
+    );
+
+    // Two starts long gone, and two the next one may still settle.
+    let mut book = Book::new();
+    let (mut first, mut later) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        let owner = book.owner();
+        first.push(book.measured(owner));
+        book.start(AT_MS);
+        later.push(book.measured(owner));
+        later.push(book.measured(owner));
+    }
+    let owner = book.owner();
+    let line = book.observed(owner, AT_MS);
+    book.start(AT_MS);
+    let fixture = book.finish();
+    assert_eq!(fixture.plan().start_line.sequence, line);
+    fixture.keeps(LedgerReclaimRule::LastNamed, &first, &later);
+}
+
+#[test]
+fn r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay() {
+    let mut book = Book::new();
+    let counter = [
+        book.published("fixture_counter"),
+        book.published("fixture_counter"),
+    ];
+    let dropped = [
+        book.published("fixture_dropped"),
+        book.invalidated("fixture_dropped"),
+    ];
+    let (with_file, latest) = (
+        book.published("fixture_listed"),
+        book.published("fixture_listed"),
+    );
+    book.names(with_file, 3);
+    // From the first record after the steps' cutoff on no fact goes, whatever its own time.
+    book.neutral(NOW_MS - DAY_MS);
+    let after = book.published("fixture_late");
+    let after_too = book.published("fixture_late");
+    let mut fixture = book.finish();
+    fixture.inputs.files.live_documents = BTreeSet::from([artifact(3)]);
+    fixture.keeps(
+        LedgerReclaimRule::Fact,
+        &[counter[1], dropped[1], with_file, latest, after, after_too],
+        &[counter[0], dropped[0]],
+    );
+    assert_eq!(fixture.plan().fact_watermark, after - 2);
+
+    // Without its file the older one of the two goes too.
+    fixture.inputs.files.live_documents.clear();
+    assert!(fixture.plan().removes(with_file));
+}
+
+#[test]
+fn r1_k10_what_a_hold_covers_stays_with_its_run() {
+    let mut book = Book::new();
+    let held = [STEP, LOOK].map(|kind| book.row(kind, Some("run_held")));
+    book.ends("run_held", "completed", None);
+    let other = book.row(STEP, Some("run_other"));
+    book.ends("run_other", "completed", None);
+    let free = [book.row(STEP, None), book.row(STEP, None)];
+    let mut fixture = book.finish();
+    let hold = |instance_id, from_sequence, through_sequence| LedgerReclaimHold {
+        name: "fixture".to_owned(),
+        instance_id,
+        from_sequence,
+        through_sequence,
+    };
+    // One record of the run is enough to keep it whole.
+    fixture.inputs.holds = vec![hold(None, held[0], held[0]), hold(None, free[0], free[0])];
+    fixture.keeps(
+        LedgerReclaimRule::Held,
+        &[held[0], held[1], free[0]],
+        &[other, free[1]],
+    );
+    // A hold of an instance covers that instance's records and those of none.
+    fixture.inputs.holds = vec![hold(Some(instance(INSTANCE)), held[0], held[1])];
+    fixture.keeps(LedgerReclaimRule::Held, &held, &[other, free[0], free[1]]);
+    fixture.inputs.holds = vec![hold(Some(instance(OTHER_INSTANCE)), held[0], free[0])];
+    fixture.keeps(
+        LedgerReclaimRule::Held,
+        &[free[0]],
+        &[held[0], held[1], other, free[1]],
+    );
+}
+
+#[test]
+fn r1_k11_the_only_trace_of_a_run_cut_before_its_admission_stays() {
+    const ENTRY: &str = "task.entry_preflight";
+    let mut book = Book::new();
+    let unlisted = [ENTRY, ENTRY].map(|kind| book.row(kind, Some("run_unlisted")));
+    book.row("task.requested", Some("run_admitted"));
+    let admitted = book.row(ENTRY, Some("run_admitted"));
+    let ended = book.row(ENTRY, Some("run_ended"));
+    book.ends("run_ended", "failed", Some("capture_failed"));
+    book.start(AT_MS);
+    book.finish().keeps(
+        LedgerReclaimRule::FirstEntry,
+        &unlisted[..1],
+        &[unlisted[1], admitted, ended],
+    );
+}
+
+#[test]
+fn r1_a_failed_tasks_terminal_goes_at_no_cutoff() {
+    let mut book = Book::new();
+    let (mut terminals, mut steps) = (Vec::new(), Vec::new());
+    for (run, severity) in [("run_low", "info"), ("run_high", "error")] {
+        steps.push(book.row(STEP, Some(run)));
+        let terminal = book.ends(run, "failed", Some("capture_failed"));
+        book.set(terminal, "severity", severity);
+        terminals.push(terminal);
+    }
+    let mut fixture = book.finish();
+    for cutoff in [0, AT_MS, NOW_MS, u64::MAX] {
+        fixture.inputs.cutoffs = LedgerReclaimCutoffs {
+            observations_before_unix_ms: cutoff,
+            steps_before_unix_ms: cutoff,
+            evidence_before_unix_ms: cutoff,
+        };
+        let plan = fixture.plan();
+        for terminal in &terminals {
+            assert!(!plan.removes(*terminal), "at {cutoff}: {plan:?}");
+        }
+        for step in &steps {
+            assert_eq!(plan.removes(*step), cutoff > AT_MS, "at {cutoff}: {plan:?}");
+        }
+        let failed = plan
+            .kinds
+            .iter()
+            .filter(|kind| kind.event_type == "task.failed")
+            .collect::<Vec<_>>();
+        assert_eq!(failed.len(), 2, "below Warning and above: {plan:?}");
+        for kind in failed {
+            assert_eq!(kind.class, LedgerReclaimClass::NeverReclaimed);
+            assert_eq!(
+                (kind.total.records, kind.remove),
+                (1, LedgerReclaimAmount::default())
+            );
+        }
+    }
+}
+
+#[test]
+fn r1_a_record_goes_by_the_end_of_its_run_and_by_how_it_ended() {
+    let mut book = Book::new();
+    let (mut stays, mut goes) = (Vec::new(), Vec::new());
+    // Old records of a run that ended ten days ago: an observation's seven days are over, a step's
+    // thirty are not.
+    stays.push(book.row(STEP, Some("run_recent")));
+    goes.push(book.row(LOOK, Some("run_recent")));
+    let end = book.ends("run_recent", "completed", None);
+    book.at(end, NOW_MS - 10 * DAY_MS);
+    // A record written after the end of its run counts from its own time.
+    book.ends("run_ended", "completed", None);
+    let late = book.row(STEP, Some("run_ended"));
+    book.at(late, NOW_MS - DAY_MS);
+    stays.push(late);
+    // A run without an end counts from the next start, which was just now.
+    stays.push(book.row(STEP, Some("run_lost")));
+    // Sixty days old: over for a step, not for evidence.
+    for (run, kind, severity, over) in [
+        (None, STEP, "info", true),
+        (None, STEP, "warning", false),
+        (None, LOOK, "error", false),
+        (Some("run_good"), STEP, "info", true),
+        (Some("run_bad"), STEP, "info", false),
+        (Some("run_bad"), LOOK, "info", true),
+    ] {
+        let row = book.row(kind, run);
+        book.set(row, "severity", severity);
+        book.at(row, NOW_MS - 60 * DAY_MS);
+        let side = if over { &mut goes } else { &mut stays };
+        side.push(row);
+    }
+    for (run, kind) in [("run_good", "completed"), ("run_bad", "failed")] {
+        let end = book.ends(run, kind, None);
+        book.at(end, NOW_MS - 60 * DAY_MS);
+    }
+    // The cutoff itself is not before it.
+    let (at, before) = (book.row(STEP, None), book.row(STEP, None));
+    book.at(at, NOW_MS - 30 * DAY_MS);
+    book.at(before, NOW_MS - 30 * DAY_MS - 1);
+    stays.push(at);
+    goes.push(before);
+
+    book.finish()
+        .keeps(LedgerReclaimRule::WithinLookBack, &stays, &goes);
+}
+
+#[test]
+fn r1_what_cannot_be_judged_stays_and_is_counted() {
+    let mut book = Book::new();
+    let goes = book.row(STEP, None);
+    let odd_type = book.row("fixture.unheard_of", None);
+    let odd_severity = book.row(STEP, None);
+    book.set(odd_severity, "severity", "unheard_of");
+    let unlinked = book.row(STEP, None);
+    book.sql.push(format!(
+        "DELETE FROM ledger_links WHERE sequence={}",
+        encode(unlinked)
+    ));
+    let unread = book.published("fixture_unread");
+    book.sql.push(format!(
+        "UPDATE ledger_events SET canonical_record=X'00' WHERE sequence={}",
+        encode(unread)
+    ));
+    let plan = book.finish().plan();
+
+    assert!(plan.removes(goes), "{plan:?}");
+    for sequence in [odd_type, odd_severity, unlinked, unread] {
+        assert!(!plan.removes(sequence), "{sequence}: {plan:?}");
+    }
+    assert!(plan.kept.is_empty(), "{plan:?}");
+    assert_eq!(
+        plan.unjudged
+            .iter()
+            .map(|unjudged| (unjudged.class, unjudged.cause, unjudged.kept.records))
+            .collect::<Vec<_>>(),
+        [
+            (
+                LedgerReclaimClass::Steps,
+                LedgerReclaimUndecided::SeverityUnknown,
+                1
+            ),
+            (
+                LedgerReclaimClass::Steps,
+                LedgerReclaimUndecided::LinkRowMissing,
+                1
+            ),
+            (
+                LedgerReclaimClass::Steps,
+                LedgerReclaimUndecided::RecordUnreadable,
+                1
+            ),
+            (
+                LedgerReclaimClass::Unknown,
+                LedgerReclaimUndecided::TypeUnknown,
+                1
+            ),
+        ]
+    );
+    assert_eq!(plan.undecided.records, 4);
+}
+
+#[test]
+fn r1_two_plans_of_a_ledger_are_the_same_bytes_and_say_what_the_bits_say() {
+    let mut framed = framed();
+    framed.fixture.inputs.files.live_frames = BTreeSet::from([artifact(1)]);
+    let out = [(); 2].map(|()| tempfile::tempdir().expect("an empty folder"));
+    let plans = out.each_ref().map(|out| {
+        let plan = framed.fixture.plan();
+        let sha256 = plan.write(out.path()).expect("the three files");
+        (plan, sha256)
+    });
+    assert_eq!(plans[0], plans[1]);
+    let files = out.each_ref().map(|out| {
+        ["plan.json", "plan.md", "plan.bits"]
+            .map(|name| std::fs::read(out.path().join(name)).expect("a file of the plan"))
+    });
+    assert_eq!(files[0], files[1]);
+
+    let (plan, sha256) = &plans[0];
+    let [json, page, bits] = &files[0];
+    let stored: serde_json::Value = serde_json::from_slice(json).expect("plan.json");
+    assert_eq!(stored["schema"], LEDGER_RECLAIM_PLAN_SCHEMA);
+    assert_eq!(stored["plan_sha256"], sha256.as_str());
+    assert_eq!(stored["plan"]["bits"]["sha256"], digest(bits));
+    assert_eq!(stored["plan"]["remove"]["records"], 3);
+    assert_eq!(
+        *sha256,
+        digest(&serde_json::to_vec(plan).expect("the plan alone"))
+    );
+    assert!(
+        String::from_utf8_lossy(page).contains(sha256.as_str()),
+        "the owner's page names the plan"
+    );
+    assert_eq!(bits.len() as u64, plan.head_sequence.div_ceil(8));
+    let set = (1..=plan.head_sequence)
+        .filter(|sequence| {
+            let at = usize::try_from(sequence - 1).expect("a small ledger");
+            bits[at / 8] & (1 << (at % 8)) != 0
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(set, framed.fixtures_that_go());
+    assert!(!plan.removes(0) && !plan.removes(plan.head_sequence + 1));
+
+    // A plan is never written over another one.
+    let refused = plan
+        .write(out[0].path())
+        .expect_err("the folder holds a plan");
+    assert_eq!(refused.code(), "ledger_io");
+    assert_eq!(refused.operation(), "write_ledger_reclaim_plan");
+}
+
+impl Framed {
+    /// What goes while the file 1 is in the live store, in the ledger's order.
+    fn fixtures_that_go(&self) -> Vec<u64> {
+        let mut goes = self.others.to_vec();
+        goes.sort_unstable();
+        goes
+    }
+}
+
+#[test]
+fn r1_whoever_asks_can_stop_the_plan() {
+    let mut framed = framed();
+    framed.fixture.inputs.files.live_frames = BTreeSet::from([artifact(1)]);
+    let stopped = |look: fn(LedgerReclaimProgress) -> bool| {
+        super::plan(&framed.fixture.database, &framed.fixture.inputs, look).expect("an answer")
+    };
+    assert_eq!(stopped(|_| true), LedgerReclaimAnswer::Stopped);
+    assert_eq!(
+        stopped(|progress| progress.pass == LedgerReclaimPass::Named),
+        LedgerReclaimAnswer::Stopped
+    );
+    // The connection is as it was: the next plan is whole.
+    assert_eq!(framed.fixture.plan().remove.records, 3);
+}
+
+#[test]
+fn r1_every_statement_of_the_plan_passes_the_plan_rule() {
+    for sql in STATEMENTS {
+        let check = check_plan(sql);
+        assert!(check.violations.is_empty(), "{sql}: {check:?}");
+        assert!(
+            !check.plan.iter().any(|step| step.contains("TEMP B-TREE")),
+            "nothing is sorted: {sql}: {check:?}"
+        );
+    }
+}
+
+#[test]
+fn r1_a_list_of_files_is_read_by_their_folders_and_names() {
+    let list = format!(
+        "\u{feff}artifacts/00/{}.png\r\nartifacts\\01\\{}.json\r\n\r\nkept/2026-01-02/leaf/101112-131_{}.png\nkept/.moves\nartifacts/02/notes.txt\n",
+        artifact_text(1),
+        artifact_text(2),
+        artifact_text(3)
+    );
+    assert_eq!(
+        LedgerReclaimFiles::of_list(&list),
+        Ok(LedgerReclaimFiles {
+            live_frames: BTreeSet::from([artifact(1)]),
+            live_documents: BTreeSet::from([artifact(2)]),
+            kept_frames: BTreeSet::from([artifact(3)]),
+            unrecognized: 2,
+        })
+    );
+    // A path of another folder, or none: the list is not one of these two folders.
+    assert_eq!(
+        LedgerReclaimFiles::of_list("artifacts/00/a.png\nledger/writer.lock\n"),
+        Err(2)
+    );
+    assert_eq!(LedgerReclaimFiles::of_list("notes.txt"), Err(1));
+}

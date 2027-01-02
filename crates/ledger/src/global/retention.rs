@@ -41,6 +41,8 @@ pub(super) use owner_read::{
     OwnerState, full_owner_read_takes_for_test, read_every_owner_record_for_test,
     take_opened_owner_state_for_test,
 };
+// Workflow #285 R1: how far back a start still settles, for a plan made without a writer.
+pub(in crate::global) use owner_read::first_record_to_settle;
 pub(in crate::global) use proof_levels::ProofLevels;
 pub use resident::live_frame_ids;
 pub use view::{
