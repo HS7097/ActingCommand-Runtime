@@ -424,6 +424,8 @@ pub(crate) use standard_pack_schedule::{
 mod standby;
 mod startup_package;
 mod state_control;
+// #285 S12: how much the Runtime stores, how long the disk lasts and the two lines it warns at.
+mod storage_watch;
 // Workflow #429 R-6: `StopInstanceRun`, a client's direct run stopped and reset by the Runtime.
 mod stop_instance_run;
 // Workflow #501 S4: the host's half of an external step: its device lent to a runner's program
@@ -2687,6 +2689,7 @@ impl RuntimeHost {
             emulator_watch_polled: Condvar::new(),
             idle: Mutex::new(crate::idle_action::IdlePlanner::default()),
             agent_wake: agent_wake_shared,
+            storage_watch: storage_watch::StorageWatch::default(),
             #[cfg(test)]
             idle_action_ended: Condvar::new(),
             #[cfg(test)]
@@ -8742,6 +8745,9 @@ struct HostShared {
     idle: Mutex<crate::idle_action::IdlePlanner>,
     // Workflow #432 AGT-1b: the bounded queue, the worker's memory and the forwarder.
     agent_wake: agent_wake::AgentWakeShared,
+    // #285 S12: when the storage watch read last and the frame cleaner's last sum (leaf locks); what
+    // it keeps is its runtime fact.
+    storage_watch: storage_watch::StorageWatch,
     // IDLE-1, test only: notified when an idle action's worker ends.
     #[cfg(test)]
     idle_action_ended: Condvar,

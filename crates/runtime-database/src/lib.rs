@@ -13,12 +13,14 @@ mod gate_l1;
 mod maintenance;
 mod structure;
 mod table_reads;
+mod usage;
 mod wal;
 pub use maintenance::*;
 
 pub use codes::{DatabaseCode, DatabaseLocation};
 pub use error::{RuntimeDatabaseError, RuntimeDatabaseResult};
 pub use structure::{StructureCheck, StructureDamage, StructureProgress};
+pub use usage::DatabaseFileUsage;
 pub use wal::{CommitCheckpoint, WalCheckpointer, WalCopy};
 
 use actingcommand_contract::codes::{ContractLocation, SharedCode};

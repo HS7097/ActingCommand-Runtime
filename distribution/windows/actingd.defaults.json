@@ -503,7 +503,8 @@
         "host.capped_episodes",
         "host.state_root_installation",
         "host.start_pause_applied",
-        "host.realtime_holds"
+        "host.realtime_holds",
+        "host.storage"
       ],
       "reobserve_prefixes": [
         "device.",
@@ -709,5 +710,11 @@
   },
   "artifact_store": {
     "stream_admit_chunk_bytes": 1048576
+  },
+  "storage": {
+    "sample_interval_ms": 1800000,
+    "free_warn_bytes": 34359738368,
+    "days_left_warn": 30,
+    "warn_repeat_ms": 86400000
   }
 }

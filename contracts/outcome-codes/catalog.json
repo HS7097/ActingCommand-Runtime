@@ -3493,6 +3493,18 @@
     "runner_host_problem": {
       "type": "vocab:runner_host_problem",
       "description": "What is wrong with the attachment (a zip and the SHA256SUMS that lists it) a host of external runners is placed from, on install_command_refused with install_refusal runner_host_attachment_invalid (External runners L3, contracts/install-cli.md \"The hosts placed in the root\", since 0.12.198)."
+    },
+    "days_left": {
+      "type": "integer",
+      "description": "For how many whole days the free space of the state root's volume lasts at growth_bytes_per_day, an estimate (contracts/capacity-admission.md \"How much is stored and how long the disk lasts\", since 0.12.205)."
+    },
+    "days_left_limit": {
+      "type": "integer",
+      "description": "The days below which the Runtime warns, storage.days_left_warn in effect (contracts/capacity-admission.md \"How much is stored and how long the disk lasts\", since 0.12.205)."
+    },
+    "growth_bytes_per_day": {
+      "type": "integer",
+      "description": "How much the ledger's database and the materials on the state root's volume grew in a day, from two readings six hours to two days apart (contracts/capacity-admission.md \"How much is stored and how long the disk lasts\", since 0.12.205)."
     }
   },
   "vocabularies": {

@@ -406,6 +406,109 @@ fn a_reader_behind_another_walk_walks_again_after_a_move() {
     assert_eq!(walks(&root), seen + 2);
 }
 
+// Since 0.12.205 (contracts/capacity-admission.md, "How much is stored and how long the disk
+// lasts"): the cleaner's own walk of the live store sums what it meets, with or without the JSON
+// objects' key, and the kept listing's sizes are summed from the listing alone.
+#[test]
+fn the_live_walk_and_the_kept_listing_say_how_large_the_materials_are() {
+    let (_temp, root) = canonical_root();
+    assert_eq!(
+        list_live_objects(&root, false)
+            .expect("an empty store")
+            .size,
+        MaterialSize::default()
+    );
+    frame(&root, b"a live frame");
+    let moved = frame(&root, b"an error frame");
+    let shard = root.join("artifacts").join("aa");
+    fs::create_dir_all(shard.join("a folder")).expect("a shard folder");
+    fs::write(shard.join("artifact_0a.json"), b"{}").expect("a JSON object");
+    fs::write(shard.join("left.part"), b"stray").expect("a stray file");
+    for json in [false, true] {
+        let listing = list_live_objects(&root, json).expect("the walk");
+        assert_eq!(listing.frames.len(), 2, "the key changes no frame");
+        assert_eq!(
+            listing.size,
+            MaterialSize {
+                files: 4,
+                bytes: 12 + 14 + 2 + 5,
+                unread_files: 0,
+            },
+            "every file, whatever it is called"
+        );
+    }
+
+    assert_eq!(move_into_leaf(&root, &moved), FrameFileOutcome::Moved);
+    let live = list_live_objects(&root, false).expect("the walk").size;
+    let kept = MaterialSize::of_kept(&list_kept_folders(&root).expect("the kept listing"));
+    assert_eq!(
+        kept,
+        MaterialSize {
+            files: 1,
+            bytes: 14,
+            unread_files: 0,
+        }
+    );
+    assert_eq!(
+        live,
+        MaterialSize {
+            files: 3,
+            bytes: 12 + 2 + 5,
+            unread_files: 0,
+        }
+    );
+    assert_eq!(live.plus(kept).bytes, 12 + 14 + 2 + 5);
+}
+
+// Since 0.12.205: a size that cannot be read never fails the cleaner's walk. The walk goes on and
+// lists every name it would list, the file's own too; the sum leaves that file out and says so, and
+// says nothing of a file that vanished meanwhile.
+#[test]
+fn a_size_that_cannot_be_read_costs_the_sum_one_file_and_the_walk_nothing() {
+    let (_temp, root) = canonical_root();
+    frame(&root, b"a live frame");
+    let shard = root.join("artifacts").join("aa");
+    fs::create_dir_all(&shard).expect("a shard folder");
+    for (name, bytes) in [
+        ("artifact_0a.json", b"{}".as_slice()),
+        ("artifact_0b.png", b"refused".as_slice()),
+        ("artifact_0c.png", b"gone".as_slice()),
+        ("artifact_0d.json", b"[]".as_slice()),
+    ] {
+        fs::write(shard.join(name), bytes).expect("an object");
+    }
+    let whole = list_live_objects(&root, true).expect("the walk");
+    assert_eq!(
+        whole.size,
+        MaterialSize {
+            files: 5,
+            bytes: 12 + 2 + 7 + 4 + 2,
+            unread_files: 0,
+        }
+    );
+
+    let listing = list_live_objects_with(&root, true, |file| {
+        match file.file_name().to_str().expect("a name of this test") {
+            "artifact_0b.png" => Err(ErrorKind::PermissionDenied.into()),
+            "artifact_0c.png" => Err(ErrorKind::NotFound.into()),
+            _ => file.metadata(),
+        }
+    })
+    .expect("the walk goes on");
+    assert_eq!(listing.frames, whole.frames, "every frame by its name");
+    assert!(listing.frames.contains("artifact_0b"));
+    assert_eq!(listing.json, whole.json, "every JSON object by its name");
+    assert_eq!(
+        listing.size,
+        MaterialSize {
+            files: 3,
+            bytes: 12 + 2 + 2,
+            unread_files: 1,
+        }
+    );
+    assert_eq!(listing.size.plus(listing.size).unread_files, 2);
+}
+
 /// Model v4.3 note: a `kept\` that is a junction is never followed and never taken for an
 /// empty folder: the lookup fails loud.
 #[cfg(windows)]

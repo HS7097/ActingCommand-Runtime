@@ -132,7 +132,8 @@ read and reported only: nothing is refused by them. Workflow #390 DISC-1's rows:
 `startup_discovery` section below (default `file`, not settable, read once at assembly).
 Workflow #406 T12's rows: the `touch` section below (default `file`, settable). PERF-B1's rows:
 the `execution` section below (default `file`, settable). Workflow #407 PF-1's row: the
-`artifact_store` section below (default `file`, settable; since 0.12.37). Workflow #392 DA-4b-D's rows: the
+`artifact_store` section below (default `file`, settable; since 0.12.37). #285 S12's rows: the
+`storage` section below (default `file`, settable; since 0.12.205). Workflow #392 DA-4b-D's rows: the
 `display_safe_area` section below (default `file`, settable) and the per-instance
 `display_safe_area.model` (string, default `section:display_safe_area.model`, settable). RB-2's
 rows: the `host` section below (string `normal` | `low`, default `file`, not settable: applied
@@ -2644,6 +2645,27 @@ production run spent 95% of its diagnostic writing on a decision per write
   a file that does not name it keeps its revision. The row is reported in
   `config.parameters.artifact_store`, and the key is `hidden` in the console's tiers.
 
+## The `storage` section (#285 S12)
+
+Since 0.12.205: how often the Runtime reads how much it stores and how long the disk lasts, and the two
+lines under which it warns ([capacity-admission.md](capacity-admission.md), "How much is stored and how
+long the disk lasts"). The lines only warn; what refuses new work is `capacity_thresholds`.
+
+| Key | Type | Default (`actingd.defaults.json`) | Settable |
+|---|---|---|---|
+| `storage.sample_interval_ms` | milliseconds `60000..=86400000`, how far apart two readings are; each records one fact | `1800000` | yes |
+| `storage.free_warn_bytes` | integer `0..=1125899906842624`, the free space of the state root's volume below which the Runtime warns; 0 is off | `34359738368` (32 GiB) | yes |
+| `storage.days_left_warn` | integer `0..=3650`, the days that space lasts at the last day's growth below which the Runtime warns; 0 is off | `30` | yes |
+| `storage.warn_repeat_ms` | milliseconds `3600000..=2592000000`, how long a warning that still holds goes unsaid | `86400000` | yes |
+
+- **When it takes effect.** The host reads the section on its performance loop and judges each reading by
+  the values in effect then, so a changed line speaks at the next reading.
+- **Refusal.** A value of another type is `config_value_invalid` (`wrong_type`), one outside its range
+  `out_of_range`, each naming the key, at start, in `check-config` and in `ConfigureSettings`.
+- `actingd-config` revision 82 ([component-interfaces.md](component-interfaces.md)) adds the section; a
+  file that does not name it keeps its revision. The rows are reported in `config.parameters.storage`, and
+  the keys are `hidden` in the console's tiers.
+
 ## The `host` section (RB-2)
 
 RB-2 (Alice's ruling of 2026-10-29 10:2x, 「设回正常」; [v012-register.md](v012-register.md)
@@ -3089,6 +3111,7 @@ and `config_value_invalid` with the same key and problem through an instruction.
 reported in `config.parameters.agent_wake`, and the keys are `hidden` in the console's tiers.
 `actingd-config` revision 25 (Workflow #432 AGT-2b, 0.12.38) adds a rule's `on.at_minute_of_day` and
 `on.utc_offset_minutes`, the time of a `daily_summary` rule, inside the list `agent_wake.rules`; no
+key is added. Revision 82 (#285 S12, 0.12.205) adds the word `storage_low` to a rule's `on.kinds`; no
 key is added.
 - The Runtime compares package ids for equality only; no store is named in code, defaults or
   tests. The operator adds the official store's package id once Alice confirmed it (question 95).

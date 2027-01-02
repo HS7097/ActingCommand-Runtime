@@ -162,8 +162,8 @@ The target of [Ledger observer](ledger-observer.md) for this store (LEDG §3.1�
    `host.contained_settlement` (#411 A65), `host.idle_state` (#405 IDLE-1P), `host.agent_wake`
    (#432 AGT-1b, [agent-wake.md](agent-wake.md)), `host.capped_episodes` (#428 SCHED-C1d,
    0.12.53), `host.state_root_installation` (Workflow #453 S11, 0.12.60),
-   `host.start_pause_applied` (Workflow #453 S2, 0.12.60) and `host.realtime_holds` (Realtime S2,
-   0.12.181). Keys under
+   `host.start_pause_applied` (Workflow #453 S2, 0.12.60), `host.realtime_holds` (Realtime S2,
+   0.12.181) and `host.storage` (#285 S12, 0.12.205). Keys under
    `ledger_observer.tag.reobserve_prefixes` (`device.`, `backend.`, `application.`, `lease.`,
    `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.`) are not
    loaded: this start observes or replays them again, so the takeover invalidation of
@@ -961,6 +961,28 @@ the backend self-check facts (source `device-proxy` or `capture`).
   the record, an hour at most while programs go on being refused or their servers ended. A gate that does
   not answer is recorded once that lasted half a minute. Its family is observed anew by every start
   (`tag.reobserve_prefixes`), so it is never tagged.
+- `host.storage` (#285 S12, since 0.12.205; [capacity-admission.md](capacity-admission.md), "How much
+  is stored and how long the disk lasts") — runtime scope, `record_list`, no lifetime, source `runtime`:
+  how much the Runtime stores and how long the disk lasts, one record a reading, a minute after the start
+  and then every `storage.sample_interval_ms`. In the default `tag.workbench_patterns`: each reading goes
+  on from the record before it, of an earlier start too, and nothing else remembers anything.
+
+  *The first row* is the reading. Always there: `free_warn_bytes` and `days_left_warn` (integers, the two
+  lines it was judged by, 0 off). Where they are known: `free_bytes`; `database_bytes`,
+  `database_free_bytes` and `log_bytes`; `materials_bytes`, `materials_files` and
+  `materials_counted_at_unix_ms`, with `materials_unread_files` when the size of so many more files could
+  not be read; `growth_bytes_per_day` (negative when less is stored) and
+  `growth_since_unix_ms`; `days_left`. While a warning holds, since when and when it was last said:
+  `free_low_since_unix_ms` and `free_low_said_at_unix_ms`, `days_low_since_unix_ms` and
+  `days_low_said_at_unix_ms`; and, when the reading was clear of the line, how many in a row were,
+  `free_low_clear_readings` and `days_low_clear_readings`: the third ends the warning. Every time is a
+  `timestamp_ms`, every other member an `integer`. The Lab's `status` shows this row as its block
+  `storage`, with the time of the reading (`observed_at_unix_ms`) and `archive_bytes` and
+  `migration_peak_bytes`, `null` until a build records them.
+
+  *Each further row*, fourteen at most, is an earlier reading the growth is measured from: `at_unix_ms`,
+  `database_bytes` and, where the materials lay on the same volume and were counted, `materials_bytes`.
+  A reader passes over a member it does not know. No row names a path, an instance or a game.
 - `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
   coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
   `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source

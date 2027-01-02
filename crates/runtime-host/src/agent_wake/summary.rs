@@ -13,7 +13,7 @@
 
 use actingcommand_runtime_config::agent_wake::{
     KIND_DAILY_SUMMARY, KIND_DELIVERY_TEST, KIND_INSTANCE_FENCED, KIND_LADDER_EXHAUSTED,
-    KIND_RUN_FAILED,
+    KIND_RUN_FAILED, KIND_STORAGE_LOW,
 };
 
 /// Line 1 apart from the channel. It never varies.
@@ -30,6 +30,7 @@ pub(crate) fn kind_word(kind: &str) -> Option<&'static str> {
         KIND_INSTANCE_FENCED => Some("实例隔离"),
         KIND_RUN_FAILED => Some("运行失败"),
         KIND_DAILY_SUMMARY => Some("今日汇总"),
+        KIND_STORAGE_LOW => Some("空间不足"),
         KIND_DELIVERY_TEST => Some("发送测试"),
         _ => None,
     }

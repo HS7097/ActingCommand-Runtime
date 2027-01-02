@@ -4808,3 +4808,11 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t11_another_partys_pause_is_neither_taken_nor_ended",
 ]
 incident = ["#513"]
+
+# #285 S12 (since 0.12.205; contracts/runtime-fact-store.md, host.storage), the Lab's half: status shows the last reading of how much is stored as the Runtime recorded it, with its time and the two numbers no build records yet as null, never the earlier readings behind it; no budget cuts it; a Runtime without the fact, an older one among them, has no block and every other block is as before
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::overview::tests::s12_l1_the_status_shows_the_last_reading_of_what_is_stored",
+]
+incident = ["#285"]

@@ -9296,3 +9296,24 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator",
 ]
 incident = ["12-28 an emulator known by its number alone"]
+
+# #285 S12 (since 0.12.205; contracts/capacity-admission.md, "How much is stored and how long the disk lasts"; actingd-config 82), the configuration and the host. A file without the section storage has the defaults (half an hour, 32 GiB, 30 days, a day), each settable and bounded, a line of 0 off (c1); a wake rule may name the kind storage_low (c2). The watch's arithmetic over the rows it keeps: no growth before six hours of readings, then the last day's from readings two hours apart that never become more than a day's, the materials counted in only where they lie on the same volume, nothing from before a reading more than an hour late; each line said as it is crossed, again once a day with how long it has held, silent at the line, over once with the third reading in a row that is clear of it (a tenth over the free line, half over the days line, or nothing grows); a number that goes up and down at either line for two days is one warning said once a day and never over; a stop of hours is in no growth, ends no warning by the first reading after it and breaks the row; a clock set back ends nothing and repeats nothing sooner; an unknown number starts and ends nothing and breaks the row, a line of 0 ends its warning at once; a first look a minute after the start and the next an interval apart. On a real host and ledger, a manual Runtime clock, the free space the test names: the database's and the log's own lengths, the free line's records over a restart and its end, none a runtime.failed, each a daemon line too (h1); the days line with the numbers it was judged by, a database that cannot be read one warning however often and no end of anything (h2); the materials the frame cleaner's own sum with its time, a reading that walks nothing and needs nothing the cleaner holds (h3); a warning that wakes the rule naming storage_low whatever instances it covers (h4); eighteen hours between two starts in no growth, the days warning held by the first reading after them and said again, never over, once the growth is known (h5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_285_s12::s12_c1_a_file_without_the_section_has_the_defaults_and_each_key_is_bounded_and_settable",
+    "actingcommand-runtime-config::lib::gate_285_s12::s12_c2_a_wake_rule_may_name_the_storage_kind",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::the_growth_is_the_last_days_and_waits_for_six_hours_of_readings",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::a_line_is_said_once_a_day_while_it_holds_and_once_when_it_is_over",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::a_number_that_comes_and_goes_at_its_line_is_one_warning_a_day",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::a_stop_of_hours_is_in_no_growth_and_ends_no_warning",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::a_clock_that_is_set_back_ends_no_warning_and_repeats_none_sooner",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::an_unknown_number_keeps_a_warning_as_it_is_and_a_line_of_zero_ends_it",
+    "actingcommand-runtime-host::lib::host::storage_watch::tests::a_reading_is_due_a_minute_after_the_start_and_then_an_interval_apart",
+    "actingcommand-runtime-host::lib::tests::gate_285_s12::s12_h1_the_free_line_is_said_once_a_day_over_a_restart_and_once_when_it_is_over",
+    "actingcommand-runtime-host::lib::tests::gate_285_s12::s12_h2_the_days_line_is_judged_by_the_growth_and_an_unreadable_database_ends_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_285_s12::s12_h3_the_materials_are_the_cleaners_own_sum_and_a_reading_walks_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_285_s12::s12_h4_a_warning_wakes_the_rule_that_names_it_whatever_instances_it_covers",
+    "actingcommand-runtime-host::lib::tests::gate_285_s12::s12_h5_a_stop_of_hours_is_no_growth_and_the_first_reading_after_it_ends_no_warning",
+]
+incident = ["#285"]

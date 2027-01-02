@@ -93,6 +93,12 @@ pub const KIND_RUN_FAILED: &str = "run_failed";
 /// The daily summary (Workflow #432 AGT-2b): a timer rule's own kind, no record's. Such a rule
 /// names this kind alone, a minute of the day and an offset from UTC, no codes, and a day cap of 1.
 pub const KIND_DAILY_SUMMARY: &str = "daily_summary";
+/// Since 0.12.205 (#285 S12): the Runtime warned that the room left for what it stores runs short
+/// (`capacity_free_low`, `capacity_days_low`). It is the machine's and no instance's, so a rule that
+/// names it wakes whatever its `instances` covers.
+// Interface anchor `actingd-config` revision 82 (contracts/component-interfaces.md): a Runtime before
+// it refuses a rule that names the kind (`kind_unknown`).
+pub const KIND_STORAGE_LOW: &str = "storage_low";
 /// A person's test of the delivery.
 pub const KIND_DELIVERY_TEST: &str = "delivery_test";
 /// The kinds a rule may name: configuration and body words, closed here and not the ledger's
@@ -102,6 +108,7 @@ pub const KINDS: &[&str] = &[
     KIND_INSTANCE_FENCED,
     KIND_RUN_FAILED,
     KIND_DAILY_SUMMARY,
+    KIND_STORAGE_LOW,
     KIND_DELIVERY_TEST,
 ];
 

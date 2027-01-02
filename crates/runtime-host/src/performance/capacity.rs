@@ -88,6 +88,15 @@ impl CapacityRoots {
     }
 }
 
+/// Since 0.12.205: the volume the state root lies on ([`PerformanceMonitor::state_volume`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StateVolume {
+    /// Its free bytes; `None` when the sample could not read them.
+    pub(crate) free_bytes: Option<u64>,
+    /// Whether the materials lie on it too.
+    pub(crate) holds_artifacts: bool,
+}
+
 #[derive(Clone)]
 struct CommittedCapacity {
     sample: PerformanceCapacitySample,
@@ -441,6 +450,32 @@ impl PerformanceMonitor {
         self.capacity
             .as_ref()
             .map_or(Ok(false), |capacity| capacity.projection.closed())
+    }
+
+    /// Since 0.12.205 (`contracts/capacity-admission.md`, "How much is stored and how long the disk
+    /// lasts"): the volume the state root lies on, as the last capacity sample read it; `None`
+    /// without a sample, and for one that did not say which volume that is. It samples and records
+    /// nothing.
+    pub(crate) fn state_volume(&self) -> RuntimeHostResult<Option<StateVolume>> {
+        let Some(capacity) = self.capacity.as_ref() else {
+            return Ok(None);
+        };
+        let committed = capacity
+            .projection
+            .committed
+            .lock()
+            .map_err(|_| failure(HostCode::CapacityProjectionPoisoned))?;
+        Ok(committed.as_ref().and_then(|committed| {
+            committed
+                .sample
+                .volumes
+                .iter()
+                .find(|volume| volume.purposes.contains(&CapacityPurpose::State))
+                .map(|volume| StateVolume {
+                    free_bytes: volume.available_bytes,
+                    holds_artifacts: volume.purposes.contains(&CapacityPurpose::Artifact),
+                })
+        }))
     }
 
     /// Since 0.12.198: the closings (`capacity_gate_closed`) and openings (`capacity_gate_opened`)

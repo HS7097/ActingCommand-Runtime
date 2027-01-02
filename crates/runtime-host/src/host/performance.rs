@@ -1116,6 +1116,13 @@ pub(super) fn performance_monitor_loop(
         }
         // Workflow #513 A1: `false` only in a test that holds the frame cleaner.
         let retention_enabled = shared.maintain_frame_retention()?;
+        // #285 S12: how much is stored and how long the disk lasts, when a reading is due; behind the
+        // cleaner's round, whose walk sums the materials. Only a failure the Runtime does not survive
+        // comes back.
+        if let Err(error) = shared.watch_storage() {
+            shared.fatal.mark(error.clone())?;
+            return Err(error);
+        }
         runtime_fact_seal =
             shared.seal_runtime_facts_on_tick(runtime_fact_seal, sample_interval)?;
         if stop_sampling && !retention_enabled {

@@ -33,6 +33,7 @@ use crate::scheduling::{
     PackAdmissionConfig, RandomDelay, RemedyConfig, SchedulingConfig, TaskHeldConfig,
 };
 use crate::startup_discovery::StartupDiscoveryConfig;
+use crate::storage::StorageConfig;
 use crate::store_foreground::StoreForegroundConfig;
 use crate::table::{
     DefaultSource, INSTANCE_SECTION, KeyName, KeyRange, KeyRow, find_row, instance_key, rows,
@@ -940,6 +941,12 @@ impl EffectiveConfig {
         crate::artifact_store::stream_admit_chunk_bytes(&|key: &str| self.value_or_shipped(key))
     }
 
+    /// #285 S12: the `storage` section in effect; the host reads it at each of its looks at how much
+    /// is stored.
+    pub fn storage(&self) -> Result<StorageConfig, ConfigFailure> {
+        StorageConfig::parse(&|key: &str| self.value_or_shipped(key))
+    }
+
     /// ACT-1, ACT-2 (register §1.250): the section's `execution.action_gap` keys in effect,
     /// checked whole.
     pub fn action_gap_section(&self) -> Result<ActionGapConfig, ConfigFailure> {
@@ -1565,6 +1572,9 @@ impl EffectiveConfig {
         }
         if sections.contains(crate::artifact_store::SECTION) {
             self.stream_admit_chunk_bytes()?;
+        }
+        if sections.contains(crate::storage::SECTION) {
+            self.storage()?;
         }
         if sections.contains(idle::SECTION) {
             self.idle_section()?;

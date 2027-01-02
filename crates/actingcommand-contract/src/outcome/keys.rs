@@ -1233,4 +1233,11 @@ outcome_keys! {
     // root"): what is wrong with the attachment a host is placed from, beside `install_refusal`
     // `runner_host_attachment_invalid` (`install_command_refused`). ----
     runner_host_problem: vocab(runner_host_problem),
+    // ---- #285 S12 (since 0.12.205; contracts/capacity-admission.md, "How much is stored and how long
+    // the disk lasts"): the days the free space of the state root's volume lasts at the growth of the
+    // last day, beside `free_bytes` and that growth, and the line they are judged by
+    // (`capacity_days_low`, `capacity_days_recovered`). ----
+    days_left: integer,
+    days_left_limit: integer,
+    growth_bytes_per_day: integer,
 }

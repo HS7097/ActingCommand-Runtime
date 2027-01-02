@@ -694,6 +694,26 @@ actingcommand_contract::outcome_codes! {
         /// Info (since 0.12.198). The gate opened again (keys `elapsed_ms`, how long it was closed,
         /// and `limit_bytes`, the hard line). Once for each opening.
         CapacityGateOpened => "capacity_gate_opened": info / none,
+        /// Warning (since 0.12.205; `contracts/capacity-admission.md`, "How much is stored and how
+        /// long the disk lasts"). The state root's volume has less free space than
+        /// `storage.free_warn_bytes` (keys `free_bytes`, `limit_bytes` the line, `elapsed_ms` since
+        /// it was first found so: 0 the first time). Said once as it begins and again each
+        /// `storage.warn_repeat_ms` while it lasts. It refuses nothing.
+        CapacityFreeLow => "capacity_free_low": warning / none,
+        /// Info (since 0.12.205). That volume had a tenth more free space than the line in three readings
+        /// in a row (keys `free_bytes`, `limit_bytes`, `elapsed_ms` how long the warning held).
+        CapacityFreeRecovered => "capacity_free_recovered": info / none,
+        /// Warning (since 0.12.205). At the growth of the last day that volume's free space lasts for
+        /// fewer days than `storage.days_left_warn` (keys `days_left`, `days_left_limit` the line,
+        /// `free_bytes`, `growth_bytes_per_day`, `elapsed_ms`). Said as `capacity_free_low` is.
+        CapacityDaysLow => "capacity_days_low": warning / none,
+        /// Info (since 0.12.205). In three readings in a row it lasted for half more days than the line,
+        /// or nothing grew (keys `days_left_limit`, `elapsed_ms`; `days_left` while something grows).
+        CapacityDaysRecovered => "capacity_days_recovered": info / none,
+        /// Warning (since 0.12.205). How large the ledger's database is could not be read; its cause
+        /// is the database's failure. Said once until a reading goes through; the other numbers are
+        /// reported all the same.
+        CapacityUsageUnreadable => "capacity_usage_unreadable": warning / none,
         CapacityInstallationPathFailed => "capacity_installation_path_failed": error / none,
         CapacityProjectionPoisoned => "capacity_projection_poisoned": error / none,
         CapacityRecordedFactMissing => "capacity_recorded_fact_missing": error / none,

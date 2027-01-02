@@ -1377,3 +1377,13 @@ tests = [
     "actingcommand-ledger::lib::global::tests::gate_diag_evict::viewed_diag_statement_d_keeps_a_lab_runs_diagnostic_confirmed_or_not",
 ]
 incident = ["viewed diagnostics"]
+
+# #285 S12 (since 0.12.205), the two measurements (contracts/runtime-database.md, "How large the file is"; contracts/capacity-admission.md, "How much is stored and how long the disk lasts"). On a real database, by SQLite's own counter of the pages a connection read: its size, page count and free pages cost at most four pages for two rows, for a file of more than four thousand pages and for one whose free pages are all but a few of them, and the numbers are the files' lengths and the pages a deletion freed. On a real store: the frame cleaner's one walk sums every file of the shard folders, with or without the JSON objects' key, and the kept frames' sizes are summed from their listing; a size that cannot be read fails no walk: every name is listed as ever, the sum leaves that file out and counts it as unread, and a file that vanished is neither
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-database::gate::usage::gate_the_databases_size_is_read_from_its_first_page_however_large_it_is",
+    "actingcommand-artifact-store::lib::kept::tests::the_live_walk_and_the_kept_listing_say_how_large_the_materials_are",
+    "actingcommand-artifact-store::lib::kept::tests::a_size_that_cannot_be_read_costs_the_sum_one_file_and_the_walk_nothing",
+]
+incident = ["#285"]
