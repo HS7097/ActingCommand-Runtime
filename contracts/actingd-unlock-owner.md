@@ -114,6 +114,13 @@ of the kind step 2 describes are not writes of this command.
    `previous_resource_disposition` and `actor`. The ledger is closed and the
    lock released. As at startup, the ledger is first classified by its keyed
    metadata row and then verified once by the writer open, under the same bounds.
+   Since 0.12.205 (#285 S2) the database is opened as a start opens it, without
+   SQLite's check of the whole file
+   ([runtime-database.md](runtime-database.md), `open_existing_for_start`): that
+   check's time grew with the file, no deadline stopped it, and until it ended
+   the unlock already stood while the lock was still held. The deadline is the
+   start's too, the default of `ledger_observer.open_timeout_ms` (600 s), from
+   the opened database on. What decides the unlock, steps 1 to 4, is unchanged.
 
 No new owner epoch is acquired. The confirmed epoch stays the last journal
 record, so the next ordinary start takes it over automatically: it records
@@ -154,6 +161,32 @@ store code, for example `ledger_migration_required` or
 `artifact_retention_recovery_pending`). `journal_appended` is `true` only at
 stage `unlock_owner_ledger`: the unlock record is durable and the next start
 takes the epoch over, but the `owner.unlock` fact was not recorded.
+
+## Through the Lab
+
+The Lab's rescue row `unlock` waits for the command at most
+`install.child.check_config_timeout_ms` and never ends it. Its answer holds actingd's line as
+`report` and the initiator as `actor`. Since 0.12.205 (#285 S2) an unlock that is not done also says
+what it left:
+
+- `released`: whether the owner journal holds the release: `true` when this unlock wrote it
+  (`journal_appended` `true`), else what the journal's last record says (`true` for
+  `confirmed_closed`), and `null` when that cannot be read, as while the lock is held. An unlock that
+  wrote nothing does not answer `false` for that alone: after one that was left running, a second
+  one is refused (`owner_unlock_not_required`, or `owner_unlock_daemon_active` while the first still
+  holds the lock), and the first one's release is what counts. `false` beside
+  `owner_unlock_not_required` says that there was nothing to release;
+- `owner_lock`: the lock as it is when the row answers, `locked`, `unlocked` or `missing`; `null`, with
+  the failure as `owner_journal_unread`, when it cannot be read. `locked` beside `released` `true`
+  says that another process, such as a Runtime the watchdog started, has taken the lock since the
+  release: look at `actinglab status` first, and do not start the Runtime.
+
+A failure actingd reported is the answer's outcome. Without a report the outcome is
+`install_command_refused` with `install_refusal` `unlock_unanswered` and the state root as `path`, and
+either the child's failure as its `caused_by` link or, for a command still running at the end of that
+wait, its `pid` and the key. Such a command goes on: while it runs it may hold the lock, with the
+release already recorded, so wait for it to end before starting the Runtime or unlocking again. Once
+it has ended, unlocking again is how to learn whether the release stands.
 
 ## Exit code
 

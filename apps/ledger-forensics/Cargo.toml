@@ -22,6 +22,7 @@ sha2 = { workspace = true }
 [dev-dependencies]
 actingcommand-artifact-store = { path = "../../crates/artifact-store", features = ["capture"] }
 actingcommand-ledger = { workspace = true }
-actingcommand-runtime-database = { workspace = true }
+# #285 S2: what a command opened and checked whole.
+actingcommand-runtime-database = { workspace = true, features = ["test-hooks"] }
 actingcommand-runtime-state = { workspace = true }
 tempfile = "3"

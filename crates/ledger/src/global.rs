@@ -52,6 +52,8 @@ pub use capture::{
 pub use tagged::{LedgerTaggedRecord, LedgerTaggedState};
 // The capture queue's tiers are the shared watermark arithmetic (§7.1).
 pub use actingcommand_artifact_store::WatermarkRatios;
+// #285 S2: the most an offline command reads whole unless its caller asks for more.
+pub use actingcommand_runtime_database::WHOLE_READ_LIMIT_BYTES;
 pub use migration::*;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::after_release_baseline_head_for_test;

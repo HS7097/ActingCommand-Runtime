@@ -458,6 +458,9 @@ pub(super) struct Programs {
     /// Workflow #453 S12: the exit code of `actingd claim-state-root` and the line it prints
     /// (`null`, no report, until a test sets one).
     pub(super) claim: RefCell<(i32, Value)>,
+    /// #285 S2: the exit code of `actingd unlock-owner` and the line it prints (`null`, no report,
+    /// until a test sets one).
+    pub(super) unlock: RefCell<(i32, Value)>,
     /// Workflow #453 S12: the exit code and the line every check-config prints instead of the
     /// default's, when a test sets one (none by default).
     pub(super) check_config_line: RefCell<Option<(i32, Value)>>,
@@ -513,6 +516,7 @@ impl FakeHost {
                 standard_pack_checks: RefCell::new(BTreeMap::new()),
                 run_ms: Cell::new(0),
                 claim: RefCell::new((0, Value::Null)),
+                unlock: RefCell::new((0, Value::Null)),
                 check_config_line: RefCell::new(None),
                 on_check_config: RefCell::new(None),
             },
@@ -714,6 +718,11 @@ impl Host for FakeHost {
             // Workflow #453 S12: the line the test set.
             ("actingcommand-actingd.exe", Some("claim-state-root")) => {
                 let (exit_code, line) = self.programs.claim.borrow().clone();
+                ran(exit_code, line)
+            }
+            // #285 S2: the line the test set.
+            ("actingcommand-actingd.exe", Some("unlock-owner")) => {
+                let (exit_code, line) = self.programs.unlock.borrow().clone();
                 ran(exit_code, line)
             }
             ("actingcommand-actingd.exe", Some("check-config"))

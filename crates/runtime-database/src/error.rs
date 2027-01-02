@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::codes::DatabaseCode;
-use actingcommand_contract::outcome::{Code, Location};
+use actingcommand_contract::outcome::{Code, Location, Outcome};
 use std::error::Error;
 use std::fmt;
 
@@ -12,6 +12,9 @@ pub struct RuntimeDatabaseError {
     operation: Location,
     detail: Option<String>,
     warnings: Vec<crate::MaintenanceWarning>,
+    /// #285 S2: the failure's outcome with the values its code declares, when they were attached
+    /// (`state_database_whole_read_too_large`); otherwise the failure is its code and operation.
+    values: Option<Outcome>,
 }
 
 impl RuntimeDatabaseError {
@@ -21,6 +24,7 @@ impl RuntimeDatabaseError {
             operation,
             detail: None,
             warnings: Vec::new(),
+            values: None,
         }
     }
 
@@ -34,6 +38,7 @@ impl RuntimeDatabaseError {
                 error.kind(),
                 error.raw_os_error()
             )),
+            values: None,
         }
     }
 
@@ -45,6 +50,7 @@ impl RuntimeDatabaseError {
             detail: error
                 .sqlite_error()
                 .map(|error| format!("sqlite={}", error.extended_code)),
+            values: None,
         }
     }
 
@@ -59,6 +65,19 @@ impl RuntimeDatabaseError {
     pub(crate) fn with_warnings(mut self, warnings: Vec<crate::MaintenanceWarning>) -> Self {
         self.warnings = warnings;
         self
+    }
+
+    /// #285 S2: this failure's outcome with the values its code declares (`outcome`, of this
+    /// failure's code and operation).
+    pub(crate) fn with_outcome(mut self, outcome: Outcome) -> Self {
+        self.values = Some(outcome);
+        self
+    }
+
+    /// #285 S2: this failure's outcome with its values, when they were attached (the bytes and the
+    /// limit of a refused read of the whole file).
+    pub const fn outcome_values(&self) -> Option<&Outcome> {
+        self.values.as_ref()
     }
 
     pub fn detail(&self) -> Option<&str> {

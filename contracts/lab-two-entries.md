@@ -456,7 +456,8 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   the initiator. Since LAB-7 (0.12.168) actingd's `--confirm-resources-released` is gone: running
   `unlock-owner` is the confirmation, and the flag is refused as an unknown option
   ([actingd-unlock-owner.md](actingd-unlock-owner.md)), so a console that still passes it must
-  stop doing so at that deploy.
+  stop doing so at that deploy. Since 0.12.205 (#285 S2) an unlock that is not done also answers
+  whether the release stands and whether the lock is held (the same page, "Through the Lab").
 - **Through MCP**, `deploy` and `rollback` always run detached: they replace the
   programs MCP itself runs. Since Workflow #434 LAB-6S0 (0.12.58; the coordinator's ruling of
   2026-11-13 on board #434, not the owner's words) `actinglab-mcp` serves `ac_deploy` and

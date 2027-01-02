@@ -18,11 +18,14 @@
 //! The command only reads: it opens the ledger read-only, never connects to a Runtime, touches
 //! no device and writes nothing. A frame whose material the retention rules removed (#375) is
 //! listed as `material_missing`; a frame without a recognition fact is listed as
-//! `no_original_record`; neither is compared. It reports and decides nothing: it exits 0
+//! `no_original_record`; neither is compared. #285 S2: the ledger is read whole, so one whose
+//! database files are longer than 4 GiB together is refused before it is opened
+//! (`state_database_whole_read_too_large`). It reports and decides nothing: it exits 0
 //! whenever the comparison was made, whatever the error rate (whether it becomes a gate is an
 //! open policy question), and it is not wired into any CI.
 
 use super::codes::ActinglabCode;
+use super::state_roots::admit_whole_ledger;
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
 use actingcommand_artifact_store::{read_projected_verified, verify_projected_read_only};
 use actingcommand_contract::{
@@ -31,7 +34,8 @@ use actingcommand_contract::{
     RecognizedTarget, RequestId, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_ledger::{
-    GlobalLedger, GlobalLedgerEvidence, GlobalLedgerEvidenceConfig, project_subscription_event,
+    GlobalLedger, GlobalLedgerError, GlobalLedgerEvidence, GlobalLedgerEvidenceConfig,
+    WHOLE_READ_LIMIT_BYTES, project_subscription_event,
 };
 use actingcommand_recognition::Scene;
 use actingcommand_recognition_pack::{RecognitionEvaluator, TargetEvaluation, TargetKind};
@@ -52,13 +56,22 @@ pub(super) fn run_recognition_regression(
     global: &GlobalOptions,
     flags: &FlagArgs,
 ) -> CliOutcome<Value> {
+    run_within(global, flags, WHOLE_READ_LIMIT_BYTES)
+}
+
+/// [`run_recognition_regression`] with `limit_bytes` in place of the limit of a ledger read whole.
+pub(super) fn run_within(
+    global: &GlobalOptions,
+    flags: &FlagArgs,
+    limit_bytes: u64,
+) -> CliOutcome<Value> {
     let args = RegressionArgs::parse(global, flags)?;
     let evidence = read_evidence(&args.evidence)?;
     let bundle = crate::contained_resources::load(flags, "recognition-regression")?;
     let evaluator = bundle.loaded_bundle().evaluator().ok_or_else(|| {
         CliError::package_invalid("the package declares no recognition pack to replay")
     })?;
-    let kept = read_kept_frames(&args.state_root, &evidence)?;
+    let kept = read_kept_frames(&args.state_root, &evidence, limit_bytes)?;
     // Workflow #396 LAB-3: an OCR target of the comparison needs the Runtime's OCR provider.
     let compared_targets = kept
         .iter()
@@ -300,7 +313,12 @@ enum TargetStatus {
 
 /// Every referenced frame of the run, read from the state root's ledger: the run's verified
 /// capture frames by their references, and the last recognition fact recorded on each frame.
-fn read_kept_frames(root: &Path, evidence: &Evidence) -> CliOutcome<Vec<KeptFrame>> {
+/// #285 S2: a ledger longer than `limit_bytes` is refused before it is opened.
+fn read_kept_frames(
+    root: &Path,
+    evidence: &Evidence,
+    limit_bytes: u64,
+) -> CliOutcome<Vec<KeptFrame>> {
     let ledger_failure = |problem: String| {
         CliError::new(
             ErrorKind::UsageValidation,
@@ -309,6 +327,14 @@ fn read_kept_frames(root: &Path, evidence: &Evidence) -> CliOutcome<Vec<KeptFram
             &[],
         )
     };
+    let unreadable =
+        |error: GlobalLedgerError| ledger_failure(format!("the ledger cannot be read: {error}"));
+    let instead = "only a state root of a shorter history can be read; for a run this one holds, \
+                   write each frame the evidence names to a file with actinglab material <ref> \
+                   --out <directory>, which its Runtime answers, then read the package's targets \
+                   on that file offline with actinglab recognize --scene <file>, and compare them \
+                   with what the evidence's steps recorded";
+    admit_whole_ledger(root, limit_bytes, instead, unreadable)?;
     // Only a segment root calls the verifier: a frame deleted by hand stays unrecorded, any
     // other artifact failure fails the reading.
     let mut artifact_failure = None;
@@ -323,7 +349,7 @@ fn read_kept_frames(root: &Path, evidence: &Evidence) -> CliOutcome<Vec<KeptFram
             }
         },
     )
-    .map_err(|error| ledger_failure(format!("the ledger cannot be read: {error}")))?;
+    .map_err(unreadable)?;
     if let Some(code) = artifact_failure {
         return Err(ledger_failure(format!(
             "an artifact does not verify: {code}"

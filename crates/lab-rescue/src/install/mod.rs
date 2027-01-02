@@ -249,6 +249,10 @@ mod gate_453_s7;
 // `op status`, on the fake host's actingd.
 #[cfg(test)]
 mod gate_453_s12;
+// Test-only: #285 S2, what the rescue row `unlock` answers when actingd's `unlock-owner` outlasts
+// its wait, gives no report or fails after the release, on the fake host's actingd.
+#[cfg(test)]
+mod gate_285_s2;
 // Test-only: Workflow #454, a post-start check that fails closes its step with what it read.
 #[cfg(test)]
 mod gate_454_postcheck;

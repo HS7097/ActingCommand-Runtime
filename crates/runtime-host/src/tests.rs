@@ -1239,6 +1239,9 @@ mod gate_ledger_structure;
 // #285 S1 (since 0.12.205): the Runtime's whole fact store is sealed into the ledger at most once per
 // `ledger_observer.fact_snapshot_interval_ms`, and a start between two seals rebuilds it as it was.
 mod gate_285_s1;
+// #285 S2: the owner unlock, `verify --full` and a signature match never read a large ledger whole
+// by themselves.
+mod gate_285_s2;
 // #422 LN-WS: the incident's reads answer while an append commits behind them, and an append behind
 // a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;

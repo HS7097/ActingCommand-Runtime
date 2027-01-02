@@ -2741,6 +2741,18 @@ tests = [
 ]
 incident = ["#422 LN-VERIFY"]
 
+# #285 S2 (0.12.205; contracts/runtime-database.md, "A read of the whole file"), what the calling thread opened and checked whole counted, on roots with a damaged index page a whole-file check refuses: the owner unlock of a history longer than the tail its open authenticates runs no whole-file check, leaves the confirmed close as the journal's last record, one owner.unlock in the ledger and the lock free; on a root a Runtime closed every record stays and that one is added, and the next start takes over without a process probe; its four refusals write nothing and open nothing. verify --full and --frame-query over the limit are refused with both sizes and verify --structure named, no whole-file check run, and at the limit the check runs. A signature match refuses an input over 512 MiB with both sizes, without a whole-file check and with no match recorded, and matches the same input at its own length
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_s2::s2_an_unlock_of_a_long_history_checks_no_whole_file_and_gives_the_lock_back",
+    "actingcommand-runtime-host::lib::tests::gate_285_s2::s2_an_unlock_adds_one_record_and_the_next_start_takes_over",
+    "actingcommand-runtime-host::lib::tests::gate_285_s2::s2_what_an_unlock_refuses_is_as_before_and_opens_no_ledger",
+    "actingcommand-runtime-host::lib::tests::gate_285_s2::s2_a_full_verify_over_the_limit_is_refused_before_the_file_is_read",
+    "actingcommand-runtime-host::lib::tests::gate_285_s2::s2_a_signature_match_refuses_a_large_input_before_it_reads_it",
+]
+incident = ["#285 S2"]
+
 # `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
 [[gate]]
 coverage = "Y"

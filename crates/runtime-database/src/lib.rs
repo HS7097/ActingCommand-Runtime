@@ -8,9 +8,15 @@
 mod codes;
 mod error;
 #[cfg(test)]
+#[path = "tests/gate_285_s2.rs"]
+mod gate_285_s2;
+#[cfg(test)]
 #[path = "tests/gate_l1.rs"]
 mod gate_l1;
 mod maintenance;
+// #285 S2: what a thread opened and checked whole, for tests here and in other crates.
+#[cfg(any(test, feature = "test-hooks"))]
+mod open_count;
 mod structure;
 mod table_reads;
 mod usage;
@@ -19,6 +25,8 @@ pub use maintenance::*;
 
 pub use codes::{DatabaseCode, DatabaseLocation};
 pub use error::{RuntimeDatabaseError, RuntimeDatabaseResult};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use open_count::{DatabaseOpenCounter, DatabaseOpens};
 pub use structure::{StructureCheck, StructureDamage, StructureProgress};
 pub use usage::DatabaseFileUsage;
 pub use wal::{CommitCheckpoint, WalCheckpointer, WalCopy};
@@ -183,6 +191,8 @@ impl RuntimeDatabase {
             require_regular_file(&database_path)?;
         }
         let integrity_key = load_or_create_integrity_key(root, bootstrap_seed, database_existed)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::opened();
         let connection = Connection::open(&database_path).map_err(|_| {
             failure(
                 DatabaseCode::StateDatabaseOpenFailed.code(),
@@ -206,6 +216,8 @@ impl RuntimeDatabase {
                 )
             })?;
         initialize(&connection)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::whole_file_check();
         let integrity = connection
             .query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
             .map_err(|_| {
@@ -252,7 +264,9 @@ impl RuntimeDatabase {
     /// an authenticated bounded range), and `verify --structure`, which then
     /// runs that check itself (`check_structure`); `ledger-maintenance verify --full`
     /// opens through `open_existing`, which still runs the check, and the start through
-    /// `open_existing_for_start` (LN-8).
+    /// `open_existing_for_start` (LN-8). #285 S2: of a file too large to be read whole
+    /// (`admit_whole_read`) `verify --full` opens this way and reads the keyed meta row, to say
+    /// whether the root is a formal one it refuses.
     pub fn open_existing_unchecked(root: &Path) -> RuntimeDatabaseResult<Self> {
         Self::open_existing_storage(root, true, false)
     }
@@ -262,6 +276,7 @@ impl RuntimeDatabase {
     /// `PRAGMA quick_check(1)`, whose time grows with the file. The start reads and authenticates
     /// only what it uses (the ledger's keyed meta row, its newest records and its indexes);
     /// `ledger-maintenance verify --full` and `verify --structure` keep the whole-file check.
+    /// #285 S2: `unlock-owner` opens through it too, for the one record it writes.
     pub fn open_existing_for_start(root: &Path) -> RuntimeDatabaseResult<Self> {
         Self::open_existing_storage(root, false, false)
     }
@@ -312,6 +327,8 @@ impl RuntimeDatabase {
         } else {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
         };
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::opened();
         let connection = Connection::open_with_flags(&database_path, flags).map_err(|error| {
             RuntimeDatabaseError::sql(DatabaseLocation::OpenExistingDatabase.location(), &error)
         })?;
@@ -373,6 +390,8 @@ impl RuntimeDatabase {
     }
 
     fn check_existing_file(connection: &Connection) -> RuntimeDatabaseResult<()> {
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::whole_file_check();
         let integrity: String = connection
             .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
             .map_err(|error| {
@@ -431,6 +450,8 @@ impl RuntimeDatabase {
         &self,
         operation: Location,
     ) -> RuntimeDatabaseResult<Connection> {
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::opened();
         let connection = Connection::open_with_flags(
             &self.database_path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,

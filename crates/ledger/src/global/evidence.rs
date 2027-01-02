@@ -865,6 +865,37 @@ impl GlobalLedger {
         })
     }
 
+    /// #285 S2: whether [`GlobalLedger::open_evidence`] of `state_root` may be made, asked before it
+    /// by a caller whose root can be a large one: that opening checks the whole state database file
+    /// and, without a prefix, keeps every record in memory, with no limit of its own. Files longer
+    /// than `limit_bytes` together are the request error `state_database_whole_read_too_large`, its
+    /// values the bytes measured and the limit (`RuntimeDatabase::admit_whole_read`). Only the
+    /// files' lengths are looked at: nothing is opened. A root without an SQLite database is
+    /// admitted; its segments are read as before.
+    pub fn admit_whole_read(state_root: &Path, limit_bytes: u64) -> GlobalLedgerResult<()> {
+        let database_exists = state_root
+            .join(actingcommand_runtime_database::DATABASE_FILE)
+            .try_exists()
+            .map_err(|error| {
+                GlobalLedgerError::io(
+                    LedgerCode::LedgerIo.code(),
+                    LedgerLocation::InspectEvidenceDatabase.location(),
+                    &error,
+                )
+            })?;
+        if !database_exists {
+            return Ok(());
+        }
+        RuntimeDatabase::admit_whole_read(state_root, limit_bytes).map_err(|error| {
+            let too_large = error.code()
+                == actingcommand_runtime_database::DatabaseCode::StateDatabaseWholeReadTooLarge
+                    .code();
+            let mut refused = GlobalLedgerError::from(error);
+            refused.terminal &= !too_large;
+            refused
+        })
+    }
+
     /// Select the medium from formal metadata in an explicitly supplied state root.
     pub fn open_evidence<F>(
         config: GlobalLedgerEvidenceConfig,

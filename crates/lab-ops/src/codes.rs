@@ -743,6 +743,11 @@ actingcommand_contract::outcome_vocabulary! {
         // from the live build's `actingd claim-state-root`: it did not run, printed none, or was
         // left running at its deadline.
         StateRootClaimUnanswered => "state_root_claim_unanswered",
+        // #285 S2 (since 0.12.205): the rescue module's `unlock` got no report from the live
+        // build's `actingd unlock-owner`: it did not run, printed none, or was left running at its
+        // deadline (`pid`, `config_key`), when it may hold the owner lock with the release already
+        // recorded; the answer's `released` and `owner_lock` say what could be read of it.
+        UnlockUnanswered => "unlock_unanswered",
         // Workflow #463 S3-2 (since 0.12.64): the rescue module's `place` of a plan that changes
         // something names no authorization (`--authorization` absent or blank); its `--enables`
         // is not the plan's `enters` (the answer's `expected` and `given`); the plan answers no

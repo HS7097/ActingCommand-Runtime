@@ -26,7 +26,8 @@ pub(super) fn run_lab(sub: &str, global: &GlobalOptions, args: &[String]) -> Cli
                 global,
                 &form,
                 Some(
-                    "actingledger --state-root <historical-root> signatures --through <sequence> --catalog-state-root <registered-ledger-root> --catalog-through <sequence>",
+                    // #285 S2: it reads both ledgers whole and refuses a longer one.
+                    "actingledger --state-root <historical-root-up-to-4-GiB> signatures --through <sequence> --catalog-state-root <registered-ledger-root-up-to-4-GiB> --catalog-through <sequence>",
                 ),
                 Value::Null,
             )?;

@@ -98,6 +98,8 @@ impl RuntimeDatabase {
         connection
             .progress_handler(c_int::from(STEPS_PER_LOOK), Some(watch))
             .map_err(|error| RuntimeDatabaseError::sql(OPERATION, &error))?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        open_count::whole_file_check();
         let mut lines = Vec::new();
         let read = read_check(&connection, &mut lines);
         connection

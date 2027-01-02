@@ -11,6 +11,8 @@ pub struct ForensicSignatureRequest {
     pub input_through: u64,
     pub catalog_through: u64,
     pub page: SignaturePageRequest,
+    /// #285 S2: how much of each of the two ledgers the replay may read; it reads both whole.
+    pub whole_ledger: WholeLedgerRead,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -37,6 +39,10 @@ pub fn replay_signatures_read_only(
             ForensicsLocation::ValidateSignatureReplay.location(),
             "both state roots, positive frozen bounds and a bounded page are required",
         ));
+    }
+    // #285 S2: both are measured before either is read.
+    for root in [&request.input_state_root, &request.catalog_state_root] {
+        request.whole_ledger.admit(root)?;
     }
     // Workflow #375 R5b: each artifact is verified separately; one that does not verify (a
     // frame deleted by hand) makes the replay incomplete evidence instead of failing it.

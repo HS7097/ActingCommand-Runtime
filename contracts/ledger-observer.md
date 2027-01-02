@@ -1741,8 +1741,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     `ledger_check_overdue` says for how long none has ended. The scrub's own reads still find damage in the records; what
     only this check reads (the structure of the tables and indexes, the State store's tables) is
     also checked by `ledger-maintenance verify --structure` on a stopped Runtime (since 0.12.195; it
-    has no time limit, [ledger-maintenance.md](ledger-maintenance.md)). `verify --full` does not serve: on a ledger this large it
-    always fails at its deadline of 120 s (`maintenance_budget_exceeded`).
+    has no time limit, [ledger-maintenance.md](ledger-maintenance.md)). `verify --full` does not serve: since 0.12.205 a
+    ledger longer than 4 GiB is refused before the file is read (`state_database_whole_read_too_large`);
+    until then it always failed at its deadline of 120 s (`maintenance_budget_exceeded`).
   - **The log is copied in the background.** The Runtime's writer has a thread and a read-write
     connection of its own for it (`wal_checkpoint.rs`). Before the writer's store opens, and so
     before the open's first commit, the commits on the shared connection, the ledger's and the State

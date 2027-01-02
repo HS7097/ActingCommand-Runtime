@@ -38,7 +38,9 @@ fn signature_replay_uses_frozen_catalog_and_reports_missing_context_without_writ
     // Ledger revision 3 (Workflow #378 A3): the failure's code, operation and stage are its
     // outcome's; the stage is a registered location.
     const FAILURE_STAGE: &str = "close_runtime_host";
-    use actingcommand_ledger_forensics::{ForensicSignatureRequest, replay_signatures_read_only};
+    use actingcommand_ledger_forensics::{
+        ForensicSignatureRequest, WholeLedgerRead, replay_signatures_read_only,
+    };
     let input_root = tempfile::tempdir().unwrap();
     let catalog_root = tempfile::tempdir().unwrap();
     let input = GlobalLedger::open(GlobalLedgerConfig::new(
@@ -189,6 +191,7 @@ fn signature_replay_uses_frozen_catalog_and_reports_missing_context_without_writ
             limit: 1,
             cursor: None,
         },
+        whole_ledger: WholeLedgerRead::default(),
     };
     let report = |request| match replay_signatures_read_only(request).unwrap() {
         ForensicOutput::Machine(ForensicReport::Signatures(report)) => report,
@@ -301,6 +304,7 @@ fn signature_replay_uses_frozen_catalog_and_reports_missing_context_without_writ
         input_through: 4,
         catalog_through: 1,
         page: SignaturePageRequest::default(),
+        whole_ledger: WholeLedgerRead::default(),
     };
     assert!(
         replay_signatures_read_only(absent).is_err(),
