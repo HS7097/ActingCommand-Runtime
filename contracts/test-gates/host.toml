@@ -9602,3 +9602,12 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_goes_by_adbs_last_answer_for_a_status_that_contradicts_itself",
 ]
 incident = ["01-01 an emulator that came up after the vendor tool's launch time-out stood without work"]
+
+# Since 0.12.206 (contracts/device-binding.md, "A press on a named screen"; its device and kernel halves are exec.toml's row of the same incident): the device registry's input, which wraps every real backend, hands the screen read and the press on a named screen to the input it wraps, the press with its action, its screen and its window's check (h1); a refused press comes back with the part that differs, the screen as read and its mark as a refusal that holds nothing, on input_tap, and a failed read on input_screen, no such refusal (h2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::provider::gate_screen_press::screen_press_h1_the_registry_input_hands_the_read_and_the_press_on",
+    "actingcommand-runtime-host::lib::provider::gate_screen_press::screen_press_h2_a_refusal_keeps_what_was_read_through_the_registry_input",
+]
+incident = ["live view press by screen"]
