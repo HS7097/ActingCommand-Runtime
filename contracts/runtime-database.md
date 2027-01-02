@@ -114,13 +114,34 @@ a failed statement `database_maintenance_sql_failed`, both of the caller's opera
 for what its `status` shows ([capacity-admission.md](capacity-admission.md), "How much is stored and how
 long the disk lasts"); `ledger-maintenance usage` measures a stopped root by `open_existing_for_usage`.
 
+**A new file gives its free pages back** (Workflow #285 R4, since 0.12.206). The file of a new root is
+created with `PRAGMA auto_vacuum = INCREMENTAL`, so that the pages its deleted rows leave can be given back
+to the disk a few at a time. Nothing does that yet, and only a file without a page takes the setting in: a
+file that is there when a root is opened stays as it was made, whatever opens it.
+
+**A database written anew** (Workflow #285 R4, since 0.12.206; `ledger-maintenance reclaim-build`,
+[ledger-maintenance.md](ledger-maintenance.md)). `DatabaseRebuild::create(source, folder, settings,
+operation)` creates `runtime-state.sqlite` in an existing folder that has none, with the page size of the
+database it is made from and the setting above, and holds the one connection that fills it: without a
+journal and without waiting for the disk, for the file is worth nothing before its last row, with SQLite's
+temporary files in the folder the caller names and as much memory as it gives. `finish` puts it into
+write-ahead log mode, closes it and waits until it is whole on the disk. The integrity key is not copied:
+`RuntimeDatabase::open_rebuilt(folder, operation)` opens the new file read-only with the key of the
+database it is called on.
+
+**Which ledger rows were read** (Workflow #285 R4, since 0.12.206). After
+`RuntimeDatabase::keep_read_rows` the sequences the Ledger notes with `note_read_row` are kept in memory,
+one bit for each, and `read_rows` gives them; until then noting one does nothing. Only a rehearsal asks for
+it (`ledger_observer.start_read_log_path`, [ledger-observer.md](ledger-observer.md) §15).
+
 State database construction preserves this order:
 
 1. Validate the bootstrap seed length (16–1024 bytes), create and validate the root.
 2. Run the state-owned release-blobs preparation callback. This happens before
    key/connection creation, preserving the original file and error ordering.
 3. Inspect any existing database path; load or create the 32-byte key.
-4. Open SQLite; set its five-second busy timeout, foreign keys, WAL and FULL
+4. Open SQLite; set its five-second busy timeout, for a file that was not there incremental
+   auto-vacuum (before WAL, whose first page would settle it), foreign keys, WAL and FULL
    synchronous mode (the connection's standing level; see `set_commit_sync`
    below); execute the state-supplied schema and check the existing
    `state_meta` version; run `quick_check(1)`.

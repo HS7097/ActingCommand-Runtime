@@ -1552,3 +1552,12 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::gate_285_r6::r6_d_every_statement_of_the_point_reads_passes_the_plan_rule",
 ]
 incident = ["#285"]
+
+# Workflow #285 R4, the database file (0.12.206; contracts/runtime-database.md, "A new file gives its free pages back", "A database written anew"): the file of a new root gives ten of the pages its deleted rows left back and is ten pages shorter, opened again by a start too, and the file of a root an earlier build made keeps its mode and every byte through both opens; a file written anew is one file, with no journal, no log and no copy of the key while it is filled and after it, is never written over, and is then in write-ahead log mode, gives its pages back and is read, and only read, with the key of the database it was made from
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-database::gate::new_files::gate_a_new_roots_file_gives_its_free_pages_back_and_an_older_one_stays_as_it_was_made",
+    "actingcommand-runtime-database::gate::new_files::gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_was_made_by",
+]
+incident = ["#285 R4"]
