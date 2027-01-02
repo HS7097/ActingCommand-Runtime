@@ -9559,6 +9559,15 @@ tests = [
 ]
 incident = ["#285"]
 
+# Workflow #285, what the ledger holds go by (0.12.206; actingd-config revision 85; contracts/runtime-config.md, "The storage section"), the two keys storage.ledger_holds.*: a file that does not name them, or the section, has the defaults file's widen_records 4096 and max_holds 256, the numbers the host had as constants, each row settable and of source default; one named in the file, or set by an instruction, leaves the other and the rest of the section as they are (a); each passes at both its bounds, 0 and 1000000, 1 and 256, and is out_of_range one past either, in the file and when set, a text wrong_type (b)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_285_r6::r6_config_a_a_file_that_does_not_name_them_has_the_defaults_and_each_is_settable",
+    "actingcommand-runtime-config::lib::gate_285_r6::r6_config_b_each_key_keeps_its_bounds_in_the_file_and_when_set",
+]
+incident = ["#285"]
+
 # What a retention profile would mean for what is stored (since 0.12.205; Workflow #285, the metering step), pure: the approved design's example, 5 GiB with 3.5 GiB fixed and 0.75 GiB a day, answers two days and 6 GiB to go from the database, none of it given back to the disk; a fixed part over the target is over by what it is over, every look-back 0 and nothing negative; a class that was not measured, or whose growth was seen for under six hours, has a cause and no number, what comes after it is at most, and a sum with an unmeasured part is at least; each profile's preset numbers answer for one and the same use, the developer's only once a target is named
 [[gate]]
 coverage = "Y"

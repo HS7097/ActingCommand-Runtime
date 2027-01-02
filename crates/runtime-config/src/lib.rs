@@ -29,7 +29,8 @@
 //!   A66, read by the watchdog and `actingctl` from the configuration file,
 //!   [`watchdog::start_window_ms`]); `execution` (PERF-B1, Workflow #407 B1: the kernel's
 //!   capture cadence); `artifact_store` (Workflow #407 PF-1: how many bytes of a stream one
-//!   capacity decision covers); `storage` (#285 S12: how often the Runtime reads how much it stores,
+//!   capacity decision covers); `storage` (since 0.12.206: what a person's ledger holds go by; and
+//!   #285 S12: how often the Runtime reads how much it stores,
 //!   and the two lines it warns at); `idle` (IDLE-1, Alice's ruling 41: the idle action of an instance
 //!   with
 //!   no task soon, also per instance); `display_safe_area` (Workflow #392 DA-4b-D, Alice's
@@ -126,7 +127,8 @@ mod runner_home;
 pub mod scheduling;
 mod standard_packs;
 pub mod startup_discovery;
-// #285 S12: `storage.*`, how often the Runtime reads how much it stores, and when it warns.
+// #285 S12: `storage.*`, how often the Runtime reads how much it stores, and when it warns; and since
+// 0.12.206 what its ledger holds go by.
 pub mod storage;
 // STORE-FG-2: `store_foreground.*`, the store applications a store update package may tap in.
 pub mod store_foreground;
@@ -213,7 +215,7 @@ pub use standard_packs::{
     StandardPackWorkbenchConfig, StandardPacksDefaultsFile, StandardPacksFile,
 };
 pub use startup_discovery::{StartupDiscoveryConfig, StartupDiscoveryFile};
-pub use storage::{StorageConfig, StorageFile};
+pub use storage::{StorageConfig, StorageFile, StorageLedgerHolds};
 pub use store_foreground::{StoreForegroundConfig, StoreForegroundFile};
 pub use table::{
     DefaultSource, FilePath, INSTANCE_SECTION, KeyName, KeyRange, KeyRow, NotSettable, Settable,
@@ -369,6 +371,10 @@ mod gate_store_fg2;
 // #285 S12: the `storage` section's keys and the wake rules' kind `storage_low`.
 #[cfg(test)]
 mod gate_285_s12;
+
+// Workflow #285: what the ledger holds go by, the `storage.ledger_holds` keys.
+#[cfg(test)]
+mod gate_285_r6;
 
 // The console's live view, S6: the `live_view.display_stream` keys.
 #[cfg(test)]
