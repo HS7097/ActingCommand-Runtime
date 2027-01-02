@@ -387,7 +387,8 @@ fn frames_line(report: &RunReport, page: &Page<'_>) -> String {
 
 /// Workflow #285 (since 0.12.206; `contracts/ledger-observer.md` §11.12): what was reclaimed of the run's
 /// records, a line for each class with how many, how far its latest round is and when that was written,
-/// and one when that was not read; none when nothing was.
+/// and one when that was not read; none when nothing was. Of a class that was chosen and has lost none
+/// yet the line says that, and the rest of the section what it always said.
 fn reclaimed_lines(report: &RunReport) -> String {
     let Some(said) = &report.reclaimed else {
         return String::new();
@@ -404,6 +405,14 @@ fn reclaimed_lines(report: &RunReport) -> String {
             ReclaimState::Partial => ("stopped after a part", "收了一部分停下了"),
         };
         let (records, at) = (read.records, utc(read.at_unix_ms));
+        if read.state == ReclaimState::Marked && records == 0 {
+            out.push_str(&format!(
+                "- To be reclaimed / 待回收: its {class} are chosen because their look-back is over, and \
+                 none of them has been taken out of the ledger yet ({at}) / {class_zh}的记录到期，已选中\
+                 待回收，还没有收走任何一条（{at}）\n"
+            ));
+            continue;
+        }
         out.push_str(&format!(
             "- Reclaimed / 已回收: {records} of its {class} were taken out of the ledger because their \
              look-back is over ({state}, {at}) / {class_zh}的记录到期，已从账本收走 {records} 条\

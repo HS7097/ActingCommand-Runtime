@@ -21,23 +21,27 @@
 //! `no_original_record`; neither is compared. Workflow #285 (since 0.12.206;
 //! `contracts/ledger-observer.md` §11.12): a recognition fact may have been taken out of the ledger
 //! because its look-back is over, so before a frame is said to have none the ledger is asked what was
-//! reclaimed of the run: such a frame is then `original_record_reclaimed`, or
-//! `original_record_not_known` where that could not be read, and `reclaimed` says what, as `run show`
-//! has it. A run nothing was reclaimed of is answered as before. #285 S2: the ledger is read whole, so
-//! one whose database files are longer than 4 GiB together is refused before it is opened
-//! (`state_database_whole_read_too_large`). It reports and decides nothing: it exits 0
+//! reclaimed of the run, and `reclaimed` says what, as `run show` has it. Where some was, or that could
+//! not be read, each such frame is told by its file and by the run's capture summary (`absent_on`):
+//! `no_original_record` where no recognition of it was ever there, `original_record_reclaimed`, or
+//! `original_record_not_known`. A run nothing was reclaimed of is answered as before. #285 S2: the
+//! ledger is read whole, so one whose database files are longer than 4 GiB together is refused before
+//! it is opened (`state_database_whole_read_too_large`). It reports and decides nothing: it exits 0
 //! whenever the comparison was made, whatever the error rate (whether it becomes a gate is an
 //! open policy question), and it is not wired into any CI.
 
 use super::codes::ActinglabCode;
 use super::state_roots::admit_whole_ledger;
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
-use actingcommand_artifact_store::{read_projected_verified, verify_projected_read_only};
+use actingcommand_artifact_store::{
+    open_projected_stream, read_projected_verified, verify_projected_read_only,
+};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ArtifactKind, ArtifactMediaType, ArtifactProducer, EventPayload, EventQuery, EventType,
-    FrameId, ProjectedArtifactReference, ProjectedEvent, ProjectionPayload, ProjectionProfile,
-    ReclaimedClass, RecognizedTarget, RequestId, RunReclaimed, TaskPayload, TaskSemanticFact,
+    ArtifactKind, ArtifactMediaType, ArtifactProducer, CapturePayload, EventPayload, EventQuery,
+    EventType, FrameId, PinnedFrameReason, ProjectedArtifactReference, ProjectedEvent,
+    ProjectionPayload, ProjectionProfile, ReclaimedClass, RecognizedTarget, RequestId,
+    RunReclaimed, TaskOutcome, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_lab_ops::reclaimed::{self, Absent};
 use actingcommand_ledger::{
@@ -305,7 +309,7 @@ enum FrameSource {
     /// The retention rules removed the frame's material.
     MaterialMissing,
     /// The ledger has no recognition fact of the run on the frame: none was recorded, or (Workflow
-    /// #285) the run's were reclaimed, or which of the two it is was not read.
+    /// #285) it was reclaimed, or it is not known which.
     NoOriginalRecord(Absent),
 }
 
@@ -406,6 +410,7 @@ fn read_kept_frames(root: &Path, evidence: &Evidence, limit_bytes: u64) -> CliOu
         }
     }
     let mut kept = Vec::with_capacity(evidence.frames.len());
+    let mut without = Vec::new();
     for (reference, steps) in &evidence.frames {
         let Some((_, frame_id, artifact)) = captures
             .iter()
@@ -429,7 +434,10 @@ fn read_kept_frames(root: &Path, evidence: &Evidence, limit_bytes: u64) -> CliOu
                 .map(|(_, targets)| targets.to_vec())
         });
         let source = match original {
-            None => FrameSource::NoOriginalRecord(Absent::NeverRecorded),
+            None => {
+                without.push((kept.len(), *artifact));
+                FrameSource::NoOriginalRecord(Absent::NeverRecorded)
+            }
             Some(original) => match read_frame(root, reference, artifact)? {
                 Some(scene) => FrameSource::Kept {
                     scene: Box::new(scene),
@@ -445,25 +453,98 @@ fn read_kept_frames(root: &Path, evidence: &Evidence, limit_bytes: u64) -> CliOu
             source,
         });
     }
-    let mut without = kept
-        .iter_mut()
-        .filter_map(|frame| match &mut frame.source {
-            FrameSource::NoOriginalRecord(absent) => Some(absent),
-            FrameSource::Kept { .. } | FrameSource::MaterialMissing => None,
-        })
-        .peekable();
-    let reclaimed = if without.peek().is_some() {
-        reclaimed_of(root, &events)
-    } else {
+    let reclaimed = if without.is_empty() {
         None
+    } else {
+        reclaimed_of(root, &events)
     };
-    for absent in without {
-        *absent = Absent::of(reclaimed.as_ref(), ReclaimedClass::Observations);
+    let of_run = Absent::of(reclaimed.as_ref(), ReclaimedClass::Observations);
+    if of_run != Absent::NeverRecorded {
+        for (place, artifact) in without {
+            kept[place].source =
+                FrameSource::NoOriginalRecord(absent_on(root, &events, artifact, of_run));
+        }
     }
     Ok(KeptFrames {
         frames: kept,
         reclaimed,
     })
+}
+
+/// Workflow #285 (since 0.12.206): what is said of the frame `artifact`, on which the ledger has no
+/// recognition fact, where such facts of its run were reclaimed or that is not known (`of_run`):
+/// - a reclaiming takes no record that names a frame whose file is there (`contracts/ledger-maintenance.md`,
+///   `live_frame` and `kept_frame`), so of a frame whose file is there none was recorded;
+/// - of one whose file is gone the run's capture summary says whether it was recognized
+///   ([`recognition_began`]): none was recorded where it was not, and where it was, its record is gone as
+///   the run's are;
+/// - where neither tells, it is not known.
+fn absent_on(
+    root: &Path,
+    events: &[ProjectedEvent],
+    artifact: &ProjectedArtifactReference,
+    of_run: Absent,
+) -> Absent {
+    let file_there = match open_projected_stream(root, artifact) {
+        Ok(_) => Some(true),
+        Err(error) if error.is_material_missing() => Some(false),
+        Err(_) => None,
+    };
+    absent_by(file_there, recognition_began(events, artifact), of_run)
+}
+
+/// [`absent_on`] by whether the frame's file is there and whether a recognition began on it, each `None`
+/// where that is not known.
+fn absent_by(file_there: Option<bool>, recognition_began: Option<bool>, of_run: Absent) -> Absent {
+    match (file_there, recognition_began) {
+        (Some(true), _) | (_, Some(false)) => Absent::NeverRecorded,
+        (Some(false), Some(true)) => of_run,
+        (None, _) | (_, None) => Absent::NotKnown,
+    }
+}
+
+/// Workflow #285 (since 0.12.206): whether the run of `events` began a recognition on the frame
+/// `artifact`, by its capture summary (`capture.summary_committed`), which is never reclaimed: it names
+/// every frame the run stored and pins each it began a recognition on. `None` where no summary names the
+/// frame, and of the last frame of a run that did not succeed, which may have ended before the recognition
+/// it began there had anything to record.
+fn recognition_began(
+    events: &[ProjectedEvent],
+    artifact: &ProjectedArtifactReference,
+) -> Option<bool> {
+    let is_it = |stored: &ProjectedArtifactReference| stored.artifact_id == artifact.artifact_id;
+    let mut succeeded = false;
+    let mut summary = None;
+    for event in events {
+        let ProjectionPayload::Full(payload) = &event.payload else {
+            continue;
+        };
+        match payload.as_ref() {
+            EventPayload::Capture(CapturePayload::SummaryCommitted(committed)) => {
+                let record = committed.summary();
+                if record.frames().iter().any(|frame| is_it(frame.artifact())) {
+                    summary = Some(record);
+                }
+            }
+            EventPayload::Task(TaskPayload::Semantic(semantic)) => {
+                if let TaskSemanticFact::TerminalCommitted { task_result, .. } = semantic.fact() {
+                    succeeded = *task_result == TaskOutcome::Success;
+                }
+            }
+            _ => {}
+        }
+    }
+    let summary = summary?;
+    let pinned = |reason: PinnedFrameReason| {
+        summary
+            .pinned()
+            .iter()
+            .any(|pin| pin.reason() == reason && pin.artifact().is_some_and(is_it))
+    };
+    if !pinned(PinnedFrameReason::RecognitionEvidence) {
+        return Some(false);
+    }
+    (succeeded || !pinned(PinnedFrameReason::Terminal)).then_some(true)
 }
 
 /// Workflow #285 (since 0.12.206): what the ledger of `root` says of the reclaiming of the records of the
@@ -844,6 +925,33 @@ mod tests {
             .find(|target| target["target"] == id)
             .cloned()
             .unwrap_or_else(|| panic!("no tally of {id}"))
+    }
+
+    // Workflow #285 (since 0.12.206): what is said of a frame without an original record, in a run that
+    // lost recognitions or of which that is not known. Its file there, or no recognition begun on it:
+    // none was recorded, whatever is said of the run. Its file gone and a recognition begun on it: what is
+    // said of the run. Anything less: not known.
+    #[test]
+    fn said_a_frame_without_a_record_is_told_by_its_file_and_by_whether_one_began() {
+        for of_run in [Absent::Reclaimed, Absent::NotKnown] {
+            for (file_there, began, expected) in [
+                (Some(true), Some(true), Absent::NeverRecorded),
+                (Some(true), Some(false), Absent::NeverRecorded),
+                (Some(true), None, Absent::NeverRecorded),
+                (Some(false), Some(false), Absent::NeverRecorded),
+                (None, Some(false), Absent::NeverRecorded),
+                (Some(false), Some(true), of_run),
+                (Some(false), None, Absent::NotKnown),
+                (None, Some(true), Absent::NotKnown),
+                (None, None, Absent::NotKnown),
+            ] {
+                assert_eq!(
+                    absent_by(file_there, began, of_run),
+                    expected,
+                    "file there {file_there:?}, begun {began:?}, of the run {of_run:?}"
+                );
+            }
+        }
     }
 
     // ADD row RSU-1: per target of the original records, whether the new version finds it, its

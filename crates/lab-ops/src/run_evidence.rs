@@ -20,8 +20,9 @@
 //!   box?}` as the recognition fact records it (the ledger's recognition fact keeps no score; a
 //!   template's score is in the overlay). Workflow #285 (since 0.12.206): where some of the run's
 //!   recognitions were taken out of the ledger (`reclaimed`), a step that names no frame by its input
-//!   and has none left but one from before the step before it began has no targets and no such frame:
-//!   its own may be gone, and the earlier step's is not given for it ([`Evidence::told`]);
+//!   has no targets and no such frame when the last one left before it is not its own by what both say:
+//!   it is from before the step before it began, or it recognized another page than the step started
+//!   from ([`Evidence::told`]);
 //! - `action` is the step's first input, `{kind, point?, rect?}`: `point` where a tap or long tap
 //!   lands, `rect` the one box its point was drawn in;
 //! - `frames` are the material refs (`{ref}`, for `ac_material`) of the frame the step decided
@@ -54,7 +55,8 @@ use crate::budget::{self, Budget};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, RunState};
 use crate::front::Connection;
-use crate::{material_export, reclaimed};
+use crate::material_export;
+use crate::reclaimed::{self, Absent};
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CodeStr, Outcome, RawSource};
 use actingcommand_contract::{
@@ -82,6 +84,9 @@ pub const MAX_LIMIT: u64 = 100;
 pub const MAX_FROM_STEP: u64 = u32::MAX as u64;
 /// How long the CLI reads a run's records: the bound of the whole read it replaced (#411 A42).
 const CLI_READ_BUDGET: Duration = Duration::from_secs(60);
+/// What a step's start has for its page when no page was recognized before it, as before the one that
+/// starts the application (`contracts/linear-steps.md`).
+const UNRECOGNIZED_PAGE: &str = "<unrecognized>";
 /// The record types the evidence folds (#411 A42): a step's start, first input and finish, the
 /// recognition it decided on, the run's terminal, and the verified frames and diagnostic stream.
 /// Each is bounded far below the Runtime's response limit by its contract (pages and targets
@@ -233,9 +238,10 @@ pub struct Evidence {
     /// Workflow #285 R9a: what was reclaimed of the run's records, once [`Evidence::told_reclaimed`]
     /// asked; `None` when nothing was, or nobody asked.
     pub reclaimed: Option<RunReclaimed>,
-    /// Workflow #285 (since 0.12.206): the steps that have for their own a recognition from before the
-    /// step before them began, by their places in `steps`, each as it is without that one: what
-    /// [`Evidence::told`] puts there once recognitions of the run are known to be gone.
+    /// Workflow #285 (since 0.12.206): the steps that have for their own a recognition that may be an
+    /// earlier one (from before the step before them began, or of another page than they started from),
+    /// by their places in `steps`, each as it is without that one: what [`Evidence::told`] puts there once
+    /// recognitions of the run are known to be gone.
     pub without_earlier: Vec<(usize, StepEvidence)>,
     pub from_step: usize,
     pub limit: usize,
@@ -266,10 +272,10 @@ impl Evidence {
 
     /// Workflow #285 (since 0.12.206): the evidence with what is `said` of the reclaiming of the run's
     /// records. Where recognitions of it are gone, the last one left before a step may be an earlier
-    /// step's, and the step has then none ([`Self::without_earlier`]). Where that is not known, or none
+    /// one, and the step has then none ([`Self::without_earlier`]). Where that is not known, or none
     /// is gone, every step keeps what the ledger has of it.
     pub fn told(mut self, said: Option<RunReclaimed>) -> Self {
-        if reclaimed::taken_out(said.as_ref(), ReclaimedClass::Observations) {
+        if Absent::of(said.as_ref(), ReclaimedClass::Observations) == Absent::Reclaimed {
             for (place, without) in std::mem::take(&mut self.without_earlier) {
                 if let Some(step) = self.steps.get_mut(place) {
                     *step = without;
@@ -583,10 +589,12 @@ struct Step {
     probe: Option<ExternalProbeSummary>,
 }
 
-/// One recognition fact: its sequence, its frame and its targets as the step rows show them.
+/// One recognition fact: its sequence, its frame, the page it recognized and its targets as the step
+/// rows show them.
 struct Recognition {
     sequence: u64,
     frame: Option<FrameId>,
+    page: Option<String>,
     targets: Vec<Value>,
 }
 
@@ -704,10 +712,15 @@ impl Assembly {
                     step.finished_unix_ms = Some(event.timestamp_unix_ms);
                 }
             }
-            TaskSemanticFact::RecognitionCompleted { targets, .. } => {
+            TaskSemanticFact::RecognitionCompleted {
+                matched_page,
+                targets,
+                ..
+            } => {
                 self.recognitions.push(Recognition {
                     sequence: event.sequence,
                     frame: event.links.frame_id().copied(),
+                    page: matched_page.clone(),
                     targets: targets.iter().map(target_value).collect(),
                 });
             }
@@ -758,10 +771,15 @@ impl Assembly {
             .collect();
         let without_earlier = self
             .steps
-            .windows(2)
+            .iter()
             .enumerate()
-            .filter(|(_, pair)| has_an_earlier_one(&pair[0], &pair[1], &self.recognitions))
-            .map(|(before, pair)| (before + 1, of_step(before + 1, &pair[1], &[])))
+            .filter(|(position, step)| {
+                let previous = position
+                    .checked_sub(1)
+                    .and_then(|before| self.steps.get(before));
+                may_have_an_earlier_one(previous, step, &self.recognitions)
+            })
+            .map(|(position, step)| (position, of_step(position, step, &[])))
             .collect();
         let mut final_ = Map::new();
         if let Some(page) = self.final_page {
@@ -809,13 +827,24 @@ fn last_before(recognitions: &[Recognition], sequence: u64) -> Option<&Recogniti
         .find(|recognition| recognition.sequence < sequence)
 }
 
-/// Workflow #285 (since 0.12.206): whether the recognition `step` has for its own ([`step_evidence`]) is
-/// one from before `previous`, the step before it, began. It is the one it decided on when the run made
-/// none since, and an earlier step's when those it made since are gone.
-fn has_an_earlier_one(previous: &Step, step: &Step, recognitions: &[Recognition]) -> bool {
+/// Workflow #285 (since 0.12.206): whether the recognition `step` has for its own ([`step_evidence`]) may
+/// be an earlier one, where those made since are gone:
+/// - it is from before `previous`, the step before it, began. It is the one the step decided on when the
+///   run made none since, and an earlier step's otherwise;
+/// - it recognized another page than the step started from, which is the page the step's own recognized.
+///   The run's first step, which has none before it, is told by this alone.
+///
+/// One of the same page is taken for the step's own unless it is from before the step before it began.
+fn may_have_an_earlier_one(
+    previous: Option<&Step>,
+    step: &Step,
+    recognitions: &[Recognition],
+) -> bool {
     !matches!(step.effect, Some((_, Some(_), _)))
-        && last_before(recognitions, step.started)
-            .is_some_and(|recognition| recognition.sequence < previous.started)
+        && last_before(recognitions, step.started).is_some_and(|recognition| {
+            previous.is_some_and(|previous| recognition.sequence < previous.started)
+                || recognition.page.as_deref().unwrap_or(UNRECOGNIZED_PAGE) != step.page
+        })
 }
 
 /// One step's evidence: the recognition it decided on, its input and its frames.

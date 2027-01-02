@@ -5804,12 +5804,15 @@ fn write_forbidden_adb(root: &Path, marker: &Path) -> std::path::PathBuf {
 // found it on, so its error rate against the original record is 1000 per mille, while the home
 // page's targets still agree.
 // Workflow #285 (since 0.12.206; contracts/ledger-observer.md §11.12): on the same root without the
-// run's recognition facts no frame has an original record. It is said that the run recorded none only
-// where the ledger says nothing of the run; with its row that they were reclaimed, how many and when;
-// with a row that does not read that it is not known. With every record there the answer has no member
-// more than before.
+// run's recognition facts no frame has an original record. Where the ledger says nothing of the run, and
+// of a frame whose file is there whatever it says, the run recorded none; of one whose file is gone and
+// that the run recognized it says with its row that the record was reclaimed, how many and when, and with
+// a row that does not read that it is not known. With every record there the answer has no member more
+// than before. A second run, whose frame was stored and never recognized, is answered the same before
+// and after, but for `reclaimed` itself: that its frame has no original record, with its file and without.
 #[test]
 fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_record() {
+    use actingcommand_contract::{ProjectedEvent, RequestId};
     use actingcommand_ledger::{ReclaimForTest, reclaim_for_test};
     use actingcommand_runtime_database::{DatabaseLocation, RuntimeDatabase};
     use std::collections::BTreeSet;
@@ -5842,31 +5845,46 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
         }),
     )
     .expect("runtime host");
-    let output = Command::new(env!("CARGO_BIN_EXE_actinglab"))
-        .args([
-            "--json",
-            "--instance",
-            "neutral.instance",
-            "--game",
-            "neutral",
-            "--server",
-            "test",
-            "lab",
-            "run",
-            "--zip",
-            package_path.to_str().expect("package path"),
-            "--out",
-            result_path.to_str().expect("result path"),
-        ])
-        .env("ACTINGLAB_CONFIG_PATH", &config_path)
-        .env("ACTINGCOMMAND_RUNTIME_STATE_ROOT", &runtime_root)
-        .env("ACTINGCOMMAND_ADB_PATH", &forbidden_adb)
-        .env_remove("ACTINGLAB_REQUIRE_SESSION_DAEMON")
-        .env_remove("ACTINGLAB_SESSION_STATE_DIR")
-        .env_remove("ACTINGCOMMAND_TEST_FAKE_TOUCH_LOG")
-        .output()
-        .expect("run actinglab lab run");
-    assert!(output.status.success(), "the contained task must complete");
+    let lab_run = |result: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_actinglab"))
+            .args([
+                "--json",
+                "--instance",
+                "neutral.instance",
+                "--game",
+                "neutral",
+                "--server",
+                "test",
+                "lab",
+                "run",
+                "--zip",
+                package_path.to_str().expect("package path"),
+                "--out",
+                result.to_str().expect("result path"),
+            ])
+            .env("ACTINGLAB_CONFIG_PATH", &config_path)
+            .env("ACTINGCOMMAND_RUNTIME_STATE_ROOT", &runtime_root)
+            .env("ACTINGCOMMAND_ADB_PATH", &forbidden_adb)
+            .env_remove("ACTINGLAB_REQUIRE_SESSION_DAEMON")
+            .env_remove("ACTINGLAB_SESSION_STATE_DIR")
+            .env_remove("ACTINGCOMMAND_TEST_FAKE_TOUCH_LOG")
+            .output()
+            .expect("run actinglab lab run")
+    };
+    assert!(
+        lab_run(&result_path).status.success(),
+        "the contained task must complete"
+    );
+    // Workflow #285: a second run, whose frame is stored and never recognized: the device no longer
+    // tells its display's geometry, which the run reads of its first frame before it looks for a page
+    // on it, so it fails there.
+    state.physical_task_geometry.store(false, Ordering::Release);
+    assert!(
+        !lab_run(&root.path().join("unrecognized.zip"))
+            .status
+            .success(),
+        "the contained task must fail"
+    );
 
     // The run's evidence as MCP-6 references its frames: every verified capture frame of the
     // run's request, as `<sequence>:<event_id>:<artifact_id>`.
@@ -5880,77 +5898,107 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
     let events = client
         .query_events(EventQuery::default(), ProjectionProfile::Forensic)
         .expect("Runtime events");
-    let request_id = *events
-        .iter()
-        .find(|event| {
-            event.event_type == EventType::TaskCompleted
-                && matches!(
-                    &event.payload,
-                    ProjectionPayload::Full(payload)
-                        if payload.as_ref().action() == EventAction::RuntimeTaskRun
-                )
-        })
-        .and_then(|event| event.links.request_id())
-        .expect("the contained run's request");
+    let request_ended_by = |terminal: EventType| {
+        *events
+            .iter()
+            .find(|event| {
+                event.event_type == terminal
+                    && matches!(
+                        &event.payload,
+                        ProjectionPayload::Full(payload)
+                            if payload.as_ref().action() == EventAction::RuntimeTaskRun
+                    )
+            })
+            .and_then(|event| event.links.request_id())
+            .expect("the contained run's request")
+    };
+    let request_id = request_ended_by(EventType::TaskCompleted);
     let text = |value: Value| match value {
         Value::String(text) => text,
         other => other.to_string(),
     };
-    let run_events = client
-        .query_events(
-            EventQuery {
-                request_id: Some(request_id),
-                ..EventQuery::default()
-            },
-            ProjectionProfile::Forensic,
-        )
-        .expect("the run's events");
-    let references = run_events
-        .iter()
-        .filter(|event| event.event_type == EventType::ArtifactVerified)
-        .flat_map(|event| {
-            event
-                .artifacts
-                .iter()
-                .filter(|artifact| {
-                    artifact.kind == ArtifactKind::CaptureFrame
-                        && artifact.producer
-                            == actingcommand_contract::ArtifactProducer::CaptureStore
-                })
-                .map(|artifact| {
-                    json!({"ref": format!(
-                        "{}:{}:{}",
-                        event.sequence,
-                        text(json!(event.event_id)),
-                        text(json!(artifact.artifact_id))
-                    )})
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let events_of = |request_id: RequestId| {
+        client
+            .query_events(
+                EventQuery {
+                    request_id: Some(request_id),
+                    ..EventQuery::default()
+                },
+                ProjectionProfile::Forensic,
+            )
+            .expect("the run's events")
+    };
+    let references_of = |run_events: &[ProjectedEvent]| {
+        run_events
+            .iter()
+            .filter(|event| event.event_type == EventType::ArtifactVerified)
+            .flat_map(|event| {
+                event
+                    .artifacts
+                    .iter()
+                    .filter(|artifact| {
+                        artifact.kind == ArtifactKind::CaptureFrame
+                            && artifact.producer
+                                == actingcommand_contract::ArtifactProducer::CaptureStore
+                    })
+                    .map(|artifact| {
+                        json!({"ref": format!(
+                            "{}:{}:{}",
+                            event.sequence,
+                            text(json!(event.event_id)),
+                            text(json!(artifact.artifact_id))
+                        )})
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let run_events = events_of(request_id);
+    let references = references_of(&run_events);
     assert!(!references.is_empty(), "the run kept no frame");
     // Workflow #285: the run and its recognition facts, which are taken out at the end.
-    let run_id = run_events
-        .iter()
-        .find_map(|event| event.links.run_id())
-        .map(|run_id| text(json!(run_id)))
-        .expect("the run's id");
-    let recognitions = run_events
-        .iter()
-        .filter(|event| event.event_type == EventType::TaskRecognitionCompleted)
-        .map(|event| event.sequence)
-        .collect::<Vec<_>>();
+    let run_id_of = |run_events: &[ProjectedEvent]| {
+        run_events
+            .iter()
+            .find_map(|event| event.links.run_id())
+            .map(|run_id| text(json!(run_id)))
+            .expect("the run's id")
+    };
+    let run_id = run_id_of(&run_events);
+    let recognized = |run_events: &[ProjectedEvent]| {
+        run_events
+            .iter()
+            .filter(|event| event.event_type == EventType::TaskRecognitionCompleted)
+            .map(|event| (event.sequence, json!(event.links.frame_id())))
+            .collect::<Vec<_>>()
+    };
+    let (recognitions, recognized_frames): (Vec<u64>, Vec<Value>) =
+        recognized(&run_events).into_iter().unzip();
     assert!(!recognitions.is_empty(), "the run recognized nothing");
-    let evidence = root.path().join("evidence.json");
-    fs::write(
-        &evidence,
-        serde_json::to_vec(&json!({
-            "request_id": request_id,
-            "steps": [{"step_index": 0, "frames": references}]
-        }))
-        .expect("evidence JSON"),
-    )
-    .expect("write evidence");
+    let write_evidence = |name: &str, request_id: RequestId, references: &[Value]| {
+        let evidence = root.path().join(name);
+        fs::write(
+            &evidence,
+            serde_json::to_vec(&json!({
+                "request_id": request_id,
+                "steps": [{"step_index": 0, "frames": references}]
+            }))
+            .expect("evidence JSON"),
+        )
+        .expect("write evidence");
+        evidence
+    };
+    let evidence = write_evidence("evidence.json", request_id, &references);
+    // Workflow #285: the second run, which stored a frame and recognized none.
+    let failed_request = request_ended_by(EventType::TaskFailed);
+    let failed_events = events_of(failed_request);
+    let failed_references = references_of(&failed_events);
+    assert!(!failed_references.is_empty(), "setup: no frame was stored");
+    assert!(
+        recognized(&failed_events).is_empty(),
+        "setup: a frame was recognized"
+    );
+    let failed_evidence = write_evidence("unrecognized.json", failed_request, &failed_references);
     drop(client);
     host.close().expect("close host");
 
@@ -5980,7 +6028,7 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
             .collect::<Vec<_>>(),
     );
 
-    let regression = |package: &Path| {
+    let regression_of = |evidence: &Path, package: &Path| {
         run_actinglab_json(
             &config_path,
             &runtime_root,
@@ -5997,6 +6045,7 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
             ],
         )
     };
+    let regression = |package: &Path| regression_of(&evidence, package);
     let target = |data: &Value, id: &str| {
         data["targets"]
             .as_array()
@@ -6086,6 +6135,49 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
     assert_eq!(members(&same["summary"]), always);
     assert!(same.get("reclaimed").is_none(), "{same}");
 
+    // And so is a run whose frame was stored and never recognized: each frame has no original record,
+    // nothing was compared, and nothing else is said.
+    let unrecognized = || regression_of(&failed_evidence, &package_path);
+    let never = unrecognized();
+    for (frame, reference) in never["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .zip(&failed_references)
+    {
+        assert!(frame["frame_id"].is_string(), "{never}");
+        assert_eq!(
+            frame,
+            &json!({
+                "ref": reference["ref"],
+                "steps": [0],
+                "frame_id": frame["frame_id"],
+                "status": "no_original_record",
+            })
+        );
+    }
+    assert_eq!(never["targets"], json!([]), "{never}");
+    assert_eq!(
+        never["summary"],
+        json!({
+            "records": 0,
+            "compared": 0,
+            "absent": 0,
+            "failed": 0,
+            "original_hits": 0,
+            "hits": 0,
+            "lost": 0,
+            "gained": 0,
+            "disagreements": 0,
+            "error_rate_milli": null,
+            "frames_referenced": failed_references.len(),
+            "frames_replayed": 0,
+            "frames_material_missing": 0,
+            "frames_without_original_record": failed_references.len(),
+        })
+    );
+    assert!(never.get("reclaimed").is_none(), "{never}");
+
     // The run's recognition facts are taken out of the ledger, each sequence recorded as reclaimed.
     // Without a row about the run, nothing says that it ever had one.
     let change = |statement: &str| {
@@ -6118,43 +6210,93 @@ fn rsu1_recognition_regression_replays_the_kept_frames_against_the_original_reco
     assert_eq!(members(&unsaid["summary"]), always);
     assert!(unsaid.get("reclaimed").is_none(), "{unsaid}");
 
-    // With the row: the original records were reclaimed, so many and then; none is called missing.
+    // With a row about each run and every frame's file there: a reclaiming takes no record that names such
+    // a frame, so none was recorded, of the run that recognized none as of the other, and the answer says
+    // beside it what was reclaimed.
     let at_unix_ms = 1_752_147_200_000_u64;
-    change(&format!(
-        "INSERT INTO ledger_reclaimed_runs (run_id,class,state,records,at_unix_ms) VALUES ('{run_id}','observations','done',{},{})",
-        recognitions.len(),
-        (at_unix_ms ^ (1_u64 << 63)) as i64
-    ));
-    let reclaimed = regression(&package_path);
-    every_frame_is(&reclaimed, "original_record_reclaimed");
-    assert_eq!(
-        reclaimed["reclaimed"],
-        json!({"classes": [{
-            "class": "observations",
-            "state": "done",
-            "records": recognitions.len(),
-            "at_unix_ms": at_unix_ms,
-        }]})
-    );
-    let summary = &reclaimed["summary"];
-    assert_eq!(summary["frames_original_record_reclaimed"], frames);
-    assert_eq!(summary["frames_without_original_record"], 0, "{summary}");
-    assert!(
-        summary.get("frames_original_record_not_known").is_none(),
-        "{summary}"
-    );
+    for run_id in [&run_id, &run_id_of(&failed_events)] {
+        change(&format!(
+            "INSERT INTO ledger_reclaimed_runs (run_id,class,state,records,at_unix_ms) VALUES ('{run_id}','observations','done',{},{})",
+            recognitions.len(),
+            (at_unix_ms ^ (1_u64 << 63)) as i64
+        ));
+    }
+    let said = json!({"classes": [{
+        "class": "observations",
+        "state": "done",
+        "records": recognitions.len(),
+        "at_unix_ms": at_unix_ms,
+    }]});
+    let stored = regression(&package_path);
+    every_frame_is(&stored, "no_original_record");
+    assert_eq!(stored["summary"]["frames_without_original_record"], frames);
+    assert_eq!(members(&stored["summary"]), always);
+    assert_eq!(stored["reclaimed"], said);
+    // The run that recognized none is answered as on the ledger with every record, but for `said`.
+    let assert_never = |said: &Value| {
+        let mut expected = never.clone();
+        expected["reclaimed"] = said.clone();
+        assert_eq!(unrecognized(), expected);
+    };
+    assert_never(&said);
 
-    // With a row that does not read: which of the two it is is not known.
-    change("UPDATE ledger_reclaimed_runs SET records=-1");
-    let unread = regression(&package_path);
-    every_frame_is(&unread, "original_record_not_known");
-    assert_eq!(
-        unread["reclaimed"],
-        json!({"classes": [], "unread_code": "ledger_reclaimed_run_unreadable"})
+    // Without the files: of each frame the run recognized the record was reclaimed, so many and then; of
+    // any other the run's capture summary says that none was ever recorded.
+    let files = [&run_events, &failed_events]
+        .into_iter()
+        .flatten()
+        .filter(|event| event.event_type == EventType::ArtifactVerified)
+        .flat_map(|event| &event.artifacts)
+        .filter(|artifact| artifact.kind == ArtifactKind::CaptureFrame)
+        .map(|artifact| runtime_root.join(artifact.object_key().expect("a stored frame's key")))
+        .collect::<BTreeSet<_>>();
+    for file in files {
+        fs::remove_file(file).expect("remove the frame's file");
+    }
+    let frames_are = |data: &Value, status: &str, member: &str| {
+        let rows = data["frames"].as_array().expect("frames");
+        for row in rows {
+            let expected = if recognized_frames.contains(&row["frame_id"]) {
+                status
+            } else {
+                "no_original_record"
+            };
+            assert_eq!(row["status"], expected, "{data}");
+        }
+        let gone = rows.iter().filter(|row| row["status"] == status).count();
+        assert!(gone > 0, "{data}");
+        let mut with_it = always.clone();
+        with_it.insert(member.to_owned());
+        let summary = &data["summary"];
+        assert_eq!(members(summary), with_it, "{data}");
+        assert_eq!(summary[member], gone, "{data}");
+        assert_eq!(
+            summary["frames_without_original_record"],
+            rows.len() - gone,
+            "{data}"
+        );
+        assert_eq!(summary["frames_replayed"], 0, "{data}");
+    };
+    let reclaimed = regression(&package_path);
+    frames_are(
+        &reclaimed,
+        "original_record_reclaimed",
+        "frames_original_record_reclaimed",
     );
-    let summary = &unread["summary"];
-    assert_eq!(summary["frames_original_record_not_known"], frames);
-    assert_eq!(summary["frames_without_original_record"], 0, "{summary}");
+    assert_eq!(reclaimed["reclaimed"], said);
+    assert_never(&said);
+
+    // With a row that does not read it is not known of each frame the run recognized; of any other it is.
+    change("UPDATE ledger_reclaimed_runs SET records=-1");
+    let said = json!({"classes": [], "unread_code": "ledger_reclaimed_run_unreadable"});
+    let unread = regression(&package_path);
+    frames_are(
+        &unread,
+        "original_record_not_known",
+        "frames_original_record_not_known",
+    );
+    assert_eq!(unread["reclaimed"], said);
+    assert_never(&said);
 }
 
 // Workflow #410 item 1 (board #410, approved by Alice 2026-10-15; the 0.12 end). Every observe

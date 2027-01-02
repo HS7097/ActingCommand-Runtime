@@ -60,9 +60,11 @@ impl Reclaimed {
 /// §11.12, "What is not there").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Absent {
-    /// Nothing of the class was reclaimed: there never was one.
+    /// Nothing of the class is gone: there never was one. So it is of a class that was only chosen so far
+    /// (`marked` with 0 records): this was asked after the run was read, so what was missing then was
+    /// missing with every record of it there.
     NeverRecorded,
-    /// The class was reclaimed, or is being: what is missing of it is taken for reclaimed.
+    /// Records of the class were taken out: what is missing of it is taken for one of them.
     Reclaimed,
     /// What the ledger says of the class was not read: it may be either.
     NotKnown,
@@ -71,23 +73,15 @@ pub enum Absent {
 impl Absent {
     /// Which it is of `class` by what is `said` of the run, `None` when nothing is.
     pub fn of(said: Option<&RunReclaimed>, class: ReclaimedClass) -> Self {
-        match said {
-            None => Self::NeverRecorded,
-            Some(said) if said.classes.iter().any(|read| read.class == class) => Self::Reclaimed,
-            Some(said) if said.unread_code.is_some() => Self::NotKnown,
-            Some(_) => Self::NeverRecorded,
+        let Some(said) = said else {
+            return Self::NeverRecorded;
+        };
+        match said.classes.iter().find(|read| read.class == class) {
+            Some(read) if read.records > 0 => Self::Reclaimed,
+            None if said.unread_code.is_some() => Self::NotKnown,
+            Some(_) | None => Self::NeverRecorded,
         }
     }
-}
-
-/// Whether records of `class` are known to be gone of the run of which this is `said`: not when it was
-/// only chosen so far, and not when that was not read.
-pub fn taken_out(said: Option<&RunReclaimed>, class: ReclaimedClass) -> bool {
-    said.is_some_and(|said| {
-        said.classes
-            .iter()
-            .any(|read| read.class == class && read.records > 0)
-    })
 }
 
 /// What the Runtime's ledger says of the reclaiming of the records of `runs`, each of them once, read
