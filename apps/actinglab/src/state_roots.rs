@@ -57,11 +57,12 @@ fn unlocated(outcome: &Outcome) -> CliError {
 /// SQLite check the whole database file and keeps every record in memory, and the root these
 /// commands are given is the one a Runtime recorded on. A ledger whose files are longer than
 /// `limit_bytes` together is refused with nothing opened: `state_database_whole_read_too_large`, its
-/// outcome (the bytes and the limit) in the details. A measure that fails is `unreadable`'s, as an
-/// opening that fails is.
+/// outcome (the bytes and the limit) in the details and `instead`, what the command's caller can do,
+/// at the end of its message. A measure that fails is `unreadable`'s, as an opening that fails is.
 pub(super) fn admit_whole_ledger(
     root: &Path,
     limit_bytes: u64,
+    instead: &str,
     unreadable: impl FnOnce(GlobalLedgerError) -> CliError,
 ) -> CliOutcome<()> {
     GlobalLedger::admit_whole_read(root, limit_bytes).map_err(|error| {
@@ -74,8 +75,8 @@ pub(super) fn admit_whole_ledger(
             format!(
                 "--state-root {}: {}; the ledger is too long for this command: it checks the whole \
                  database file and keeps every record in memory, which would take the disk and the \
-                 memory from a Runtime running on the same machine; nothing was opened, and only a \
-                 state root of a shorter history can be read",
+                 memory from a Runtime running on the same machine; nothing was opened, and \
+                 {instead}",
                 root.display(),
                 error.detail().unwrap_or_default()
             ),

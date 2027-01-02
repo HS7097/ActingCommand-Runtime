@@ -124,7 +124,8 @@ pub(super) fn run_within(args: &[String], limit_bytes: u64) -> CliOutcome<Value>
     let unreadable = |error: GlobalLedgerError| {
         CliError::package_invalid(format!("resource restore ledger: {error}"))
     };
-    admit_whole_ledger(&root, limit_bytes, unreadable)?;
+    let instead = "only a state root of a shorter history can be read";
+    admit_whole_ledger(&root, limit_bytes, instead, unreadable)?;
     // Workflow #375 R5b: each artifact is verified separately. A file that does not exist (a
     // frame deleted by hand) skips its request, which is listed as a gap; any other artifact
     // failure still fails the restore.

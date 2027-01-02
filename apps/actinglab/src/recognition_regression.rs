@@ -329,7 +329,12 @@ fn read_kept_frames(
     };
     let unreadable =
         |error: GlobalLedgerError| ledger_failure(format!("the ledger cannot be read: {error}"));
-    admit_whole_ledger(root, limit_bytes, unreadable)?;
+    let instead = "only a state root of a shorter history can be read; for a run this one holds, \
+                   write each frame the evidence names to a file with actinglab material <ref> \
+                   --out <directory>, which its Runtime answers, then read the package's targets \
+                   on that file offline with actinglab recognize --scene <file>, and compare them \
+                   with what the evidence's steps recorded";
+    admit_whole_ledger(root, limit_bytes, instead, unreadable)?;
     // Only a segment root calls the verifier: a frame deleted by hand stays unrecorded, any
     // other artifact failure fails the reading.
     let mut artifact_failure = None;

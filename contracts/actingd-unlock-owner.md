@@ -177,7 +177,9 @@ what it left:
   holds the lock), and the first one's release is what counts. `false` beside
   `owner_unlock_not_required` says that there was nothing to release;
 - `owner_lock`: the lock as it is when the row answers, `locked`, `unlocked` or `missing`; `null`, with
-  the failure as `owner_journal_unread`, when it cannot be read.
+  the failure as `owner_journal_unread`, when it cannot be read. `locked` beside `released` `true`
+  says that another process, such as a Runtime the watchdog started, has taken the lock since the
+  release: look at `actinglab status` first, and do not start the Runtime.
 
 A failure actingd reported is the answer's outcome. Without a report the outcome is
 `install_command_refused` with `install_refusal` `unlock_unanswered` and the state root as `path`, and
