@@ -1686,7 +1686,16 @@ impl HostShared {
         // Outside the fact write gate and outside any device session, on the control's key; the
         // per-instance admission guard stays held so no keyless observe meets the changing
         // emulator.
-        let mut controlled = match already_up.and_then(|read| started_already(resolved, read)) {
+        let started = already_up.and_then(|read| started_already(resolved, read));
+        // Since 0.12.205: a Start that found its emulator up sent no launch, and its
+        // `command.validated` says so; it is no start of an emulator to whoever counts those
+        // (`observe_pacing_emulator_start`).
+        let effect = if started.is_some() {
+            EffectDisposition::NotPerformed
+        } else {
+            EffectDisposition::Performed
+        };
+        let mut controlled = match started {
             Some(started) => Ok(started),
             None => self
                 .execution()?
@@ -1846,22 +1855,26 @@ impl HostShared {
         };
         // Since 0.12.200: the read that found the started emulator ready names it too. One that is not
         // the instance's is bound to nothing and prepared for nothing; it is left running, as what it
-        // runs is not the instance's to end.
-        if action != EmulatorInstanceAction::Stop && outcome.instance_name.is_some() {
+        // runs is not the instance's to end. Since 0.12.205 one that came up late (`launch_err_code`)
+        // needs its name: without one no port of it is bound or asked, as in every read of such a
+        // status (`emulator_status.rs`), and a later read that names it finds it running.
+        if action != EmulatorInstanceAction::Stop
+            && (outcome.instance_name.is_some() || outcome.launch_err_code != 0)
+        {
             let refusal = match self.judge_emulator_ready(
                 instance_id,
                 &resolved.instance_alias,
                 &mut outcome,
             )? {
                 EmulatorNameVerdict::Other(refusal) => Some(no_own_emulator(instance_id, *refusal)),
-                EmulatorNameVerdict::Unsettled(detail) => {
+                EmulatorNameVerdict::Unread(detail) | EmulatorNameVerdict::Unsettled(detail) => {
                     Some(super::emulator_name::name_read_refusal(
                         instance_id,
                         &resolved.instance_alias,
                         detail,
                     ))
                 }
-                EmulatorNameVerdict::Its | EmulatorNameVerdict::Unread(_) => None,
+                EmulatorNameVerdict::Its => None,
             };
             if let Some(refusal) = refusal {
                 return Err(self.control_failed(
@@ -1988,11 +2001,7 @@ impl HostShared {
             OriginModule::Runtime,
             EventActor::Runtime,
             links.clone(),
-            CommandPayloadDraft::validated(
-                event_action,
-                EffectDisposition::Performed,
-                AuditInput::new(),
-            ),
+            CommandPayloadDraft::validated(event_action, effect, AuditInput::new()),
         )?;
         let terminal_event = terminal(&validated);
         if action != EmulatorInstanceAction::Stop {

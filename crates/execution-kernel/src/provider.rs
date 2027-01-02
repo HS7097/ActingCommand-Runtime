@@ -2083,6 +2083,10 @@ pub struct ProviderDiscoveredInstance {
     /// Present while `running`; otherwise only when reported.
     pub adb_port: Option<u16>,
     pub running: bool,
+    /// Since 0.12.205: the vendor's tool denies that Android started although its own state says that
+    /// the start finished and gives an ADB port
+    /// (`actingcommand_device::DiscoveredMumuInstance::denied_although_started`); `running` is false.
+    pub denied_although_started: bool,
     pub android_version: Option<String>,
 }
 

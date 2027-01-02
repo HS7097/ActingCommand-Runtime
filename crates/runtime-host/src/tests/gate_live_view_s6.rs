@@ -3549,6 +3549,7 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
                     adb_host: Some("127.0.0.1".to_owned()),
                     adb_port: Some(shifted),
                     running: true,
+                    denied_although_started: false,
                     android_version: None,
                 }],
             },

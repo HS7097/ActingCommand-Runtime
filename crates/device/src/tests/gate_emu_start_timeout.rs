@@ -11,10 +11,13 @@ use crate::discovery::DeviceDiscoveryProcess;
 use crate::mumu_manager::{
     DeviceProcessPresence, EmulatorControlOutcome, EmulatorControlResult, InstanceState,
     MUMU_MANAGER_STATE_WAIT_START, MUMU_MANAGER_STATE_WAIT_STOP, MumuControlOutput,
-    MumuManagerRunner, control_instance_with,
+    MumuManagerRunner, MumuManagerSource, MumuManagerVersion, ResolvedMumuManager,
+    control_instance_with, parse_instance, parse_instance_document,
 };
 use crate::{DeviceError, DeviceResult};
 use actingcommand_contract::EmulatorInstanceAction;
+use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// The code the vendor's tool notes at its own bound of a launch.
@@ -267,5 +270,88 @@ fn emu_start_timeout_an_answer_contradicts_itself_only_with_every_member() {
         },
     ] {
         assert!(!state.started_despite_launch_error(), "{state:?}");
+    }
+}
+
+/// The tool's own answer for one index, with the members it gives for a started instance: one that came
+/// up after the tool had given its launch up, with the two error codes as given.
+fn answer(error_code: i64, launch_err_code: i64) -> Value {
+    json!({
+        "index": "0",
+        "name": "fixture",
+        "is_process_started": true,
+        "is_android_started": false,
+        "player_state": "start_finished",
+        "error_code": error_code,
+        "launch_err_code": launch_err_code,
+        "launch_err_msg": "",
+        "launch_time": 1,
+        "adb_host_ip": "127.0.0.1",
+        "adb_port": PORT,
+        "pid": 1
+    })
+}
+
+// The answer has two members for an error, and which of them carries the tool's launch time-out was not
+// observed: in either one it is the instance's launch error, in both shapes of the document. Another
+// `error_code` is none, as before. Goes red when one of the two members is not read, which leaves an
+// instance that came up late taken as off.
+#[test]
+fn emu_start_timeout_the_tools_code_counts_in_either_member_of_the_answer() {
+    for (error_code, launch_err_code, carried) in [
+        (0, 0, 0),
+        (TOOL_TIMEOUT, 0, TOOL_TIMEOUT),
+        (0, TOOL_TIMEOUT, TOOL_TIMEOUT),
+        (TOOL_TIMEOUT, TOOL_TIMEOUT, TOOL_TIMEOUT),
+        (3, 0, 0),
+        (0, 3, 3),
+    ] {
+        let flat = answer(error_code, launch_err_code);
+        for document in [json!({ "0": flat }), flat] {
+            let state = parse_instance_document(&document, 0).expect("a readable answer");
+            assert_eq!(state.launch_err_code, carried, "{document}");
+            assert_eq!(state.instance_name.as_deref(), Some("fixture"));
+            assert_eq!(state.adb_port, Some(PORT));
+            assert_eq!(
+                state.started_despite_launch_error(),
+                carried != 0,
+                "{document}"
+            );
+        }
+    }
+}
+
+// A listing of every instance tells the same denial by the tool's own finished start and the port; one
+// that runs, is still starting or has no port is as the tool says.
+#[test]
+fn emu_start_timeout_a_listing_tells_an_instance_the_tool_denies() {
+    let manager = ResolvedMumuManager {
+        install_root: PathBuf::from("C:/fixture"),
+        mumu_manager_path: PathBuf::from("C:/fixture/MuMuManager.exe"),
+        adb_path: PathBuf::from("C:/fixture/adb.exe"),
+        source: MumuManagerSource::ExplicitRoot,
+        registry_display_version: None,
+    };
+    let with = |member: &str, value: Value| {
+        let mut entry = answer(0, 0);
+        entry[member] = value;
+        entry
+    };
+    for (entry, denied) in [
+        (answer(0, 0), true),
+        (answer(0, TOOL_TIMEOUT), true),
+        (with("is_android_started", json!(true)), false),
+        (with("player_state", json!("starting_rom")), false),
+        (with("adb_port", Value::Null), false),
+    ] {
+        let listed = parse_instance(
+            Some("0"),
+            entry.as_object().expect("an entry"),
+            &manager,
+            MumuManagerVersion::parse("6.5.7.0").expect("version"),
+            &["info", "-v", "all"],
+        )
+        .expect("a listed instance");
+        assert_eq!(listed.denied_although_started(), denied, "{entry}");
     }
 }

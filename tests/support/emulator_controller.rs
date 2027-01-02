@@ -43,7 +43,9 @@ pub enum ScriptedControl {
     /// A confirmed Start, running on `adb_port` (`None`: running without a reported port).
     Running { adb_port: Option<u16> },
     /// Since 0.12.205: a Start that came up on `adb_port` after the vendor's tool had given its launch
-    /// up with `launch_err_code`, which the tool still carries.
+    /// up with `launch_err_code`, which the tool still carries. Its answer names the emulator a
+    /// discovery binds the instance to (`placed`) unless the test scripted another name for it
+    /// (`script_ready_name`) or none (`script_ready_unnamed`).
     RunningLate { adb_port: u16, launch_err_code: i64 },
     /// A failure at the device stage `stage`, with the vendor exit code (`None`: the vendor
     /// command did not run), the last observation and a Stop's process check.
@@ -78,7 +80,8 @@ struct Script {
     identities: VecDeque<InstanceState>,
     /// Since 0.12.205: the ports ADB was asked at for a status that contradicts itself.
     reported_probes: Vec<u16>,
-    ready_name: Option<&'static str>,
+    /// What the next successful Start's answer names, when the test scripted it.
+    ready_name: Option<ScriptedName>,
     stop: VecDeque<ScriptedControl>,
     start: VecDeque<ScriptedControl>,
     restart: VecDeque<ScriptedControl>,
@@ -245,7 +248,23 @@ impl FakeEmulatorController {
     /// The name the next successful Start reports at readiness, independently of the
     /// pre-command and confirmation reads.
     pub fn script_ready_name(&self, name: &'static str) {
-        self.lock().ready_name = Some(name);
+        self.lock().ready_name = Some(ScriptedName::Named(name));
+    }
+
+    /// Since 0.12.205: the next successful Start's answer names no emulator at readiness.
+    pub fn script_ready_unnamed(&self) {
+        self.lock().ready_name = Some(ScriptedName::Unnamed);
+    }
+
+    /// The name a successful Start reports at readiness: the scripted one, taken once, or
+    /// `otherwise`.
+    fn ready_name(&self, otherwise: Option<&'static str>) -> Option<String> {
+        let name = match self.lock().ready_name.take() {
+            Some(ScriptedName::Named(name)) => Some(name),
+            Some(ScriptedName::Unnamed | ScriptedName::Silent) => None,
+            None => otherwise,
+        };
+        name.map(str::to_owned)
     }
 
     /// Since 0.12.205: the next read made for the name answers this whole state.
@@ -378,7 +397,7 @@ impl FakeEmulatorController {
                 player_state: None,
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: None,
-                instance_name: self.lock().ready_name.take().map(str::to_owned),
+                instance_name: self.ready_name(None),
             }),
             ScriptedControl::RunningLate {
                 adb_port,
@@ -394,7 +413,7 @@ impl FakeEmulatorController {
                 player_state: Some("start_finished".to_owned()),
                 elapsed_ms: SCRIPTED_CONFIRMED_MS,
                 device_process_present: None,
-                instance_name: self.lock().ready_name.take().map(str::to_owned),
+                instance_name: self.ready_name(Some(self.placed().1)),
             }),
             ScriptedControl::Failed {
                 stage,

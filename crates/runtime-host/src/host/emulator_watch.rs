@@ -300,6 +300,15 @@ impl EmulatorWatch {
         self.contradicted.get(&instance_id) == Some(&true)
     }
 
+    /// Since 0.12.205: every instance [`Self::contradicted_running`] is true of.
+    pub(super) fn contradicted_instances_running(&self) -> BTreeSet<InstanceId> {
+        self.contradicted
+            .iter()
+            .filter(|(_, running)| **running)
+            .map(|(instance_id, _)| *instance_id)
+            .collect()
+    }
+
     /// Since 0.12.200: a read of the number of `instance_id` failed, whoever made it; whether it is the
     /// first of its streak.
     pub(super) fn note_unread(&mut self, instance_id: InstanceId) -> bool {

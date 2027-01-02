@@ -3203,6 +3203,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 .instances
                 .into_iter()
                 .map(|instance| ProviderDiscoveredInstance {
+                    denied_although_started: instance.denied_although_started(),
                     instance_index: instance.instance_index,
                     instance_name: instance.instance_name,
                     adb_host: instance.adb_host,

@@ -37,7 +37,8 @@
 //! - **Not known.** No answer, an answer without a name and two answers that disagree say nothing:
 //!   what was concluded last stands, held or not, and one warning per streak says so
 //!   (`emulator_state_read_failed`). An unconfirmed different name refuses this attempt only.
-//!   A watch claim needs a name even when the tool otherwise answered.
+//!   A watch claim needs a name even when the tool otherwise answered, and (since 0.12.205) so does a
+//!   start that came up late under the tool's launch error: without one it is refused, bound to nothing.
 //! - **Ended** by the name coming back, at any of those reads; by a change of the entry's emulator,
 //!   whose registration replaces this one whole; or by a person who says that this emulator is the one
 //!   under its new name ([`HostShared::accept_emulator_name`], `emu selfcheck --accept-name`), which

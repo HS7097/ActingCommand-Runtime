@@ -142,6 +142,7 @@ fn nine1_the_status_shows_each_emulator_as_the_runtime_last_read_it() {
         adb_host: adb_port.map(|_| "127.0.0.1".to_owned()),
         adb_port,
         running: adb_port.is_some(),
+        denied_although_started: false,
         android_version: None,
     };
     let provider = FakeProvider::from_entries([

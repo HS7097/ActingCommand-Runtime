@@ -66,10 +66,11 @@ pub const MUMU_MANAGER_PROCESS_LIST_INTERVAL: Duration = Duration::from_secs(5);
 /// 10 s (the last listing) = 200 s.
 pub const MUMU_MANAGER_PROCESS_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const MUMU_MANAGER_STATE_POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Since 0.12.205: the `launch_err_code` the vendor's tool notes when a launch passed the tool's own
-/// bound of about 30 s. It ends no launch: the virtual machine goes on coming up. So a Start goes on
-/// waiting too, to the end of its one wait (`MUMU_MANAGER_STATE_WAIT_START`), which leaves it about
-/// 90 s after the tool's bound. Every other launch error ends a Start at once.
+/// Since 0.12.205: the code the vendor's tool notes, in `launch_err_code` or `error_code`
+/// ([`launch_error_of`]), when a launch passed the tool's own bound of about 30 s. It ends no launch:
+/// the virtual machine goes on coming up. So a Start goes on waiting too, to the end of its one wait
+/// (`MUMU_MANAGER_STATE_WAIT_START`), which leaves it about 90 s after the tool's bound. Every other
+/// launch error ends a Start at once.
 const MUMU_LAUNCH_TIMEOUT_ERR_CODE: i64 = -30105;
 /// Since 0.12.205: the `player_state` of an instance whose start finished.
 const MUMU_PLAYER_STATE_START_FINISHED: &str = "start_finished";
@@ -203,6 +204,19 @@ pub struct DiscoveredMumuInstance {
     /// `android_version`, trimmed and otherwise opaque; `None` when absent, not a string or blank.
     pub android_version: Option<String>,
     pub mumu_version: MumuManagerVersion,
+}
+
+impl DiscoveredMumuInstance {
+    /// Since 0.12.205: the tool denies that Android started although its own `player_state` says that
+    /// the start finished and the ADB port is there: what a listing tells of
+    /// [`InstanceState::started_despite_launch_error`]. The launch error itself is read from the answer
+    /// for one index alone, so this says nothing of whether the instance runs: who reads it goes by
+    /// what ADB answered for such a status.
+    pub fn denied_although_started(&self) -> bool {
+        !self.running
+            && self.adb_port.is_some()
+            && self.player_state.as_deref() == Some(MUMU_PLAYER_STATE_START_FINISHED)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,6 +845,8 @@ pub struct InstanceState {
     pub android_started: bool,
     pub adb_port: Option<u16>,
     pub player_state: Option<String>,
+    /// The launch error the answer carries, 0 for none: its `launch_err_code`, or, since 0.12.205, the
+    /// tool's launch time-out when its `error_code` carries that instead.
     pub launch_err_code: i64,
     pub launch_err_msg: String,
     /// Since 0.12.200: the name the vendor tool gives the instance of the index, under the bounds a
@@ -1573,6 +1589,7 @@ fn parse_instance_state(
             .as_i64()
             .ok_or_else(|| invalid("launch_err_code", "an integer", value))?,
     };
+    let launch_err_code = launch_error_of(entry, launch_err_code);
     let launch_err_msg = match entry.get("launch_err_msg") {
         None | Some(serde_json::Value::Null) => String::new(),
         Some(value) => value
@@ -1600,6 +1617,22 @@ fn parse_instance_state(
         launch_err_msg,
         instance_name,
     })
+}
+
+/// Since 0.12.205: the launch error of an instance's `entry`, whose `launch_err_code` is
+/// `launch_err_code`. The answer for one index has two members for an error, `launch_err_code` and
+/// `error_code` (both 0 while nothing is wrong), and which of them carries the tool's launch time-out
+/// was not observed: either one does. Any other `error_code` is not read, as before.
+fn launch_error_of(
+    entry: &serde_json::Map<String, serde_json::Value>,
+    launch_err_code: i64,
+) -> i64 {
+    let error_code = entry.get("error_code").and_then(serde_json::Value::as_i64);
+    if error_code == Some(MUMU_LAUNCH_TIMEOUT_ERR_CODE) {
+        MUMU_LAUNCH_TIMEOUT_ERR_CODE
+    } else {
+        launch_err_code
+    }
 }
 
 /// #402 HS-3 (design HS-M §4.1): the `state` that `control -v <index> app info -pkg <package>`

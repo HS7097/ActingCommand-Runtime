@@ -13,12 +13,14 @@
 //! - **After the name, never before** (`emulator_name.rs`). A caller settles an answer only once
 //!   [`HostShared::judge_emulator_state`] or [`HostShared::check_emulator_identity`] found it to be of
 //!   the instance's own emulator. One without a name, or of another emulator, is left as it is: no port
-//!   of an emulator that is not known to be the instance's is asked for anything.
+//!   of an emulator that is not known to be the instance's is asked for anything. A start that came up
+//!   late is no exception: without its name it ends refused, and no port of it is bound.
 //! - **ADB decides** ([`HostShared::settle_emulator_status`]): one probe at the port the answer gives, as
 //!   the ADB baseline's are, within [`REPORTED_ADB_PROBE`]. Answered, the emulator is on and the caller
 //!   goes on with `android_started` true; silent, it is as the tool says. The watch's polls, a self-check's
 //!   first read, a claim's last read before its start or recognition, the read before a start is sent and
-//!   the one after a failed control ask so. A window asks nothing of its own and goes by what these found.
+//!   the one after a failed control ask so. A window and a person's discovery
+//!   ([`discovered_running`]) ask nothing of their own and go by what these found.
 //! - **Said once** ([`HostShared::note_contradicted_status`]): `emulator_status_contradictory` (warning)
 //!   under the instance and as a report line, once for as long as the tool goes on so and ADB's answer
 //!   stays the same. A consistent answer, or a stop that worked, ends the stretch.
@@ -26,6 +28,7 @@
 use super::*;
 use crate::InstanceState;
 use crate::codes::{EmulatorWatchLocation, HostCode, HostLocation};
+use actingcommand_contract::RuntimeDiscoveredInstance;
 use actingcommand_contract::outcome::Outcome;
 
 /// Where the stretches are kept: beside the watch's own.
@@ -125,4 +128,31 @@ impl HostShared {
             None => Ok(false),
         }
     }
+
+    /// The instances whose status contradicted itself and whose ADB answered when that was last
+    /// settled: what an on-demand discovery, which holds neither admission nor key, goes by
+    /// ([`discovered_running`]). Read before the registry is locked.
+    pub(super) fn contradicted_instances_running(&self) -> RuntimeHostResult<BTreeSet<InstanceId>> {
+        Ok(lock(&self.emulator_watch, AT)?.contradicted_instances_running())
+    }
+}
+
+/// Since 0.12.205: whether the emulator a discovery `listed` under the number of `instance` runs, as a
+/// status read judges it: as the tool says, but that one the tool denies although its own state says
+/// that the start finished (`denied`) runs when it has the name the instance's own is to have and its
+/// ADB answered when last asked (`answered`).
+pub(super) fn discovered_running(
+    instance: &RegisteredInstance,
+    listed: &RuntimeDiscoveredInstance,
+    denied: bool,
+    answered: &BTreeSet<InstanceId>,
+) -> bool {
+    listed.running
+        || (denied
+            && answered.contains(&instance.instance_id())
+            && instance
+                .adb_endpoint
+                .as_ref()
+                .and_then(ResolvedInstanceEndpoint::discovered_binding)
+                .is_some_and(|binding| binding.instance_name() == listed.instance_name))
 }

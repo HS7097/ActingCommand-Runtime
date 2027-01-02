@@ -39,6 +39,7 @@ fn ao4_c_status_reads_append_no_record_and_name_the_committed_head() {
                         adb_host: None,
                         adb_port: None,
                         running: false,
+                        denied_although_started: false,
                         android_version: None,
                     }],
                 }),
