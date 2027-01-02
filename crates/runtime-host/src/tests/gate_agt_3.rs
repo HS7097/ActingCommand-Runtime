@@ -11,6 +11,7 @@
 
 use super::gate_513_hot2::{MIB, Volumes, pair};
 use super::gate_agt_2::{delivering, rows, section, step};
+use super::instance_workers::all_events;
 use super::*;
 use crate::agent_wake::rows::WakeRow;
 use crate::codes::{ApplicationSwitchStep, HostCode, IdleCode, PersonRequiredCode, RealtimeCode};
@@ -511,6 +512,13 @@ fn nothing_is_recorded_written_or_sent_until_a_rule_names_a_kind() {
         }
         assert!(forward.sends().is_empty(), "configured: {configured}");
         assert_eq!(wake_facts(&host), Vec::new(), "configured: {configured}");
+        // The ledger of both starts has no word of a wake either: none sent, held back or failed.
+        let said = all_events(&host)
+            .iter()
+            .filter_map(|event| event.payload().outcome())
+            .filter(|outcome| outcome.code().as_str().starts_with("agent_"))
+            .count();
+        assert_eq!(said, 0, "configured: {configured}");
         assert!(
             !bed.root.path().join("agent-wakes").exists(),
             "configured: {configured}"
