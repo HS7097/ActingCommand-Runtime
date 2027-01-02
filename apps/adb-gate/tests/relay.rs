@@ -330,7 +330,7 @@ fn a_program_on_no_list_is_refused_at_its_first_question() {
         send(&client, &framed("host:transport:SERIAL01"));
         let text = failure(&client);
         assert!(text.contains("refused"), "{text}");
-        assert!(text.contains("device registration"), "{text}");
+        assert!(text.contains("managed by ActingCommand"), "{text}");
         assert!(!text.contains("SERIAL01"), "{text}");
     }
     assert!(server.connections.try_recv().is_err());
