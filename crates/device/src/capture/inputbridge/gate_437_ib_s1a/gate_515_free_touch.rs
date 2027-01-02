@@ -158,6 +158,7 @@ fn free_touch_f2_an_answer_of_its_thirteen_members_reads() {
             height: 1080,
             rotation: 1,
             max_pointers: 10,
+            display_id: Some(0),
         }))
     );
 }

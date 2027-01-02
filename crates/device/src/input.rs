@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::{DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome, DeviceResult};
-use actingcommand_contract::{FencedWrite, MAX_INPUT_DURATION_MS, MAX_PATH_DRAG_POINTS};
+use actingcommand_contract::{
+    FencedWrite, InputAction, MAX_INPUT_DURATION_MS, MAX_PATH_DRAG_POINTS,
+};
 use serde::{Deserialize, Serialize};
 
 pub const SEGMENTED_SWIPE_HORIZONTAL_DURATION_MS: u64 = 200;
@@ -395,6 +397,75 @@ pub struct InputFrameShape {
     pub rotation: Option<actingcommand_contract::CaptureRotation>,
 }
 
+/// Since 0.12.206 (`contracts/device-binding.md`, "A press on a named screen"): the screen an
+/// input that rests on no frame is for: the device's main display, of this width and height in
+/// pixels and, when its caller was told one, this rotation. [`InputBackend::press_on_screen`]
+/// reads the screen just before the press and presses on no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputScreen {
+    pub width: u32,
+    pub height: u32,
+    pub rotation: Option<actingcommand_contract::CaptureRotation>,
+}
+
+/// Since 0.12.206: the screen an input backend's presses land on, as it read it just now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputScreenState {
+    pub width: u32,
+    pub height: u32,
+    /// `None` from a backend that reads none (the Nemu input).
+    pub rotation: Option<actingcommand_contract::CaptureRotation>,
+    /// The display the presses land on, by the number the backend gives it (Nemu's own, or
+    /// Android's from a handset's InputBridge); `None` when it named none.
+    pub display_id: Option<u32>,
+    /// Whether it is the device's main display, the one its video shows. A display the backend did
+    /// not name is not taken for it.
+    pub main_display: bool,
+}
+
+/// Since 0.12.206: in what the screen read just before a press is not the one the press is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputScreenPart {
+    /// The presses land on another display than the main one, or on one the backend did not name.
+    Display,
+    Size,
+    Rotation,
+}
+
+/// Since 0.12.206: why a press on a named screen pressed nothing: the part that differs, and the
+/// screen as it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputScreenChange {
+    pub part: InputScreenPart,
+    pub now: InputScreenState,
+}
+
+impl InputScreen {
+    /// In what `now` is not this screen; `None` when it is. Of several parts the first: on another
+    /// display neither the size nor the rotation says anything of this one. A rotation asked for
+    /// is held against what was read, so one that was not read differs.
+    pub fn changed(self, now: InputScreenState) -> Option<InputScreenChange> {
+        let part = if !now.main_display {
+            InputScreenPart::Display
+        } else if (now.width, now.height) != (self.width, self.height) {
+            InputScreenPart::Size
+        } else if self.rotation.is_some() && now.rotation != self.rotation {
+            InputScreenPart::Rotation
+        } else {
+            return None;
+        };
+        Some(InputScreenChange { part, now })
+    }
+}
+
+/// Since 0.12.206: the refusal, before anything is sent, of an input on a named screen that the
+/// backend does not perform so: every input but a tap, a long tap and a swipe, and all of them on
+/// a backend that reads no screen.
+pub fn screen_press_unsupported() -> DeviceError {
+    DeviceError::transient("the selected input backend performs no such input on a named screen")
+        .with_input_unsupported()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputSelectionContext {
     pub backend: crate::TouchBackendName,
@@ -429,6 +500,30 @@ pub trait InputBackend {
     /// Runtime committed), handed over just before that input. Only a backend that presses only on
     /// the screen such a frame shows keeps it (for that input alone); every other ignores it.
     fn rest_on(&mut self, _frame: Option<InputFrameShape>) {}
+
+    /// Since 0.12.206: the screen the backend's presses land on now, asked of the device; nothing
+    /// is pressed. A backend that reads none refuses ([`screen_press_unsupported`]).
+    fn read_screen(&mut self) -> DeviceResult<InputScreenState> {
+        Err(screen_press_unsupported())
+    }
+
+    /// Since 0.12.206: the tap, long tap or swipe `action` on the screen `screen` names, with no
+    /// frame behind it (`context` carries none), under the Runtime's check. The screen is read
+    /// once more just before the press. Another one presses nothing and leaves the backend open,
+    /// holding nothing ([`DeviceError::with_input_screen_change`]); so does one the device itself
+    /// says changed between that read and the press, with no screen read to tell
+    /// ([`DeviceError::with_input_unsupported`] alone, the backend's own cause beside). A backend
+    /// that presses on no named screen, and every other input, is refused before anything is sent
+    /// ([`screen_press_unsupported`]).
+    fn press_on_screen(
+        &mut self,
+        _witness: &FencedWrite,
+        _action: &InputAction,
+        _screen: InputScreen,
+        _context: &crate::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        Err(screen_press_unsupported())
+    }
 
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()>;
 

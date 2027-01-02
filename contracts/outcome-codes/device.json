@@ -1971,6 +1971,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "Close the selected input backend under the supplied close authority and collect its resource disposition."
+    },
+    "input_screen": {
+      "owner": "device",
+      "layer": "device",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Ask the selected input backend, before a window presses through it, which screen its presses land on now: its size, its rotation where the backend reads one and whether it is the main display. Nothing is pressed."
     }
   }
 }

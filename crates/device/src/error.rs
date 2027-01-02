@@ -754,6 +754,9 @@ struct StoredDeviceEvidence {
     /// Workflow #463 KB-1 fix round 1 (R2): the backend refused the input before it sent
     /// anything, because it does not perform it.
     input_unsupported: bool,
+    /// Since 0.12.206: in what the screen read just before a press was not the one the press was
+    /// for, when that refused it.
+    input_screen_change: Option<crate::InputScreenChange>,
     /// Workflow #479 F-2: the registry refused the operation before anything was opened, because
     /// this build has no backend for it on the instance's device system (an iOS handset).
     device_system_unsupported: bool,
@@ -1092,6 +1095,26 @@ impl DeviceError {
         self.evidence
             .as_deref()
             .is_some_and(|evidence| evidence.input_unsupported)
+    }
+
+    /// Since 0.12.206: this error as the refusal of a press on a named screen
+    /// ([`crate::InputBackend::press_on_screen`]) because the screen read just before it is another
+    /// one (`change`). Nothing was pressed and the backend stays open, so it is refused as an input
+    /// the backend does not perform is ([`Self::with_input_unsupported`]): the session and its
+    /// lease go on.
+    pub fn with_input_screen_change(mut self, change: crate::InputScreenChange) -> Self {
+        self.evidence
+            .get_or_insert_with(Default::default)
+            .input_screen_change = Some(change);
+        self.with_input_unsupported()
+    }
+
+    /// Since 0.12.206: in what the screen was not the one the press this error refused was for,
+    /// when that refused it ([`Self::with_input_screen_change`]).
+    pub fn input_screen_change(&self) -> Option<crate::InputScreenChange> {
+        self.evidence
+            .as_deref()
+            .and_then(|evidence| evidence.input_screen_change)
     }
 
     /// ISO-2b (#419 R1, ISO-M row E08): an input that its operation check

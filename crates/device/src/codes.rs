@@ -738,6 +738,8 @@ actingcommand_contract::outcome_locations! {
         InputText => "input_text",
         InputReset => "input_reset",
         InputClose => "input_close",
+        /// Since 0.12.206: reading, through an input backend, the screen its presses land on.
+        InputScreen => "input_screen",
     }
 }
 

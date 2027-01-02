@@ -16,9 +16,10 @@ use actingcommand_contract::{
 use actingcommand_device::{
     CaptureBackend, DeviceCloseAuthority, DeviceError, DeviceResourceClosePhase,
     DeviceResourceKind, DeviceResourceQuiescence, DeviceResult, DragWithPauseAndBrakeAction, Frame,
-    InputBackend, InputExecutionContext, InputOperationCheck, NemuFrameGeometry, NemuInputSupport,
-    NemuSessionBackends, PathDragAction, PreparedSegmentedSwipePlan, SegmentedSwipeAction,
-    prepare_drag_with_pause_and_brake, prepare_path_drag, prepare_segmented_swipe,
+    InputBackend, InputExecutionContext, InputOperationCheck, InputScreen, InputScreenState,
+    NemuFrameGeometry, NemuInputSupport, NemuSessionBackends, PathDragAction,
+    PreparedSegmentedSwipePlan, SegmentedSwipeAction, prepare_drag_with_pause_and_brake,
+    prepare_path_drag, prepare_segmented_swipe, screen_press_unsupported,
     segmented_swipe_capability_error,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -34,6 +35,9 @@ mod gate_463_kb1;
 // Workflow #515 S2a: every capture after an input is bounded by it; a backend's own opens stay.
 #[cfg(test)]
 mod gate_515_s2a;
+// Since 0.12.206: the input backend opened alone and its screen read, and a press on that screen.
+#[cfg(test)]
+mod gate_screen_press;
 
 const SESSION_CHANNEL_CAPACITY: usize = 8;
 
@@ -287,6 +291,16 @@ pub struct ExecutionInputOutcome {
     pub recovery: Option<actingcommand_contract::AdbTargetRecovery>,
 }
 
+/// Since 0.12.206: the screen an instance's input backend read
+/// (`ExecutionKernel::read_input_screen`), and the opens it took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputScreenRead {
+    pub screen: InputScreenState,
+    /// Empty when the session held its input backend already and the backend opened nothing again
+    /// for the read (an ACIPB touch past its session's idle limit does).
+    pub backend_open_observations: Vec<actingcommand_device::BackendOpenObservation>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreparedInputAction {
     Direct(InputAction),
@@ -392,6 +406,8 @@ impl TryFrom<InputAction> for PreparedInputAction {
 pub(crate) enum InputChecks {
     Native(Option<Arc<dyn InputOperationCheck>>),
     Window(Arc<dyn InputOperationCheck>),
+    /// Since 0.12.206: a window's press on the screen it names, with no frame behind it.
+    Screen(Arc<dyn InputOperationCheck>, InputScreen),
 }
 
 enum SessionCommand {
@@ -418,6 +434,11 @@ enum SessionCommand {
         memory: actingcommand_device::FrameMemoryBudget,
         response:
             SyncSender<ExecutionKernelResult<Vec<actingcommand_device::BackendOpenObservation>>>,
+    },
+    /// Since 0.12.206: opens the input backend alone when the session holds none (a Nemu pair
+    /// opens both, its capture taking no frame) and reads its screen; nothing is pressed.
+    ReadScreen {
+        response: SyncSender<ExecutionKernelResult<InputScreenRead>>,
     },
     CommitFrame {
         reference: InputFrameReference,
@@ -819,7 +840,7 @@ impl ExecutionSession {
         reference: InputFrameReference,
         owner: FrameOwner,
     ) -> ExecutionKernelResult<InputFrameContext> {
-        self.frame_request(|response| SessionCommand::CommitFrame {
+        self.request(|response| SessionCommand::CommitFrame {
             reference,
             owner,
             response,
@@ -830,10 +851,17 @@ impl ExecutionSession {
         &self,
         reference: InputFrameReference,
     ) -> ExecutionKernelResult<InputFrameContext> {
-        self.frame_request(|response| SessionCommand::ResolveFrame {
+        self.request(|response| SessionCommand::ResolveFrame {
             reference,
             response,
         })
+    }
+
+    /// Since 0.12.206: the screen the session's input backend answers now, the backend opened
+    /// first when the session holds none. A failure keeps the session for the Host's close, as a
+    /// retained input failure does; a backend that reads no screen closes nothing.
+    pub(crate) fn read_input_screen(&self) -> ExecutionKernelResult<InputScreenRead> {
+        self.request(|response| SessionCommand::ReadScreen { response })
     }
 
     /// Workflow #191 H: drops the pending and committed input frames of a kept session.
@@ -866,10 +894,10 @@ impl ExecutionSession {
         }
     }
 
-    fn frame_request(
+    fn request<T>(
         &self,
-        command: impl FnOnce(SyncSender<ExecutionKernelResult<InputFrameContext>>) -> SessionCommand,
-    ) -> ExecutionKernelResult<InputFrameContext> {
+        command: impl FnOnce(SyncSender<ExecutionKernelResult<T>>) -> SessionCommand,
+    ) -> ExecutionKernelResult<T> {
         let mut state =
             self.lock_state(ExecutionKernelCode::ExecutionSessionStatePoisoned.code())?;
         ensure_open(&state)?;
@@ -1472,6 +1500,54 @@ fn run_session(
                     }
                 }
             }
+            SessionCommand::ReadScreen { response } => {
+                let result = read_input_screen(provider.as_ref(), &instance_alias, backends)
+                    .map(|mut read| {
+                        for observation in &mut read.backend_open_observations {
+                            observation.report.session_generation = generation;
+                        }
+                        read
+                    })
+                    .map_err(|error| error.with_backend_session_generation(generation));
+                match result {
+                    Err(error) if !error.input_refused_holding_nothing() => {
+                        // Workflow #191 H: marked first; the Host may end the lease on this reply.
+                        needs_close.store(true, Ordering::Release);
+                        if response.send(Err(error.clone())).is_err() {
+                            return Err(close_after_failure(
+                                backends.take(),
+                                ExecutionKernelError::merge(
+                                    error,
+                                    ExecutionKernelError::fatal(
+                                        ExecutionKernelCode::ExecutionSessionResponseLost.code(),
+                                    ),
+                                ),
+                                ResourceCloseOrder::InputFirst,
+                                DeviceCloseAuthority::LocalOnly,
+                            ));
+                        }
+                        return close_retained_after_failure(
+                            &receiver,
+                            needs_close,
+                            backends,
+                            error,
+                            ResourceCloseOrder::InputFirst,
+                        );
+                    }
+                    // As after an input its backend does not perform, a backend that reads no
+                    // screen closes nothing: the session goes on, as after a screen read.
+                    answer => response.send(answer).map_err(|_| {
+                        close_after_failure(
+                            backends.take(),
+                            ExecutionKernelError::fatal(
+                                ExecutionKernelCode::ExecutionSessionResponseLost.code(),
+                            ),
+                            ResourceCloseOrder::CaptureFirst,
+                            DeviceCloseAuthority::LocalOnly,
+                        )
+                    })?,
+                }
+            }
             SessionCommand::CommitFrame {
                 reference,
                 owner,
@@ -1844,6 +1920,53 @@ fn close_retained_after_failure(
                     DeviceCloseAuthority::LocalOnly,
                 ));
             }
+            // Since 0.12.206: refused for the same reason, never through the catch-all below.
+            Ok(SessionCommand::ReadScreen { response }) => {
+                if response
+                    .send(Err(ExecutionKernelError::device(
+                        ExecutionKernelCode::ExecutionSessionClosePending.code(),
+                        &DeviceError::transient(
+                            "the screen is unavailable while its owner closes the session",
+                        ),
+                    )))
+                    .is_ok()
+                {
+                    continue;
+                }
+                return Err(close_after_failure(
+                    backends.take(),
+                    primary,
+                    order,
+                    DeviceCloseAuthority::LocalOnly,
+                ));
+            }
+            // Since 0.12.206: a window's press on a named screen too. Nothing was pressed, and the
+            // close stays with the owner of the work that failed; the catch-all below would close
+            // the backends here, a Nemu one without the authority its disconnect needs.
+            Ok(SessionCommand::Input {
+                check: InputChecks::Screen(check, _),
+                step,
+                response,
+                ..
+            }) => {
+                // As before every answer to an input: its caller ends the step on it.
+                drop(check);
+                drop(step);
+                if response.send(Err(closing_screen_session())).is_ok() {
+                    continue;
+                }
+                return Err(close_after_failure(
+                    backends.take(),
+                    ExecutionKernelError::merge(
+                        primary,
+                        ExecutionKernelError::fatal(
+                            ExecutionKernelCode::ExecutionSessionResponseLost.code(),
+                        ),
+                    ),
+                    order,
+                    DeviceCloseAuthority::LocalOnly,
+                ));
+            }
             Ok(SessionCommand::Close {
                 authority,
                 input_check,
@@ -1971,6 +2094,26 @@ pub(crate) fn missing_control_frame() -> ExecutionKernelError {
     ExecutionKernelError::device(ExecutionKernelCode::InputFrameNotCommitted.code(), &stopped)
 }
 
+/// Since 0.12.206: the session whose screen a window's press was named on is gone; nothing was
+/// pressed and no other session was opened for it.
+pub(crate) fn missing_screen_session() -> ExecutionKernelError {
+    let stopped = DeviceError::transient("the session whose screen was read is closed")
+        .with_input_unsupported();
+    ExecutionKernelError::device(ExecutionKernelCode::ExecutionSessionClosed.code(), &stopped)
+}
+
+/// Since 0.12.206: the session whose screen a window's press was named on waits for its owner's
+/// close after a failure; nothing was pressed, and that close is its owner's alone.
+fn closing_screen_session() -> ExecutionKernelError {
+    let stopped =
+        DeviceError::transient("the session whose screen was read waits for its owner's close")
+            .with_input_unsupported();
+    ExecutionKernelError::device(
+        ExecutionKernelCode::ExecutionSessionClosePending.code(),
+        &stopped,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_input(
     provider: &dyn ExecutionBackendProvider,
@@ -1982,14 +2125,15 @@ fn execute_input(
     checks: InputChecks,
     witness: &FencedWrite,
 ) -> ExecutionKernelResult<ExecutionInputOutcome> {
-    let (check, window) = match checks {
-        InputChecks::Native(check) => (check, false),
+    let (check, window, screen) = match checks {
+        InputChecks::Native(check) => (check, false, None),
         InputChecks::Window(check) => {
             if committed_frame.is_none() {
                 return Err(missing_control_frame());
             }
-            (Some(check), true)
+            (Some(check), true, None)
         }
+        InputChecks::Screen(check, screen) => (Some(check), true, Some(screen)),
     };
     let mut observations = backends.prepare(provider, instance_alias, None)?;
     let execute = || -> ExecutionKernelResult<ExecutionInputOutcome> {
@@ -2002,8 +2146,9 @@ fn execute_input(
                 });
                 // HS-4 (#402, design §4.4): the reset presses nothing, so it reads no frame; it
                 // runs under its step's check alone, as (since 0.12.190) a text and every key but
-                // the back key do. Every other input runs on its step's committed frame.
-                let geometry = if nemu_input_without_frame(&action) {
+                // the back key do. Every other input runs on its step's committed frame, but
+                // (since 0.12.206) a press on the screen it names.
+                let geometry = if screen.is_some() || nemu_input_without_frame(&action) {
                     None
                 } else {
                     let reference = frame.ok_or_else(|| {
@@ -2036,34 +2181,7 @@ fn execute_input(
             }
             _ => None,
         };
-        let backend = match backends {
-            SessionBackends::CloseFailed(error) => return Err(error.as_ref().clone()),
-            SessionBackends::Independent { input, .. } => {
-                if input.is_none() {
-                    let opened = provider.open_input(instance_alias).map_err(|error| {
-                        observed_open_error(
-                            DeviceSelfCheckFailure::InputBackendOpenFailed.code(),
-                            actingcommand_contract::BackendOpenEntry::Input,
-                            error,
-                        )
-                    })?;
-                    observations.push(opened.observation);
-                    *input = Some(opened.backend);
-                }
-                input
-                    .as_mut()
-                    .ok_or_else(|| {
-                        ExecutionKernelError::fatal(ExecutionKernelCode::InputBackendMissing.code())
-                    })?
-                    .as_mut()
-            }
-            SessionBackends::Nemu(pair) => pair.input.as_mut(),
-            SessionBackends::Pending => {
-                return Err(ExecutionKernelError::fatal(
-                    ExecutionKernelCode::InputBackendMissing.code(),
-                ));
-            }
-        };
+        let backend = input_backend(provider, instance_alias, backends, &mut observations)?;
         // Workflow #515 ACIPB-WIRE: the frame this input rests on, when it names one the session
         // committed; a backend that presses only on that frame's screen (ACIPB) keeps it.
         backend.rest_on(
@@ -2076,7 +2194,12 @@ fn execute_input(
         let executed = context
             .as_ref()
             .map_or(Ok(()), |context| context.check.before_press(None))
-            .and_then(|()| execute_action(backend, witness, &action, context.as_ref()));
+            .and_then(|()| match screen {
+                Some(screen) => {
+                    press_on_screen(backend, witness, &action, screen, context.as_ref())
+                }
+                None => execute_action(backend, witness, &action, context.as_ref()),
+            });
         let touch_response_us = Instant::now()
             .checked_duration_since(started)
             .and_then(|span| u64::try_from(span.as_micros()).ok());
@@ -2102,6 +2225,68 @@ fn execute_input(
             outcome.backend_open_observations = observations;
             Ok(outcome)
         }
+        Err(error) => Err(error.with_backend_open_observations(&observations)),
+    }
+}
+
+/// The session's input backend, opened through the provider when the session holds none, its open
+/// added to `observations`.
+fn input_backend<'a>(
+    provider: &dyn ExecutionBackendProvider,
+    instance_alias: &str,
+    backends: &'a mut SessionBackends,
+    observations: &mut Vec<actingcommand_device::BackendOpenObservation>,
+) -> ExecutionKernelResult<&'a mut (dyn InputBackend + 'static)> {
+    match backends {
+        SessionBackends::CloseFailed(error) => Err(error.as_ref().clone()),
+        SessionBackends::Independent { input, .. } => {
+            if input.is_none() {
+                let opened = provider.open_input(instance_alias).map_err(|error| {
+                    observed_open_error(
+                        DeviceSelfCheckFailure::InputBackendOpenFailed.code(),
+                        actingcommand_contract::BackendOpenEntry::Input,
+                        error,
+                    )
+                })?;
+                observations.push(opened.observation);
+                *input = Some(opened.backend);
+            }
+            Ok(input
+                .as_mut()
+                .ok_or_else(|| {
+                    ExecutionKernelError::fatal(ExecutionKernelCode::InputBackendMissing.code())
+                })?
+                .as_mut())
+        }
+        SessionBackends::Nemu(pair) => Ok(pair.input.as_mut()),
+        SessionBackends::Pending => Err(ExecutionKernelError::fatal(
+            ExecutionKernelCode::InputBackendMissing.code(),
+        )),
+    }
+}
+
+/// Since 0.12.206: the screen the session's input backend answers, with the opens it took. The
+/// capture backend is not opened for it; a Nemu pair's, opened with its input, takes no frame.
+fn read_input_screen(
+    provider: &dyn ExecutionBackendProvider,
+    instance_alias: &str,
+    backends: &mut SessionBackends,
+) -> ExecutionKernelResult<InputScreenRead> {
+    let mut observations = backends.prepare(provider, instance_alias, None)?;
+    let screen =
+        input_backend(provider, instance_alias, backends, &mut observations).and_then(|backend| {
+            let screen = backend.read_screen();
+            observations.extend(backend.take_backend_open_observations());
+            screen.map_err(|mut error| {
+                observations.extend(error.take_backend_open_observations());
+                ExecutionKernelError::device(SharedCode::InputBackendOperationFailed.code(), &error)
+            })
+        });
+    match screen {
+        Ok(screen) => Ok(InputScreenRead {
+            screen,
+            backend_open_observations: observations,
+        }),
         Err(error) => Err(error.with_backend_open_observations(&observations)),
     }
 }
@@ -2382,6 +2567,23 @@ fn execute_action(
         ) => Err(DeviceError::fatal(
             "segmented input action was not prepared",
         )),
+    }
+}
+
+/// Since 0.12.206: `action` on the screen `screen` names. A drag's prepared plan is none of the
+/// gestures a backend performs so, and is refused before anything is sent.
+fn press_on_screen(
+    backend: &mut dyn InputBackend,
+    witness: &FencedWrite,
+    action: &PreparedInputAction,
+    screen: InputScreen,
+    context: Option<&InputExecutionContext>,
+) -> DeviceResult<()> {
+    match (action, context) {
+        (PreparedInputAction::Direct(action), Some(context)) => {
+            backend.press_on_screen(witness, action, screen, context)
+        }
+        _ => Err(screen_press_unsupported()),
     }
 }
 

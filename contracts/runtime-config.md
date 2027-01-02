@@ -3156,7 +3156,10 @@ The bounds of the console's live views ([live-view.md](live-view.md); the coordi
 Since 0.12.185 (S6, `actingd-config` revision 63; the coordinator's rulings of 12-20 on S6, items 3
 and 4) five more, `display_stream.*`: the stream the Runtime manages for the views alone
 ([live-view.md](live-view.md), "The managed stream"); a file that does not name `display_stream`
-keeps its revision.
+keeps its revision. Since 0.12.206 (`actingd-config` revision 84) four more, `control.*`: how long a
+window that took the device over keeps it, and how old a picture a person may act on
+([live-view.md](live-view.md), "Window control"); a file that does not name `control` keeps its
+revision.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
@@ -3168,14 +3171,24 @@ keeps its revision.
 | `live_view.display_stream.max_fps` | integer `1..=60`: the most frames a second it encodes | `60` | yes |
 | `live_view.display_stream.retry_ms` | milliseconds `1000..=3600000`: how long after a stream that did not open or stopped by itself the next is tried, never before | `30000` | yes |
 | `live_view.display_stream.linger_ms` | milliseconds `0..=600000`: how long ordinary previews keep the stream after they stop using it | `5000` | yes |
+| `live_view.control.hold_ms` | milliseconds `10000..=1800000`: how long a window that takes the device over has it, from the grant and again from each renewal | `120000` | yes |
+| `live_view.control.refreshes_alone_ms` | milliseconds `0..=3600000`: how long refreshes alone go on renewing that, counted from the grant or from the last gesture on a current picture; 0: they never do | `300000` | yes |
+| `live_view.control.picture_max_age_ms` | milliseconds `500..=30000`: how old the picture of an emulator or an Android handset may be as the gesture on it starts | `3000` | yes |
+| `live_view.control.ios_picture_max_age_ms` | milliseconds `4000..=60000`: how old an iPhone's picture may be as the finger lands on it; a gesture's command starts at least 3 seconds before that age, so nothing at or below 3 seconds could ever press | `10000` | yes |
 
 - A read-only video window (`OpenLiveView.request.window_for`, `runtime-client` 47) asks for
   a stream independently of `instances`. It shares the device's stream and does not start or
   extend an ordinary preview's `linger_ms`. No new configuration key is needed.
-- **Read at each `OpenLiveView`**: a view keeps the values it opened with; an instruction applies
-  to the views opened after it. A managed stream is opened with the values of the view that had it
-  opened, and shared as it is by the device's other views. No per-instance form; console tier
-  `hidden`; the rows are reported in `config.parameters.live_view`.
+- **`control.hold_ms` is a lease of the scheduler**, whose own `scheduler.lease_ttl_ms` stays as it
+  is: besides its range it is above `scheduler.maximum_client_heartbeat_interval_ms` and at most
+  1 800 seconds plus that interval, as `recovery_ladder.hold.claim_ttl_ms` is, or it is refused
+  `section_check`. A refresh or a gesture renews only once less than half of it is left, so what is
+  started then has to end within half of it: with an iPhone, whose first refresh also looks for the
+  phone and at its screen, keep it at a minute or more.
+- **Read at each `OpenLiveView`**: a view keeps the values it opened with, for every takeover of it
+  too; an instruction applies to the views opened after it. A managed stream is opened with the
+  values of the view that had it opened, and shared as it is by the device's other views. No
+  per-instance form; console tier `hidden`; the rows are reported in `config.parameters.live_view`.
 - **Refusal**: a value of another type, `wrong_type`; one past its range, `out_of_range`; of the
   list, an entry that is no string `wrong_type`, more than 64 entries or one that is no alias
   `out_of_range`, one listed twice `section_check`; each `config_value_invalid` naming the key.

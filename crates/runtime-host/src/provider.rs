@@ -11,6 +11,9 @@ mod gate_463_kb1;
 // Workflow #515 T3: an Android handset's Android user in its registration and its foreground.
 #[cfg(test)]
 mod gate_515_t3;
+// Since 0.12.206: the registry's input hands a press on a named screen, and the screen's read, on.
+#[cfg(test)]
+mod gate_screen_press;
 
 use crate::codes::{HostCode, HostLocation};
 use crate::{RuntimeClock, RuntimeHostError, RuntimeHostResult, SystemRuntimeClock};
@@ -3483,6 +3486,36 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
     // Workflow #515 ACIPB-WIRE: the frame the next input rests on reaches the backend it wraps.
     fn rest_on(&mut self, frame: Option<actingcommand_device::InputFrameShape>) {
         self.backend.rest_on(frame);
+    }
+
+    // Since 0.12.206: the screen read, and a gesture on the screen it is told, reach the backend it
+    // wraps as such; by the trait's own answer both would be refused.
+    fn read_screen(&mut self) -> DeviceResult<actingcommand_device::InputScreenState> {
+        self.run(DeviceLocation::InputScreen, |backend| backend.read_screen())
+    }
+
+    fn press_on_screen(
+        &mut self,
+        witness: &FencedWrite,
+        action: &actingcommand_contract::InputAction,
+        screen: actingcommand_device::InputScreen,
+        context: &actingcommand_device::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        use actingcommand_contract::InputAction;
+        let operation = match action {
+            InputAction::Tap { .. } => DeviceLocation::InputTap,
+            InputAction::LongTap { .. } => DeviceLocation::InputLongTap,
+            InputAction::Swipe { .. } => DeviceLocation::InputSwipe,
+            InputAction::SingleTouchDragWithVerticalBrakeV1 { .. }
+            | InputAction::SingleTouchDragWithPauseAndBrakeV1 { .. }
+            | InputAction::SingleTouchPathDragV1 { .. } => DeviceLocation::SegmentedSwipe,
+            InputAction::Key { .. } => DeviceLocation::InputKey,
+            InputAction::Text { .. } => DeviceLocation::InputText,
+            InputAction::Reset => DeviceLocation::InputReset,
+        };
+        self.run(operation, |backend| {
+            backend.press_on_screen(witness, action, screen, context)
+        })
     }
 
     fn tap(&mut self, witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
