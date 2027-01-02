@@ -69,6 +69,10 @@ use serde_json::{Map, Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::PoisonError;
 
+// Since 0.12.205: what went wrong and the Runtime's own start, as candidates.
+mod anomalies;
+use anomalies::Stretches;
+
 /// How often the worker looks whether it stops and whether anything waited. Its thread only.
 const WORKER_POLL: Duration = Duration::from_millis(200);
 /// With nothing queued and no open row, how seldom an iteration reads the configuration.
@@ -101,9 +105,11 @@ pub(super) struct TestWake {
 /// A committed record of a first trigger, as the tap took it (Workflow #432 AGT-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TriggerCandidate {
-    /// `ladder_exhausted`, `instance_fenced` or `run_failed`.
+    /// `ladder_exhausted`, `instance_fenced`, `run_failed` or, since 0.12.205, one of what went wrong
+    /// (`anomalies.rs`).
     kind: &'static str,
-    instance_id: InstanceId,
+    /// `None` for a matter of the Runtime itself, which is no instance's.
+    instance_id: Option<InstanceId>,
     /// The code a rule matches: a failed run's failure code (a relayed spelling the catalog does
     /// not register is its `raw_code`), else the record's own.
     code: CodeStr,
@@ -171,7 +177,7 @@ struct WakeDraft {
 /// `task.failed` write no terminal. A record with no instance link, and a code of a delivery
 /// failure or a used-up budget, is never one.
 fn wake_trigger(event: &PersistedEvent) -> Option<TriggerCandidate> {
-    let instance_id = *event.links().instance_id()?;
+    let instance_id = Some(*event.links().instance_id()?);
     let (kind, outcome, spelling) = match event.payload() {
         EventPayload::Runtime(RuntimePayload::LifecycleObserved(value)) if !value.drill() => {
             let outcome = value
@@ -238,7 +244,7 @@ fn wake_next_reads(trigger: &TriggerCandidate, burst: &Burst) -> Vec<Value> {
     if trigger.kind == KIND_RUN_FAILED
         && let Some(request_id) = &trigger.request_id
     {
-        reads.push(json!({"tool": "ac_get_run", "args": {"handle": request_id}}));
+        reads.push(json!({"tool": "ac_run_show", "args": {"id": request_id}}));
     }
     let first = burst
         .candidates
@@ -266,6 +272,8 @@ pub(super) struct CandidateQueue {
     capacity: usize,
     items: Mutex<VecDeque<WakeCandidate>>,
     dropped: AtomicU64,
+    /// Since 0.12.205: what the tap knows of the matters whose records come more than once.
+    stretches: Mutex<Stretches>,
 }
 
 impl CandidateQueue {
@@ -274,6 +282,7 @@ impl CandidateQueue {
             capacity: usize::try_from(capacity).unwrap_or(usize::MAX),
             items: Mutex::new(VecDeque::new()),
             dropped: AtomicU64::new(0),
+            stretches: Mutex::default(),
         }
     }
 
@@ -318,9 +327,9 @@ struct WakeMemory {
     worker: Option<AgentWakeWorkerState>,
     quiet: Option<AgentWakeQuiet>,
     registry_unreadable: bool,
-    /// Each instance's burst of candidates while its `delivery.coalesce_ms` runs. Memory only: a
-    /// crash loses it, as it loses the queue.
-    pending: BTreeMap<InstanceId, Burst>,
+    /// Each instance's burst of candidates while its `delivery.coalesce_ms` runs, and under `None`
+    /// that of those of no instance. Memory only: a crash loses it, as it loses the queue.
+    pending: BTreeMap<Option<InstanceId>, Burst>,
     /// The host's local day `suppressed_today` counts, and its count.
     suppressed_day: u64,
     suppressed_today: u32,
@@ -564,6 +573,9 @@ impl HostShared {
             return;
         };
         if let Some(candidate) = wake_trigger(event) {
+            queue.offer(WakeCandidate::Trigger(Box::new(candidate)));
+        }
+        if let Some(candidate) = self.anomaly(queue, event) {
             queue.offer(WakeCandidate::Trigger(Box::new(candidate)));
         }
     }
@@ -941,7 +953,10 @@ impl HostShared {
         config: &AgentWakeConfig,
         now_unix_ms: u64,
     ) -> RuntimeHostResult<()> {
-        let alias = self.wake_alias(trigger.instance_id)?;
+        let alias = match trigger.instance_id {
+            Some(instance_id) => self.wake_alias(instance_id)?,
+            None => None,
+        };
         let matched = config.rules.iter().any(|rule| {
             rules::matches(rule, trigger.kind, trigger.code.as_str(), alias.as_deref())
         });
@@ -949,11 +964,12 @@ impl HostShared {
             return Ok(());
         }
         let bound = usize::try_from(config.delivery.queue_capacity).unwrap_or(usize::MAX);
+        let joined = self.burst_joined_by(&trigger, alias.as_deref(), &config.rules);
         let left_out = {
             let mut memory = self.agent_wake.memory();
             let burst = memory
                 .pending
-                .entry(trigger.instance_id)
+                .entry(joined)
                 .or_insert_with(|| Burst {
                     opened_at_unix_ms: now_unix_ms,
                     instance_alias: alias,

@@ -638,6 +638,15 @@ actingcommand_contract::outcome_codes! {
         /// wake of that rule (or of any rule) is made again until the next local day. `config_key`
         /// names the cap, `label` the rule, `limit_count` the cap's value. No instance link.
         AgentBudgetExhausted => "agent_budget_exhausted": warning / none,
+        /// Warning (since 0.12.205; `contracts/agent-wake.md`, "What went wrong, by kind"). The
+        /// Runtime started after one that never closed (this start's record is `runtime.takeover`).
+        /// The code of the wake `runtime_started` makes of such a start, in its body and its row; no
+        /// record of the ledger carries it as its outcome.
+        RuntimeStartedAfterCrash => "runtime_started_after_crash": warning / none,
+        /// Info (since 0.12.205). The Runtime started with another build than the last start that
+        /// looked (`host.agent_wake_build`), and the one before it had closed. Where it is carried is
+        /// `runtime_started_after_crash`'s.
+        RuntimeStartedAfterUpdate => "runtime_started_after_update": info / none,
         /// Error. A drill was refused: a ladder holds or waits for the instance and
         /// `rules.already_running` is `suppress` (its `recovery_ladder_suppressed`, tagged
         /// `drill`, says `already_running`).
@@ -5042,7 +5051,8 @@ actingcommand_contract::outcome_codes! {
         /// `due_at_unix_ms`, but its battle was not seen running: the resume was not pressed or not
         /// confirmed (its `caused_by`, `realtime_not_pressed` or `realtime_unconfirmed`). The game may
         /// still be paused; the Runtime looks again and presses the resume of a paused battle in the
-        /// rounds left. The cause of the completed request's success code. Since 0.12.197 also of a
+        /// rounds left. The cause of the completed request's success code, and since 0.12.205 a
+        /// `device_state_observed` record under that request too. Since 0.12.197 also of a
         /// takeover handed over at its deadline, then the cause of the battle's application's
         /// `realtime_hand_over_at_deadline` and a line of the daemon's log; its `caused_by` is then also
         /// a failure before anything was seen (a capture's, a package that does not load).

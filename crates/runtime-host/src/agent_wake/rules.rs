@@ -10,10 +10,23 @@
 //! candidate is the strongest (`ladder_exhausted` before `instance_fenced` before `run_failed`;
 //! the earlier one on a tie; the rule written first on a tie of both), and every other candidate
 //! of the burst is listed as related.
+//!
+//! Since 0.12.205 a candidate may be one of what went wrong: none needs a code in the rule's `codes`,
+//! each is weaker than the three above and as strong as the others, and a matter of the Runtime itself
+//! ([`of_the_runtime`]) is every rule's that names its kind, whatever the rule's `instances` covers.
 
+use crate::codes::HostCode;
 use actingcommand_runtime_config::agent_wake::{
     KIND_INSTANCE_FENCED, KIND_LADDER_EXHAUSTED, KIND_RUN_FAILED, WakeInstances, WakeRule,
 };
+
+/// Whether a candidate of `kind` and code `spelling` is a matter of the Runtime itself, which no
+/// instance has alone: its start, its disk gate, or policy evaluations that wait for a person.
+fn of_the_runtime(kind: &str, spelling: &str) -> bool {
+    use actingcommand_runtime_config::agent_wake::{KIND_DISK_GATE_CLOSED, KIND_RUNTIME_STARTED};
+    matches!(kind, KIND_DISK_GATE_CLOSED | KIND_RUNTIME_STARTED)
+        || spelling == HostCode::PolicyEvaluationAwaitingPerson.as_str()
+}
 
 /// How strong a kind is when one instance's candidates are coalesced: the stronger one wakes.
 pub(crate) fn strength(kind: &str) -> u8 {
@@ -28,6 +41,7 @@ pub(crate) fn strength(kind: &str) -> u8 {
 /// Whether `rule` matches a candidate of `kind` and code `spelling` on the instance `alias`.
 pub(crate) fn matches(rule: &WakeRule, kind: &str, spelling: &str, alias: Option<&str>) -> bool {
     let covered = match &rule.instances {
+        _ if of_the_runtime(kind, spelling) => true,
         WakeInstances::All => true,
         WakeInstances::Listed(aliases) => {
             alias.is_some_and(|alias| aliases.iter().any(|listed| listed == alias))
