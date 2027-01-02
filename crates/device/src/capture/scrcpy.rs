@@ -38,9 +38,10 @@
 use super::{
     CaptureBackend, CaptureBackendName, CaptureExtent, CaptureFloor, CaptureFrameTransform,
     CaptureGeometryObservation, CaptureGeometryUnknownReason, CaptureRotation,
-    CaptureRotationObservation, Frame, FrameStreamStamp, LiveStream, LiveStreamEnded,
-    LiveStreamGeometry, LiveStreamPicture, LiveStreamSource, LiveStreamWait, PixelFormat,
-    read_adb_capture_geometry, require_geometry_open, verify_adb_device,
+    CaptureRotationObservation, Frame, FrameStreamStamp, LiveStream, LiveStreamArrival,
+    LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture, LiveStreamSource, LiveStreamWait,
+    MAX_LIVE_STREAM_LAG_WINDOW, PixelFormat, read_adb_capture_geometry, require_geometry_open,
+    verify_adb_device,
 };
 use crate::adb::{Adb, AdbConfig, CommandOutput, parse_wm_size, stop_child};
 use crate::{
@@ -71,6 +72,9 @@ mod gate_live_view_s6;
 // The console's live view, S3: the stream's handle read with no device.
 #[cfg(test)]
 mod gate_live_view_s3;
+// A press on a window's video: how late each picture of the stream came.
+#[cfg(test)]
+mod gate_live_press_lag;
 mod h264;
 #[cfg(test)]
 mod tests;
@@ -123,6 +127,11 @@ pub(crate) const RESET_QUIET_WAIT: Duration = Duration::from_millis(200);
 /// follow each other on a still screen get about one new frame a second, not an encoder restart
 /// at every capture.
 pub(crate) const RESET_MIN_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long one of the stretches is whose fastest picture a stream keeps for the lag of its pictures
+/// ([`LiveStreamSource::arrival`]), so that an hour of them is a few hundred entries and not one a
+/// picture. An implementation detail: a reader's window reaches back at most this much further.
+const LAG_STRETCH: Duration = Duration::from_secs(10);
 
 static SCID_COUNTER: AtomicU32 = AtomicU32::new(0);
 static LOCAL_COPY_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -623,7 +632,13 @@ pub(crate) struct SlotState {
     offset_window: Duration,
     latest: Option<SlotFrame>,
     next_sequence: u64,
+    /// The arrival and the arrival-minus-presentation difference of each picture of
+    /// `offset_window`, one entry a picture, the latest's last.
     offsets: VecDeque<(Instant, i128)>,
+    /// The start and the smallest difference of each [`LAG_STRETCH`], for a little longer than
+    /// [`MAX_LIVE_STREAM_LAG_WINDOW`]: what the lag of a picture is counted from. Never the whole
+    /// stream's smallest, since the two clocks drift apart.
+    fastest: VecDeque<(Instant, i128)>,
     video: Option<(u32, u32)>,
     sessions: u64,
     ended: Option<StreamEnd>,
@@ -637,6 +652,7 @@ impl SlotState {
             latest: None,
             next_sequence: 1,
             offsets: VecDeque::new(),
+            fastest: VecDeque::new(),
             video: None,
             sessions: 0,
             ended: None,
@@ -666,6 +682,7 @@ impl SlotState {
         {
             self.offsets.pop_front();
         }
+        self.note_fastest(received_at, offset);
         self.latest = Some(SlotFrame {
             picture: Arc::new(picture),
             stamp: FrameStreamStamp {
@@ -675,6 +692,48 @@ impl SlotState {
             },
         });
         sequence
+    }
+
+    fn note_fastest(&mut self, received_at: Instant, offset: i128) {
+        match self.fastest.back_mut() {
+            Some((from, smallest))
+                if received_at.saturating_duration_since(*from) < LAG_STRETCH =>
+            {
+                *smallest = offset.min(*smallest);
+            }
+            _ => self.fastest.push_back((received_at, offset)),
+        }
+        while self.fastest.front().is_some_and(|(from, _)| {
+            received_at.saturating_duration_since(*from) > MAX_LIVE_STREAM_LAG_WINDOW + LAG_STRETCH
+        }) {
+            self.fastest.pop_front();
+        }
+    }
+
+    /// [`LiveStreamSource::arrival`]. The picture's own stretch is always among those its lag is
+    /// counted from, so a lag is never negative.
+    fn arrival(
+        &self,
+        sequence: u64,
+        lag_window: Duration,
+        at: Instant,
+    ) -> Option<LiveStreamArrival> {
+        let latest = self.next_sequence.checked_sub(1)?;
+        let since = usize::try_from(latest.checked_sub(sequence)?).ok()?;
+        let index = self.offsets.len().checked_sub(since)?.checked_sub(1)?;
+        let (arrived, offset) = *self.offsets.get(index)?;
+        let reach = lag_window.saturating_add(LAG_STRETCH);
+        let smallest = self
+            .fastest
+            .iter()
+            .filter(|(from, _)| arrived.saturating_duration_since(*from) < reach)
+            .map(|(_, smallest)| *smallest)
+            .min()?;
+        let lag_us = offset.saturating_sub(smallest).max(0);
+        Some(LiveStreamArrival {
+            ago: at.saturating_duration_since(arrived),
+            lag: Duration::from_micros(u64::try_from(lag_us).unwrap_or(u64::MAX)),
+        })
     }
 
     fn end(&mut self, end: StreamEnd) {
@@ -931,6 +990,18 @@ impl<C: SlotClock + Send + Sync> LiveStreamSource for SlotLiveSource<C> {
         Ok(state
             .video
             .and_then(|(width, height)| CaptureExtent::new(width, height)))
+    }
+
+    /// Answered from the slot's own times after the stream ended too: a picture taken just before
+    /// came as it came.
+    fn arrival(
+        &self,
+        sequence: u64,
+        lag_window: Duration,
+        at: Instant,
+    ) -> Option<LiveStreamArrival> {
+        let state = self.slot.state.lock().ok()?;
+        state.arrival(sequence, lag_window, at)
     }
 }
 

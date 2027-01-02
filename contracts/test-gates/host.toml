@@ -8842,6 +8842,29 @@ tests = [
 ]
 incident = ["live view window control"]
 
+# gate_live_press (host): what a press on a window's video goes by (0.12.206; no request reaches it yet; no new code, no configuration key, no interface revision), on the memory of one window alone, its stream a script on the test's own milliseconds: the frame a still screen stands on is good after an hour, for a tap and for the longest hold (h1); a picture 3001 ms late is refused as behind and one 3000 ms late is not, a lag and the time since the frame was replaced pass the limit together and the larger is named, the lag is asked for in the settings' window of 600000 ms, and the last picture of a queue is good again once the stream brought nothing for as long as it was late (h2); a picture the window did not write counts as a change from its own arrival, and a hold over a change is let through at 3000 ms and refused at 3001, before the window wrote the change and after, each limit the settings' (h3); a frame of a replaced stream counts from the new one's first picture, or from its own arrival where that is not known any more, an ended stream says so, a frame not known is too old, and the same picture written again changed nothing (h4); of five seconds of pictures about 25 are kept, each asked frame answered by the nearest before it within 50 ms in the last moments and 200 ms before them, else after it, by its own number, one that stood for a minute and was just replaced still there, and at a time of 0 the newest alone (h5); handing back frees every picture but the newest and the end every one, though another holder has the memory (h6); every pixel of a frame is the device pixel the surface's own rule sampled it from, scaled, cropped, upright and turned, with none outside the frame or where nothing places it (h7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h1_a_frame_the_screen_stands_still_on_is_never_too_old",
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h2_a_picture_that_came_too_late_is_refused_until_its_queue_is_over",
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h3_a_change_the_window_did_not_write_counts_and_a_hold_over_one_has_a_limit",
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h4_a_frame_of_another_stream_and_one_the_window_does_not_know",
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h5_the_pictures_kept_thin_out_with_time_and_the_nearest_answers_by_its_own_number",
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h6_handing_back_frees_all_but_the_newest_picture_and_the_end_frees_it_too",
+    "actingcommand-runtime-host::lib::host::live_press::gate_live_press::lp_h7_a_frames_pixel_is_the_device_pixel_it_was_sampled_from",
+]
+incident = ["live view control on video"]
+
+# gate_live_view_s6::press_frames (host): a control that acts on a window's video (0.12.206), on the same real host with a fake phone and the manual clock, the check in the place of the hold called by itself, since no request takes a device that way yet: it refuses another connection, another control and one that holds the window the old way; after it the window is live, its stream open and its next picture written; on a screen that stood still since before the takeover the frame it stands on is the first one kept; a picture the cap holds back has changed the screen, one 3001 ms late is refused; handed back, the newest picture alone is left and the next control begins on it (p1); a window's close, its connection's end, its lease's and a takeover of the old kind each leave no picture, and a preview never has one (p2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::press_frames::s6_p1_a_control_on_the_video_leaves_the_window_live_and_begins_on_the_frame_that_stood",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::press_frames::s6_p2_no_end_of_a_window_and_no_takeover_of_the_old_kind_leaves_a_picture",
+]
+incident = ["live view control on video"]
+
 # gate_live_first_frame (host): the console's live view, the first frame of a device no session took a frame of since the Runtime started, while a view of it is open (0.12.190; contracts/live-view.md, "Where the frames come from"; no new code, no configuration key, no interface revision), on a real host with a fake device, the Runtime's manual clock and the surface crate's reader (Windows only): a view opened before any frame of the device was taken, then two observations, each in the cap's turn: the first one's frame is on the surface, delivered 1 and dropped 0, and the next one's too, delivered 2 and dropped 0 (h1); the display turned between the two: both on the surface, each in its own size, dropped 0 (h2). That the first frame after a stream stopped, on a device none was taken of, is shown is gate_live_view_s6's h15, which now takes one frame where it took two
 [[gate]]
 coverage = "Y"

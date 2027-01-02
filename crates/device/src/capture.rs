@@ -84,8 +84,8 @@ pub use inputbridge::clock::InputBridgePhoneClock;
 // `acipb_gesture_refusal`.
 pub use inputbridge::gesture::InputBridgeGesture;
 pub use live_stream::{
-    LiveStream, LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture, LiveStreamSource,
-    LiveStreamWait,
+    LiveStream, LiveStreamArrival, LiveStreamEnded, LiveStreamGeometry, LiveStreamPicture,
+    LiveStreamSource, LiveStreamWait, MAX_LIVE_STREAM_LAG_WINDOW,
 };
 pub use nemu_input::{
     InputCheckPhase, InputCheckStop, InputExecutionContext, InputOperationCheck, NemuAppIndex,

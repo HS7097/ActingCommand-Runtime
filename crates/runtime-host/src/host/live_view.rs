@@ -25,8 +25,11 @@
 //!   device does not change the video. A grant withdraws this window's demand alone and switches
 //!   it to `following_work`. The stream writer checks the switch under the same lock that publishes
 //!   a picture. An end revokes the holder under that lock; the control path releases the lease.
-//! - **No frame is recorded or kept.** A frame goes from the tap's mailbox, or a picture from the
-//!   stream, resampled to RGBA8, into the surface and nowhere else: no file, frame store, artifact,
+//! - **The frames a press goes by** (since 0.12.206, `live_press.rs`): a device window remembers the
+//!   frame it wrote last, in memory and sharing the stream's own picture, and, while a control acts on
+//!   its video, those before it. Handing back leaves the last one and every end of the window none.
+//! - **No frame is recorded, and none kept but for that.** A frame goes from the tap's mailbox, or a
+//!   picture from the stream, resampled to RGBA8, into the surface: no file, frame store, artifact,
 //!   record or log. The table lives in memory and ends with the Runtime. Since S5 (0.12.194) a view
 //!   leaves two records, its open and its end, which `live_view_record.rs` hands to the ledger
 //!   without waiting for it; no renewal, no status and no frame leaves one. The daemon's log has
@@ -114,14 +117,15 @@
 //! lock alone to forget the old stream. An end and a serve of the tap only try it, so a close never
 //! waits for its writer, and the writer holds no lock while it waits on the stream. A view's state
 //! lock is taken with no table lock held, and under it only the tap points' lists of mailboxes (to
-//! subscribe or unsubscribe the view) and the mailbox's own locks (its slot and its spares,
-//! leaves). An end takes the view's state lock and releases it, then the tap points' lists and the
-//! mailbox's locks, then the state lock again, then the table lock. The writer threads' list is
-//! taken alone. No path takes the table lock under any of these, so no two of them wait on each
-//! other.
+//! subscribe or unsubscribe the view), the mailbox's own locks (its slot and its spares, leaves) and
+//! the one of the frames a press goes by (a leaf too, read under the follow lock as well). An end
+//! takes the view's state lock and releases it, then the tap points' lists and the mailbox's locks,
+//! then the state lock again, then the table lock. The writer threads' list is taken alone. No path
+//! takes the table lock under any of these, so no two of them wait on each other.
 
 use super::display_stream::{DisplayRead, DisplayStreams, ViewDisplay};
 use super::live_control::{Control, control_refusal};
+use super::live_press::{PressFrames, PressSettings};
 use super::live_view_record::ViewRecord;
 use super::*;
 use crate::codes::{HostCode, LiveViewCode, LiveViewSurfaceStep};
@@ -298,6 +302,9 @@ struct View {
     state: Mutex<ViewState>,
     /// What a serve that reads the device's stream keeps; see the module's locks.
     follow: Mutex<Follow>,
+    /// What a press on a device window's video goes by; empty in any other view. Written and emptied
+    /// under the state lock alone, so nothing enters it once the window ended.
+    press: Arc<PressFrames>,
 }
 
 /// A view's own state.
@@ -1084,6 +1091,7 @@ impl HostShared {
                 subscribed: subscribe,
             }),
             follow: Mutex::new(Follow::default()),
+            press: Arc::new(PressFrames::new(PressSettings::default())),
         });
         if subscribe {
             for tap in &view.taps {
@@ -1486,6 +1494,8 @@ impl HostShared {
             if let Some(display) = &state.watching {
                 display.retire_video();
             }
+            // The surface shows the controller's own frames from now on.
+            view.press.clear();
             state.watching.take()
         };
         if let Some(display) = watching {
@@ -1494,6 +1504,30 @@ impl HostShared {
         }
         *view.follow() = Follow::default();
         Ok(())
+    }
+
+    /// In the place of [`Self::hold_control_window`] for a control that acts on the window's video:
+    /// it checks the same, that the window's lease runs and the control is this one, and switches
+    /// nothing. The window is not held, so it goes on as one that is only watched, and handing back
+    /// restores nothing. From here on it keeps its frames for a press, the one it shows now first,
+    /// and the memory of them is the answer. Said again, it only checks.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn watch_control_window(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control_id: RequestId,
+    ) -> Result<Arc<PressFrames>, RequestFailure> {
+        let view = self.control_view(connection_id, view_id)?;
+        let now = self.clock.sample().map_err(failed)?;
+        // Under the lock an end and a hand-back empty the memory under: neither can come between
+        // the check and the keeping.
+        let state = view.state();
+        if !state.open_at(now.unix_ms) || !state.controlled_by(control_id) || state.held() {
+            return Err(invalid_control());
+        }
+        view.press.keep();
+        Ok(Arc::clone(&view.press))
     }
 
     /// The next serve resumes video. A late cleanup of a previous holder cannot disturb a new one.
@@ -1512,6 +1546,7 @@ impl HostShared {
             .take_if(|control| control.owner.id() == control_id)
         {
             control.owner.revoke();
+            view.press.hand_back();
             if control.held && state.surface.is_some() {
                 state.watching = view
                     .display
@@ -2101,6 +2136,11 @@ impl HostShared {
         };
         let follow = &mut *follow;
         let sequence = picture.sequence();
+        let came = view
+            .request
+            .window_for
+            .is_some()
+            .then(|| view.press.came(stream, sequence, now.monotonic_ms));
         let (source_width, source_height) = picture.size();
         let device =
             CaptureExtent::new(source_width, source_height).ok_or(LiveViewEnd::InternalFailure)?;
@@ -2152,10 +2192,14 @@ impl HostShared {
         }
         let state = &mut *state;
         let surface = state.surface.as_mut().ok_or(LiveViewEnd::InternalFailure)?;
-        surface.write(&written).map_err(|refused| match refused {
+        let numbers = surface.write(&written).map_err(|refused| match refused {
             WriteRefusal::Outgrew => LiveViewEnd::GeometryOutgrew,
             WriteRefusal::Failed => LiveViewEnd::InternalFailure,
         })?;
+        if let Some(came) = came {
+            let image = (width, height);
+            view.press.wrote(stream, picture, numbers, image, came);
+        }
         // The pictures the stream numbered past the one written last: the cap's and the
         // writer's, dropped (the rulings on S3, item 8).
         let skipped = follow
@@ -2225,6 +2269,7 @@ impl HostShared {
                 control.owner.revoke();
             }
             state.shown.phase = Phase::Ended(end);
+            view.press.clear();
             if let Some(display) = &state.watching {
                 display.retire_video();
             }
@@ -2337,6 +2382,29 @@ impl RuntimeHost {
             shared.end_live_view(&view, end, at, true);
         }
         Ok(())
+    }
+
+    /// What a press on the open view `view_id` goes by.
+    pub(crate) fn press_frames_for_test(
+        &self,
+        view_id: u64,
+    ) -> RuntimeHostResult<Option<Arc<PressFrames>>> {
+        let shared = self.shared_ref(ContractLocation::LiveViewStatus)?;
+        let view = shared.live_views.table().open.get(&view_id).cloned();
+        Ok(view.map(|view| Arc::clone(&view.press)))
+    }
+
+    /// The control `control_id` of the window `view_id` begins to act on its video, as no request
+    /// can ask yet.
+    pub(crate) fn watch_control_window_for_test(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+        control_id: RequestId,
+    ) -> RuntimeHostResult<Arc<PressFrames>> {
+        self.shared_ref(ContractLocation::LiveViewControl)?
+            .watch_control_window(connection_id, view_id, control_id)
+            .map_err(|failure| *failure.error)
     }
 
     /// S5: from now on no end of a view is recorded, as if this Runtime had died before it.

@@ -6266,6 +6266,15 @@ tests = [
 ]
 incident = ["live view S6"]
 
+# gate_live_press_lag (device): how each picture of a stream came (0.12.206), what a press on a window's video is judged by, over a real stream slot with no device, no socket and no clock of its own: what every picture takes on its way is no lag and a slower one's is the difference; pictures that wait five seconds each for half a minute, three times as long as a capture's own estimate looks back, all say five seconds; the fastest picture is looked for in the window the reader names, one slower for longer than that is no lag any more, and two hours of pictures leave the longest window's few hundred entries (d1); the first picture past a reader's is known with its own time though three came and none was read, a number not reached and one of a minute ago are not known, and a stream that ended still answers (d2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::scrcpy::gate_live_press_lag::lp_d1_a_picture_that_waited_on_its_way_says_how_long_however_long_the_queue_lasts",
+    "actingcommand-device::lib::capture::scrcpy::gate_live_press_lag::lp_d2_the_first_picture_past_a_readers_is_known_with_its_own_time_though_none_was_read",
+]
+incident = ["live view control on video"]
+
 # gate_live_first_frame (kernel): the console's live view, the first frame of a device no session took a frame of yet (0.12.190; contracts/live-view.md, "Where the frames come from"), on a tap point and a mailbox alone, with no device, no thread and no clock: the first frame offered goes into the one spare made before it for the configured edge, nothing left out, its pixels in the very memory the writer made (the same address and capacity), so the session's worker allocated none (k1); once its size is known that spare is let go for two of the size, and the next frame and one of the turned display go into those, nothing left out and no memory made for them (k2); a frame larger than the first spare is left out and counted, the worker making no memory for it, and the next one of its size is taken (k3)
 [[gate]]
 coverage = "Y"
