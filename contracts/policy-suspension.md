@@ -1526,33 +1526,35 @@ actingd suspended --config <path> [--deadline-ms <ms>]
 Loads and assembles the configuration exactly as startup does, then opens the state root's
 ledger read-only and without the owner lock, so it runs beside a running daemon.
 
-ROUT-L RL-1c fix 1 (#411 H1): the ledger read is bounded and never reads the whole table. It reads
-the record types the report lists by the ledger's type index (`policy.dispatch_intent`,
-`policy.execution_recorded`, `policy.dispatch_admitted`, `policy.planning_signal_observed`,
-`task.failed`, `runtime.failed`; RL-1c fix 2, #411 M2: no longer `runtime.lifecycle_observed`,
-and of `runtime.fact_recorded` only the newest `config.subsystems` fact, read newest first through
-the type index in the same read), the ledger's latest time (the row of its maximum
-`timestamp_unix_ms`, through the time index) and its head row (the last record), and a
-run's own rows (its entry, step, application intent, capture and verified-artifact records) only
-for the runs of each pair's last two executions it shows, each over the rows after the run's
-dispatch intent and through its execution record. `--deadline-ms` is the caller's deadline,
-counted from the command's start: the read stops there, and the report then answers with what it
-read and the warning `ledger_read_incomplete` (before the selected records are read: no rows and
-`through_sequence` `null`; a run left unread: its `step` is `null` and its `frames` comparison is
-`unavailable` with `ledger_read_budget_exceeded`). The Lab's `diagnose` (`actinglab diagnose`,
-MCP `ac_diagnose`) passes its call's deadline less 2 s and ends the child still running at the deadline
-(`suspended_report_timeout`). RL-1c follow-ups (#411 L1, L2 and review 2 L1; since 0.12.25):
-- without `--deadline-ms` (a run by hand) the read's deadline is 60 s from the command's start;
-- each run shown is read once, by one range read that is itself checked against the deadline
-  (its extent check, every row it reads and the head row), so a run whose read the deadline
-  passes in is left unread as above instead of running on until the caller ends the child;
-- the walk for the latest `config.subsystems` fact is read after every other row of the
-  selection and reads at most 32 768 `runtime.fact_recorded` rows; when it ends there or at the
-  deadline before it found the fact, `daemon_started_at_unix_ms` is `null` with
-  `daemon_start_unknown` and `ledger_read_incomplete`, and every other part of the report answers
-  from what was read;
-- the 60 s, the 2 s kept back by `diagnose` and the 32 768 rows are tunables that become
-  configuration keys at the next configuration revision.
+Since 0.12.205 what the report reads follows the number of dispatch pairs and the last two days'
+activity, not the ledger's length nor the number of packages
+([ledger-store.md](ledger-store.md), "A report's reads"). It opens the ledger at its head without the
+contiguity count, checks each record it reads on its own, and reads:
+- each pair's latest value record by the derived index (`decision_memory/<instance>/<task>` of
+  `ledger_index`, [ledger-observer.md](ledger-observer.md)), its latest execution at the sequences
+  that record names, and the execution before that one, for a failure that repeats, by the run index;
+  executions recorded after the latest value record by their type;
+- the planning signals since the latest daemon start, and those within 48 h of the ledger's latest
+  event, newest first. `signals_since` says that range: `daemon_start_sequence` (`null` when the
+  start is unknown) and `unix_ms`. A stopped remedy round or an ended hold recorded before the range
+  is not listed; no index of its own is kept for them;
+- a pause lifted by hand and what became of an owed rerun by the record's id, of whatever age;
+- the rows of a run it shows, by the run's links.
+
+`--deadline-ms` is the caller's deadline, counted from the command's start (60 s without it, a run by
+hand). Since 0.12.205 it is looked at inside a running statement too, so the read stops there, and
+the report then answers with what it read and the warning `ledger_read_incomplete`:
+- a table it did not read whole is `null`, never `[]`, which says that it was read and holds nothing;
+  `unread` names each such table (`[]` when there is none), and `read_in_part` holds, by table, the
+  rows that were read of it (absent without any). `through_sequence` is `null` when nothing was read;
+- a run left unread leaves its pair listed: the row's `run_failure`, `severity`, `detail` and `step`
+  are `null` and its `frames` comparison is `unavailable` with `ledger_read_budget_exceeded`.
+
+The Lab's `diagnose` (`actinglab diagnose`, MCP `ac_diagnose`) passes its call's deadline less 2 s and
+ends the child still running at the deadline (`suspended_report_timeout`). The 60 s, the 2 s, and how
+far back the run before a pair's latest is looked for (16 times 64 dispatches of its task; not told
+beyond, with `ledger_read_incomplete`) are tunables that become configuration keys at the next
+configuration revision.
 
 Since
 Workflow #336 PKG-S3 it reads the packages a paused pair names, read-only, to measure their
@@ -1570,6 +1572,21 @@ a problem that is itself that code (the compiler's refusal no game gave, its siz
 its bound) gives the refusal its `count` and its causes, one layer. Only a configuration
 without a `policy` section is `suspended_policy_unconfigured`.
 
+Since 0.12.205 that composition is the one the Runtime made and uses: the generation the State's
+active pointer names, read from `policy/catalogs/generations/`, with the procedure bindings of its
+composition record. It is the one in use when the ledger's newest `catalog.activated` or
+`catalog.rolled_back` record names it too (the Runtime writes that record and the pointer in one
+transaction); read again up to three times, for an activation between the two reads. No game root
+and no package is read for it, so the report no longer carries the warnings that a game root's
+composition is refused: `actingd check-config` has them. Without such a generation the rules are
+composed now as before, which reads every registered package, with those warnings, and the report
+says so: `schedule` is `{"basis":"composed_now","why":"..."}` and the first warning
+`schedule_composed_now:<why>`, `why` being `no_active_generation`, `active_not_composed` (the active
+generation has no composition record this build reads) or `active_unverified` (it could not be read,
+or the ledger names another; `failure` is then that outcome). Otherwise `schedule` is
+`{"basis":"active_generation","catalog_id":"...","catalog_version":1,"catalog_hash":"..."}`, or
+`{"basis":"configured_catalog"}` with `policy.catalog`.
+
 stdout is one JSON line, the v2 report (Workflow #378 A6a): `schema_version`, `outcome` and the
 report's members. `outcome` is the full `actingcommand.outcome.v1` envelope of
 `suspended_reported` (success); with `ACTINGCOMMAND_DETAIL=codes` in the environment it keeps
@@ -1579,6 +1596,8 @@ only its registered names (`"detail":"codes"`).
 {"schema_version":"actingcommand.actingd.suspended.v2",
  "outcome":{"schema_version":"actingcommand.outcome.v1","code":"suspended_reported","category":"success","values":{}},
  "config_path":"...","state_root":"...","through_sequence":0,"daemon_started_at_unix_ms":0,
+ "schedule":{"basis":"active_generation","catalog_id":"...","catalog_version":1,"catalog_hash":"..."},
+ "signals_since":{"daemon_start_sequence":0,"unix_ms":0},"unread":[],
  "suspended":[{"task_id":"...","instance_id":"...","procedure_ref":"...",
    "failure":{"code":"...","category":"error","values":{}},"failure_identity":"...",
    "run_failure":{"code":"...","category":"error","values":{}},"consecutive_same_error":2,
@@ -1662,9 +1681,9 @@ only its registered names (`"detail":"codes"`).
 - `repeating`: each pair whose latest execution is a failure that does not accumulate and whose
   previous execution failed with the same identity prefix: a prerequisite or return-home
   package, the restart segment or the device failing again and again.
-- `daemon_started_at_unix_ms`: the observation time of the ledger's latest `config.subsystems`
-  fact, recorded at every start (and only then; a `config.parameters.<section>` is also recorded
-  when an instruction changes a setting, Workflow #387 D1b). Warnings: `config_newer_than_daemon_start` when the
+- `daemon_started_at_unix_ms`: since 0.12.205 the time of the ledger's latest `runtime.started` or
+  `runtime.takeover` record, which the derived index names (`last_start`); until then the latest
+  `config.subsystems` fact's. Warnings: `config_newer_than_daemon_start` when the
   configuration file changed after it, `daemon_start_unknown` without it,
   `error_code_unparsed:<task>/<instance>` for a `~v2~` failure identity that does not
   parse (its pause is then judged by its main package alone),
@@ -1672,15 +1691,16 @@ only its registered names (`"detail":"codes"`).
   measured now, `task_not_in_catalog:<task>/<instance>`.
 - `warnings` is text in v0.12.0, not outcomes: Workflow #378 A6a turned the rest of the report
   into outcomes and left this list as v1 printed it. Each entry is a developer string, a token
-  alone or followed by `:<task>/<instance>`: in composer mode first each problem of the
+  alone or followed by `:<task>/<instance>`: in composer mode, when the rules were composed now
+  (since 0.12.205), first `schedule_composed_now:<why>` and then each problem of the
   composition as `<code>:<game>:sha256:<hex>` (RL-1c fix 1, #411 M1: the code, e.g.
   `standard_pack_root_invalid`, the game, and the sha256 of the `schedule.json` read for it,
   `unread` when none was read; it says why a game has no rows and why its paused pairs are
   `task_not_in_catalog`), then the daemon-start warning, if any, then, pair by pair
   in (task, instance) order, `error_code_unparsed`, `task_not_in_catalog`,
   `lift_check_hash_unmeasured` and `comparison_disagrees_with_record`, and last
-  `ledger_read_incomplete` when the read ran out of its deadline (RL-1c fix 1). No entry is an
-  outcome envelope; a reader matches the strings.
+  `ledger_read_incomplete` when something was left unread, a table (`unread`) or a part of a row
+  (RL-1c fix 1). No entry is an outcome envelope; a reader matches the strings.
 - `clock_slots` (Workflow #372 K3): the clock-slot records (`scheduling/README.md`, "Clock-slot
   records") whose event time is within 48 h of the ledger's latest time, newest first, at most
   200; `clock_slots_total` is added with their number when the list is cut. A record is a
@@ -1719,7 +1739,8 @@ only its registered names (`"detail":"codes"`).
     code, and no warning.
 
 - `packs` (Workflow #386 SR-3): the task packages suspended since the latest daemon start (the
-  `daemon_started_at_unix_ms` above; every record when it is unknown) and not lifted, by
+  `daemon_started_at_unix_ms` above; every record of the range read when it is unknown) and not
+  lifted, by
   `package_id`, read from the evaluation's copies (`policy.planning_signal_observed` of kind
   `goal_missed` whose `signal_id` starts with `signal:pack_admission:`; "Task package
   suspension"). A suspension is memory of one daemon process, so copies from before its start
@@ -1735,7 +1756,8 @@ only its registered names (`"detail":"codes"`).
   `policy.planning_signal_observed` record of kind `goal_missed` whose `signal_id` starts with
   `signal:remedy:stopped:` and that is still in effect, or was lifted within 48 h of the ledger's
   latest event; newest first, at most 200, with `remedies_total` added with their number when the
-  list is cut. A record is selected by its kind and prefix, never by its outcome.
+  list is cut. A record is selected by its kind and prefix, never by its outcome. Since 0.12.205 a
+  stop recorded before the range `signals_since` says is not read, still in effect or not.
   - `code` is the stop code (`policy_remedy_unchosen`, `policy_remedy_unavailable` or
     `policy_remedy_exhausted`), `remedy_problem`, `outcome_key` and `need` are its outcome's
     values, `task_id` and `instance_id` the record's own, and `recorded_sequence` and
@@ -1796,7 +1818,8 @@ outcome's category (Workflow #378 A6a): 0 for `suspended_reported`, whatever the
 `suspended_policy_unconfigured` and `policy_catalog_compile_failed` (`operation`
 `read_suspension_config`), `suspended_ledger_unavailable` (`operation`
 `open_suspension_ledger`, `state_root`, and the ledger's code as its `caused_by` link when the
-state root is a directory whose ledger does not open), `suspended_ledger_incomplete`, and
+state root is a directory whose ledger does not open, a ledger still in segment format among them:
+`suspended_ledger_incomplete` is retired in 0.12.205), and
 `runtime_state_poisoned` (`operation` `check_suspension_lift`).
 
 ## What a client reads (since 0.12.198)

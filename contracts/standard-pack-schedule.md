@@ -1738,7 +1738,9 @@ read it as `composition_refused`.
   ([actingd-check-config.md](actingd-check-config.md)).
 - **`actingd suspended`** (and so `ac_diagnose`'s `suspended`, `packs`, `remedies`, `lift`,
   `repeating` and `clock_slots`) is judged against the composition's catalog and bindings
-  ([policy-suspension.md](policy-suspension.md)).
+  ([policy-suspension.md](policy-suspension.md)). Since 0.12.205 it reads the composition the
+  Runtime made and uses, its active generation, and no game root; only without one it can verify
+  does it compose offline as above, and it then says so.
 - **The Lab's `packs` / `ac_packs`** decode the configuration as actingd does and list one
   installation row per composed procedure (`package_id`, its place below the game root as
   `path` with `readable`, `procedure_ref` `package.<package_id>`, `operation_id`
