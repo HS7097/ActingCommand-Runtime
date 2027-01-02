@@ -28,7 +28,10 @@
 //   and `config_key` `device_binding`; the configuration as it was, no operation, nothing asked.
 // - `insth_s2_an_unbound_handset_stops_no_other_instances_command_and_no_start`: with check-config's
 //   note of it, a file with an unbound handset goes in (`unbound_handsets` of the step
-//   `check_config`), an emulator is added beside it, and `down` and `up` are done.
+//   `check_config`), an emulator is added beside it, and `down` and `up` are done. The answers of
+//   `config replace` (of an unchanged file too), `config restore` and `up` name it at their top and
+//   in the caveat `handsets_unbound`.
+// - `insth_s2_deploy_and_rollback_name_an_unbound_handset`: so do a deploy's and a rollback's.
 // - `insth_l5_a_device_there_and_back_gives_the_files_bytes_again`: `instance device` to a handset
 //   changes the entry alone, binds it, and pauses it `instance.device_changed` with the others
 //   handed back; back to an emulator the file is byte for byte the old one, the row taken out.
@@ -105,8 +108,9 @@
 // temporary folder with neutral files, and every key is made up.
 
 use super::fixture::{
-    BuildSpec, C1, FakeHost, OnceHook, code, live_root, run, tree, word, write_json,
+    BuildSpec, C1, FakeHost, OnceHook, TAG, code, live_root, run, tree, word, write_json,
 };
+use super::gate_unresolved_emulator::deploy_root;
 use crate::agent_channel::Answer as Answered;
 use crate::rescue::{self, Context};
 use actingcommand_lab_ops::initiator::Initiator;
@@ -920,8 +924,27 @@ fn insth_s2_an_unbound_handset_stops_no_other_instances_command_and_no_start() {
         json!([PHONE]),
         "{line}"
     );
+    assert_phone_named(&line);
     assert!(member_of(&config_of(&root), "/instances", "alias", PHONE).is_some());
     assert!(binding_rows(&root).is_empty());
+
+    // The same file again changes nothing and still says so; so does the same configuration in other
+    // bytes, put in place by `config restore`.
+    let (line, exit) = rescue_line(&host, &root, "config replace", json!({"file": word(&file)}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["unchanged"], json!(true), "{line}");
+    assert_phone_named(&line);
+    let compact = temp.path().join("the-same-in-other-bytes.json");
+    fs::write(&compact, serde_json::to_vec(&config).expect("JSON")).expect("the other bytes");
+    let (line, exit) = rescue_line(
+        &host,
+        &root,
+        "config restore",
+        json!({"backup": word(&compact)}),
+    );
+    assert_eq!(exit, 0, "{line}");
+    assert!(line.get("unchanged").is_none(), "{line}");
+    assert_phone_named(&line);
 
     // Another instance is added beside it: the command asks for no binding but its own instance's,
     // and an emulator has none.
@@ -943,11 +966,55 @@ fn insth_s2_an_unbound_handset_stops_no_other_instances_command_and_no_start() {
         "{line}"
     );
 
-    // The Runtime stopped, the Lab's start takes the same file.
+    // The Runtime stopped, the Lab's start takes the same file and names the handset.
     let (down, exit) = rescue_line(&host, &root, "down", json!({}));
     assert_eq!(exit, 0, "{down}");
+    assert!(down.get("unbound_handsets").is_none(), "{down}");
     let (up, exit) = rescue_line(&host, &root, "up", json!({}));
     assert_eq!(exit, 0, "{up}");
+    assert_phone_named(&up);
+    assert!(host.runtime.running.get());
+}
+
+/// `line` names [`PHONE`] alone as a handset without a phone: in its member at the top, and in the
+/// caveat that is a note of its own outcome.
+fn assert_phone_named(line: &Value) {
+    assert_eq!(line["unbound_handsets"], json!([PHONE]), "{line}");
+    let caveat = line["outcome"]["causes"]
+        .as_array()
+        .and_then(|causes| {
+            causes
+                .iter()
+                .find(|cause| cause["values"]["install_caveat"] == "handsets_unbound")
+        })
+        .unwrap_or_else(|| panic!("the caveat: {line}"));
+    assert_eq!(caveat["relation"], "note", "{line}");
+    assert_eq!(caveat["values"]["count"], json!(1), "{line}");
+    assert_eq!(caveat["values"]["names"], json!([PHONE]), "{line}");
+}
+
+#[test]
+fn insth_s2_deploy_and_rollback_name_an_unbound_handset() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = deploy_root(temp.path(), &host);
+    let mut config = config_of(&root);
+    config["instances"] = json!([{
+        "alias": PHONE,
+        "instance_id": ID_A,
+        "application_id": IOS_APPLICATION,
+        "device": {"kind": "handset", "system": "ios"},
+    }]);
+    write_json(&root.join(CONFIG), &config);
+    host.runtime.boot(&[PHONE]);
+
+    let deploy = json!({"target": TAG, "dir": word(&release)});
+    for (name, params) in [("deploy", deploy), ("rollback", json!({}))] {
+        let (line, exit) = rescue_line(&host, &root, name, params);
+        assert_eq!(exit, 0, "{name}: {line}");
+        assert_eq!(top_code(&line), "install_command_done", "{name}: {line}");
+        assert_phone_named(&line);
+    }
     assert!(host.runtime.running.get());
 }
 

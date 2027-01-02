@@ -10903,7 +10903,7 @@
     },
     "install_caveat": {
       "description": "A qualification reported by an installation or rescue command, as a note or the primary result. Consult the operation's outcome and records for what completed.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "release_unconfirmed": {
           "description": "The command verified a release without release facts or accepted a local build. It did not establish that the build matches the published release and tag."
@@ -10985,6 +10985,9 @@
         },
         "emulators_unresolved": {
           "description": "The post-start check listed instances whose emulator binding could not be resolved or whose expected name did not match. count and names identify them. Check the emulators row and the operation result: an unresolved entry introduced by a configuration change can fail that check."
+        },
+        "handsets_unbound": {
+          "description": "The configuration an operation started, updated under or put in place has handsets that the private binding file binds to no device. count and names identify their applications. The operation went on: the Runtime schedules nothing on them and sends nothing to a phone, and every other application runs as before. Bind each with the Lab's devices bind, or take its entry out of the configuration, and restart."
         },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"

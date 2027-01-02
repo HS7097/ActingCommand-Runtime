@@ -348,7 +348,7 @@ fn unresolved_emulator_t4_without_the_closed_starts_log_nothing_is_judged() {
 
 /// A root whose live build is C1, adopted, with the release folder of C2 beside it and a start of C1
 /// logged after the adopt (the rollback gate's open of C1); its Runtime running `neutral.a`.
-fn deploy_root(base: &Path, host: &FakeHost) -> (PathBuf, PathBuf) {
+pub(super) fn deploy_root(base: &Path, host: &FakeHost) -> (PathBuf, PathBuf) {
     let root = live_root(base, "deploy", &BuildSpec::new(C1));
     let adopted = run(host, &["adopt", "--root", word(&root)]);
     assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");

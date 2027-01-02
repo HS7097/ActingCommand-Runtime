@@ -978,6 +978,11 @@ actingcommand_contract::outcome_vocabulary! {
         // the discovery having refused their entries alone (`count`, `names` their aliases). A note
         // of the operation's outcome, whether it is done or refused.
         EmulatorsUnresolved => "emulators_unresolved",
+        // Since 0.12.205 (contracts/install-cli.md, "A handset without a phone"): the configuration an
+        // operation started, updated under or put in place has handsets the private binding file binds
+        // no device to (`count`, `names` their aliases), on which the Runtime schedules nothing. A note
+        // of the operation's outcome.
+        HandsetsUnbound => "handsets_unbound",
     }
 }
 
