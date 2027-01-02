@@ -144,7 +144,7 @@ use actingcommand_device::{
 use actingcommand_execution_kernel::{
     CaptureLinks, FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
 };
-use actingcommand_runtime_config::LiveViewConfig;
+use actingcommand_runtime_config::{LiveViewConfig, LiveViewControlSettings};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
@@ -1428,6 +1428,17 @@ impl HostShared {
             return Ok(None);
         }
         Ok(Some((view.instance_id, state.expires_at_unix_ms)))
+    }
+
+    /// `live_view.control.*` as the window read it when it opened, which every takeover of it keeps.
+    pub(super) fn window_control_settings(
+        &self,
+        connection_id: ConnectionId,
+        view_id: u64,
+    ) -> Result<LiveViewControlSettings, RequestFailure> {
+        self.open_live_view_of(connection_id, view_id)
+            .map(|view| view.settings.control)
+            .ok_or_else(invalid_control)
     }
 
     /// Attach the revocation handle before queuing. While waiting, the video runs as usual.
