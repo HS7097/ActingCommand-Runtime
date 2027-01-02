@@ -2727,7 +2727,10 @@ which an adb prints and ends at.
   lets no process leave it, as the task scheduler's does for a tick on some machines, the system refuses
   such a start (its error 5), and whoever starts the gate, the tick or the Runtime, has WMI start it
   instead (`Win32_Process.Create`, since 0.12.200), as the watchdog does with the Runtime; the gate is told
-  its log then (`--log`), which is the same one. Never is it started inside the job: it would end with that,
+  its log then (`--log`), which is the same one, and since 0.12.205 the moment WMI's thirty seconds to
+  answer are over (`--not-after`, in milliseconds of the Unix time): one that comes past it says so in the
+  log and ends, with nothing on 5037 touched. Without that option, as where a person starts it, a gate
+  stands whenever it comes. Never is it started inside the job: it would end with that,
   and the adb server it started too, and every device's connection with them. A gate that
   cannot be had stops nothing: `adb_gate_not_standing` says why, `adb_gate_trouble` in one word:
   `start_refused` is the first way, for another reason than the job, `wmi_start_refused` (`return_value`)
@@ -2843,10 +2846,12 @@ which an adb prints and ends at.
     wait for the watchdog's next tick, until `actingwatch status` shows `stand` and `server` of
     `adb_gate.status` as `held`; `up`. `adb_gate_started` in the watchdog's log is the gate's start, by
     either way; where `adb_gate_not_standing` comes instead, its word says what to do, and nothing was
-    touched on 5037 while no gate was started. After `wmi_unanswered` a gate may still come late, and
+    touched on 5037 while no gate was started. After `wmi_unanswered` a gate may stand all the same, and
     it has no `adb_gate_started` line: `stand` and `server` of `actingwatch status` say whether one
-    stands, and before the port is set back wait until WMI answers again, run `--leave 5037` once more
-    and see who listens on 5037 after the change. A `config replace` while the Runtime runs
+    does. Since 0.12.205 one that comes later than thirty seconds after it was asked for does not stand,
+    but each tick asks anew while the port is in the file. So before the port is set back run
+    `--leave 5037` once more, and see who listens on 5037 half a minute after the change. A
+    `config replace` while the Runtime runs
     comes to the same, except that the Runtime's first adb command may start the new server a moment
     before the gate ends the old one.
   - *From such a port to another one, or back to 5037*: `watchdog uninstall`; `down`; `--leave 5037`; end

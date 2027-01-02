@@ -1628,3 +1628,11 @@ tests = [
     "actingcommand-adb-gate-link::lib::wmi::tests::wmi_says_why_it_starts_nothing_and_is_not_waited_for_without_end",
 ]
 incident = ["the gate the scheduled task could not start, 12-28"]
+
+# The adb gate that comes too late (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Who starts it"), whoever asks for one: the gate WMI is asked for has its own options as they are and behind them --not-after, thirty seconds after it was asked for, in milliseconds of the Unix time, when nobody waits for WMI's answer any more. Red before: it was given no such moment
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::wmi::tests::a_gate_is_told_how_long_whoever_asked_waits",
+]
+incident = ["a gate WMI starts after it was given up"]

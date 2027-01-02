@@ -79,6 +79,8 @@ enum Fault {
     Port(io::Error),
     /// Its own file could not be read.
     OwnFile(io::Error),
+    /// It came past this moment, up to which it was to stand.
+    Late(u64),
     Channel(io::Error),
     Unrelieved(Unrelieved),
     /// The gate that was to leave is still there.
@@ -91,6 +93,10 @@ impl fmt::Display for Fault {
         match self {
             Self::Port(error) => write!(formatter, "cannot listen on 127.0.0.1: {error}"),
             Self::OwnFile(error) => write!(formatter, "cannot read its own file: {error}"),
+            Self::Late(not_after) => write!(
+                formatter,
+                "comes too late and does not stand: it was to by {not_after} ms"
+            ),
             Self::Channel(error) => write!(formatter, "cannot take its control channel: {error}"),
             Self::Unrelieved(why) => write!(formatter, "leaves the gate that stands: {why}"),
             Self::Undismissed(why) => write!(formatter, "no gate was ended: {why}"),
@@ -156,6 +162,13 @@ fn run(settings: Settings) -> Result<(), Fault> {
         protected_adb: settings.known.protected.path.clone(),
         protected_sha256: settings.known.protected.digest.to_string(),
     };
+    // From the channel on it takes the place of whoever stands on its port. Whoever asked for one that
+    // comes too late took it for not started and may have gone back to having none.
+    if let Some(not_after) = settings.not_after
+        && unix_ms() > not_after
+    {
+        return Err(Fault::Late(not_after));
+    }
     let mut before = None;
     let channel = match Channel::take(port) {
         Ok(channel) => channel,
