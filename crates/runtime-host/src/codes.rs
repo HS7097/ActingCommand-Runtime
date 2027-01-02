@@ -5228,7 +5228,9 @@ actingcommand_contract::outcome_codes! {
         /// The device group or this control already has an outstanding operation; since 0.12.206 also
         /// a press on the live video whose session another work closed under it.
         ControlBusy => "live_view_control_busy": error / none,
-        /// The device group cannot be controlled now or the window cannot publish its frame.
+        /// The device group cannot be controlled now or the window cannot publish its frame. Of a
+        /// gesture also that it is longer than the time the window or the hold has left: that one
+        /// alone leaves the control where it is.
         ControlUnavailable => "live_view_control_unavailable": error / none,
         /// The queue or lease deadline has passed, even if the view itself was renewed.
         ControlExpired => "live_view_control_expired": error / none,

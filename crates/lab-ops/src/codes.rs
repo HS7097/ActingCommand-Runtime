@@ -1234,7 +1234,8 @@ actingcommand_contract::outcome_vocabulary! {
         ControlWaiting => "control_waiting",
         /// The device is held, and the Runtime offers no tap on it.
         TapNotOffered => "tap_not_offered",
-        /// The view's surface did not show the frame the Runtime's refresh answered.
+        /// The view's surface did not show the frame the Runtime's refresh answered or, of a tap on
+        /// the live video (since 0.12.206), could not be read whole.
         FrameNotShown => "frame_not_shown",
     }
 }
