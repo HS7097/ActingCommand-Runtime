@@ -27,6 +27,9 @@
 // bounds the frame and gesture (c2), and binds each successful result to the action (c3).
 // Revision 54: `ios_window` is on the wire only when it is true (c1); it needs `window_for` and a
 // lease of 20 000 at least (c2); only with it a window may be answered without video (c3).
+// Revision 57: control on a window's video has a takeover, a press and a presence of its own on the
+// wire, the earlier five as they were (c1); a press is bounded as an input is (c2) and answers with
+// its own input's end and what became of its picture, a presence whether it renewed (c3).
 // The aliases and names are made up; no Runtime, no clock.
 
 use super::*;
@@ -445,8 +448,45 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         wire["action"]["gesture"] = gesture;
         assert!(serde_json::from_value::<RuntimeOperation>(wire.clone()).is_err());
     }
-    wire["action"] = json!({"kind": "take_over", "control_id": control_id});
-    assert!(serde_json::from_value::<RuntimeOperation>(wire).is_err());
+    for takeover in ["take_over", "take_over_video"] {
+        wire["action"] = json!({"kind": takeover, "control_id": control_id});
+        assert!(serde_json::from_value::<RuntimeOperation>(wire.clone()).is_err());
+    }
+
+    // Revision 57: a press names a frame of the video and no picture of its own.
+    for (action, kind) in [
+        (
+            LiveViewControlAction::TakeOverVideo {},
+            json!({"kind": "take_over_video"}),
+        ),
+        (
+            LiveViewControlAction::Press {
+                control_id,
+                frame_seq: 9,
+                geometry_seq: 2,
+                gesture: LiveViewGesture::LongTap {
+                    x: 0,
+                    y: 32,
+                    duration_ms: 700,
+                },
+            },
+            json!({
+                "kind": "press", "control_id": control_id, "frame_seq": 9, "geometry_seq": 2,
+                "gesture": {"kind": "long_tap", "x": 0, "y": 32, "duration_ms": 700}
+            }),
+        ),
+        (
+            LiveViewControlAction::Presence { control_id },
+            json!({"kind": "presence", "control_id": control_id}),
+        ),
+    ] {
+        let operation = control(action);
+        wire["action"] = kind;
+        round_trips(&operation, &wire);
+        assert!(ui_allows(operation.kind()), "{wire}");
+        wire["action"]["frame_id"] = json!(frame_id);
+        assert!(serde_json::from_value::<RuntimeOperation>(wire.clone()).is_err());
+    }
 }
 
 #[test]
@@ -570,6 +610,14 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
             gesture,
         })
     };
+    let press = |frame_seq, geometry_seq, gesture| {
+        control(LiveViewControlAction::Press {
+            control_id: *ids.mint_request_id().expect("control").transport(),
+            frame_seq,
+            geometry_seq,
+            gesture,
+        })
+    };
     let tap = LiveViewGesture::Tap { x: 0, y: 0 };
     let hold = |duration_ms| LiveViewGesture::LongTap {
         x: 0,
@@ -589,9 +637,9 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         swipe(MAX_INPUT_DURATION_MS),
         LiveViewGesture::Back {},
     ] {
-        input(1, 1, gesture)
-            .validate()
-            .expect("valid single gesture");
+        for operation in [input(1, 1, gesture), press(1, 1, gesture)] {
+            operation.validate().expect("valid single gesture");
+        }
     }
     for invalid in [
         RuntimeOperation::LiveViewControl {
@@ -604,6 +652,10 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         input(1, 1, LiveViewGesture::Tap { x: u32::MAX, y: 0 }),
         input(1, 1, hold(0)),
         input(1, 1, swipe(MAX_INPUT_DURATION_MS + 1)),
+        press(0, 1, tap),
+        press(1, 0, tap),
+        press(1, 1, LiveViewGesture::Tap { x: 0, y: u32::MAX }),
+        press(1, 1, hold(MAX_INPUT_DURATION_MS + 1)),
     ] {
         assert_eq!(
             envelope(invalid)
@@ -989,7 +1041,104 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
         event_id: *ids.mint_event_id().expect("event").transport(),
     });
     assert!(complete(&refresh, terminal, committed.clone()).is_err());
-    complete(&input, terminal, committed).expect("input with its terminal");
+    complete(&input, terminal, committed.clone()).expect("input with its terminal");
+
+    // Revision 57: a takeover on the video waits and is held as the other is; a press answers with
+    // the end of its own input, never as an input or a picture does, and no other action like it.
+    let on_video =
+        envelope(control(LiveViewControlAction::TakeOverVideo {})).expect("takeover on the video");
+    let grant = RuntimeResult::LiveViewControlled {
+        answer: LiveViewControlAnswer::Held {
+            view_id: 7,
+            control_id: on_video.request_id(),
+            expires_at_unix_ms: 2345,
+            capabilities: LiveViewControlCapabilities {
+                tap: true,
+                long_tap: true,
+                swipe: true,
+                back: false,
+            },
+        },
+    };
+    complete(&on_video, None, grant).expect("held on the video");
+    let action_id = *ids.mint_action_id().expect("action").transport();
+    let pressed = |expires_at_unix_ms, picture| RuntimeResult::LiveViewControlled {
+        answer: LiveViewControlAnswer::Pressed {
+            view_id: 7,
+            control_id,
+            action_id,
+            expires_at_unix_ms,
+            picture,
+        },
+    };
+    let bound = |frame_seq| LiveViewPressPicture::Bound {
+        frame_id,
+        frame_seq,
+    };
+    let none = |reason| LiveViewPressPicture::None { reason };
+    answer_round_trips(
+        &pressed(2345, bound(4)),
+        &json!({
+            "kind": "live_view_controlled",
+            "answer": {
+                "kind": "pressed", "view_id": 7, "control_id": control_id, "action_id": action_id,
+                "expires_at_unix_ms": 2345,
+                "picture": {"kind": "bound", "frame_id": frame_id, "frame_seq": 4}
+            },
+        }),
+    );
+    for (reason, word) in [
+        (LiveViewPressUnpictured::NotKept, "not_kept"),
+        (LiveViewPressUnpictured::Busy, "busy"),
+        (LiveViewPressUnpictured::Capacity, "capacity"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(none(reason)).expect("the picture encodes"),
+            json!({"kind": "none", "reason": word})
+        );
+    }
+    let press = envelope(control(LiveViewControlAction::Press {
+        control_id,
+        frame_seq: 4,
+        geometry_seq: 1,
+        gesture: LiveViewGesture::Tap { x: 3, y: 5 },
+    }))
+    .expect("press");
+    for picture in [bound(4), none(LiveViewPressUnpictured::Busy)] {
+        complete(&press, terminal, pressed(2345, picture)).expect("a press with its terminal");
+        assert!(complete(&press, None, pressed(2345, picture)).is_err());
+    }
+    assert!(complete(&press, terminal, pressed(0, bound(4))).is_err());
+    assert!(complete(&press, terminal, pressed(2345, bound(0))).is_err());
+    assert!(complete(&press, terminal, committed).is_err());
+    assert!(complete(&input, terminal, pressed(2345, bound(4))).is_err());
+    let presence =
+        envelope(control(LiveViewControlAction::Presence { control_id })).expect("presence");
+    let present = |expires_at_unix_ms, renewed| RuntimeResult::LiveViewControlled {
+        answer: LiveViewControlAnswer::Present {
+            view_id: 7,
+            control_id,
+            expires_at_unix_ms,
+            renewed,
+        },
+    };
+    answer_round_trips(
+        &present(2345, false),
+        &json!({
+            "kind": "live_view_controlled",
+            "answer": {
+                "kind": "present", "view_id": 7, "control_id": control_id,
+                "expires_at_unix_ms": 2345, "renewed": false
+            },
+        }),
+    );
+    for renewed in [false, true] {
+        complete(&presence, None, present(2345, renewed)).expect("somebody is there");
+    }
+    assert!(complete(&presence, None, present(0, true)).is_err());
+    assert!(complete(&poll, None, present(2345, true)).is_err());
+    assert!(complete(&presence, None, held(true)).is_err());
+
     let release =
         envelope(control(LiveViewControlAction::Release { control_id })).expect("release");
     complete(

@@ -291,6 +291,10 @@ pub use standby::*;
 // Revision 55 (53 and 54 are other slices'): the request member `StartReport.with_timings` and the
 // answer member `timings` (`start_report.rs`), which only a request that asks for the start's
 // timings sends and gets. Earlier requests and their answers keep their bytes: [18, 55].
+// Revision 57 (56 is another slice's): the actions `take_over_video`, `press` and `presence` of a
+// LiveViewControl and the answers `pressed` and `present` (`live_view_control.rs`), which only a
+// console that asks to act on a window's live video sends and gets. Earlier requests and their
+// answers keep their bytes: [18, 57].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -5296,7 +5300,9 @@ pub enum RuntimeOperation {
         view_id: Option<u64>,
     },
     /// `runtime-client` 48: request or poll exclusive control, refresh the authoritative frame,
-    /// perform one gesture or hand control back. Only on the window's own connection.
+    /// perform one gesture or hand control back. Since 57 also exclusive control on the window's
+    /// live video: a press on a frame of it, and the word that somebody is there. Only on the
+    /// window's own connection.
     LiveViewControl {
         instance_alias: String,
         view_id: u64,
