@@ -5,7 +5,7 @@
 // publishes, compared with the row in force on the record it replaced.
 //
 // - The plan (`crate::resource_booking`): a key no pool regenerates reads exactly its row's value
-//   (a match records nothing and leaves the row to B2; above and below each drift by how far, the
+//   (a match writes nothing and leaves the row to B2; above and below each drift by how far, the
 //   row ended `drift` on the reading so no row opens on it, and the next reading opens one); a run
 //   that books and reads the key expects its changes confirmed by the reading's frame and books the
 //   later ones on the row the reading opens; a row resting on an adjustment's write is compared with
@@ -1254,7 +1254,7 @@ fn book_b3_e1_a_run_s_own_reading_matches_or_drifts_and_the_next_reading_opens_a
 
     let (receipt, _) = bench.run(&both, 40);
     assert!(succeeded(&receipt), "{receipt:?}");
-    assert!(bench.drifts(None).is_empty(), "a match tells nothing");
+    assert!(bench.drifts(None).is_empty(), "a match is no drift");
     let first = bench.row();
     assert_eq!(first.state, ResourceBookState::InForce);
     assert_eq!(

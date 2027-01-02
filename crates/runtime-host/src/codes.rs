@@ -4287,6 +4287,14 @@ actingcommand_contract::outcome_codes! {
         /// positive above, negative below); never the reading or the expectation, and the daemon's
         /// log line names no number.
         Drift => "resource_book_drift": warning / none,
+        /// Info (Workflow #515, since 0.12.205). A real reading a run published of a key whose row was
+        /// in force on the record it replaced was what the book expected, or lay within the range it
+        /// expected: told whether the instance's switch is on or off, since a reading compared with
+        /// nothing tells nothing either way. One `device_state_observed` record for each such key under
+        /// the links of the run whose reading it was, never a `runtime.failed`. Keys `alias`,
+        /// `fact_key`, `operation`, and `first_run_id`, absent while no run booked on the row; no
+        /// amount, no count and no instant.
+        Matched => "resource_book_matched": info / none,
     }
 }
 

@@ -70,7 +70,9 @@
 //!   that catalog last cleared the key by the reading's frame: a row based before it is not compared.
 //! - **After the terminal** ([`HostShared::record_book_notes`]): one Warning `resource_book_drift`
 //!   per reading that did not match, under the run's links, naming how far outside its expectation
-//!   it lay; the daemon's log line names no number (ruling 23).
+//!   it lay; the daemon's log line names no number (ruling 23). Workflow #515, since 0.12.205: and
+//!   one Info `resource_book_matched` per reading that did, so that a match is told apart from a
+//!   reading compared with nothing; it holds no number at all.
 //!
 //! What goes wrong on this path (a lock, the catalog, the clock) is one Warning
 //! `resource_book_unwritten` caused by it, and nothing of it is compared; the readings, the run's
@@ -177,10 +179,10 @@ use crate::book_proof::BookProofs;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::policy_host::LoadedCatalog;
 use crate::resource_booking::{
-    BookBase, BookDrift, BookReading, BookRule, CountedTurns, KeyRegeneration, KeyTrail, ReadBack,
-    RunBooking, RunPresses, RunProof, RunTrails, TrailRoot, always_one_turn, awaits_reading,
-    book_run, catalog_book_changes, catalog_book_keys, chain_step, fact_capacity, key_regeneration,
-    read_back_keys, row_state, stop_book,
+    BookBase, BookDrift, BookReading, BookRule, Compared, CountedTurns, KeyRegeneration, KeyTrail,
+    ReadBack, RunBooking, RunPresses, RunProof, RunTrails, TrailRoot, always_one_turn,
+    awaits_reading, book_run, catalog_book_changes, catalog_book_keys, chain_step, fact_capacity,
+    key_regeneration, read_back_keys, row_state, stop_book,
 };
 use actingcommand_contract::{
     PoolBookState, PoolBookStop, PoolViewBook, RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY,
@@ -943,6 +945,10 @@ pub(super) struct BookNotes {
     /// Workflow #522 BOOK-B3: the readings of the run that did not match their rows, and the run's
     /// links their warnings are recorded under ([`Self::on_run`]).
     drifts: Vec<BookDrift>,
+    /// Workflow #515, since 0.12.205: the key of each reading of the run that matched its row, with the
+    /// first run that booked on that row (`None` while none did), told under the same links. Nothing
+    /// of how much either held is kept here.
+    matches: Vec<(String, Option<String>)>,
     links: Option<EventLinksDraft>,
     /// Workflow #522 BOOK-B4a-3: what failed is already noted against the instance's rows
     /// ([`HostShared::doubt_book`]).
@@ -960,6 +966,7 @@ impl BookNotes {
             unwritten: Vec::new(),
             uncounted: None,
             drifts: Vec::new(),
+            matches: Vec::new(),
             links: None,
             doubted: false,
         }
@@ -978,10 +985,10 @@ impl BookNotes {
     }
 
     /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 23): the notes of
-    /// the run whose records carry `links`: a reading of it that did not match is told under them,
-    /// with the run's other records.
+    /// the run whose records carry `links`: a reading of it that did not match, and (Workflow #515) one
+    /// that did, is told under them, with the run's other records.
     pub(super) fn on_run(mut self, links: &EventLinksDraft) -> Self {
-        if !self.drifts.is_empty() {
+        if !self.drifts.is_empty() || !self.matches.is_empty() {
             self.links = Some(links.clone());
         }
         self
@@ -1943,6 +1950,14 @@ impl HostShared {
             BookNotes::failed(&notes.alias, ResourceBookLocation::BookRun, error)
         });
         edited.uncounted = notes.uncounted;
+        // Workflow #515, since 0.12.205: the readings of the run that matched their rows, whatever became
+        // of the write, which came after the comparison. The instance's switch is not asked.
+        edited.matches = proof
+            .compared
+            .iter()
+            .filter(|(_, row)| matches!(row.found, Compared::Matched { .. }))
+            .map(|(fact_key, row)| (fact_key.clone(), row.first_run.clone()))
+            .collect();
         // Workflow #522 BOOK-B4b-1: what the run found and booked, in the same hold of the gate.
         self.book_use.note_proof(
             &notes.alias,
@@ -2647,7 +2662,8 @@ impl HostShared {
     /// names an amount. Nothing fails here: a warning that cannot be recorded is still in the log.
     /// Workflow #522 BOOK-B4a-3: every `resource_book_unwritten` leaves here, so what was not noted
     /// against the instance's rows in the write's own hold of the gate is noted here
-    /// ([`Self::doubt_book`]).
+    /// ([`Self::doubt_book`]). Workflow #515: with them, no warning, each reading of the run that matched
+    /// its row ([`Self::record_resource_book_match`]).
     pub(super) fn record_book_notes(&self, mut notes: BookNotes) {
         self.doubt_book(&mut notes);
         let operation = notes.operation;
@@ -2656,6 +2672,15 @@ impl HostShared {
         }
         for drift in &notes.drifts {
             self.record_resource_book_drift(notes.links.clone(), &notes.alias, operation, drift);
+        }
+        for (fact_key, first_run) in &notes.matches {
+            self.record_resource_book_match(
+                notes.links.clone(),
+                &notes.alias,
+                operation,
+                fact_key,
+                first_run.as_deref(),
+            );
         }
         for (fact_key, runs) in &notes.underflows {
             self.record_resource_book_warning(
@@ -2792,6 +2817,55 @@ impl HostShared {
         });
         self.fatal.report_warning(&logged);
         if let Err(error) = recorded {
+            self.fatal.report_warning(&error.outcome());
+        }
+    }
+
+    /// Workflow #515, since 0.12.205: one Info `runtime.lifecycle_observed` `resource_book_matched` under
+    /// `links`, the links of the run whose reading it was (system links without them), for the reading of
+    /// `fact_key` on the instance `alias` that was what its book expected: the key, and the first run that
+    /// booked on the row it was compared with, where one did; nothing of how much there was, was booked or
+    /// was expected. It is in the phase `device_state_observed`, which takes any outcome, and no
+    /// `runtime.failed`: that is counted among the failures, and ends every fact that lists the type in its
+    /// `invalidate_on`. One the ledger cannot take is a line of the daemon's log, beside the failure that
+    /// kept it out; one the ledger took is no line there.
+    fn record_resource_book_match(
+        &self,
+        links: Option<EventLinksDraft>,
+        alias: &str,
+        location: ResourceBookLocation,
+        fact_key: &str,
+        first_run: Option<&str>,
+    ) {
+        let mut outcome = Outcome::new(ResourceBookCode::Matched)
+            .operation(location)
+            .alias(alias)
+            .fact_key(fact_key);
+        if let Some(run) = first_run {
+            outcome = outcome.first_run_id(run);
+        }
+        let links = match links {
+            Some(links) => Ok(links),
+            None => self.events.system_links(),
+        };
+        let recorded = links.and_then(|links| {
+            self.append_event_raw(
+                EventSeverity::Info,
+                EventSource::Runtime,
+                OriginModule::Runtime,
+                EventActor::Runtime,
+                links,
+                RuntimePayloadDraft::lifecycle_observed(
+                    self.owner_epoch,
+                    RuntimeLifecyclePhase::DeviceStateObserved {
+                        outcome: outcome.clone(),
+                    },
+                    AuditInput::new(),
+                ),
+            )
+        });
+        if let Err(error) = recorded {
+            self.fatal.report_warning(&outcome);
             self.fatal.report_warning(&error.outcome());
         }
     }

@@ -2173,7 +2173,10 @@ pub enum RuntimeLifecyclePhase {
     /// (`contracts/runtime-config.md`, "What the Runtime records of the gate"), with system links.
     /// Since 0.12.198 what became of the factor the places of a display calibration's marks gave
     /// (`display_calibration_refined`, `display_calibration_refinement_refused`, info;
-    /// `contracts/display-adapter.md` section 15), under the links of the run that measured it.
+    /// `contracts/display-adapter.md` section 15), under the links of the run that measured it. Since
+    /// 0.12.205 that a real reading was what the instance's resource book expected
+    /// (`resource_book_matched`, info; `contracts/resource-readings.md`, "Reconciliation"), under the
+    /// links of the run whose reading it was.
     DeviceStateObserved {
         outcome: Outcome,
     },

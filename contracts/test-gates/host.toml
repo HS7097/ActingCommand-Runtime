@@ -3116,6 +3116,15 @@ tests = [
 ]
 incident = ["#522 BOOK-B3"]
 
+# Workflow #515, since 0.12.205 (contracts/resource-readings.md, "Reconciliation", A match; no interface revision; new code resource_book_matched), end to end on the bench of gate_522_book_b3 with a manual Runtime clock: a reading that is what the book expected (40 where 40 is booked, then 45 with the run's own gain) is one Info record under its run each, a runtime.lifecycle_observed and no runtime.failed, with scheduling.resource_book.enabled off as on; the record holds the alias, the key, the first run that booked on the row and the operation, and no number under any name (e1). A reading outside what was expected is one resource_book_drift with its drift_by as before and no match; the next, compared with nothing since the row ended, is told neither way, and the one after it matches (e2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_515_book_match::book_match_e1_each_match_is_one_record_switched_off_or_on_and_holds_no_number",
+    "actingcommand-runtime-host::lib::tests::gate_515_book_match::book_match_e2_a_drift_is_told_as_before_and_what_is_not_compared_is_no_match",
+]
+incident = []
+
 # Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 3; contracts/resource-readings.md, "Stopping"), the plan of a run's end: a run whose adjustment wrote over the record a row rests on and that stops the row (a failure after the write, a key its catalog task changes, a run of no catalog task, past max_runs, an underflow) leaves the row resting on that write, its sums kept; a row stopped before the run (run_unbooked, max_runs, underflow, takeover, outside_input, restart) goes with each later write whether the run succeeds or fails, its reason, end_by and sums kept, no underflow told again; a write over another record leaves it; the write that only moved a row is named by the row's reason, one that booked another key is booked
 [[gate]]
 coverage = "Y"

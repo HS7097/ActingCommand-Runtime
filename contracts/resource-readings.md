@@ -1221,8 +1221,13 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   reading ("Read back" above) when it pressed for the key before that reading, at the places that rule
   goes by: by how much it changed is not known, so a lower balance is no drift. A reading it took before
   its first press, and any reading of a run that pressed none, is compared as before.
-- **A match** records nothing: the run's end goes on as above, the reading the key's new base on
-  which a row opens when it may.
+- **A match** changes nothing: the run's end goes on as above, the reading the key's new base on
+  which a row opens when it may. Since 0.12.205 (Workflow #515) it is told, whether the instance's
+  switch is on or off: one Info `resource_book_matched` per key, under the run's links after its
+  terminal, a `runtime.lifecycle_observed` of the phase `device_state_observed` and no failure, with
+  `alias`, `fact_key`, `operation` and `first_run_id`, the first run that booked on the row (absent
+  while none did). No amount, no count and no instant is in it. So a reading of a booked key that
+  has neither this record nor a drift's was not compared ("Not compared" above).
 - **A drift** ends the row (`end_reason` `drift`, `end_by` the run whose reading it was, its
   identifier's text), resting on the reading (`base_event`), so no row opens on that reading; the
   next real reading of the key opens one as before, a later reading of the same run included. The

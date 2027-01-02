@@ -25519,6 +25519,25 @@
       "common_causes": "The observed value exceeded the upper bound or fell below the lower bound after accounting for expected changes.",
       "handling": "Compare the reading and declaration for fact_key. Use drift_by and any run bounds in the detailed event to reconcile changes before relying on a new estimate."
     },
+    "resource_book_matched": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "fact_key": "required",
+        "first_run_id": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected, or lay within the range it expected of a key that regenerates. It is recorded whether scheduling.resource_book.enabled is on or off, once for each such key of the run, as one runtime.lifecycle_observed record of the phase device_state_observed under the run's links. It names no amount.",
+      "common_causes": "The bookings on the row account for what the key's runs changed since the reading the row rests on. A key that regenerates matches within a range, so a booking wrong by less than that range also matches.",
+      "handling": "Nothing needs to be done. first_run_id is the first run that booked on the row; without it no run had booked on the row before the one that read, so the match tests that run's own bookings at most. A reading of a booked key with neither this record nor resource_book_drift was not compared: contracts/resource-readings.md, Reconciliation, says when."
+    },
     "contained_task_application_update_required": {
       "category": "warning",
       "ladder_class": "planned_stop",
