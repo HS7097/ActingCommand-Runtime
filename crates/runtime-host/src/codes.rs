@@ -5136,6 +5136,13 @@ actingcommand_contract::outcome_codes! {
         ControlUnsupported => "live_view_control_unsupported": error / none,
         /// A gesture names a point outside the refreshed picture, before inverse sampling.
         ControlPointOutside => "live_view_control_point_outside": error / none,
+        /// Error (since 0.12.205; `runtime-client` 55). The window of an iPhone (`alias`) did not
+        /// open, or its controller's refresh or gesture was not carried out and the control given
+        /// back: the Runtime looked at the phone first and it was not as it has to be
+        /// (`live_view_phone_state`). Why a look gave no answer is `ios_front_problem`, with
+        /// `acib`'s own word (`acib_problem`) where it answered one. Denied; nothing was sent to
+        /// the phone's screen.
+        PhoneUnready => "live_view_phone_unready": error / none,
         /// Info (since 0.12.182; the coordinator's rulings of 12-20 on S2, item 3). A view opened:
         /// the views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
         /// line only, numbers and nothing of a frame.
@@ -5202,6 +5209,24 @@ actingcommand_contract::outcome_vocabulary! {
         WriterThread => "writer_thread",
         /// The platform has no surface (it exists on Windows only).
         Platform => "platform",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// Since 0.12.205 (vocabulary `live_view_phone_state`; `contracts/live-view.md`, "An iPhone's
+    /// window"): what of an iPhone kept its window from opening or its controller's action from
+    /// being carried out (`live_view_phone_unready` carries it).
+    pub enum LiveViewPhoneState: "live_view_phone_state" {
+        /// The phone streams its screen, and no work of the Runtime holds the phone.
+        ScreenStreamed => "screen_streamed",
+        /// The phone did not tell clearly whether it streams its screen.
+        StreamUnknown => "stream_unknown",
+        /// The phone is not listed over USB.
+        NotOnUsb => "not_on_usb",
+        /// The phone was unplugged and plugged in again since the takeover's first look.
+        PluggedAgain => "plugged_again",
+        /// The look gave no answer.
+        Unread => "unread",
     }
 }
 // ---- The console's live view, S2: end ----

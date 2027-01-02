@@ -690,6 +690,26 @@ impl ExecutionKernel {
             .observe_ios_front(instance_alias, width, height)
     }
 
+    /// Since 0.12.205: read-only, whether the iOS handset is plugged in now
+    /// (`ExecutionBackendProvider::observe_ios_cable`), driven on the provider directly outside any
+    /// session; the device error comes back untyped for the host.
+    pub fn observe_ios_cable(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosCable> {
+        self.provider.observe_ios_cable(instance_alias)
+    }
+
+    /// Since 0.12.205: read-only, whether the iOS handset streams its screen now
+    /// (`ExecutionBackendProvider::observe_ios_screen_stream`), driven on the provider directly
+    /// outside any session; the device error comes back untyped for the host.
+    pub fn observe_ios_screen_stream(
+        &self,
+        instance_alias: &str,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosScreenStream> {
+        self.provider.observe_ios_screen_stream(instance_alias)
+    }
+
     /// Drives the provider's instance control surface directly: no session is opened, touched
     /// or closed here. The host closes the instance's device session first; after a start or
     /// restart its preparation phase reopens the session and keeps it (Workflow #191 H), after a

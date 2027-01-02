@@ -1694,12 +1694,18 @@ impl HostShared {
             });
         }
         // Only an emulator with a real endpoint has no handset watch. In particular the
-        // gap while replacing a phone's registration does not make it an emulator.
-        let emulator = lock(&self.registered_instances, HostLocation::DeviceLinkRead)?
+        // gap while replacing a phone's registration does not make it an emulator. No watch
+        // follows a bound iPhone either: its window looks for the phone before each action, whose
+        // programs keep nothing open between them (`ios_window.rs`).
+        let unwatched = lock(&self.registered_instances, HostLocation::DeviceLinkRead)?
             .get(&member)
             .and_then(RegisteredInstance::bound_adb_endpoint)
-            .is_some_and(|endpoint| endpoint.handset().is_none());
-        Ok(if emulator {
+            .is_some_and(|endpoint| {
+                endpoint
+                    .handset()
+                    .is_none_or(|phone| phone.keyed_binding().is_some())
+            });
+        Ok(if unwatched {
             ControlReadiness::Prepared
         } else {
             ControlReadiness::Blocked

@@ -31,7 +31,8 @@
 
 use super::input::{AcibTouchState, OrientationReading, command_base};
 use super::{
-    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_POLL, AcibCaptureSource, ChildEnded, ChildProblem, run_child,
+    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_POLL, AcibCaptureSource, AcibCommand, ChildEnded,
+    ChildProblem, run_child,
 };
 use crate::{AcibProblem, DeviceError, DeviceResult, IosFrontMismatch, IosFrontProblem};
 use serde::Deserialize;
@@ -221,9 +222,8 @@ pub(super) fn ask_acib_orientation(
 }
 
 /// One read-only `acib` child of `verb` with its flags `own` for the phone whose key is
-/// `device_key`, run to its end; or, inside, why it gave no answer the Runtime could read. The error
-/// is a child whose end could not be confirmed.
-fn ask(
+/// `device_key`, run to its end ([`run_read`]).
+pub(super) fn ask(
     source: &AcibCaptureSource,
     device_key: &str,
     verb: &str,
@@ -236,14 +236,32 @@ fn ask(
     command
         .arguments
         .extend(own.iter().map(|argument| (*argument).to_owned()));
-    command.arguments.extend([
-        "--timeout-ms".to_owned(),
-        ACIB_FRONT_DEADLINE_MS.to_string(),
-    ]);
+    run_read(
+        source,
+        verb,
+        command,
+        ACIB_FRONT_DEADLINE_MS,
+        ACIB_FRONT_WAIT_MS,
+    )
+}
+
+/// The read-only `acib` child of `command` (its verb `verb`), given `deadline_ms` of its own and
+/// waited for `wait_ms`, run to its end; or, inside, why it gave no answer the Runtime could read.
+/// The error is a child whose end could not be confirmed.
+pub(super) fn run_read(
+    source: &AcibCaptureSource,
+    verb: &str,
+    mut command: AcibCommand,
+    deadline_ms: u64,
+    wait_ms: u64,
+) -> DeviceResult<Result<ChildEnded, IosFrontProblem>> {
+    command
+        .arguments
+        .extend(["--timeout-ms".to_owned(), deadline_ms.to_string()]);
     let refused = match run_child(
         &*source.launcher,
         &command,
-        Duration::from_millis(ACIB_FRONT_WAIT_MS),
+        Duration::from_millis(wait_ms),
         ACIB_POLL,
         ACIB_ANSWER_LINE_LIMIT_BYTES.saturating_add(1),
     ) {
@@ -335,6 +353,12 @@ fn problem_of(word: &str) -> Option<IosFrontUnknown> {
     if let Some(problem) = own {
         return Some(IosFrontUnknown::of(problem));
     }
+    device_problem_of(word)
+}
+
+/// `acib`'s word `word` of the device, the tunnel or the instruments server as its cause, the word
+/// kept beside it; `None` for any other.
+pub(super) fn device_problem_of(word: &str) -> Option<IosFrontUnknown> {
     let acib_problem = shared_word(word)?;
     Some(IosFrontUnknown {
         problem: shared_cause_of(acib_problem)?,
@@ -402,7 +426,7 @@ struct AcibOrientationReader {
 
 /// The one line of `output`, its line feed the last byte: the line, or the cause of an output that
 /// is not one line.
-fn line_of(output: &[u8]) -> Result<&[u8], IosFrontProblem> {
+pub(super) fn line_of(output: &[u8]) -> Result<&[u8], IosFrontProblem> {
     let limit = ACIB_ANSWER_LINE_LIMIT_BYTES;
     let Some(end) = output
         .iter()

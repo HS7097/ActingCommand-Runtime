@@ -25,6 +25,8 @@
 //   application holds is no pause (`device_held_by_member` is refused).
 // Revision 48: the separate window instruction keeps the UI off raw input and leases (c1),
 // bounds the frame and gesture (c2), and binds each successful result to the action (c3).
+// Revision 55: `ios_window` is on the wire only when it is true (c1); it needs `window_for` and a
+// lease of 20 000 at least (c2); only with it a window may be answered without video (c3).
 // The aliases and names are made up; no Runtime, no clock.
 
 use super::*;
@@ -78,6 +80,15 @@ fn window() -> LiveViewRequest {
     LiveViewRequest {
         window_for: Some(serde_json::from_value(json!(WINDOW_FOR)).expect("instance id")),
         ..LiveViewRequest::default()
+    }
+}
+
+/// Revision 55: a window the caller can show of an iPhone too, with the shortest lease of one.
+fn ios_window() -> LiveViewRequest {
+    LiveViewRequest {
+        ttl_ms: MIN_IOS_WINDOW_TTL_MS,
+        ios_window: true,
+        ..window()
     }
 }
 
@@ -189,7 +200,7 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         edge: LiveViewEdge::Scaled { max_edge: 960 },
         max_fps: 30,
         ttl_ms: 9_000,
-        window_for: None,
+        ..LiveViewRequest::default()
     });
     assert_eq!(
         serde_json::to_string(&scaled).expect("ordinary preview"),
@@ -207,7 +218,7 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         edge: LiveViewEdge::Original {},
         max_fps: 1,
         ttl_ms: MAX_LIVE_VIEW_TTL_MS,
-        window_for: None,
+        ..LiveViewRequest::default()
     });
     round_trips(
         &original,
@@ -229,6 +240,19 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
             },
         }),
     );
+    // Revision 55: the member is there only when it says something.
+    let ios = open(ios_window());
+    round_trips(
+        &ios,
+        &json!({
+            "operation": "open_live_view",
+            "instance_alias": ALIAS,
+            "request": {
+                "edge": {"kind": "scaled", "max_edge": 1280},
+                "max_fps": 60, "ttl_ms": 20000, "window_for": WINDOW_FOR, "ios_window": true
+            },
+        }),
+    );
     // A request that names no member takes the defaults: scaled 1280, 60 frames a second, 6 s.
     assert_eq!(
         LiveViewRequest::default(),
@@ -237,6 +261,7 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
             max_fps: 60,
             ttl_ms: 6_000,
             window_for: None,
+            ios_window: false,
         }
     );
     assert!(
@@ -317,6 +342,11 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         ),
         (
             &video,
+            RuntimeOperationKind::OpenLiveView,
+            "request_open_live_view_completed",
+        ),
+        (
+            &ios,
             RuntimeOperationKind::OpenLiveView,
             "request_open_live_view_completed",
         ),
@@ -424,7 +454,7 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         edge,
         max_fps,
         ttl_ms,
-        window_for: None,
+        ..LiveViewRequest::default()
     };
     let scaled = |max_edge| LiveViewEdge::Scaled { max_edge };
     assert_eq!(
@@ -435,8 +465,9 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
             MIN_LIVE_VIEW_TTL_MS,
             MAX_LIVE_VIEW_TTL_MS,
             DEFAULT_LIVE_VIEW_TTL_MS,
+            MIN_IOS_WINDOW_TTL_MS,
         ),
-        (320, 1280, 60, 2_000, 30_000, 6_000)
+        (320, 1280, 60, 2_000, 30_000, 6_000, 20_000)
     );
     for passes in [
         request(scaled(MIN_LIVE_VIEW_MAX_EDGE), 1, MIN_LIVE_VIEW_TTL_MS),
@@ -446,6 +477,7 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
             MAX_LIVE_VIEW_TTL_MS,
         ),
         request(LiveViewEdge::Original {}, 1, DEFAULT_LIVE_VIEW_TTL_MS),
+        ios_window(),
     ] {
         passes.validate().expect("within the bounds");
         open(passes).validate().expect("the open validates");
@@ -479,6 +511,22 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
         (
             request(LiveViewEdge::default(), 60, MAX_LIVE_VIEW_TTL_MS + 1),
             "ttl_ms",
+        ),
+        // Revision 55: no gesture on an iPhone fits a shorter lease, and an ordinary preview has
+        // no use for the member.
+        (
+            LiveViewRequest {
+                ttl_ms: MIN_IOS_WINDOW_TTL_MS - 1,
+                ..ios_window()
+            },
+            "ttl_ms",
+        ),
+        (
+            LiveViewRequest {
+                window_for: None,
+                ..ios_window()
+            },
+            "ios_window",
         ),
     ] {
         let invalid = refused.validate().expect_err(member);
@@ -613,7 +661,18 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
     ] {
         assert!(ordinary.matches_request(&preview), "{ordinary:?}");
         assert!(!ordinary.matches_request(&video), "{ordinary:?}");
+        assert!(!ordinary.matches_request(&ios_window()), "{ordinary:?}");
     }
+    // Revision 55: a window without video answers only who asked for it, and only an iPhone's. Any
+    // other device's window answers such a caller as before.
+    let without_video = LiveViewOpened {
+        source: LiveViewSource::Work,
+        capture_backend: RuntimeCaptureBackend::AcibScreenCapture,
+        ..opened()
+    };
+    assert!(without_video.matches_request(&ios_window()));
+    assert!(!without_video.matches_request(&video));
+    assert!(opened().matches_request(&ios_window()));
     let ill_formed_opened = [
         LiveViewOpened {
             fps_cap: 61,

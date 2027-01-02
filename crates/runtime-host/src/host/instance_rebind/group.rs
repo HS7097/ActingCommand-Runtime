@@ -186,18 +186,17 @@ impl HostShared {
         }
         let mut display = None;
         if let Some(links) = &links {
-            if system == DeviceSystem::Android {
-                let hold = self.withhold_display(device, EmulatorInstanceAction::Stop);
-                let kernel = self.execution()?;
-                if !hold.closed()
-                    || members
-                        .iter()
-                        .any(|(_, name)| kernel.display_stream_left(name) != 0)
-                {
-                    return Err(refuse(not_quiet(alias)));
-                }
-                display = Some(hold);
+            // An iPhone's window has no stream; its pin and its control go the same way.
+            let hold = self.withhold_display(device, EmulatorInstanceAction::Stop);
+            let kernel = self.execution()?;
+            if !hold.closed()
+                || members
+                    .iter()
+                    .any(|(_, name)| kernel.display_stream_left(name) != 0)
+            {
+                return Err(refuse(not_quiet(alias)));
             }
+            display = Some(hold);
             if let Some(refused) = self.close_kept_sessions(alias, &members, links, &admission)? {
                 return Err(refuse(refused));
             }

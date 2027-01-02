@@ -1151,6 +1151,9 @@ outcome_keys! {
     // the views (`live_view_surface_mapped`, `live_view_surface_released`, daemon lines only). ----
     live_view_surface_step: vocab(live_view_surface_step),
     mapped_bytes: integer,
+    // ---- An iPhone's window (since 0.12.205; contracts/live-view.md): what of the phone kept it
+    // from opening or its controller's action from being done (`live_view_phone_unready`). ----
+    live_view_phone_state: vocab(live_view_phone_state),
     // ---- The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of
     // 12-20 on the probe, item 12; contracts/lab-two-entries.md §9.3): the step at which the
     // probe could not map or read the surface of the view it opened

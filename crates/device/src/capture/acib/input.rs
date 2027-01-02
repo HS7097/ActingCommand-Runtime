@@ -64,8 +64,8 @@ use super::{
 use crate::codes::IosInputCode;
 use crate::{
     AcibProblem, DeviceCloseAuthority, DeviceError, DeviceResourceCloseOutcome,
-    DeviceResourceQuiescence, DeviceResult, InputBackend, IosInputFailure, IosInputProblem,
-    PreparedSegmentedSwipePlan, SegmentedDragAction,
+    DeviceResourceQuiescence, DeviceResult, InputBackend, InputExecutionContext, IosInputFailure,
+    IosInputProblem, PreparedSegmentedSwipePlan, SegmentedDragAction,
 };
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -100,7 +100,10 @@ const ACIB_PROBE_STEP_WAIT_MS: u64 = 4_000;
 /// How long the Runtime waits for the open's `hid-probe`, which only reads.
 pub const ACIB_PROBE_WAIT_MS: u64 = 12_000;
 /// The press of `acib tap`, its library's own (50 ms).
-const ACIB_TAP_PRESS_MS: u64 = 50;
+pub const ACIB_TAP_PRESS_MS: u64 = 50;
+/// How much of [`ACIB_TOUCH_RESERVE_MS`] `acib` keeps for after the lift (the stream's stop and the
+/// line): a gesture is lifted by the deadline less this (`apps/acib/README.md`, "Deadlines").
+const ACIB_AFTER_LIFT_MS: u64 = 2_000;
 /// Fix round 2: the most points `acib drag` goes through (`apps/acib`, `MAX_DRAG_POINTS`), so
 /// every drag the Runtime prepares, a path drag of up to `MAX_PATH_DRAG_POINTS` among them, is one
 /// `acib drag`.
@@ -120,6 +123,14 @@ pub const fn acib_touch_wait_ms(planned_ms: u64) -> u64 {
     acib_touch_deadline_ms(planned_ms) + ACIB_TOUCH_WAIT_MARGIN_MS
 }
 
+/// The latest a gesture planned to take `planned_ms` is lifted, from the start of its child: what
+/// comes before the press, the gesture and the time `acib` gives its lift. Nothing of the Runtime's
+/// reaches the child in between, so a permission that must cover the whole contact covers this.
+pub const fn acib_touch_lift_ms(planned_ms: u64) -> u64 {
+    acib_touch_deadline_ms(planned_ms) - ACIB_AFTER_LIFT_MS
+}
+
+const _: () = assert!(ACIB_AFTER_LIFT_MS < ACIB_TOUCH_RESERVE_MS);
 // The Runtime's wait is always past `acib`'s own deadline.
 const _: () = assert!(acib_touch_wait_ms(0) > acib_touch_deadline_ms(0));
 const _: () = assert!(ACIB_PROBE_WAIT_MS > ACIB_PROBE_DEADLINE_MS);
@@ -1095,8 +1106,15 @@ impl AcibInputBackend {
     /// orientation is read once more ([`Self::still_turned_so`]); an answer other than the reading's
     /// orientation, or any mishap of that read, makes the ask that failed the last one, with nothing
     /// more given; a read whose child's end could not be confirmed leaves its resources unconfirmed
-    /// beside that ask's failure.
-    fn gesture(&mut self, gesture: &Gesture) -> DeviceResult<()> {
+    /// beside that ask's failure. Since 0.12.205 a gesture under a person's window (`window`, the
+    /// window's check of its one picture and its control) buys one ask: nothing takes a permission
+    /// back once its child started, so the check is asked right before that, for the time until the
+    /// latest the gesture is lifted ([`acib_touch_lift_ms`]); refused there, no child is started.
+    fn gesture(
+        &mut self,
+        gesture: &Gesture,
+        window: Option<&InputExecutionContext>,
+    ) -> DeviceResult<()> {
         let verb = gesture.verb();
         if self.touch.press_unsettled() {
             return Err(refused(verb, IosInputProblem::IosPressUnsettled));
@@ -1126,13 +1144,19 @@ impl AcibInputBackend {
             "--timeout-ms".to_owned(),
             acib_touch_deadline_ms(planned_ms).to_string(),
         ]);
+        if let Some(window) = window {
+            window
+                .check
+                .before_press(Some(Duration::from_millis(acib_touch_lift_ms(planned_ms))))?;
+        }
         let launcher = &*self.source.launcher;
         let started = launcher.now();
         let mut waits = ACIB_TOUCH_ASK_WAITS.iter();
         let mut asks = 1_u32;
         let (end, child_running) = loop {
             let (end, child_running) = self.ask_gesture(&command, planned_ms);
-            let again = end.asks_again()
+            let again = window.is_none()
+                && end.asks_again()
                 && launcher.now().saturating_sub(started) <= ACIB_TOUCH_ASK_AGAIN_WITHIN;
             match (waits.next(), end.failure) {
                 (Some(wait), Some(failure)) if again => {
@@ -1260,7 +1284,17 @@ impl AcibInputBackend {
 
 impl InputBackend for AcibInputBackend {
     fn tap(&mut self, _witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
-        self.gesture(&Gesture::Tap { at: (x, y) })
+        self.gesture(&Gesture::Tap { at: (x, y) }, None)
+    }
+
+    fn tap_in_frame(
+        &mut self,
+        _witness: &FencedWrite,
+        x: i32,
+        y: i32,
+        window: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.gesture(&Gesture::Tap { at: (x, y) }, Some(window))
     }
 
     fn long_tap(
@@ -1270,10 +1304,30 @@ impl InputBackend for AcibInputBackend {
         y: i32,
         duration_ms: u64,
     ) -> DeviceResult<()> {
-        self.gesture(&Gesture::LongTap {
-            at: (x, y),
-            hold_ms: duration_ms,
-        })
+        self.gesture(
+            &Gesture::LongTap {
+                at: (x, y),
+                hold_ms: duration_ms,
+            },
+            None,
+        )
+    }
+
+    fn long_tap_in_frame(
+        &mut self,
+        _witness: &FencedWrite,
+        x: i32,
+        y: i32,
+        duration_ms: u64,
+        window: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.gesture(
+            &Gesture::LongTap {
+                at: (x, y),
+                hold_ms: duration_ms,
+            },
+            Some(window),
+        )
     }
 
     fn swipe(
@@ -1285,11 +1339,32 @@ impl InputBackend for AcibInputBackend {
         y2: i32,
         duration_ms: u64,
     ) -> DeviceResult<()> {
-        self.gesture(&Gesture::Swipe {
-            from: (x1, y1),
-            to: (x2, y2),
-            duration_ms,
-        })
+        self.gesture(
+            &Gesture::Swipe {
+                from: (x1, y1),
+                to: (x2, y2),
+                duration_ms,
+            },
+            None,
+        )
+    }
+
+    fn swipe_in_frame(
+        &mut self,
+        _witness: &FencedWrite,
+        from: (i32, i32),
+        to: (i32, i32),
+        duration_ms: u64,
+        window: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.gesture(
+            &Gesture::Swipe {
+                from,
+                to,
+                duration_ms,
+            },
+            Some(window),
+        )
     }
 
     fn supports_segmented_swipe(&self) -> bool {
@@ -1301,7 +1376,7 @@ impl InputBackend for AcibInputBackend {
         _witness: &FencedWrite,
         plan: &PreparedSegmentedSwipePlan,
     ) -> DeviceResult<()> {
-        self.gesture(&Gesture::drag_of(&plan.action()))
+        self.gesture(&Gesture::drag_of(&plan.action()), None)
     }
 
     fn key(&mut self, _witness: &FencedWrite, _key: &str) -> DeviceResult<()> {

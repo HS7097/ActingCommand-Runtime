@@ -756,6 +756,12 @@ fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     )
 }
 
+/// Why a look at an iOS handset gave no answer when its registration names no source: it knows no
+/// `acib`.
+const fn acib_missing() -> actingcommand_device::IosFrontUnknown {
+    actingcommand_device::IosFrontUnknown::of(actingcommand_device::IosFrontProblem::AcibMissing)
+}
+
 /// Workflow #479 IOS-RUN: the ADB baseline of an iOS handset bound by `binding`: it has none, so a
 /// bound one has nothing to wait for; an unbound one is refused as every unbound handset is.
 fn ios_no_adb_baseline(binding: Option<&KeyedHandsetBinding>) -> DeviceResult<()> {
@@ -1129,6 +1135,31 @@ impl ExecutionBackendEntry {
             (width, height),
             &self.ios_touch,
         )
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): whether this iOS handset is
+    /// plugged in now, by one read-only `acib devices`. Refused as [`Self::ios_screen_binding`].
+    fn observe_ios_cable(&self) -> DeviceResult<actingcommand_device::IosCable> {
+        let binding = self.ios_screen_binding()?;
+        match self.ios_capture.as_ref() {
+            Some(source) => {
+                actingcommand_device::observe_acib_cable(source, binding.device_key().as_str())
+            }
+            None => Ok(actingcommand_device::IosCable::Unread(acib_missing())),
+        }
+    }
+
+    /// Since 0.12.205 (the same section): whether this iOS handset streams its screen now, by one
+    /// read-only `acib hid-probe --usb-only`. Refused as [`Self::ios_screen_binding`].
+    fn observe_ios_screen_stream(&self) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        let binding = self.ios_screen_binding()?;
+        match self.ios_capture.as_ref() {
+            Some(source) => actingcommand_device::observe_acib_screen_stream(
+                source,
+                binding.device_key().as_str(),
+            ),
+            None => Ok(actingcommand_device::IosScreenStream::Unread(acib_missing())),
+        }
     }
 
     /// The capture configuration an open uses: the bound endpoint's, with the binding's index,
@@ -2922,6 +2953,32 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
     }
 
+    fn observe_ios_cable(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosCable> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_cable(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS cable",
+            )),
+        }
+    }
+
+    fn observe_ios_screen_stream(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_screen_stream(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS screen",
+            )),
+        }
+    }
+
     fn observe_foreground_application(
         &self,
         instance_alias: &str,
@@ -3996,3 +4053,4 @@ mod tests {
         }
     }
 }
+                               

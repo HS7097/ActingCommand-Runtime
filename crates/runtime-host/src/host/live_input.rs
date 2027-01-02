@@ -8,14 +8,14 @@ use super::live_view::unix_ms_at;
 use super::*;
 use crate::codes::LiveViewCode;
 use actingcommand_contract::{
-    CaptureFrameTransform, CaptureGeometryObservation, CaptureGeometrySource,
-    CaptureRotationObservation, CaptureRotationSource, EmulatorCapability,
+    ACIB_TOUCH_BACKEND, CaptureFrameShape, CaptureFrameTransform, CaptureGeometryObservation,
+    CaptureGeometrySource, CaptureRotationObservation, CaptureRotationSource, EmulatorCapability,
     EmulatorCapabilityImplementation, InputFrameReference, LiveViewControlCapabilities,
     LiveViewGesture,
 };
 use actingcommand_device::{
-    DeviceError, DeviceResult, InputBridgeGesture, InputCheckPhase, InputCheckStop,
-    InputOperationCheck,
+    ACIB_TAP_PRESS_MS, DeviceError, DeviceResult, InputBridgeGesture, InputCheckPhase,
+    InputCheckStop, InputOperationCheck, acib_touch_lift_ms,
 };
 use actingcommand_execution_kernel::{
     CaptureDelivery, CaptureGeometrySessionRef, FrameOwner, HandsetEndpoint,
@@ -23,6 +23,18 @@ use actingcommand_execution_kernel::{
 use std::sync::Weak;
 
 const FRAME_MAX_AGE_MS: u64 = 3_000;
+/// An iPhone's picture and everything asked of the phone between it and the gesture are programs of
+/// their own, about a second each, and the interface's orientation is read anew before the gesture.
+/// Three seconds would leave a person no time to press. The age is judged as the gesture's program
+/// starts.
+const IOS_FRAME_MAX_AGE_MS: u64 = 10_000;
+
+const fn frame_max_age_ms(backend: CaptureBackendName) -> u64 {
+    match backend {
+        CaptureBackendName::AcibScreenCapture => IOS_FRAME_MAX_AGE_MS,
+        _ => FRAME_MAX_AGE_MS,
+    }
+}
 
 fn stale() -> RequestFailure {
     control_refusal(LiveViewCode::ControlFrameStale)
@@ -118,6 +130,9 @@ impl ControlFrame {
 
 /// Only the paired Nemu SDK and the ACIPB frame header provide a touch fence
 /// for exactly the image shown. No default-display inference from size or number.
+/// An iPhone's two sides are one by their making: `acib` takes the picture of the phone's main
+/// display, whole and the way the interface is turned, and touches the main touchscreen on it. Its
+/// picture must say just that; which way a landscape one is turned is read before the gesture.
 fn same_screen(frame: &Frame, backend: CaptureBackendName) -> bool {
     let CaptureGeometryObservation::Observed(geometry) = &frame.geometry else {
         return false;
@@ -154,6 +169,18 @@ fn same_screen(frame: &Frame, backend: CaptureBackendName) -> bool {
                 ..
             },
         ) => true,
+        (
+            CaptureBackendName::AcibScreenCapture,
+            CaptureGeometrySource::AcibScreenshot { shape },
+            Some(CaptureFrameTransform::Identity),
+            CaptureRotationObservation::Observed {
+                rotation,
+                source: CaptureRotationSource::PictureShape,
+            },
+        ) => {
+            *shape == CaptureFrameShape::of(geometry.logical_display_extent)
+                && rotation == shape.rotation()
+        }
         _ => false,
     }
 }
@@ -169,23 +196,31 @@ impl HostShared {
         let backend = match (endpoint.handset(), config.input_backend.as_str()) {
             (None, "nemu_ipc") => CaptureBackendName::NemuIpc,
             (Some(HandsetEndpoint::Bound(_)), "acipb") => CaptureBackendName::Acipb,
+            // A bound iPhone has one pair, whatever stand-ins its configuration holds.
+            (Some(HandsetEndpoint::Ios(Some(_))), _) => CaptureBackendName::AcibScreenCapture,
             _ => return Err(unsupported()),
+        };
+        let ios = backend == CaptureBackendName::AcibScreenCapture;
+        let touch = if ios {
+            ACIB_TOUCH_BACKEND
+        } else {
+            backend.as_str()
         };
         let profile = resolved.capabilities().ok_or_else(unsupported)?;
         let implemented = [
-            EmulatorCapability::CaptureFrame,
-            EmulatorCapability::InputTap,
-            EmulatorCapability::InputLongTap,
-            EmulatorCapability::InputSwipe,
+            (EmulatorCapability::CaptureFrame, backend.as_str()),
+            (EmulatorCapability::InputTap, touch),
+            (EmulatorCapability::InputLongTap, touch),
+            (EmulatorCapability::InputSwipe, touch),
         ]
         .into_iter()
-        .all(|kind| {
+        .all(|(kind, implementation)| {
             let row = profile.evidence(kind);
             row.implementation() == Some(EmulatorCapabilityImplementation::Supported)
-                && row.evidence_ref() == backend.as_str()
+                && row.evidence_ref() == implementation
         });
         if !implemented
-            || config.capture_backend != backend.as_str()
+            || (!ios && config.capture_backend != backend.as_str())
             || registered.provenance() != ExecutionBackendProvenance::PhysicalDevice
             || registered.unresolved_emulator().is_some()
         {
@@ -203,8 +238,8 @@ impl HostShared {
             tap: true,
             long_tap: true,
             swipe: true,
-            // Both pairs send keys through adb. Neither proves that the key
-            // goes to the display of this capture.
+            // Two pairs send keys through adb. Neither proves that the key
+            // goes to the display of this capture. An iPhone takes no key at all.
             back: false,
         })
     }
@@ -278,7 +313,7 @@ impl HostShared {
         drop(admission);
         let expires_monotonic_ms = began
             .monotonic_ms
-            .saturating_add(FRAME_MAX_AGE_MS)
+            .saturating_add(frame_max_age_ms(backend))
             .min(token.expires_at_monotonic_ms());
         let expires_at_unix_ms = unix_ms_at(expires_monotonic_ms, began).min(control.view_expiry());
         self.check_live_control(control, token)?;
@@ -322,18 +357,30 @@ impl HostShared {
         control: &Arc<Control>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let action = frame.action(gesture)?;
+        let ios = frame.backend == CaptureBackendName::AcibScreenCapture;
+        // Nothing reaches an iPhone's gesture between the start of its program and its lift, so
+        // the permission has to last for all of that, not for the contact alone.
+        let lasting = |contact_ms| {
+            Duration::from_millis(if ios {
+                acib_touch_lift_ms(contact_ms)
+            } else {
+                contact_ms
+            })
+        };
         // Nemu's tap hold belongs to the paired backend, not the host. Its
         // worker checks the configured value in the actual plan before Down.
         let requested = match action {
             InputAction::Tap { x, y } if frame.backend == CaptureBackendName::Acipb => {
                 Some(InputBridgeGesture::Tap { at: (x, y) }.planned().0)
             }
+            InputAction::Tap { .. } if ios => Some(lasting(ACIB_TAP_PRESS_MS)),
             InputAction::Tap { .. } => None,
             InputAction::LongTap { duration_ms, .. } | InputAction::Swipe { duration_ms, .. } => {
-                Some(Duration::from_millis(duration_ms))
+                Some(lasting(duration_ms))
             }
             _ => return Err(unsupported()),
         };
+        self.confirm_window_phone(request, control, token)?;
         let context = RuntimeInputContext {
             input_frame: Some(frame.reference),
             live: Some(LiveInput {

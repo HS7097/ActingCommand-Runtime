@@ -2183,7 +2183,7 @@
     },
     "ios_front_problem": {
       "type": "vocab:ios_front_problem",
-      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN); since 0.12.196 also why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread."
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN); since 0.12.196 also why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread; since 0.12.205 also why a look at the phone for its window gave no answer, beside live_view_phone_unready."
     },
     "acib_probe_part": {
       "type": "token",
@@ -3345,6 +3345,10 @@
     "mapped_bytes": {
       "type": "integer",
       "description": "The bytes the surfaces of the open live views map, beside count the views, on live_view_surface_mapped and live_view_surface_released, the daemon's lines at each open and end of a view (the console's live view, S2, contracts/live-view.md, since 0.12.182)."
+    },
+    "live_view_phone_state": {
+      "type": "vocab:live_view_phone_state",
+      "description": "What of an iPhone kept its window from opening or its controller's action from being carried out, on live_view_phone_unready; ios_front_problem and acib_problem beside it say why a look gave no answer (contracts/live-view.md \"An iPhone's window\", since 0.12.205)."
     },
     "live_view_probe_step": {
       "type": "vocab:live_view_probe_step",
@@ -13560,6 +13564,31 @@
         },
         "platform": {
           "description": "The Runtime was built for a system other than Windows, where no surface exists. A Windows build does not report it."
+        }
+      }
+    },
+    "live_view_phone_state": {
+      "description": "What the Runtime found of an iPhone when it looked at it before its window opened or before an action of the window's controller: the value live_view_phone_state of live_view_phone_unready. Each look only reads.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewPhoneState"
+      },
+      "tokens": {
+        "screen_streamed": {
+          "description": "The phone streams its screen while no work of the Runtime holds the phone. A gesture's end stops every stream of the phone, so none is begun over somebody else's. Also a stream that a Runtime killed in a gesture left behind."
+        },
+        "stream_unknown": {
+          "description": "The phone answered, but not clearly whether it streams its screen."
+        },
+        "not_on_usb": {
+          "description": "The phone is not listed over USB now. One listed over the network alone is not either."
+        },
+        "plugged_again": {
+          "description": "The phone is listed over USB under another connection than at the takeover's first look: it was unplugged meanwhile. The control is not restored; take it over again."
+        },
+        "unread": {
+          "description": "The look gave no answer: ios_front_problem says why where the Runtime knows, with acib's own word in acib_problem."
         }
       }
     },

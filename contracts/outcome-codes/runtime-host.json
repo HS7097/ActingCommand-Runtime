@@ -27533,6 +27533,30 @@
       "common_causes": "The point includes a window border, padding or a scaling offset, or one endpoint of a swipe lies beyond the picture.",
       "handling": "Use zero-based pixels of the displayed frame, excluding padding. Check both swipe endpoints against image_width and image_height; do not clamp them to the edge."
     },
+    "live_view_phone_unready": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "live_view_phone_state": "required",
+        "ios_front_problem": "optional",
+        "acib_problem": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The iPhone of alias was looked at and is not as its window needs it; live_view_phone_state says what of it. At live_view_open no window opened. At live_view_control the controller's refresh or gesture was not carried out and the control was given back. Nothing was sent to the phone's screen. A pause or a run of the application is not touched.",
+      "common_causes": "The cable is out or was out meanwhile, or the phone is reached over the network alone. For screen_streamed: another program on this or another computer streams the phone's screen, or a Runtime that was killed in the middle of a gesture left its stream on the phone.",
+      "handling": "Read live_view_phone_state. For not_on_usb and plugged_again plug the phone in, unlock it and take control again. For screen_streamed end the program that streams the screen; if there is none, the next gesture of a run of this application, or a safe reset of it, stops every stream of the phone. For stream_unknown and unread see ios_front_problem and acib_problem where present, check that the phone is unlocked and trusted, then try again."
+    },
     "live_view_surface_mapped": {
       "category": "info",
       "ladder_class": "none",

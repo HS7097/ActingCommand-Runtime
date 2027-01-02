@@ -2656,7 +2656,8 @@ impl RuntimeClient {
     /// 0.12.182; `contracts/live-view.md`, "Refusals"). A read; since 0.12.194 the Runtime records
     /// that the view opened and that it ended ("The two records of a view" there).
     /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later, **47 or
-    /// later** with `request.window_for`: an earlier one does not know the request and drops the
+    /// later** with `request.window_for` and **55 or later** with `request.ios_window`: an earlier
+    /// one does not know the request and drops the
     /// connection (`runtime_operation_unsupported`). For a video window use a dedicated
     /// [`Self::connect`] for its lifetime, not a clone; pass the selected instance's id with its
     /// alias. A successful open does not mean the stream has delivered its first picture.
@@ -8208,14 +8209,25 @@ pub(super) fn receipt_response_timeout(
         RuntimeOperation::Input { action, .. } => {
             input_response_timeout(io_timeout, backend_open_timeout, action)
         }
+        // `runtime-client` 55: before an iPhone's window opens the Runtime looks at the phone.
+        RuntimeOperation::OpenLiveView { request, .. } if request.ios_window => {
+            Duration::from_millis(actingcommand_contract::IOS_WINDOW_OPEN_WAIT_MS)
+                .checked_add(io_timeout)
+                .ok_or_else(|| {
+                    RuntimeClientError::fatal(
+                        ClientCode::RuntimeReceiptTimeoutOverflow,
+                        ContractLocation::LiveViewOpen.location(),
+                    )
+                })
+        }
         RuntimeOperation::LiveViewControl { action, .. } => {
             use actingcommand_contract::{LiveViewControlAction as Action, LiveViewGesture};
             // Refresh and input may open a backend and clean it up. These waits give the
             // client no additional frame, control or view lifetime.
             let extra = match action {
-                // Before its first capture a window may need an emulator identity check
-                // or a retained phone session closed, never both. The client knows neither
-                // the binding nor which refresh will need the extra work.
+                // Before its first capture a window may need an emulator identity check,
+                // a retained phone session closed or an iPhone looked at, never two of them.
+                // The client knows neither the binding nor which refresh will need the extra work.
                 Action::Refresh { .. } => EMULATOR_NAME_CHECK.max(backend_open_timeout),
                 Action::Input { gesture, .. } => match gesture {
                     LiveViewGesture::LongTap { duration_ms, .. }

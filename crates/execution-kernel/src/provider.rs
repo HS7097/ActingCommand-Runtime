@@ -2311,6 +2311,32 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         ))
     }
 
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): read-only, whether the
+    /// instance's iOS handset is plugged into this host now, and the number of that connection. It
+    /// asks this host's device service alone and opens no device session. Providers without an iOS
+    /// handset keep this refusal.
+    fn observe_ios_cable(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosCable> {
+        Err(DeviceError::transient(
+            "iOS cable observation unsupported by this provider",
+        ))
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): read-only, whether the
+    /// instance's iOS handset streams its screen now; whose stream it is, the phone does not tell.
+    /// Nothing is started or stopped and no device session is opened. Providers without an iOS
+    /// handset keep this refusal.
+    fn observe_ios_screen_stream(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        Err(DeviceError::transient(
+            "iOS screen stream observation unsupported by this provider",
+        ))
+    }
+
     /// Starts, stops or restarts the emulator instance itself through its provider. Opens no
     /// device session. Providers without an instance-control surface keep this typed refusal.
     fn control_instance(

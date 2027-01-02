@@ -54,15 +54,18 @@ mod nemu_input;
 mod scrcpy;
 pub use acib::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS,
-    ACIB_APPLICATION_WAY, ACIB_FRONT_DEADLINE_MS, ACIB_FRONT_WAIT_MS, ACIB_GESTURE_LIMIT_MS,
-    ACIB_KEY_SALT_VARIABLE, ACIB_PICTURE_LIMIT_BYTES, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS,
-    ACIB_SCREENSHOT_DEADLINE_MS, ACIB_SCREENSHOT_WAIT_MS, ACIB_STOP_SIGNAL, ACIB_TOUCH_RESERVE_MS,
+    ACIB_APPLICATION_WAY, ACIB_CABLE_DEADLINE_MS, ACIB_CABLE_WAIT_MS, ACIB_FRONT_DEADLINE_MS,
+    ACIB_FRONT_WAIT_MS, ACIB_GESTURE_LIMIT_MS, ACIB_KEY_SALT_VARIABLE, ACIB_PICTURE_LIMIT_BYTES,
+    ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS, ACIB_SCREENSHOT_DEADLINE_MS,
+    ACIB_SCREENSHOT_WAIT_MS, ACIB_STOP_SIGNAL, ACIB_TAP_PRESS_MS, ACIB_TOUCH_RESERVE_MS,
     ACIB_TOUCH_SETUP_MS, ACIB_TOUCH_WAIT_MARGIN_MS, AcibBounds, AcibCaptureSource, AcibCommand,
     AcibInputBackend, AcibKeySalt, AcibLauncher, AcibProcess, AcibScreenCaptureBackend,
-    AcibTouchState, AcibWarnings, IosFrameOrientation, IosFront, IosFrontUnknown, IosOrientation,
-    SystemAcibLauncher, acib_screen_geometry, acib_touch_deadline_ms, acib_touch_wait_ms,
-    control_acib_application, observe_acib_application_front, observe_acib_front,
-    observe_acib_orientation, open_acib_screen_capture, open_acib_touch,
+    AcibTouchState, AcibWarnings, IosCable, IosFrameOrientation, IosFront, IosFrontUnknown,
+    IosOrientation, IosScreenStream, SystemAcibLauncher, acib_screen_geometry,
+    acib_touch_deadline_ms, acib_touch_lift_ms, acib_touch_wait_ms, control_acib_application,
+    observe_acib_application_front, observe_acib_cable, observe_acib_front,
+    observe_acib_orientation, observe_acib_screen_stream, open_acib_screen_capture,
+    open_acib_touch,
 };
 pub use display_stream::{
     DisplayStream, DisplayStreamFault, DisplayStreamOpenFailure, DisplayStreamSettings,

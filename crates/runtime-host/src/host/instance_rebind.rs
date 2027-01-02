@@ -25,7 +25,8 @@
 //!   to no phone had nothing open that could be left. Nothing is waited for and nothing changed. The
 //!   handset need not be paused, and a pause it is under without a deadline stays as it is.
 //! - **A window's separate Android stream** must be closed before the binding can change. Keep
-//!   the display hold across replacement so neither an opening nor a retry can switch phones.
+//!   the display hold across replacement so neither an opening nor a retry can switch phones. An
+//!   iPhone's window (since 0.12.205) has no stream, and its pin and its control go the same way.
 //! - **The session** it keeps is closed under the guard, on a dedicated lease, as a changed application's
 //!   is (`HostShared::close_before_application`). A close lease refused, and a close that leaves its
 //!   resources unconfirmed, which fences the handset as the current rules say, refuse the change.
@@ -415,18 +416,15 @@ impl HostShared {
         let Some(links) = links else {
             return Ok(Ok((checked, facts, None)));
         };
-        let display = (plan.system == DeviceSystem::Android)
-            .then(|| self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop));
-        if let Some(held) = &display {
-            let kernel = self.execution()?;
-            if !held.closed()
-                || self
-                    .device_aliases(plan.instance_id)?
-                    .iter()
-                    .any(|alias| kernel.display_stream_left(alias) != 0)
-            {
-                return Ok(Err(not_quiet(&plan.alias)));
-            }
+        let display = self.withhold_display(plan.instance_id, EmulatorInstanceAction::Stop);
+        let kernel = self.execution()?;
+        if !display.closed()
+            || self
+                .device_aliases(plan.instance_id)?
+                .iter()
+                .any(|alias| kernel.display_stream_left(alias) != 0)
+        {
+            return Ok(Err(not_quiet(&plan.alias)));
         }
         if let Some(refused) = self.close_before_application(
             (plan.instance_id, &plan.alias),
@@ -447,7 +445,7 @@ impl HostShared {
                 ExecutionKernelCode::ExecutionEndpointRebindSessionOpen,
             ))));
         }
-        Ok(Ok((checked, facts, display)))
+        Ok(Ok((checked, facts, Some(display))))
     }
 
     /// Module documentation ("Nobody has the phone"): what stands in the way of `plan`'s change, whose
