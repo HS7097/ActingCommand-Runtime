@@ -170,11 +170,11 @@ pub use super::sqlite::reclaim::{
     LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimJudged, LedgerReclaimKept,
     LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimLoss, LedgerReclaimOrigin,
     LedgerReclaimOwn, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress,
-    LedgerReclaimRestated, LedgerReclaimRestoreInputs, LedgerReclaimRestored, LedgerReclaimRule,
-    LedgerReclaimSide, LedgerReclaimSince, LedgerReclaimStanding, LedgerReclaimStartLine,
-    LedgerReclaimStarts, LedgerReclaimStep, LedgerReclaimStretch, LedgerReclaimUndecided,
-    LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
-    LedgerReclaimWatch,
+    LedgerReclaimPublished, LedgerReclaimRestated, LedgerReclaimRestoreInputs,
+    LedgerReclaimRestored, LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimSignals,
+    LedgerReclaimSince, LedgerReclaimStanding, LedgerReclaimStartLine, LedgerReclaimStarts,
+    LedgerReclaimStep, LedgerReclaimStretch, LedgerReclaimUndecided, LedgerReclaimUnfinished,
+    LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, LedgerReclaimWatch,
 };
 
 /// No journal writes occur until this same held file is moved into the final writer.

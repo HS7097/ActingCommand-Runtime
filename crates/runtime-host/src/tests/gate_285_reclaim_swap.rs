@@ -32,16 +32,31 @@
 //!   they say what the old one has.
 //! - r5_h11: with the pause lifted, or the setting changed, in between, the undo is refused and lists that
 //!   one fact.
+//! - r5_h12: on a root with a catalog, everything paused, a task told of as held and a book of resources in
+//!   use, a start on the new database ends both and an evaluation tells of the slot the pause holds back.
+//!   The undo still is made, and the same start and evaluation on the old database write the same again:
+//!   the same signals by their ids, and the same book.
+//! - r5_h13: a book a run booked on, a slot something else than a pause held back and one that was refused
+//!   keep the new database, each listed by its key or its id.
 
+use super::super::super::gate_372k2::{SLOT_TASK, at, slot_sources, slot_task};
 use super::*;
+use crate::codes::{HeldState, HostCode};
+use crate::policy_host::clock_slot::{
+    DEFERRED_SIGNAL_PREFIX, SlotRecord, SlotValues, clock_slot_signal,
+};
+use crate::policy_host::held::{ENDED_SIGNAL_PREFIX, HELD_SIGNAL_PREFIX, HeldRow, held_signal};
 use crate::{
     LEDGER_RECLAIM_BUILD_SCHEMA, LedgerReclaimPlaceReceipt, LedgerReclaimRestoreReceipt,
     LedgerReclaimRestoreRequest, LedgerReclaimSwapRequest, LedgerReclaimUndoRequest,
 };
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigSettingChange, RuntimeFactRecord, RuntimeFactScope, SchedulingPauseMode,
-    SchedulingPauseReason, SchedulingPauseScope,
+    ConfigSettingChange, ResourceBook, ResourceBookEndReason, ResourceBookRow, ResourceBookState,
+    RuntimeFactRecord, RuntimeFactScope, SchedulingPauseMode, SchedulingPauseReason,
+    SchedulingPauseScope,
 };
+use actingcommand_policy::PolicyCode;
 use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
 use actingcommand_runtime_database::merge_log;
 use std::time::SystemTime;
@@ -54,6 +69,8 @@ const RESTORE_SCHEMA: &str = "actingcommand.ledger-reclaim-restore-request.v1";
 const BEFORE: [bool; 3] = [true, true, false];
 const BETWEEN: [bool; 3] = [false, true, true];
 const AFTER: [bool; 3] = [true, false, true];
+/// A key the book of resources books on.
+const BOOKED: &str = "resource.neutral_a";
 
 type Placed = Result<LedgerReclaimPlaceReceipt, LedgerMaintenanceFailure>;
 type Restored = Result<LedgerReclaimRestoreReceipt, LedgerMaintenanceFailure>;
@@ -116,14 +133,7 @@ impl Stage {
             instance_alias: "node.a".to_owned(),
         };
         for scope in [SchedulingPauseScope::Global, of_one] {
-            let pause = RuntimeOperation::PauseScheduling {
-                scope,
-                pause_reason: SchedulingPauseReason::new("gate_check").expect("a pause reason"),
-                drain_timeout_ms: 1_000,
-                pause_mode: SchedulingPauseMode::Stand,
-                expires_at_unix_ms: None,
-            };
-            carried_out(&mut client, pause);
+            carried_out(&mut client, pause_of(scope));
         }
         carried_out(&mut client, set_to(30));
         drop(client);
@@ -142,6 +152,99 @@ impl Stage {
         .expect("a record of capped episodes");
         host.close().expect("the Runtime closes");
         Self::of(root, instance)
+    }
+
+    /// The same of a root with a catalog, whose one task is due at 10:00, on which the last of five
+    /// Runtimes was told to pause everything and left what the next start ends: a task told of as held, and
+    /// a book of resources a run booked on. Each of them has a later time than the one before it.
+    fn scheduled() -> Self {
+        let instance = instance_id();
+        let root = TempDir::new().expect("tempdir");
+        let (host, _) = with_a_catalog(&root, instance, at(0, 6, 0));
+        host.activate_policy_catalog(&slot_sources(1, &[slot_task(&[600], 1)], None))
+            .expect("a catalog");
+        for observation in 1..=4 {
+            published(&host, observation);
+        }
+        host.close().expect("close the first Runtime");
+        for minute in 1..=3 {
+            let (host, _) = with_a_catalog(&root, instance, at(0, 6, minute));
+            host.close().expect("close a Runtime between");
+        }
+        let (host, _) = with_a_catalog(&root, instance, at(0, 6, 30));
+        assert!(
+            host.append_runtime_fact_snapshot_for_test()
+                .expect("seal the facts"),
+            "the start's own facts are sealed"
+        );
+        let why = Outcome::new(PolicyCode::TriggerUnknown);
+        let held = HeldRow {
+            task_id: SLOT_TASK,
+            alias: POLICY_INSTANCE_ALIAS,
+            why: &why,
+            gate_code: PolicyCode::TriggerUnknown.code(),
+            state: HeldState::Undecidable,
+            since_unix_ms: at(0, 6, 0),
+            after_ms: 1_800_000,
+        };
+        host.record_policy_planning_signal(held_signal(&held, at(0, 6, 30)))
+            .expect("the task is told of as held");
+        booked(&host, 1);
+        let mut client = TestClient::connect(&host);
+        client.set_receipt_read_timeout();
+        carried_out(&mut client, pause_of(SchedulingPauseScope::Global));
+        drop(client);
+        host.close().expect("close the last Runtime");
+        Self::of(root, instance)
+    }
+
+    /// What a Runtime of such a root leaves that starts at `started_at` and evaluates once, at
+    /// `evaluated_at`: the ids of every planning signal in its ledger, and the instance's book.
+    fn evaluated(&self, started_at: u64, evaluated_at: u64) -> (BTreeSet<String>, ResourceBook) {
+        let (host, clock) = with_a_catalog(&self.root, self.instance, started_at);
+        clock.set_unix_ms(evaluated_at);
+        let sample_capacity = host.capacity_sampler_for_test().expect("capacity owner");
+        sample_capacity().expect("capacity sample");
+        let mut facts = policy_facts();
+        facts.outcomes.clear();
+        let time = EvaluationTime {
+            unix_ms: evaluated_at,
+            monotonic_ms: evaluated_at,
+        };
+        let cycle = host
+            .evaluate_policy_cycle_with_test_inputs(
+                &facts,
+                &policy_resources(),
+                time,
+                7,
+                PolicyTrigger::Recovery,
+            )
+            .expect("an evaluation under the pause");
+        assert!(
+            cycle.evaluation.is_some() && cycle.pending_dispatch_intents.is_empty(),
+            "it evaluated, and the pause holds the task back"
+        );
+        let signals = host
+            .query_persisted_events_for_test(EventQuery {
+                event_type: Some(EventType::PolicyPlanningSignalObserved),
+                ..EventQuery::default()
+            })
+            .expect("the planning signals")
+            .iter()
+            .filter_map(|event| match event.payload() {
+                EventPayload::Policy(PolicyPayload::PlanningSignalObserved(signal)) => {
+                    Some(signal.signal_id().to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        let book = host
+            .resource_book_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the stored book")
+            .expect("the instance has one")
+            .expect("one that reads");
+        host.close().expect("the Runtime closes");
+        (signals, book)
     }
 
     fn of(root: TempDir, instance: InstanceId) -> Self {
@@ -364,6 +467,66 @@ fn started_with_a_setting(root: &TempDir, instance: InstanceId) -> RuntimeHost {
         )),
     )
     .expect("runtime host")
+}
+
+/// A Runtime on `root` with the instance the fixture catalog is about, whose clock stands at `unix_ms`.
+fn with_a_catalog(
+    root: &TempDir,
+    instance: InstanceId,
+    unix_ms: u64,
+) -> (RuntimeHost, Arc<ManualRuntimeClock>) {
+    let clock = Arc::new(ManualRuntimeClock::new(unix_ms, 0));
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    let host = RuntimeHost::start(
+        config(root)
+            .with_policy_inputs(PolicyInputSnapshot::new(facts, policy_resources()))
+            .with_runtime_clock(clock.clone()),
+        Arc::new(FakeProvider::one(
+            POLICY_INSTANCE_ALIAS,
+            instance,
+            Arc::new(FakeState::default()),
+        )),
+    )
+    .expect("runtime host");
+    (host, clock)
+}
+
+/// Writes the instance's book as the run `run` leaves it, which booked on one key: it is in force.
+fn booked(host: &RuntimeHost, run: u32) {
+    let run = format!("run-{run}");
+    let row = ResourceBookRow {
+        state: ResourceBookState::InForce,
+        base_event: "event-a".to_owned(),
+        base_value: 100,
+        base_observed_at_unix_ms: at(0, 5, 0),
+        regenerated: 0,
+        gains: 0,
+        losses: 30,
+        value: 70,
+        runs: 1,
+        first_run: Some(run.clone()),
+        last_run: Some(run.clone()),
+        as_of_unix_ms: at(0, 6, 30),
+        end: None,
+    };
+    host.write_resource_book_rows_for_test(
+        POLICY_INSTANCE_ALIAS,
+        &run,
+        vec![(BOOKED.to_owned(), row)],
+    )
+    .expect("a run books");
+}
+
+/// The instruction that pauses `scope` until somebody lifts it.
+fn pause_of(scope: SchedulingPauseScope) -> RuntimeOperation {
+    RuntimeOperation::PauseScheduling {
+        scope,
+        pause_reason: SchedulingPauseReason::new("gate_check").expect("a pause reason"),
+        drain_timeout_ms: 1_000,
+        pause_mode: SchedulingPauseMode::Stand,
+        expires_at_unix_ms: None,
+    }
 }
 
 /// The instruction that sets that setting to `days`.
@@ -899,6 +1062,98 @@ fn r5_h11_a_pause_or_a_setting_that_was_changed_since_keeps_the_new_database() {
         assert_eq!(facts, [key], "the one that was changed: {refusal}");
         assert_eq!(stage.databases(), AFTER);
     }
+}
+
+#[test]
+fn r5_h12_what_an_evaluation_under_the_pause_finds_leaves_the_way_back() {
+    let stage = Stage::scheduled();
+    let old = database(stage.root.path());
+    stage.swap().expect("it passed");
+    let (signals, book) = stage.evaluated(at(0, 9, 0), at(0, 10, 0));
+    // The one told of before the swap, its end, and the slot the pause holds back, each once.
+    for begins in [
+        HELD_SIGNAL_PREFIX,
+        ENDED_SIGNAL_PREFIX,
+        DEFERRED_SIGNAL_PREFIX,
+    ] {
+        let of_it = signals.iter().filter(|id| id.starts_with(begins)).count();
+        assert_eq!(of_it, 1, "{begins}: {signals:?}");
+    }
+    assert_eq!(signals.len(), 3, "{signals:?}");
+    let end = book.row(BOOKED).and_then(|row| row.end.as_ref());
+    assert_eq!(
+        end.map(|end| end.reason),
+        Some(ResourceBookEndReason::Restart),
+        "{book:?}"
+    );
+
+    let receipt = stage.undo().expect("the old one says all of it again");
+    assert!(receipt.activated, "{receipt:?}");
+    assert_eq!(
+        receipt.types_since.get("policy.planning_signal_observed"),
+        Some(&2),
+        "{receipt:?}"
+    );
+    assert!(
+        receipt.types_since.contains_key("fact.published"),
+        "the book among them: {receipt:?}"
+    );
+    assert_eq!(stage.databases(), BEFORE);
+    assert!(database(stage.root.path()) == old, "byte for byte");
+    // And it does: the same start, and an evaluation while the same slot is due.
+    assert_eq!(
+        stage.evaluated(at(0, 10, 20), at(0, 10, 30)),
+        (signals, book)
+    );
+    stage.verifies();
+}
+
+#[test]
+fn r5_h13_a_book_or_a_signal_of_anything_else_keeps_the_new_database() {
+    let stage = Stage::scheduled();
+    stage.swap().expect("it passed");
+    let (host, _) = with_a_catalog(&stage.root, stage.instance, at(0, 9, 0));
+    // A run booked; a fence, which no start finds again, held the slot back; and it was refused.
+    booked(&host, 2);
+    let slot = |record: SlotRecord, gate: HostCode| {
+        let values = SlotValues {
+            gate_code: Some(gate.code()),
+            occurrence_unix_ms: at(0, 10, 0),
+            ..SlotValues::default()
+        };
+        let alias = POLICY_INSTANCE_ALIAS;
+        clock_slot_signal(record, SLOT_TASK, alias, &values, at(0, 10, 0))
+    };
+    let signals = [
+        slot(SlotRecord::Deferred, HostCode::DispatchResourceFenced),
+        slot(SlotRecord::Refused, HostCode::PolicyTaskPaused),
+    ];
+    assert!(signals[0].signal_id.starts_with(DEFERRED_SIGNAL_PREFIX));
+    for signal in &signals {
+        host.record_policy_planning_signal(signal.clone())
+            .expect("the signal is recorded");
+    }
+    host.close().expect("the Runtime closes");
+
+    let refusal = stage.undo().expect_err("none of them comes again");
+    assert_eq!(
+        shape(&refusal).0,
+        "ledger_reclaim_undo_refused",
+        "{refusal}"
+    );
+    let listed = refusal
+        .records_not_to_be_lost()
+        .iter()
+        .map(|record| record.fact_key.as_ref().or(record.signal_id.as_ref()))
+        .map(|named| named.map(String::as_str))
+        .collect::<Vec<_>>();
+    let [fenced, slot_refused] = signals.each_ref().map(|signal| signal.signal_id.as_str());
+    assert_eq!(
+        listed,
+        [Some("session.book"), Some(fenced), Some(slot_refused)],
+        "{refusal}"
+    );
+    assert_eq!(stage.databases(), AFTER);
 }
 
 #[test]

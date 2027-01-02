@@ -18,6 +18,13 @@
 //! - **What was set** and a start records again as it finds it (the pauses, the changed settings) is held
 //!   against what the old database has of it, which whoever asks read there ([`LedgerReclaimOwn`]): the
 //!   same may be lost, and anything else says that somebody changed it since.
+//! - **Of a type that tells of both**, what a start or an evaluation finds by itself and what happened, a
+//!   record may be lost only where it is one of those whoever asks names, by how it says what it is: the
+//!   facts a start publishes ([`LedgerReclaimPublished`]), the signals that are found again
+//!   ([`LedgerReclaimSignals`]).
+//! - **One thing a person does may be lost**: the word that an emulator is the instance's under a new name
+//!   (`runtime.instance_bound`). Nothing was done with it, and nothing passes over its being gone: the
+//!   start on the old database finds the other name again, holds the instance and asks again.
 
 use super::super::reclaimed;
 use super::super::{
@@ -32,8 +39,8 @@ use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ADB_GATE_FACT_KEY, EffectDisposition, EventPayload, EventSource, EventType, FactPayload,
-    FactScalar, FactValue, RunId, RuntimeFactRecord, RuntimeFactScope, RuntimeLifecyclePhase,
-    RuntimePayload, STORAGE_FACT_KEY,
+    FactScalar, FactValue, PolicyPayload, RunId, RuntimeFactRecord, RuntimeFactScope,
+    RuntimeLifecyclePhase, RuntimePayload, STORAGE_FACT_KEY,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, TransactionBehavior};
@@ -184,10 +191,31 @@ fn origin_of(
 pub struct LedgerReclaimOwn<'a> {
     /// The runtime facts of what was set before, which every start that finds them records again.
     pub restated: &'a [LedgerReclaimRestated],
-    /// The keys of the facts the Runtime publishes about its own instances.
-    pub published_keys: &'a [&'a str],
-    /// The sources it names itself as in them.
-    pub published_by: &'a [&'a str],
+    /// The facts a start publishes by itself.
+    pub published: &'a [LedgerReclaimPublished<'a>],
+    /// The planning signals a start or an evaluation finds again by itself.
+    pub signals: &'a [LedgerReclaimSignals<'a>],
+}
+
+/// Facts of an instance a start publishes by itself, as the observation says it.
+#[derive(Debug, Clone, Copy)]
+pub struct LedgerReclaimPublished<'a> {
+    pub keys: &'a [&'a str],
+    /// The sources the Runtime names itself as in them.
+    pub sources: &'a [&'a str],
+    /// How the snapshot begins that a start names; empty where no other publication of these keys by
+    /// these sources tells of anything else.
+    pub snapshot_begins: &'a str,
+}
+
+/// Planning signals of one kind, which a start or an evaluation finds again as long as it is so and no
+/// decision reads.
+#[derive(Debug, Clone, Copy)]
+pub struct LedgerReclaimSignals<'a> {
+    /// How their ids begin.
+    pub id_begins: &'a str,
+    /// The gates of which a signal has to name one as what held the task; empty where any may have.
+    pub gates: &'a [&'a str],
 }
 
 /// A runtime fact of what was set before: a start records it again as it finds it.
@@ -240,6 +268,9 @@ pub struct LedgerReclaimLoss {
     /// Of a lifecycle record the word of its phase.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<&'static str>,
+    /// Of a planning signal its id, whose beginning says which kind it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<RunId>,
 }
@@ -257,6 +288,9 @@ impl std::fmt::Display for LedgerReclaimLoss {
         }
         if let Some(phase) = self.phase {
             write!(formatter, " phase={phase}")?;
+        }
+        if let Some(signal) = &self.signal_id {
+            write!(formatter, " signal={signal}")?;
         }
         if self.run_id.is_some() {
             formatter.write_str(" of_a_run=true")?;
@@ -380,11 +414,18 @@ fn loss_of(event: &LedgerEventMetadata) -> GlobalLedgerResult<LedgerReclaimLoss>
         }
         _ => None,
     };
+    let signal_id = match event.payload() {
+        EventPayload::Policy(PolicyPayload::PlanningSignalObserved(signal)) => {
+            Some(signal.signal_id().to_owned())
+        }
+        _ => None,
+    };
     Ok(LedgerReclaimLoss {
         sequence: event.sequence(),
         event_type: views::key(event.event_type())?,
         fact_key: fact_key(event.payload()).map(str::to_owned),
         phase,
+        signal_id,
         run_id: event.links().run_id().copied(),
     })
 }
@@ -422,19 +463,41 @@ fn of_a_start(payload: &EventPayload, own: &LedgerReclaimOwn<'_>) -> bool {
     }) || recorded.is_some_and(|record| own.restated.iter().any(|fact| fact.is_said_by(record)))
 }
 
-/// Whether an observation holds nothing but what the Runtime publishes about its own instances: whether
-/// each is available, what it can do and which tasks it prefers. A start publishes them again from the
-/// configuration and from its own look at the device. A client that publishes one names another source.
-fn published_by_the_runtime(payload: &EventPayload, own: &LedgerReclaimOwn<'_>) -> bool {
+/// Whether an observation holds nothing but what a start publishes by itself: of each instance whether it
+/// is available, what it can do and which tasks it prefers, from the configuration and from its own look at
+/// the device; and its book of resources with every row ended, for what a run that was cut did is not known.
+/// A client that publishes one of them names another source, and a book that was written for anything else
+/// (a run that booked, a person who took the instance over) names another snapshot.
+fn published_by_a_start(payload: &EventPayload, own: &LedgerReclaimOwn<'_>) -> bool {
     match payload {
         EventPayload::Fact(FactPayload::Published(published)) => {
             published.records().all(|record| {
-                own.published_keys.contains(&record.key.as_str())
-                    && own.published_by.contains(&record.source_detector.as_str())
+                own.published.iter().any(|facts| {
+                    facts.keys.contains(&record.key.as_str())
+                        && facts.sources.contains(&record.source_detector.as_str())
+                        && record.source_snapshot_id.starts_with(facts.snapshot_begins)
+                })
             })
         }
         _ => false,
     }
+}
+
+/// Whether a planning signal is one the next start or evaluation on the other database finds again: it
+/// tells what is so, by a name made of what it is about, and no decision reads it. Any other one (a remedy,
+/// a probe, a task or a package that was suspended) tells of something that was decided and counts later.
+fn found_again(payload: &EventPayload, own: &LedgerReclaimOwn<'_>) -> bool {
+    let EventPayload::Policy(PolicyPayload::PlanningSignalObserved(signal)) = payload else {
+        return false;
+    };
+    let gate = signal
+        .outcome()
+        .value("gate_code")
+        .and_then(serde_json::Value::as_str);
+    own.signals.iter().any(|signals| {
+        signal.signal_id().starts_with(signals.id_begins)
+            && (signals.gates.is_empty() || gate.is_some_and(|gate| signals.gates.contains(&gate)))
+    })
 }
 
 /// Whether a failure says that nothing was done: a warning of what was found.
@@ -454,7 +517,8 @@ fn did_nothing(payload: &EventPayload) -> bool {
 fn may_be_lost(event: &LedgerEventMetadata, own: &LedgerReclaimOwn<'_>) -> bool {
     let of_no_run = event.links().run_id().is_none();
     match event.event_type() {
-        // The starts and what each says of itself.
+        // The starts and what each says of itself. Of a binding also the one a person's word gave another
+        // name, which the next start asks for again (at the head of this file).
         EventType::RuntimeStarted
         | EventType::RuntimeTakeover
         | EventType::RuntimeInstanceBound
@@ -479,7 +543,8 @@ fn may_be_lost(event: &LedgerEventMetadata, own: &LedgerReclaimOwn<'_>) -> bool 
         EventType::RuntimeFactRecorded | EventType::RuntimeFactInvalidated => {
             of_a_start(event.payload(), own)
         }
-        EventType::FactPublished => published_by_the_runtime(event.payload(), own),
+        EventType::FactPublished => published_by_a_start(event.payload(), own),
+        EventType::PolicyPlanningSignalObserved => found_again(event.payload(), own),
         // What a start and a Runtime at rest warn of, which they do again as long as it is so. One that
         // did something, or does not know whether it did, and one of a run may not be lost.
         EventType::RuntimeFailed => {
@@ -572,7 +637,6 @@ fn may_be_lost(event: &LedgerEventMetadata, own: &LedgerReclaimOwn<'_>) -> bool 
         | EventType::PolicyFactRefreshTransition
         | EventType::PolicyNotRunChanged
         | EventType::PolicyExecutionRecorded
-        | EventType::PolicyPlanningSignalObserved
         | EventType::PolicyControlStateRecorded
         | EventType::PolicyActivityStateRecorded
         | EventType::PolicyDispatchIntent

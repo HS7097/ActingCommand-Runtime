@@ -25,19 +25,26 @@ use super::{
     interrupted, read_json, reader_of, refused, refused_io, row_of, runtime_fact,
 };
 use crate::RuntimeClock;
+use crate::codes::HostCode;
 use crate::fact_store::{
     POLICY_INSTANCE_AVAILABLE_KEY, POLICY_INSTANCE_CAPABILITIES_KEY,
     POLICY_INSTANCE_PREFERRED_TASKS_KEY,
 };
 use crate::host::{
-    PAUSE_ROW_RESTORED_FROM, POLICY_INSTANCE_FACT_DETECTORS, SCHEDULING_PAUSE_FACT_KEY,
+    PAUSE_ROW_RESTORED_FROM, POLICY_INSTANCE_FACT_DETECTORS, RESTART_SNAPSHOT_BEGINS,
+    SCHEDULING_PAUSE_FACT_KEY,
 };
-use actingcommand_contract::CONFIG_OVERRIDES_FACT_KEY;
+use crate::policy_host::clock_slot::DEFERRED_SIGNAL_PREFIX;
+use crate::policy_host::held::{ENDED_SIGNAL_PREFIX, HELD_SIGNAL_PREFIX};
 use actingcommand_contract::outcome::IoOp;
+use actingcommand_contract::{
+    CONFIG_OVERRIDES_FACT_KEY, RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY,
+};
 use actingcommand_ledger::{
     LedgerCode, LedgerLocation, LedgerMaintenance, LedgerReclaimCheck, LedgerReclaimOwn,
-    LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimRestated, LedgerReclaimSince,
-    LedgerReclaimStanding, LedgerReclaimStep, LedgerReclaimWatch,
+    LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimPublished, LedgerReclaimRestated,
+    LedgerReclaimSignals, LedgerReclaimSince, LedgerReclaimStanding, LedgerReclaimStep,
+    LedgerReclaimWatch,
 };
 use actingcommand_runtime_database::{
     DATABASE_FILE, DatabaseFilesIn, MaintenanceLimits, RuntimeDatabase, admit_moves, merge_log,
@@ -56,11 +63,49 @@ const RESTATED: [(&str, &[&str]); 2] = [
     (SCHEDULING_PAUSE_FACT_KEY, &[PAUSE_ROW_RESTORED_FROM]),
     (CONFIG_OVERRIDES_FACT_KEY, &[]),
 ];
-/// The facts a Runtime publishes about its own instances.
-const PUBLISHED_KEYS: [&str; 3] = [
-    POLICY_INSTANCE_AVAILABLE_KEY,
-    POLICY_INSTANCE_CAPABILITIES_KEY,
-    POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+/// The facts a start publishes by itself: those about its own instances, whatever they say, and the book of
+/// resources of each instance that holds one, every row of which it ends. A book is written for other things
+/// too (a run that booked, a person who took the instance over), each of them in a snapshot of its own name.
+const PUBLISHED: [LedgerReclaimPublished<'static>; 2] = [
+    LedgerReclaimPublished {
+        keys: &[
+            POLICY_INSTANCE_AVAILABLE_KEY,
+            POLICY_INSTANCE_CAPABILITIES_KEY,
+            POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+        ],
+        sources: &POLICY_INSTANCE_FACT_DETECTORS,
+        snapshot_begins: "",
+    },
+    LedgerReclaimPublished {
+        keys: &[RESOURCE_BOOK_FACT_KEY],
+        sources: &[RESOURCE_BOOK_DETECTOR],
+        snapshot_begins: RESTART_SNAPSHOT_BEGINS,
+    },
+];
+/// The planning signals the next start or evaluation finds again, none of which a decision reads.
+/// - A task held past its time, and the end of that (`policy_host::held`): a start ends each one the run
+///   before it left open, by the id that one gives it, and an evaluation tells of one as long as it holds.
+/// - A due slot a pause held back (`policy_host::clock_slot`): an evaluation under the same pause tells of it
+///   at first sight, by the id the slot gives it. That the pause is the same is what its own fact says. One
+///   another gate held back is not among them, and no other kind of record of a slot.
+const FOUND_AGAIN: [LedgerReclaimSignals<'static>; 3] = [
+    LedgerReclaimSignals {
+        id_begins: HELD_SIGNAL_PREFIX,
+        gates: &[],
+    },
+    LedgerReclaimSignals {
+        id_begins: ENDED_SIGNAL_PREFIX,
+        gates: &[],
+    },
+    LedgerReclaimSignals {
+        id_begins: DEFERRED_SIGNAL_PREFIX,
+        gates: &THE_TWO_PAUSES,
+    },
+];
+/// As what held a slot back names them: the pause of everything and the one of an instance.
+const THE_TWO_PAUSES: [&str; 2] = [
+    HostCode::DispatchPausedGlobal.as_str(),
+    HostCode::DispatchPausedInstance.as_str(),
 ];
 
 /// The schemas of the two request files.
@@ -634,8 +679,8 @@ impl Work<'_> {
         let restated = self.restated()?;
         let own = LedgerReclaimOwn {
             restated: &restated,
-            published_keys: &PUBLISHED_KEYS,
-            published_by: &POLICY_INSTANCE_FACT_DETECTORS,
+            published: &PUBLISHED,
+            signals: &FOUND_AGAIN,
         };
         let database = RuntimeDatabase::open_with_key_of(&self.places.root, folder, operation)?;
         let asked = (self.places.record.head_sequence, self.asked.listed_records);

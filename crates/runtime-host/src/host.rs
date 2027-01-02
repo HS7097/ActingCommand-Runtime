@@ -417,6 +417,8 @@ pub(crate) use unavailable_probe::UnavailableForTest;
 mod schedule_explanation_read;
 // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own start.
 mod scheduling_pause;
+// Workflow #285 R5: `reclaim-undo` tells the book a start ended from one written for anything else.
+pub(crate) use resource_book::RESTART_SNAPSHOT_BEGINS;
 // Workflow #285 R5: `reclaim-undo` holds the pauses a start recorded again against the old ledger's.
 pub(crate) use scheduling_pause::{PAUSE_ROW_RESTORED_FROM, SCHEDULING_PAUSE_FACT_KEY};
 // PAUSE-EXPIRY: a tool's instance hold with a deadline, lifted by the lease sweep once it comes.

@@ -17,10 +17,11 @@
 // - (h) A count of the old ledger that is another ends the writing of a new one before its other tables.
 // - (i) Every statement passes the plan rule.
 // - (j) A record whose columns, links, artifacts or frame index rows are not what its own bytes give is
-//   not written back, and nothing of its segment is.
+//   not written back, and nothing of its segment is; which one it is is told.
 // - (k) What a start records again of what was set before may be lost where it says the same as the other
-//   database does, and not where it says anything else; so may what the Runtime publishes of its own
-//   instances and a failure of no run that did nothing. Each of them with one thing another may not.
+//   database does, and not where it says anything else; so may what a start publishes of its own
+//   instances, the signals it or an evaluation finds again, a binding under another name and a failure of
+//   no run that did nothing. Each of them but the binding with one thing another may not.
 //
 // The ledgers are `as_written` of `gate_285_r4` and one with two runs in it, both of records as they are
 // written: what is written back is held against the record's own bytes, so no column may be set by hand. A
@@ -30,10 +31,11 @@ use super::*;
 use crate::global::sqlite::reclaimed::read_bits;
 use crate::global::sqlite::usage_tally::segment_of;
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    CapturePayloadDraft, DiagnosticCode, DiagnosticDetailDraft, EffectDisposition, FactObservation,
-    FactScalar, LedgerPayloadDraft, PolicyPayloadDraft, PolicyPlanningSignalEventData,
+    CapturePayloadDraft, DiagnosticCode, DiagnosticDetailDraft, EffectDisposition,
+    ExecutionBackendProvenance, FactObservation, FactScalar, InstanceBindingSource,
+    LedgerPayloadDraft, PolicyPayloadDraft, PolicyPlanningSignalEventData,
     PolicyPlanningSignalKind, RecoveryLadderOutcome, RecoveryReason, RunId, RuntimeFactRecord,
     RuntimeFactScope, TaskEntryRecognitionPhase, TaskOutcome, TaskPayloadDraft, TaskSemanticFact,
 };
@@ -827,6 +829,7 @@ fn r5_g_what_was_written_since_is_judged_record_by_record() {
         event_type: event_type.to_owned(),
         fact_key: fact_key.map(str::to_owned),
         phase: None,
+        signal_id: None,
         run_id: None,
     };
     let all = [
@@ -872,6 +875,11 @@ fn given_since(
 
 /// An observation of an instance's facts `keys`, all from `source`.
 fn observed_facts(book: &mut Book, keys: &[&str], source: &str) -> u64 {
+    observed_in(book, keys, (source, "fixture-snapshot"))
+}
+
+/// The same in the snapshot `snapshot`.
+fn observed_in(book: &mut Book, keys: &[&str], (source, snapshot): (&str, &str)) -> u64 {
     let records = keys
         .iter()
         .map(|key| FactRecord {
@@ -887,7 +895,7 @@ fn observed_facts(book: &mut Book, keys: &[&str], source: &str) -> u64 {
             ttl_policy: None,
             confidence_milli: 1_000,
             source_detector: source.to_owned(),
-            source_snapshot_id: "fixture-snapshot".to_owned(),
+            source_snapshot_id: snapshot.to_owned(),
             schema_version: "fact.v1".to_owned(),
             resource_bundle_hash: "5".repeat(64),
             invalidate_on: Vec::new(),
@@ -897,6 +905,37 @@ fn observed_facts(book: &mut Book, keys: &[&str], source: &str) -> u64 {
     let payload = FactPayloadDraft::observation(observation, Vec::new(), AuditInput::new())
         .expect("an observation");
     book.push(NOW_MS, runtime(), payload.into())
+}
+
+/// The planning signal `id` of a goal that was missed, as the policy records one.
+fn signalled(book: &mut Book, id: &str, outcome: Outcome) -> u64 {
+    let signal = PolicyPayloadDraft::planning_signal_observed(
+        PolicyPlanningSignalEventData {
+            signal_id: id.to_owned(),
+            instance_id: "fixture-instance-a".to_owned(),
+            task_id: Some("fixture-task".to_owned()),
+            kind: PolicyPlanningSignalKind::GoalMissed,
+            outcome,
+            observed_at_unix_ms: NOW_MS,
+            detection_budget: None,
+        },
+        AuditInput::new(),
+    );
+    let policy = EventOrigin::new(
+        EventSource::Scheduler,
+        OriginModule::Policy,
+        EventActor::Scheduler,
+    );
+    book.push(NOW_MS, policy, signal.into())
+}
+
+/// A due slot that the gate `gate` held back.
+fn held_back_by(gate: &'static str) -> Outcome {
+    Outcome::relayed("clock_slot_deferred")
+        .task_id("fixture-task")
+        .alias("fixture-instance-a")
+        .gate_code(Code::relayed(gate).expect("a registered code"))
+        .occurrence_unix_ms(NOW_MS)
 }
 
 /// A failure the writer `origin` records, which did `effect`, of `run` when it has one.
@@ -932,6 +971,8 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
     const PAUSED: &str = "host.fixture_pauses";
     const UNSET: &str = "host.fixture_unset";
     const OWN: [&str; 2] = ["session.fixture.available", "session.fixture.tasks"];
+    const BOOK: &str = "session.fixture.book";
+    const BOOK_WRITER: &str = "runtime.fixture-book";
     let fixture = as_written();
     let written = written(&fixture, fixture.plan());
     let head = written.built.head_sequence;
@@ -961,11 +1002,36 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
             of_the_start: &[],
         },
     ];
+    // What a start publishes of its instances, and the book it closes, which is written for other things
+    // too; and the signals that are found again, of one kind only those a pause gave rise to.
+    let published = [
+        LedgerReclaimPublished {
+            keys: &OWN,
+            sources: &["runtime.fixture"],
+            snapshot_begins: "",
+        },
+        LedgerReclaimPublished {
+            keys: &[BOOK],
+            sources: &[BOOK_WRITER],
+            snapshot_begins: "fixture_book:restart:start-",
+        },
+    ];
+    let signals = [
+        LedgerReclaimSignals {
+            id_begins: "signal:fixture:ended:",
+            gates: &[],
+        },
+        LedgerReclaimSignals {
+            id_begins: "signal:fixture:deferred:",
+            gates: &["dispatch_paused_global", "dispatch_paused_instance"],
+        },
+    ];
     let own = LedgerReclaimOwn {
         restated: &restated,
-        published_keys: &OWN,
-        published_by: &["runtime.fixture"],
+        published: &published,
+        signals: &signals,
     };
+    let missed = || Outcome::new(SharedCode::MaxStepsReached);
 
     let mut same = more(&database, head + 1);
     for key in [
@@ -981,16 +1047,41 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
     recorded_as(&mut same, PAUSED, all(1, "the third"));
     observed_facts(&mut same, &OWN, "runtime.fixture");
     failure_of(&mut same, runtime(), EffectDisposition::NotPerformed, false);
+    let closed = (BOOK_WRITER, "fixture_book:restart:start-1");
+    observed_in(&mut same, &[BOOK], closed);
+    signalled(&mut same, "signal:fixture:ended:1", missed());
+    for (gate, id) in [
+        ("dispatch_paused_global", "signal:fixture:deferred:1"),
+        ("dispatch_paused_instance", "signal:fixture:deferred:2"),
+    ] {
+        signalled(&mut same, id, held_back_by(gate));
+    }
+    // An emulator under a name it did not have before: a start asks for a person's word again.
+    let renamed = RuntimePayloadDraft::instance_bound(
+        "fixture-instance-a",
+        ExecutionBackendProvenance::PhysicalDevice,
+        None,
+        None,
+        false,
+        InstanceBindingSource::Discovered,
+        Some(3),
+        Some("neutral-two".to_owned()),
+        None,
+        None,
+        AuditInput::new(),
+    );
+    same.push(NOW_MS, runtime(), renamed.into());
     same.append();
     let may = given_since(&database, (head, 10), &own);
-    assert_eq!((may.records, may.not_to_be_lost), (9, 0), "{may:?}");
+    assert_eq!((may.records, may.not_to_be_lost), (14, 0), "{may:?}");
 
     // Each with one thing another: a pause that was set anew, one that was lifted, one more, one in the
     // place of another, one the other database knows nothing of, and one that was dropped whole; a mark
-    // and a wake; another source of a fact, and a fact beside the Runtime's own; a failure that did
-    // something, one that may have, one of a run and one of another writer; and what the ledger says of a
-    // writer that was not closed.
-    let mut others = more(&database, head + 10);
+    // and a wake; another source of a fact, and a fact beside the Runtime's own; a book closed for a
+    // person who took the instance over, one a run booked on, and one from another source; a failure that
+    // did something, one that may have, one of a run and one of another writer; and what the ledger says of
+    // a writer that was not closed.
+    let mut others = more(&database, head + 15);
     let paused = [
         all(9, "the fourth"),
         FactValue::RecordList(vec![pause("all", 1, "the fourth")]),
@@ -1017,6 +1108,13 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
         &[OWN[0], "session.other"],
         "runtime.fixture",
     ));
+    for named in [
+        (BOOK_WRITER, "fixture_book:takeover:req-1"),
+        (BOOK_WRITER, "fixture_book:booked:run-1"),
+        ("runtime.fixture", "fixture_book:restart:start-1"),
+    ] {
+        kept.push(observed_in(&mut others, &[BOOK], named));
+    }
     let scheduler = EventOrigin::new(
         EventSource::Scheduler,
         OriginModule::Scheduler,
@@ -1039,7 +1137,8 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
         LedgerPayloadDraft::recovered(RecoveryReason::StaleOwner, None, 0, AuditInput::new());
     kept.push(others.push(NOW_MS, system, not_closed.into()));
     // And the three ways a start under a pause is left without a way back: the recovery ladder climbed,
-    // the policy took down a signal, and somebody asked for something.
+    // the policy took down a signal that counts later (of another kind, and of a slot something else than
+    // a pause held back), and somebody asked for something.
     let owner = others.owner();
     let climbed = RuntimePayloadDraft::lifecycle_observed(
         owner,
@@ -1051,27 +1150,30 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
         AuditInput::new(),
     );
     kept.push(others.push(NOW_MS, runtime(), climbed.into()));
-    let signal = PolicyPayloadDraft::planning_signal_observed(
-        PolicyPlanningSignalEventData {
-            signal_id: "signal:clock_slot:fixture:1".to_owned(),
-            instance_id: "fixture-instance-a".to_owned(),
-            task_id: Some("fixture-task".to_owned()),
-            kind: PolicyPlanningSignalKind::GoalMissed,
-            outcome: Outcome::new(SharedCode::MaxStepsReached),
-            observed_at_unix_ms: NOW_MS,
-            detection_budget: None,
-        },
-        AuditInput::new(),
-    );
-    let scheduler = EventOrigin::new(
-        EventSource::Scheduler,
-        OriginModule::Policy,
-        EventActor::Scheduler,
-    );
-    kept.push(others.push(NOW_MS, scheduler, signal.into()));
+    let signals_kept = [
+        ("signal:fixture:stopped:1", missed()),
+        (
+            "signal:fixture:deferred:3",
+            held_back_by("dispatch_resource_fenced"),
+        ),
+        ("signal:fixture:deferred:4", missed()),
+    ]
+    .map(|(id, outcome)| {
+        kept.push(signalled(&mut others, id, outcome));
+        id
+    });
     kept.push(others.neutral(NOW_MS));
     others.append();
     let since = given_since(&database, (head, 100), &own);
+    assert_eq!(
+        since
+            .first
+            .iter()
+            .filter_map(|loss| loss.signal_id.as_deref())
+            .collect::<Vec<_>>(),
+        signals_kept,
+        "each is told by its id"
+    );
     assert_eq!(
         since
             .first
@@ -1082,9 +1184,10 @@ fn r5_k_what_the_next_start_writes_again_may_be_lost_and_nothing_beside_it() {
         "{since:?}"
     );
     assert_eq!(since.not_to_be_lost, kept.len() as u64);
-    // Who does not say what a start writes of its own is told of every pause and of its facts too.
+    // Who does not say what a start writes of its own is told of every pause, of its facts, its book and its
+    // signals too.
     let untold = given_since(&database, (head, 100), &LedgerReclaimOwn::default());
-    assert_eq!(untold.not_to_be_lost, since.not_to_be_lost + 3);
+    assert_eq!(untold.not_to_be_lost, since.not_to_be_lost + 7);
 }
 
 #[test]
@@ -1116,7 +1219,7 @@ fn r5_j_what_goes_with_a_record_is_held_against_its_own_bytes() {
     let relations = ("ledger_index_mismatch", "verify_sqlite_relations");
     let frame_index = ("ledger_index_mismatch", "verify_ledger_frame_refs");
     let at = encode(entry);
-    for (what, (damage, repair), refusal) in [
+    for (what, (damage, repair), refusal, differs) in [
         (
             "a column",
             (
@@ -1128,11 +1231,13 @@ fn r5_j_what_goes_with_a_record_is_held_against_its_own_bytes() {
                 ),
             ),
             ("ledger_record_mismatch", "verify_sqlite_record"),
+            entry,
         ),
         (
             "a link",
             longer("ledger_links", "instance_id", &of_entry),
             relations,
+            entry,
         ),
         (
             "an artifact it has not",
@@ -1146,11 +1251,13 @@ fn r5_j_what_goes_with_a_record_is_held_against_its_own_bytes() {
                 format!("DELETE FROM ledger_artifacts {of_entry}"),
             ),
             relations,
+            entry,
         ),
         (
             "its row of the frame index",
             longer("ledger_frame_refs", "target_id", &of_naming),
             frame_index,
+            naming,
         ),
         (
             "a row of the frame index it has not",
@@ -1161,6 +1268,7 @@ fn r5_j_what_goes_with_a_record_is_held_against_its_own_bytes() {
                 format!("DELETE FROM ledger_frame_refs {of_entry}"),
             ),
             frame_index,
+            entry,
         ),
     ] {
         change(&fixture, &damage);
@@ -1173,6 +1281,11 @@ fn r5_j_what_goes_with_a_record_is_held_against_its_own_bytes() {
                 (refused.code(), refused.operation()),
                 refusal,
                 "{what}: {refused}"
+            );
+            let told = refused.detail().expect("which one it is");
+            assert!(
+                told.contains(&format!("sequence={differs}; segment=0 ")),
+                "{what}: {told}"
             );
         }
         let there = stored_sequences(&raw(&root.path().join(DATABASE_FILE)), "ledger_events");

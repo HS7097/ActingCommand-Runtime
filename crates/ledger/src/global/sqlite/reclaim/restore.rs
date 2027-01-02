@@ -502,34 +502,34 @@ impl Restorer<'_> {
 
     /// Reads the records of `stretches` where they were written, once they are told as there: each row of
     /// them is the one the record's own bytes give, with its links and its artifacts, and where the frame
-    /// index covers them so are its rows there.
+    /// index covers them so are its rows there. Where one differs its sequence is in the failure's detail:
+    /// a segment has thousands of records, and the request goes on without that one.
     fn read_back(&self, target: &Connection, stretches: &[(u64, u64)]) -> GlobalLedgerResult<()> {
         let extent = frame_refs::read_extent(target)?;
-        let mut reader = RowReader::new(self.databases.0, target, None);
-        // Nothing a Runtime needs, which the log of a start's reads is of.
-        reader.noted = false;
+        let mut reader = self.reader(target);
         for (first, last) in stretches {
             self.watch.go_on()?;
-            let after = first.saturating_sub(1);
-            let mut named = Vec::new();
-            reader.read_chunks(
-                &[],
-                after,
-                *last,
-                true,
-                &mut |event: LedgerEventMetadata| -> GlobalLedgerResult<bool> {
-                    let sequence = event.sequence();
-                    if extent.is_some_and(|(from, through)| (from..=through).contains(&sequence)) {
-                        named.push((sequence, frame_refs::frame_refs(&event)?));
-                    }
-                    Ok(true)
-                },
-            )?;
-            if let Some(extent) = extent {
-                frame_refs::check_chunk(target, extent, (after, *last), &named)?;
+            let read = read_stretch(target, &mut reader, extent, (*first, *last));
+            if let Err(mut error) = read {
+                // Each of them by itself, for the reading of many at a time does not say which it was.
+                let differs = (*first..=*last).find(|sequence| {
+                    let alone = (*sequence, *sequence);
+                    read_stretch(target, &mut self.reader(target), extent, alone).is_err()
+                });
+                if let Some(sequence) = differs {
+                    append_detail(&mut error, &format!("sequence={sequence}"));
+                }
+                return Err(error);
             }
         }
         Ok(())
+    }
+
+    fn reader<'a>(&'a self, target: &'a Connection) -> RowReader<'a> {
+        let mut reader = RowReader::new(self.databases.0, target, None);
+        // Nothing a Runtime needs, which the log of a start's reads is of.
+        reader.noted = false;
+        reader
     }
 
     fn clear_bits(
@@ -590,6 +590,35 @@ impl Restorer<'_> {
         }
         Ok(())
     }
+}
+
+/// Reads the records of one stretch with `reader`, each held against its own bytes, and where `extent` of
+/// the frame index covers them their rows there too.
+fn read_stretch(
+    target: &Connection,
+    reader: &mut RowReader<'_>,
+    extent: Option<(u64, u64)>,
+    (first, last): (u64, u64),
+) -> GlobalLedgerResult<()> {
+    let after = first.saturating_sub(1);
+    let mut named = Vec::new();
+    reader.read_chunks(
+        &[],
+        after,
+        last,
+        true,
+        &mut |event: LedgerEventMetadata| -> GlobalLedgerResult<bool> {
+            let sequence = event.sequence();
+            if extent.is_some_and(|(from, through)| (from..=through).contains(&sequence)) {
+                named.push((sequence, frame_refs::frame_refs(&event)?));
+            }
+            Ok(true)
+        },
+    )?;
+    if let Some(extent) = extent {
+        frame_refs::check_chunk(target, extent, (after, last), &named)?;
+    }
+    Ok(())
 }
 
 /// The names of the columns of `table`, in their order.

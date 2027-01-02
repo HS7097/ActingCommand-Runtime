@@ -145,6 +145,10 @@ pub(crate) struct SlotValues {
     pub(crate) first_run: bool,
 }
 
+/// Workflow #285 R5: how the id of a deferred record begins ([`signal_id`]), which `reclaim-undo` tells the
+/// slots held back by a pause by.
+pub(crate) const DEFERRED_SIGNAL_PREFIX: &str = "signal:clock_slot:deferred:";
+
 /// LATENCY-B: whether `signal_id` is a clock-slot record's ([`signal_id`]).
 pub(super) fn is_record_id(signal_id: &str) -> bool {
     signal_id.starts_with(crate::suspension_report::CLOCK_SLOT_SIGNAL_PREFIX)
