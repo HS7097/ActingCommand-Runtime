@@ -280,6 +280,11 @@ mod gate_501_l1;
 // refused as the installer refuses it, never read as a single-location root or as no root.
 #[cfg(test)]
 mod gate_retire_ab_slots;
+// Test-only: since 0.12.205, who is paused in a diagnosis is the running Runtime's answer and the
+// `actingd suspended` child its detail: a late child, one in time, a Runtime that refuses or does
+// not know the request, and a diagnosis that fails.
+#[cfg(test)]
+mod gate_diagnose_core;
 // Test-only: ROUT-L RL-1c (#411), the standard-pack game root fixtures of `packs::tests`.
 #[cfg(test)]
 #[path = "../../../tests/support/standard_pack_schedule.rs"]

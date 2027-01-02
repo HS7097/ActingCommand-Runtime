@@ -53,11 +53,22 @@
 //! way; a scheduled run with two dispatch intents refuses the index's page whole; and the old way
 //! counts among the 10 most recent, unshown, a run whose entry check was before the window, which
 //! the index does not list.
+//!
+//! Since 0.12.205 (`contracts/runtime-state-observation.md`, "Who is paused"): which tasks a pause
+//! holds is read of the running Runtime (`ScheduleExplanation` with `with_paused_tasks`, a request
+//! of its own, without candidate rows, so that a long list of those cannot take it along), and the
+//! `actingd suspended` child only adds the detail: what it alone knows of each pause, and its other
+//! lists. A report that did not come, or not whole, leaves the diagnosis complete and answers
+//! `suspended_detail_incomplete: true` with the lists it left out (`suspended_detail_missing`); the
+//! diagnosis is `incomplete` for its sections only ([`Section`], `suspended` among them) and its
+//! warnings. A Runtime that does not answer the request ([`PAUSED_TASKS_REVISION`]) is not asked:
+//! the rows are then the report's, as before, and without a whole report `suspended` is incomplete.
+//! A diagnosis that fails before it reads the report ends the child ([`SuspensionReport::end_for`]).
 
 // Workflow #434 LAB-5D: the caller's answer budget, by its module's path: `Budget` here is the
 // call's deadline (#422 QR-2b).
 use crate::budget;
-use crate::child::{self, Captured, ChildFailure};
+use crate::child::{self, Captured, ChildFailure, EndNow};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem};
 use crate::events::{self, CursorBinding};
@@ -66,6 +77,7 @@ use crate::instance_selector::{self, SelectorMiss};
 use crate::overview::Warning;
 use crate::packs;
 use crate::run_index::{self, First, Later};
+use crate::runtime_facts;
 use crate::schedule::{self, NotRun};
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
@@ -77,11 +89,12 @@ use actingcommand_contract::{
     PolicyExecutionPayload, PolicyFailureDisposition, PolicyPayload, ProjectedEvent,
     ProjectionPayload, QueryRunsPage, QueryRunsRequest, QueryRunsRow, RequestId,
     RuntimeControlPlaneStatus, RuntimeEventQueryCursor, RuntimeEventQueryPage,
-    RuntimeEventQueryPageRequest, RuntimePayload, TaskId, scheduled_failure_code_str,
+    RuntimeEventQueryPageRequest, RuntimePayload, RuntimeScheduleExplanation, SchedulePausedTask,
+    SchedulePausedTasks, TaskId, scheduled_failure_code_str,
 };
 use actingcommand_runtime_client::{
-    ContainedRunState, ContainedRunStatus, RunDispatch, RuntimeClient, RuntimeClientError,
-    WindowRun,
+    ClientCode, ClientLocation, ContainedRunState, ContainedRunStatus, RunDispatch, RuntimeClient,
+    RuntimeClientError, WindowRun,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +129,23 @@ pub const CLI_READ_BUDGET: Duration = Duration::from_secs(24);
 /// tunables rule a configuration key with this default; it stays a constant until the
 /// configuration revision that adds the key (none in 0.12 wave 1).
 const SUSPENDED_ANSWER_MARGIN: Duration = Duration::from_secs(2);
+/// Since 0.12.205: the `runtime-client` revision from which a Runtime answers the tasks a pause
+/// holds (`ScheduleExplanation.with_paused_tasks`). An earlier one cannot decode the request and ends
+/// the connection, so it is asked of no Runtime whose manifest does not declare this revision.
+pub const PAUSED_TASKS_REVISION: u64 = 45;
+/// Since 0.12.205: the lists of a diagnosis that the report alone gives, each by its name in the
+/// answer with the report's member it comes from, in the answer's order.
+const REPORT_LISTS: [(&str, &str); 8] = [
+    ("packs", "packs"),
+    ("remedies", "remedies"),
+    ("reruns", "reruns"),
+    ("lift", "lifted"),
+    ("repeating", "repeating"),
+    (REPORT_WARNINGS, "warnings"),
+    ("clock_slots", "clock_slots"),
+    ("held", "held"),
+];
+const REPORT_WARNINGS: &str = "report_warnings";
 const ACTINGD: &str = "actingcommand-actingd.exe";
 /// The run states `runs` and `runs_grouped` keep: failed, and not ended.
 const FAILED_OR_OPEN: [ContainedRunState; 4] = [
@@ -180,6 +210,12 @@ pub enum Failure {
     CursorEncode(Outcome),
     Clock,
     Runtime(RuntimeClientError),
+    /// Since 0.12.205: the diagnosis failed as `failure` says, and its `actingd suspended` child
+    /// could not be ended then, as `child` says ([`SuspensionReport::end_for`]).
+    ChildNotEnded {
+        failure: Box<Failure>,
+        child: Outcome,
+    },
 }
 
 impl Failure {
@@ -211,6 +247,9 @@ impl Failure {
             Self::CursorEncode(outcome) => outcome.clone(),
             Self::Clock => Outcome::new(ActingctlCode::ClockUnavailable),
             Self::Runtime(error) => error.outcome(),
+            Self::ChildNotEnded { failure, child } => failure
+                .outcome()
+                .link(CauseRelation::Related, child.clone()),
         }
     }
 }
@@ -226,7 +265,15 @@ pub fn now_unix_ms() -> Result<u64, Failure> {
 
 /// The `actingd suspended` child of one diagnosis, started before the Runtime reads so that it
 /// runs beside them; or, when it cannot start, the outcome that says why.
-pub struct SuspensionReport(Result<JoinHandle<Result<Captured, ChildFailure>>, Outcome>);
+pub struct SuspensionReport(Result<Started, Outcome>);
+
+/// A child of an install root, waited for on a thread of its own.
+struct Started {
+    /// The program root the child was started from.
+    program_root: PathBuf,
+    waiting: JoinHandle<Result<Captured, ChildFailure>>,
+    end_now: EndNow,
+}
 
 impl SuspensionReport {
     /// Starts `<program root>\runtime\actingcommand-actingd.exe suspended --config <config>
@@ -251,10 +298,73 @@ impl SuspensionReport {
             .arg(config)
             .arg("--deadline-ms")
             .arg(read_ms.to_string());
-        Self(Ok(thread::spawn(move || {
-            child::run_captured_ending(command, deadline)
-        })))
+        Self::waited_for(program_root, move |end_now| {
+            child::run_captured_until(command, deadline, end_now)
+        })
     }
+
+    /// The report of a child of `program_root` that `wait` runs and waits for, on a thread of its own,
+    /// until the child ends, its deadline comes or the request it is given is asked.
+    pub(crate) fn waited_for(
+        program_root: PathBuf,
+        wait: impl FnOnce(&EndNow) -> Result<Captured, ChildFailure> + Send + 'static,
+    ) -> Self {
+        let end_now = EndNow::default();
+        let asked = end_now.clone();
+        Self(Ok(Started {
+            program_root,
+            waiting: thread::spawn(move || wait(&asked)),
+            end_now,
+        }))
+    }
+
+    /// Since 0.12.205: `failure` of a diagnosis that does not read the report. Its child is ended
+    /// first, where it still runs, and reaped, so that none is left behind when the program exits or
+    /// goes on; one that could not be ended is said beside the failure
+    /// ([`Failure::ChildNotEnded`]).
+    pub fn end_for(self, failure: Failure) -> Failure {
+        let Ok(started) = self.0 else {
+            return failure;
+        };
+        started.end_now.ask();
+        let child = match started.waiting.join() {
+            // Ended here, or on its own before, or never started: nothing runs on.
+            Ok(Ok(_) | Err(ChildFailure::Ended | ChildFailure::Spawn(_))) => return failure,
+            Ok(Err(child)) => unfinished_child(&child),
+            Err(_) => Outcome::new(ActingctlCode::SuspendedReportReaderPanicked),
+        };
+        Failure::ChildNotEnded {
+            failure: Box::new(failure),
+            child,
+        }
+    }
+
+    /// Since 0.12.205: whether the Runtime of the child's program root answers the tasks a pause
+    /// holds: its `runtime\BUILD-MANIFEST.json` declares `runtime-client`
+    /// [`PAUSED_TASKS_REVISION`] or later (`runtime_facts::runtime_client_max`; the Runtime itself
+    /// carries no revision a client could read). Else why it is not asked:
+    /// `runtime_operation_unsupported` of the request when the manifest declares less, none or is not
+    /// there, the failure that located no root, or `install_build_manifest_unreadable` with the
+    /// manifest as `path`, caused by the read's failure.
+    fn answers_paused_tasks(&self) -> Result<(), Outcome> {
+        let root = match &self.0 {
+            Ok(started) => &started.program_root,
+            Err(why) => return Err(why.clone()),
+        };
+        match runtime_facts::runtime_client_max(root) {
+            Ok(Some(max)) if max >= PAUSED_TASKS_REVISION => Ok(()),
+            Ok(_) => Err(paused_tasks_unsupported()),
+            Err(cause) => Err(Outcome::new(ActingctlCode::InstallBuildManifestUnreadable)
+                .path(runtime_facts::manifest_of(root))
+                .caused_by(cause)),
+        }
+    }
+}
+
+/// A Runtime that does not answer the tasks a pause holds.
+fn paused_tasks_unsupported() -> Outcome {
+    Outcome::new(ClientCode::RuntimeOperationUnsupported)
+        .operation(ClientLocation::RuntimeScheduleExplanation.location())
 }
 
 /// The program root and the configuration of the install root (`packs::selected_config`), or the
@@ -287,6 +397,29 @@ impl Clock for SystemClock {
     }
 }
 
+/// Test builds: a clock that stands still, for a gate, whose file reads no clock.
+#[cfg(test)]
+pub(crate) struct StandsStill(Instant);
+
+#[cfg(test)]
+impl StandsStill {
+    pub(crate) fn here() -> Self {
+        Self(Instant::now())
+    }
+
+    /// A deadline this clock never reaches.
+    pub(crate) fn unreached(&self) -> Instant {
+        self.0 + Duration::from_secs(60 * 60)
+    }
+}
+
+#[cfg(test)]
+impl Clock for StandsStill {
+    fn now(&self) -> Instant {
+        self.0
+    }
+}
+
 /// #422 QR-2b: the call's deadline on the call's clock.
 struct Budget<'a> {
     deadline: Instant,
@@ -311,6 +444,8 @@ impl Budget<'_> {
 /// naming it, `member`), or a read failed (the client's failure as the warning).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    /// Since 0.12.205: which tasks a pause holds ([`paused_tasks`]), without the report's detail.
+    Suspended,
     Runs,
     ErrorsPage,
     RunsGrouped,
@@ -320,6 +455,7 @@ pub enum Section {
 impl Section {
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Suspended => "suspended",
             Self::Runs => "runs",
             Self::ErrorsPage => "errors_page",
             Self::RunsGrouped => "runs_grouped",
@@ -407,10 +543,14 @@ impl Unfinished {
 /// reads the deadline cut or that failed answers `<section>_incomplete` with its warning while
 /// the others answer (`Section`); only the status read that resolves `instance` fails the whole
 /// diagnosis. The bounded sections come first and the run sections last, so that the window's
-/// run listing, the read whose size grows with the window, cannot leave the others unread: the
+/// run listing, the read whose size grows with the window, cannot leave the others unread: since
+/// 0.12.205 the tasks a pause holds (`paused_tasks`, one read of the Runtime's memory), the
 /// errors page (one page), `failures_grouped`, `not_run` (two reads of the Runtime's memory),
 /// then the run listing, read once for both `runs` and `runs_grouped` (`window_runs`). Every
 /// QueryEvents page asks for no run recovery: no part of a diagnosis reads it.
+///
+/// Since 0.12.205: a diagnosis that fails ends `report`'s child before it returns
+/// ([`SuspensionReport::end_for`]).
 pub fn read(
     client: &RuntimeClient,
     request: &DiagnoseRequest,
@@ -421,6 +561,117 @@ pub fn read(
     clock: &dyn Clock,
 ) -> Result<(Diagnosis, EventQuery), Failure> {
     let budget = Budget { deadline, clock };
+    let asked = report.answers_paused_tasks();
+    let sections = match read_sections(client, request, since_unix_ms, asked, &budget) {
+        Ok(sections) => sections,
+        Err(failure) => return Err(report.end_for(failure)),
+    };
+    let Sections {
+        selected,
+        status,
+        query,
+        paused,
+        page,
+        failures,
+        mut not_run,
+        window,
+        mut unfinished,
+    } = sections;
+    let task_id = request.task_id;
+    let runs = window
+        .recent
+        .iter()
+        .filter(|run| {
+            FAILED_OR_OPEN.contains(&run.state) && task_id.is_none_or(|id| run.task_id == Some(id))
+        })
+        .map(|run| json!(run))
+        .collect::<Vec<_>>();
+    let report = report.finish(
+        state_root,
+        selected
+            .as_ref()
+            .map(|(alias, instance_id)| (alias.as_str(), json!(instance_id))),
+        since_unix_ms,
+    );
+    let (suspended, suspended_total) = suspended_rows(paused, &report, &mut unfinished);
+    // Workflow #438 HELD-1 (`contracts/scheduling/README.md`, "Held records", "Where a person
+    // reads it"): a not_run row whose instance, task and start an open held record of the report
+    // names is marked; the two reads are joined here and no wire shape changes.
+    if let Some(not_run) = &mut not_run {
+        mark_held_reported(&mut not_run.rows, &report.held);
+    }
+    let diagnosis = Diagnosis {
+        instance: match &selected {
+            Some((alias, instance_id)) => json!({"alias": alias, "instance_id": instance_id}),
+            None => Value::Null,
+        },
+        since: since_unix_ms,
+        // Since 0.12.205: by its sections alone; what the report left out is `missing_lists`.
+        incomplete: !unfinished.sections.is_empty(),
+        incomplete_sections: unfinished.sections,
+        runs,
+        // #422 QR-2b: an errors page that was not read is empty (`errors_page_incomplete`).
+        errors: page
+            .iter()
+            .flat_map(|page| page.events().iter().map(events::brief_row))
+            .collect(),
+        error_sequences: page
+            .iter()
+            .flat_map(|page| page.events().iter().map(|event| event.sequence))
+            .collect(),
+        errors_more: page.as_ref().is_some_and(RuntimeEventQueryPage::has_more),
+        errors_next: page.as_ref().and_then(|page| page.next_cursor().cloned()),
+        snapshot: page
+            .as_ref()
+            .map_or(0, RuntimeEventQueryPage::snapshot_ledger_position),
+        // A page with a task filter is not a page `events` can continue.
+        continuable: task_id.is_none(),
+        repeating: report.repeating,
+        suspended,
+        suspended_total,
+        missing_lists: report.missing,
+        packs: report.packs,
+        remedies: report.remedies,
+        reruns: report.reruns,
+        held: report.held,
+        lift: report.lift,
+        report_warnings: report.warnings,
+        report_status: report.status,
+        report_outcome: report.outcome,
+        clock_slots: report.clock_slots,
+        clock_slots_total: report.clock_slots_total,
+        runs_grouped: group_runs(&window.grouped, status.as_ref()),
+        failures_grouped: group_failures(&failures),
+        not_run,
+        warnings: unfinished.warnings,
+    };
+    Ok((diagnosis, query))
+}
+
+/// What a diagnosis reads of the Runtime, before it takes the report.
+struct Sections {
+    /// The alias and the id of the diagnosed instance; `None` for every instance.
+    selected: Option<(String, InstanceId)>,
+    status: Option<RuntimeControlPlaneStatus>,
+    /// The query the errors page's cursor continues.
+    query: EventQuery,
+    paused: Paused,
+    page: Option<RuntimeEventQueryPage>,
+    failures: Vec<FailureRecord>,
+    not_run: Option<NotRun>,
+    window: WindowReads,
+    unfinished: Unfinished,
+}
+
+/// The Runtime reads of [`read`], in its order. `asked` says whether the Runtime answers the tasks a
+/// pause holds ([`SuspensionReport::answers_paused_tasks`]).
+fn read_sections(
+    client: &RuntimeClient,
+    request: &DiagnoseRequest,
+    since_unix_ms: u64,
+    asked: Result<(), Outcome>,
+    budget: &Budget<'_>,
+) -> Result<Sections, Failure> {
     let task_id = request.task_id;
     let mut status = None;
     let selected = match &request.instance {
@@ -449,21 +700,22 @@ pub fn read(
         task_id,
         ..EventQuery::default()
     };
-    let page = errors_page(client, &query, &budget, &mut unfinished)?;
+    let paused = paused_tasks(client, asked, alias, budget, &mut unfinished);
+    let page = errors_page(client, &query, budget, &mut unfinished)?;
     let failures = failure_records(
         client,
         since_unix_ms,
         instance_id,
         alias,
         task_id,
-        &budget,
+        budget,
         &mut unfinished,
     )?;
     // Workflow #386 SR-6b, MCP-19b (register §1.144 M19B-4): the deferred rows of the latest
     // policy evaluation, of the diagnosed instance or of every one, at most the configured bound
     // per instance; a failed read leaves only a warning. #422 QR-2b: read before the run
     // listing, which grows with the window, so that a long listing does not leave them unread.
-    let mut not_run = if budget.spent() {
+    let not_run = if budget.spent() {
         unfinished.warnings.push(Warning::Outcome(
             Outcome::new(ActingctlCode::CallBudgetExhausted).member(NOT_RUN),
         ));
@@ -474,10 +726,10 @@ pub fn read(
         // runs from, found by its place alone).
         schedule::not_run(
             client.schedule_explanation(alias, true),
-            crate::runtime_facts::read_as(
+            runtime_facts::read_as(
                 client,
                 &[schedule::diagnose_rows_fact_key()],
-                &crate::runtime_facts::program_reading(),
+                &runtime_facts::program_reading(),
             )
             .map(|read| read.snapshot),
             &mut unfinished.warnings,
@@ -488,74 +740,148 @@ pub fn read(
         instance_id,
         since_unix_ms,
         task_id,
-        &budget,
+        budget,
         &mut status,
         &mut unfinished,
     )?;
-    let runs = window
-        .recent
-        .iter()
-        .filter(|run| {
-            FAILED_OR_OPEN.contains(&run.state) && task_id.is_none_or(|id| run.task_id == Some(id))
-        })
-        .map(|run| json!(run))
-        .collect::<Vec<_>>();
-    let report = report.finish(
-        state_root,
-        selected
-            .as_ref()
-            .map(|(alias, instance_id)| (alias.as_str(), json!(instance_id))),
-        since_unix_ms,
-    );
-    // Workflow #438 HELD-1 (`contracts/scheduling/README.md`, "Held records", "Where a person
-    // reads it"): a not_run row whose instance, task and start an open held record of the report
-    // names is marked; the two reads are joined here and no wire shape changes.
-    if let Some(not_run) = &mut not_run {
-        mark_held_reported(&mut not_run.rows, &report.held);
-    }
-    let diagnosis = Diagnosis {
-        instance: match &selected {
-            Some((alias, instance_id)) => json!({"alias": alias, "instance_id": instance_id}),
-            None => Value::Null,
-        },
-        since: since_unix_ms,
-        incomplete: !unfinished.sections.is_empty() || !report.complete,
-        incomplete_sections: unfinished.sections,
-        runs,
-        // #422 QR-2b: an errors page that was not read is empty (`errors_page_incomplete`).
-        errors: page
-            .iter()
-            .flat_map(|page| page.events().iter().map(events::brief_row))
-            .collect(),
-        error_sequences: page
-            .iter()
-            .flat_map(|page| page.events().iter().map(|event| event.sequence))
-            .collect(),
-        errors_more: page.as_ref().is_some_and(RuntimeEventQueryPage::has_more),
-        errors_next: page.as_ref().and_then(|page| page.next_cursor().cloned()),
-        snapshot: page
-            .as_ref()
-            .map_or(0, RuntimeEventQueryPage::snapshot_ledger_position),
-        // A page with a task filter is not a page `events` can continue.
-        continuable: task_id.is_none(),
-        repeating: report.repeating,
-        suspended: report.suspended,
-        packs: report.packs,
-        remedies: report.remedies,
-        reruns: report.reruns,
-        held: report.held,
-        lift: report.lift,
-        report_warnings: report.warnings,
-        report_status: report.status,
-        report_outcome: report.outcome,
-        clock_slots: report.clock_slots,
-        clock_slots_total: report.clock_slots_total,
-        runs_grouped: group_runs(&window.grouped, status.as_ref()),
-        failures_grouped: group_failures(&failures),
+    Ok(Sections {
+        selected,
+        status,
+        query,
+        paused,
+        page,
+        failures,
         not_run,
-        warnings: unfinished.warnings,
+        window,
+        unfinished,
+    })
+}
+
+/// Since 0.12.205: what the running Runtime says of the tasks a pause holds ([`paused_tasks`]).
+enum Paused {
+    /// Its list, of the diagnosed instance or of every one.
+    Listed(SchedulePausedTasks),
+    /// It does not answer the request, or whether it does could not be learnt, and why: only the
+    /// report can say.
+    NotAsked(Outcome),
+    /// The deadline came first, or the read failed: [`Section::Suspended`] is unfinished.
+    Unread,
+}
+
+/// Since 0.12.205 (`contracts/policy-suspension.md`, "What a client reads"): the tasks a pause holds
+/// on the instance `alias`, or on every one, read of the running Runtime's memory. The request is
+/// one of its own and asks for no candidate row: the answer of `not_run`'s grows with the rules and
+/// the applications, and one past a frame is refused whole.
+fn paused_tasks(
+    client: &RuntimeClient,
+    asked: Result<(), Outcome>,
+    alias: Option<&str>,
+    budget: &Budget<'_>,
+    unfinished: &mut Unfinished,
+) -> Paused {
+    if let Err(why) = asked {
+        return Paused::NotAsked(why);
+    }
+    if budget.spent() {
+        unfinished.cut(Section::Suspended);
+        return Paused::Unread;
+    }
+    match client.schedule_explanation_with_paused_tasks(alias, false) {
+        Ok(RuntimeScheduleExplanation {
+            paused_tasks: Some(paused),
+            ..
+        }) => Paused::Listed(paused),
+        // runtime-client refuses an answer without the list; one all the same says nothing.
+        Ok(_) => Paused::NotAsked(paused_tasks_unsupported()),
+        Err(error) => {
+            unfinished.failed(&[Section::Suspended], error);
+            Paused::Unread
+        }
+    }
+}
+
+/// Since 0.12.205: `suspended`, and how many pauses the Runtime holds when it listed fewer and no
+/// whole report lists the rest. The report's rows come first, as it gives them; then a row of each
+/// pause the Runtime holds that the report lists neither there nor under `lift` ([`paused_row`]):
+/// every one without a report, one that came after the report's read beside it.
+///
+/// The Runtime's list decides whether `suspended` is complete. Where it was not asked the report's
+/// rows do, as before: without a whole report [`Section::Suspended`] is unfinished, with the reason
+/// it was not asked as the warning.
+fn suspended_rows(
+    paused: Paused,
+    report: &SuspensionRows,
+    unfinished: &mut Unfinished,
+) -> (Vec<Value>, Option<u32>) {
+    let mut rows = report.suspended.clone();
+    let paused = match paused {
+        Paused::Listed(paused) => paused,
+        Paused::NotAsked(why) => {
+            if report.missing.is_some() {
+                unfinished.refused(&[Section::Suspended], why);
+            }
+            return (rows, None);
+        }
+        Paused::Unread => return (rows, None),
     };
-    Ok((diagnosis, query))
+    let listed = report
+        .suspended
+        .iter()
+        .chain(&report.lift)
+        .filter_map(|row| {
+            Some((
+                row.get("instance_id")?.as_str()?,
+                row.get("task_id")?.as_str()?,
+                row.pointer("/paused/decision_id")?.as_str()?,
+            ))
+        })
+        .collect::<BTreeSet<_>>();
+    rows.extend(
+        paused
+            .tasks
+            .iter()
+            .filter(|task| {
+                !listed.contains(&(
+                    task.instance_alias.as_str(),
+                    task.task_id.as_str(),
+                    task.decision_id.as_str(),
+                ))
+            })
+            .map(paused_row),
+    );
+    let cut = usize::try_from(paused.tasks_total).is_ok_and(|total| total > paused.tasks.len());
+    if cut && report.missing.is_some() {
+        unfinished.sections.push(Section::Suspended);
+        return (rows, Some(paused.tasks_total));
+    }
+    (rows, None)
+}
+
+/// Since 0.12.205: a pause the Runtime holds as a row of `suspended`, each member where the report's
+/// row has it (`contracts/policy-suspension.md`, "What a client reads"): `task_id`, `instance_id`
+/// (the alias), `failure` with its `code` alone, `pause_cause`, `paused` with its `decision_id` and
+/// `observed_at_unix_ms`, each left out where the Runtime leaves it out; and `in_catalog`, which the
+/// report's row does not have.
+fn paused_row(task: &SchedulePausedTask) -> Value {
+    let mut row = Map::new();
+    row.insert("task_id".to_owned(), json!(task.task_id));
+    row.insert("instance_id".to_owned(), json!(task.instance_alias));
+    if let Some(code) = &task.failure_code {
+        let mut failure = Map::new();
+        failure.insert("code".to_owned(), json!(code));
+        row.insert("failure".to_owned(), Value::Object(failure));
+    }
+    if let Some(cause) = &task.pause_cause {
+        row.insert("pause_cause".to_owned(), json!(cause));
+    }
+    let mut paused = Map::new();
+    if let Some(since) = task.since_unix_ms {
+        paused.insert("observed_at_unix_ms".to_owned(), json!(since));
+    }
+    paused.insert("decision_id".to_owned(), json!(task.decision_id));
+    row.insert("paused".to_owned(), Value::Object(paused));
+    row.insert("in_catalog".to_owned(), json!(task.in_catalog));
+    Value::Object(row)
 }
 
 /// The first page of the errors view in the window, oldest first; `None` when it was not read
@@ -1350,7 +1676,16 @@ pub struct Diagnosis {
     pub snapshot: u64,
     pub continuable: bool,
     pub repeating: Vec<Value>,
+    /// Since 0.12.205: the report's rows, then a row of each pause the running Runtime holds that
+    /// the report does not list.
     pub suspended: Vec<Value>,
+    /// Since 0.12.205: how many pauses the Runtime holds, when it listed fewer (its bound) and no
+    /// whole report lists the rest.
+    pub suspended_total: Option<u32>,
+    /// Since 0.12.205: `None` with a whole report; else the lists of this diagnosis it left out,
+    /// rendered `suspended_detail_incomplete: true` and `suspended_detail_missing`. It leaves the
+    /// diagnosis complete.
+    pub missing_lists: Option<Vec<&'static str>>,
     /// Workflow #386 SR-3: the report's suspended task packages that defer the instance's pairs
     /// (every one without an instance).
     pub packs: Vec<Value>,
@@ -1505,6 +1840,9 @@ impl Diagnosis {
         list_into(&mut result, "runs", &self.runs, kept.runs);
         result.insert("errors_page".to_owned(), errors_page);
         list_into(&mut result, "suspended", &self.suspended, kept.suspended);
+        if let Some(total) = self.suspended_total {
+            result.insert("suspended_total".to_owned(), json!(total));
+        }
         list_into(&mut result, "packs", &self.packs, kept.packs);
         list_into(&mut result, "remedies", &self.remedies, kept.remedies);
         list_into(&mut result, "reruns", &self.reruns, kept.reruns);
@@ -1542,6 +1880,12 @@ impl Diagnosis {
             status.insert("outcome".to_owned(), envelope(outcome));
         }
         result.insert("suspended_report".to_owned(), report_status);
+        // Since 0.12.205: what the report left out, named; never cut, and no reason for
+        // `incomplete`.
+        if let Some(missing) = &self.missing_lists {
+            result.insert("suspended_detail_incomplete".to_owned(), json!(true));
+            result.insert("suspended_detail_missing".to_owned(), json!(missing));
+        }
         list_into(
             &mut result,
             "runs_grouped",
@@ -1647,7 +1991,9 @@ fn list_into(result: &mut Map<String, Value>, name: &str, items: &[Value], kept:
 /// warnings, and its own status: the status's data members, and the outcome of a report that is
 /// unavailable or failed.
 struct SuspensionRows {
-    complete: bool,
+    /// Since 0.12.205: `None` for a whole report; else the lists of a diagnosis it left out
+    /// ([`missing_lists`]; every one of [`REPORT_LISTS`] without a report).
+    missing: Option<Vec<&'static str>>,
     suspended: Vec<Value>,
     packs: Vec<Value>,
     remedies: Vec<Value>,
@@ -1668,7 +2014,7 @@ impl SuspensionRows {
     /// a failure report, or no JSON), with the data members of `status` and its outcome.
     fn without_rows(status: Map<String, Value>, outcome: Outcome) -> Self {
         Self {
-            complete: false,
+            missing: Some(REPORT_LISTS.iter().map(|(name, _)| *name).collect()),
             suspended: Vec::new(),
             packs: Vec::new(),
             remedies: Vec::new(),
@@ -1683,6 +2029,33 @@ impl SuspensionRows {
             clock_slots_total: 0,
         }
     }
+}
+
+/// Since 0.12.205: what a report `actingd suspended` printed left out. `None` for a whole one: it
+/// holds every list, and its ledger read did not run out of its deadline (RL-1c fix 1, #411 H1: the
+/// warning `ledger_read_incomplete`). Else the lists of a diagnosis it has no rows of: each one it
+/// does not hold as a list, and every one but its warnings when the read stopped before the records
+/// were read (`through_sequence` `null`). None is named when the read only left parts of rows out (a
+/// run's `step` and `frames`, or the daemon's start).
+fn missing_lists(document: &Value) -> Option<Vec<&'static str>> {
+    let cut = document
+        .get("warnings")
+        .and_then(Value::as_array)
+        .is_some_and(|warnings| {
+            warnings
+                .iter()
+                .any(|warning| warning == "ledger_read_incomplete")
+        });
+    let unread = cut && document.get("through_sequence").is_none_or(Value::is_null);
+    let missing = REPORT_LISTS
+        .iter()
+        .filter(|(name, member)| {
+            (unread && *name != REPORT_WARNINGS)
+                || !document.get(*member).is_some_and(Value::is_array)
+        })
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    (cut || !missing.is_empty()).then_some(missing)
 }
 
 /// The data members of a report status: `{status}`, and `exit_code` once the child exited.
@@ -1954,33 +2327,14 @@ impl SuspensionReport {
             status: report_status("unavailable", None),
             outcome,
         };
-        let captured = match self.0.map(JoinHandle::join) {
+        let captured = match self.0.map(|started| started.waiting.join()) {
             Err(outcome) => return Err(unavailable(outcome)),
             Ok(Err(_)) => {
                 return Err(unavailable(Outcome::new(
                     ActingctlCode::SuspendedReportReaderPanicked,
                 )));
             }
-            Ok(Ok(Err(failure))) => {
-                let code = if failure.reader_panicked() {
-                    ActingctlCode::SuspendedReportReaderPanicked
-                } else {
-                    match failure {
-                        ChildFailure::Spawn(_) => ActingctlCode::SuspendedReportSpawnFailed,
-                        ChildFailure::Io(_) => ActingctlCode::SuspendedReportIoFailed,
-                        // Still running at the end of the call budget, and ended there (RL-1c
-                        // fix 1).
-                        ChildFailure::StillRunning { .. } | ChildFailure::Ended => {
-                            ActingctlCode::SuspendedReportTimeout
-                        }
-                    }
-                };
-                let outcome = Outcome::new(code);
-                return Err(unavailable(match failure.os_failure() {
-                    Some(cause) => outcome.caused_by(cause),
-                    None => outcome,
-                }));
-            }
+            Ok(Ok(Err(failure))) => return Err(unavailable(unfinished_child(&failure))),
             Ok(Ok(Ok(captured))) => captured,
         };
         let exit_code = captured.status.code();
@@ -2076,16 +2430,7 @@ impl SuspensionReport {
             None => clock_slot_rows_of(&document, None, since_unix_ms),
         };
         SuspensionRows {
-            // RL-1c fix 1 (#411 H1): a report whose ledger read ran out of its deadline
-            // answers with what it read; the diagnosis is then incomplete.
-            complete: !document
-                .get("warnings")
-                .and_then(Value::as_array)
-                .is_some_and(|warnings| {
-                    warnings
-                        .iter()
-                        .any(|warning| warning == "ledger_read_incomplete")
-                }),
+            missing: missing_lists(&document),
             suspended: rows("suspended"),
             packs: pack_rows(&document, instance),
             remedies: remedy_rows(&document, instance),
@@ -2106,6 +2451,28 @@ impl SuspensionReport {
             clock_slots,
             clock_slots_total,
         }
+    }
+}
+
+/// Why a child gave no output: the code of `failure`, caused by the operating system's own failure
+/// beneath it, when there is one.
+fn unfinished_child(failure: &ChildFailure) -> Outcome {
+    let code = if failure.reader_panicked() {
+        ActingctlCode::SuspendedReportReaderPanicked
+    } else {
+        match failure {
+            ChildFailure::Spawn(_) => ActingctlCode::SuspendedReportSpawnFailed,
+            ChildFailure::Io(_) => ActingctlCode::SuspendedReportIoFailed,
+            // Still running at the end of the call budget, and ended there (RL-1c fix 1).
+            ChildFailure::StillRunning { .. } | ChildFailure::Ended => {
+                ActingctlCode::SuspendedReportTimeout
+            }
+        }
+    };
+    let outcome = Outcome::new(code);
+    match failure.os_failure() {
+        Some(cause) => outcome.caused_by(cause),
+        None => outcome,
     }
 }
 
@@ -2164,15 +2531,12 @@ fn run(
     let since_unix_ms = request.window(now_unix_ms()?)?;
     let deadline = Instant::now() + CLI_READ_BUDGET;
     let report = SuspensionReport::start(root.as_deref(), deadline);
-    let client = connection
-        .reach(&state_root, identity)
-        .map_err(Failure::Runtime)?;
-    let (diagnosis, query) = read(
-        &client,
+    let (diagnosis, query) = read_over(
+        connection,
+        &state_root,
         &request,
         since_unix_ms,
         report,
-        Some(state_root.as_path()),
         deadline,
         &SystemClock,
     )?;
@@ -2201,6 +2565,32 @@ fn run(
         members.insert("warnings".to_owned(), Value::Array(warnings));
     }
     Ok(rendered)
+}
+
+/// Since 0.12.205: [`read`] of the Runtime of `state_root`, reached over `connection`; one that is
+/// not reached fails the diagnosis, and `report`'s child is ended as [`read`] ends it.
+pub(crate) fn read_over(
+    connection: Connection<'_>,
+    state_root: &Path,
+    request: &DiagnoseRequest,
+    since_unix_ms: u64,
+    report: SuspensionReport,
+    deadline: Instant,
+    clock: &dyn Clock,
+) -> Result<(Diagnosis, EventQuery), Failure> {
+    let client = match connection.reach(state_root, identity) {
+        Ok(client) => client,
+        Err(error) => return Err(report.end_for(Failure::Runtime(error))),
+    };
+    read(
+        &client,
+        request,
+        since_unix_ms,
+        report,
+        Some(state_root),
+        deadline,
+        clock,
+    )
 }
 
 /// Workflow #434 LAB-5B1: the flags `diagnose` takes, each with a value; [`parse`] refuses any
