@@ -2729,6 +2729,41 @@
       "common_causes": "The row was changed by something other than the ledger, or damaged on the disk: its form, its length, its integrity tag or its own count does not fit.",
       "handling": "Keep the database and the plan the records were reclaimed by. The daemon's warning line names the segment and the check the row did not pass. Look for other findings of the same pass, which may point to the disk. Do not delete the row: without it every reclaimed record of the segment is reported as lost."
     },
+    "ledger_reclaim_build_mismatch": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "name": "required",
+        "count": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "ledger-maintenance reclaim-build compared the new database with the one it was made from, and it did not pass: name is the first check it failed (the words are those of checks in the contract ledger-maintenance.md) and count how many it failed. A check that could not be made counts as failed. The new database is none to use. After a build its folder has no build.json; with compare an earlier build.json stays and no longer holds. The state root was only read.",
+      "common_causes": "With source_unchanged, something wrote to the state root or the copy while the command ran. With file_same, the new database was changed after it had passed. With start_reads_present, the rehearsed start needed a record the plan lets go, or the log is of another ledger. Any other name: the plan is not of the compared pair, the disk returned other bytes than were written, or the command has a defect.",
+      "handling": "Do not put the new database in any place. Keep the folder and the developer line, which names the first thing that differs in each failed check. For source_unchanged make sure that nothing uses the root and build again into an empty folder. For start_reads_present keep the log and report it: the plan's rules miss a record. If another check fails again in an empty folder, report it as a defect."
+    },
+    "ledger_reclaim_plan_mismatch": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "field": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "ledger-maintenance reclaim-build cannot carry out the plan it was given: field is the member of plan.json that does not fit. Either the three files are not as they were written, or this build judges by other rules (/plan/rule_version), or the ledger is not the one the plan was made of (/plan/head_sequence, /plan/head_sha256). No new database was written by it. When the files themselves were refused it is the cause of maintenance_arguments_invalid with field /plan_dir.",
+      "common_causes": "The plan was made by another version of the Runtime, a file of it was edited or not copied whole, the request names the plan of another state root, or records of this ledger were reclaimed before.",
+      "handling": "Run reclaim-plan again with this build on this root, have the new plan approved, and name it with its own digest. Do not edit a plan."
+    },
     "ledger_record_mismatch": {
       "category": "error",
       "ladder_class": "none",
@@ -8366,7 +8401,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Judging, for ledger-maintenance reclaim-plan, which records of a stopped ledger or of a marked copy of one have outlived their look-back and which a rule keeps: listing the stored files' names, looking for a dump that waits for the next start, reading the runs and the named records by the indexes, and walking every record once. It only reads."
+      "description": "Judging, for ledger-maintenance reclaim-plan, which records of a stopped ledger or of a marked copy of one have outlived their look-back and which a rule keeps: listing the stored files' names, looking for a dump that waits for the next start, reading the runs and the named records by the indexes, and walking every record once. reclaim-build judges the ledger the same way before it writes. It only reads."
     },
     "write_ledger_reclaim_plan": {
       "owner": "ledger",
@@ -8375,6 +8410,22 @@
       "status": "active",
       "since": "0.12.206",
       "description": "Writing the three files of a reclaim plan, plan.bits, plan.md and plan.json last, into the empty folder the request names. Without plan.json there is no plan."
+    },
+    "ledger_reclaim_build": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Carrying out, for ledger-maintenance reclaim-build, a plan into a new database in a folder of its own: reading the plan, judging the ledger again as it is now, copying every record that stays and every other table, making the indexes, writing what was reclaimed, and closing the file. The ledger it reads is never written."
+    },
+    "ledger_reclaim_compare": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Comparing, for ledger-maintenance reclaim-build, a new database with the one it was made from: reading both anew, record by record and table by table, asking both what the next start and the frame cleaner would ask, and taking the digests of the files. It only reads."
     },
     "ledger_attempt_watch": {
       "owner": "ledger",

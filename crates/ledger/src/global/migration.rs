@@ -181,7 +181,7 @@ pub struct LedgerMaintenance {
     limits: MaintenanceLimits,
     deadline: Instant,
     /// Workflow #285 R1: the root is a copy taken of a running Runtime's, whose writer record says
-    /// that its writer is at work: nobody is. Only the reclaim plan reads such a root.
+    /// that its writer is at work: nobody is. Only the reclaim's commands read such a root.
     copied: bool,
 }
 

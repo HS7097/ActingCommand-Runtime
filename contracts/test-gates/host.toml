@@ -2788,6 +2788,21 @@ tests = [
 ]
 incident = ["#285 R1"]
 
+# `ledger-maintenance reclaim-build` (Workflow #285 R4, since 0.12.206; contracts/ledger-maintenance.md, "A database without the reclaimed records"), through RuntimeHost::ledger_reclaim_build on roots real Runtimes wrote, no clock read: a stopped root gives a new database without exactly the plan's records, and build.json, which names the file by its length and digest; no file of the root and not its log changes but the owner journal, a comparison passes and writes nothing, a build.json that was changed is none, and a Runtime starts, writes and closes on the new file in the place of the old one (h1); a marked copy whose log was not merged gives one with what is in the log alone, its file and its log unchanged and no owner journal made, and its list of files is required (h2); stopped in any part it leaves no build.json, and the folder is neither compared nor written into again (h3); each member that is wrong is refused by its name and nothing is made, a frame folder given no frame and not named among them, and a running Runtime's root is owner_conflict (h4); what a person marked after the plan, in the ledger or in an exported list, and everything recorded since stays (h5); with ledger_observer.start_read_log_path a Runtime writes which records it read at the end of its start and, with the same and more, at the end of its close, without the key nothing, and a start that cannot write it fails with ledger_start_reads_write_failed; the start on a copy of the root reads, the background check aside, none of what the plan lets go, and a log that names a record that is gone does not pass (h6); an old database written to meanwhile, a new one whose pages do not fit together and one changed in a byte nothing reads each fail their check (h7). The key has no default and no row without a value, takes an absolute path alone and no instruction
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h1_a_stopped_root_gives_a_database_a_runtime_starts_on",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h2_a_copy_with_its_log_is_read_with_it_and_neither_changes",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h3_a_stop_anywhere_leaves_no_word_that_the_database_may_be_used",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h4_what_cannot_be_carried_out_is_refused_with_its_member",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h5_what_was_marked_or_recorded_after_the_plan_stays",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h6_what_a_start_reads_is_told_when_asked_and_is_none_of_what_goes",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::gate_285_reclaim_build::r4_h7_a_file_written_to_meanwhile_damaged_or_changed_does_not_pass",
+    "actingcommand-runtime-config::lib::ledger_observer_tests::r4_the_start_read_log_has_no_default_and_takes_an_absolute_path_alone",
+]
+incident = ["#285 R4"]
+
 # Workflow #386 SR-4a3 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a3; frozen scheduling model v1.4.2 §5.2a, §5.3 rule 3, C-3, rows T17, T17b, T17c, T46; contracts/scheduling-blackout.md, "Complete silence"; register §1.189): inside a blackout the ladders of a task failure, a daemon-start preparation and a person's self-check are dropped, never queued (recovery_ladder_suppressed blackout until the end), and so is a ladder claim waiting for the key when it starts; the self-check itself runs; a climbing ladder starts no rung whose time limit plus quiet_margin_ms reaches the next blackout and ends with the same suppression, its key released; the startup package waits queued inside a blackout or when its deadline would reach the next one, and runs at the end; the monitor probe takes no frame and records nothing; an autostart claim inside a blackout gets no key and no Start, the same configuration outside one starts at once, and the first round after the end starts it once; a direct run and a Lab operation pass
 [[gate]]
 coverage = "Y"

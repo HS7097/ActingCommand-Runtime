@@ -21,6 +21,9 @@
 //!   it nothing, and a start that cannot write it fails; what it read, the background check's reads
 //!   aside, is none of what the plan lets go, and a log that names a record that is gone fails the
 //!   comparison.
+//! - r4_h7: the three checks of the files themselves, each against the one thing it is there for: an old
+//!   database written to meanwhile, a new one whose pages do not fit together, and one changed in a byte
+//!   nothing reads.
 
 use super::super::gate_285_r6::{change, changed, lab};
 use super::*;
@@ -471,6 +474,66 @@ fn r4_h5_what_was_marked_or_recorded_after_the_plan_stays() {
             "{sequence} stays"
         );
     }
+}
+
+#[test]
+fn r4_h7_a_file_written_to_meanwhile_damaged_or_changed_does_not_pass() {
+    let root = root_of_five_starts();
+    let parent = TempDir::new().expect("a folder for the answers");
+    let (_folder, mut members) = planned(&root, parent.path());
+    // The code, the first check that did not pass, and how many did not.
+    let failed = |refusal: &LedgerMaintenanceFailure| {
+        let value = |name: &str| refusal.outcome().value(name).cloned();
+        (shape(refusal).0, value("name"), value("count"))
+    };
+    let mismatch = |name: &str, count: u64| {
+        (
+            "ledger_reclaim_build_mismatch".to_owned(),
+            Some(serde_json::json!(name)),
+            Some(serde_json::json!(count)),
+        )
+    };
+
+    let out = parent.path().join("written-to");
+    members["out_dir"] = serde_json::json!(out);
+    let source = root.path().join(DATABASE_FILE);
+    let refusal = build_looked_at(&root, &members, move |progress| {
+        if progress.pass == LedgerReclaimPass::Structure {
+            fs::File::options()
+                .write(true)
+                .open(&source)
+                .and_then(|file| {
+                    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+                })
+                .expect("the time of the old file's last write");
+        }
+        false
+    })
+    .expect_err("somebody else writes to the old database");
+    assert_eq!(
+        failed(&refusal),
+        mismatch("source_unchanged", 1),
+        "{refusal}"
+    );
+    assert!(!out.join(LEDGER_RECLAIM_BUILD_FILE).exists());
+
+    let out = parent.path().join("whole");
+    members["out_dir"] = serde_json::json!(out);
+    build(&root, &members).expect("a new database");
+    members["compare"] = true.into();
+    let new = out.join(DATABASE_FILE);
+    let whole = fs::read(&new).expect("the new file");
+    // Two numbers of a SQLite file's first page: how many of its pages are free, which only a check of
+    // the pages and a write look at, and the one left to whoever uses the file.
+    for (at, check, count) in [(39, "structure_sound", 2), (71, "file_same", 1)] {
+        let mut changed = whole.clone();
+        changed[at] = changed[at].wrapping_add(1);
+        fs::write(&new, &changed).expect("change it");
+        let refusal = build(&root, &members).expect_err("it is not the one that passed");
+        assert_eq!(failed(&refusal), mismatch(check, count), "{refusal}");
+    }
+    fs::write(&new, &whole).expect("as it was");
+    build(&root, &members).expect("the one that passed");
 }
 
 #[test]

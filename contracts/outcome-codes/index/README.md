@@ -14,16 +14,16 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1851
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1855
 locations are not in it, and 14 of the header's 44 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4160 |
+| active | 4163 |
 | retired | 215 |
-| all | 4375 |
+| all | 4378 |
 
 ## Active codes by category
 
@@ -32,19 +32,19 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | success | 129 |
 | info | 304 |
 | warning | 290 |
-| error | 3365 |
+| error | 3368 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4160 |
+| `common_causes` and `handling` both written | 4163 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
 | `settled` | 4141 |
-| `pending` | 19 |
-| all active codes | 4160 |
+| `pending` | 22 |
+| all active codes | 4163 |
 
 ## By owner
 
@@ -63,7 +63,7 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 223 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 37 |
-| [ledger](ledger.md) | 307 | 306 | 306 | 305 |
+| [ledger](ledger.md) | 309 | 308 | 308 | 305 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 41 | 41 |
@@ -75,9 +75,9 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
 | [runtime-database](runtime-database.md) | 52 | 52 | 52 | 52 |
-| [runtime-host](runtime-host.md) | 1361 | 1271 | 1271 | 1259 |
+| [runtime-host](runtime-host.md) | 1362 | 1272 | 1272 | 1259 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4375 | 4160 | 4160 | 4141 |
+| all | 4378 | 4163 | 4163 | 4141 |

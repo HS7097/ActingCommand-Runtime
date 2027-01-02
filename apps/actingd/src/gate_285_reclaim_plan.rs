@@ -2,7 +2,7 @@
 
 // `actingd ledger-maintenance reclaim-plan` (Workflow #285 R1; `contracts/ledger-maintenance.md`, "What
 // a reclaim would let go"): its two arguments and no other, its report on a real closed root, and when
-// a running plan says how far it is.
+// a running plan says how far it is. And `reclaim-build` (Workflow #285 R4) by such a plan.
 
 use super::gate_ln_verify::{closed_root, config_file};
 use super::ledger_maintenance::{ReclaimLines, SCHEMA_VERSION};
@@ -170,6 +170,21 @@ fn r4_a1_reclaim_build_takes_the_same_two_files_and_reports_the_new_database() {
     assert_eq!(refused["outcome"]["code"], "maintenance_arguments_invalid");
     assert_eq!(refused["outcome"]["values"]["field"], "/out_dir");
     assert!(refused.get("qualified").is_none());
+
+    // Its lines are those of the plan, by its own name.
+    let copying = LedgerReclaimProgress {
+        pass: LedgerReclaimPass::Copy,
+        sequence: 7,
+        head_sequence: 9,
+    };
+    let line = ReclaimLines::of("reclaim-build", 30_000)
+        .due(0, copying)
+        .expect("a line at once");
+    assert!(
+        line.contains("reclaim-build")
+            && line.contains("elapsed_ms=0 pass=copy sequence=7 head_sequence=9"),
+        "{line}"
+    );
 }
 
 #[test]

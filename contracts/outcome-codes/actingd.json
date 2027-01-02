@@ -1324,7 +1324,7 @@
       "since": "0.12.0",
       "description": "actingd ledger-maintenance was given fewer or more arguments than an operation with its options allows. The report carries this outcome; exit 1.",
       "common_causes": "A caller that omits the operation or passes extra arguments.",
-      "handling": "Run actingd ledger-maintenance <dry-run|import|verify|usage|archive-plan|reclaim-plan|backup|restore> --config <path> with the operation's options."
+      "handling": "Run actingd ledger-maintenance <dry-run|import|verify|usage|archive-plan|reclaim-plan|reclaim-build|backup|restore> --config <path> with the operation's options."
     },
     "maintenance_operation_invalid": {
       "category": "error",
@@ -1336,9 +1336,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd ledger-maintenance was given an operation other than dry-run, import, verify, usage, archive-plan, reclaim-plan, backup or restore. The report carries this outcome; exit 1.",
+      "description": "actingd ledger-maintenance was given an operation other than dry-run, import, verify, usage, archive-plan, reclaim-plan, reclaim-build, backup or restore. The report carries this outcome; exit 1.",
       "common_causes": "A misspelt operation.",
-      "handling": "Name one of the eight operations."
+      "handling": "Name one of the nine operations."
     },
     "maintenance_option_invalid": {
       "category": "error",
@@ -1350,7 +1350,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd ledger-maintenance was given an unknown, repeated, missing or malformed option or value. Usage accepts only --config <path>; archive-plan also requires --after and --through as unsigned decimal sequences; reclaim-plan takes --config <path> and --request <path> and nothing else. The other operations recognize --config, --backup, --target, --artifact-root and the flags --full, --frame-query and --structure. The report carries this outcome; exit 1.",
+      "description": "actingd ledger-maintenance was given an unknown, repeated, missing or malformed option or value. Usage accepts only --config <path>; archive-plan also requires --after and --through as unsigned decimal sequences; reclaim-plan and reclaim-build take --config <path> and --request <path> and nothing else. The other operations recognize --config, --backup, --target, --artifact-root and the flags --full, --frame-query and --structure. The report carries this outcome; exit 1.",
       "common_causes": "A misspelt option or a missing value.",
       "handling": "Correct the options of the maintenance command."
     },
