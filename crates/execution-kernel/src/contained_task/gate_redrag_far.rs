@@ -420,6 +420,7 @@ impl ScanSource for Fake {
             start_check: view.start,
             end_check: view.end,
             frame_id: None,
+            suppressed_instances: None,
         })
     }
 

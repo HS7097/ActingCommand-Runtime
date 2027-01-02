@@ -61,7 +61,9 @@ pub use sqlite::after_release_baseline_head_for_test;
 pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 // Workflow #285 R2: a ledger with reclaimed records, made by hand for tests here and in other crates.
 #[cfg(any(test, feature = "test-hooks"))]
-pub use sqlite::reclaimed::for_test::{ReclaimForTest, reclaim_for_test};
+pub use sqlite::reclaimed::for_test::{
+    ReclaimForTest, reclaim_facts_through_for_test, reclaim_for_test,
+};
 // LN-9 (#422, LEAN-L §6): the paced background scrub of the Runtime's writer.
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::scrub::SteppingScrubClock;
@@ -86,8 +88,9 @@ pub use sqlite::run_facts::LedgerRunFactsClockGate;
 pub use sqlite::usage_tally::{
     LedgerUsageCount, LedgerUsageSegment, LedgerUsageTally, LedgerUsageTallyLine,
 };
-// Workflow #285 (since 0.12.206): where a time stands among the records and where a run's lie.
-pub use sqlite::point_read::{LedgerRunSpan, LedgerSequenceAt};
+// Workflow #285 (since 0.12.206): where a time stands among the records and where a run's lie, and on
+// which side of a sequence a record lies that may be gone.
+pub use sqlite::point_read::{LedgerRecordSide, LedgerRunSpan, LedgerSequenceAt};
 // #422 LN-7c Q (final-query §1): the frame cleaner's ledger query.
 pub use sqlite::frame_query::{
     DiagnosticAnswer, DiagnosticQueryAction, EvidenceCovers, EvidenceTarget, FrameChanges,
@@ -2738,6 +2741,30 @@ impl GlobalLedger {
         runs: &[actingcommand_contract::RunId],
     ) -> GlobalLedgerResult<Vec<actingcommand_contract::ReclaimedRun>> {
         sqlite::reclaimed_runs::of_runs(self.point_read_database()?, runs)
+    }
+
+    /// Workflow #285 R3 (since 0.12.206; `contracts/ledger-observer.md` §11.12): from which position on
+    /// the facts can be told in a ledger that may be without some of its records. Of the fact records
+    /// through it only the latest of each key is sure to be there, and every one after it is. 0 when
+    /// none of them was reclaimed; `None` for a ledger that has every record: one of format 2, and a
+    /// candidate's, which alone has no connection of its own. As [`Self::sequence_at`] otherwise.
+    pub fn facts_kept_from(&self) -> GlobalLedgerResult<Option<u64>> {
+        self.frame_query_database
+            .as_deref()
+            .map_or(Ok(None), sqlite::point_read::facts_kept_from)
+    }
+
+    /// Workflow #285 R3: on which side of `position` the record `event_id` lies, or lay before it was
+    /// reclaimed, when it is known to lie between two others, whose sequences are `between`. One that is
+    /// not there although nothing between them was reclaimed is `sequence_discontinuity`, which fails
+    /// this read alone. As [`Self::sequence_at`] otherwise.
+    pub fn record_side(
+        &self,
+        event_id: &EventId,
+        between: (u64, u64),
+        position: u64,
+    ) -> GlobalLedgerResult<LedgerRecordSide> {
+        sqlite::point_read::record_side(self.point_read_database()?, event_id, between, position)
     }
 
     /// This writer's database, for its point reads.

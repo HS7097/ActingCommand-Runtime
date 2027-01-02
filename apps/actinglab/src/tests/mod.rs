@@ -422,11 +422,11 @@ mod gate_522_c2a;
 #[path = "gate_unknown_screen_s1.rs"]
 mod gate_unknown_screen_s1;
 // The share of an area's pixels near a few colors: the revision table counts `share` of a task file's
-// color probe as `package` 58, and this build declares [3, 59].
+// color probe as `package` 58, and this build declares [3, 60].
 #[path = "gate_color_share.rs"]
 mod gate_color_share;
 // Workflow #526 standby: the revision table counts a `bundle.json` that registers a standby package as
-// `package` 59, and this build declares [3, 59].
+// `package` 59, and this build declares [3, 60].
 #[path = "gate_526_standby.rs"]
 mod gate_526_standby;
 // Workflow #526 standby (0.12.193): the core rows `standby`, `standby set` and `standby clear` on a

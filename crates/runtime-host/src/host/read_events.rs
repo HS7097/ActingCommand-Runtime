@@ -150,14 +150,23 @@ impl HostShared {
             )));
         }
         // The live fact store answers the position it has replayed exactly through (Workflow
-        // #317 item E); any other position replays the ledger, and a read of that replay the writer
-        // did not answer in time fails only this request (incident 12-27).
+        // #317 item E); any other position replays the ledger's fact records, and a read of that
+        // replay the writer did not answer in time fails only this request (incident 12-27).
+        // Workflow #285 R3: so does a position whose facts can no longer be told, denied.
         let live_facts = lock(&self.facts, HostLocation::ProjectRuntimeFacts)?
             .active_records_if_at(ledger_position);
         let facts = match live_facts {
             Some(facts) => facts,
-            None => InstanceFactStore::active_records_at(&self.ledger, ledger_position)
-                .map_err(unanswered_or_poison)?,
+            None => {
+                InstanceFactStore::active_records_at(&self.ledger, &self.state, ledger_position)
+                    .map_err(|error| {
+                        if unanswered_ledger_read(&error) {
+                            request_failure(error)
+                        } else {
+                            project_interface_failure(error)
+                        }
+                    })?
+            }
         };
         let approvals = lock(
             &self.approval_records,

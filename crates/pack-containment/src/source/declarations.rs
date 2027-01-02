@@ -43,6 +43,10 @@ const SCAN_END_STATIONARY: &str = "require_stationary";
 /// either kind, that raises the OCR and NN evaluations one projection of it may perform.
 const LAYOUT_PROVIDER_EVALUATIONS: &str = "provider_evaluations";
 
+/// Since 0.12.206 (`package` revision 60): the optional member of a `repeated_anchor` layout by
+/// which its instances are also suppressed by the overlap of their instance rectangles.
+const LAYOUT_INSTANCE_SUPPRESS: &str = "instance_suppress_iou_milli";
+
 /// Workflow #406 T3 (plan Q17): the click kind of the path drag the kernel generates in a box.
 const PATH_DRAG_KIND: &str = "single_touch_path_drag_v1";
 
@@ -3785,7 +3789,8 @@ impl Declaration<'_> {
     /// neither). A `fixed_slots` layout has 1..=64 slots, whose `rect` and `click` lie inside
     /// the coordinate space and whose `targets` keys are declared features that read no target
     /// of their own. A `repeated_anchor` layout names its anchor, 1..=64 `max_instances`, an
-    /// `order`, an optional `suppress_iou_milli` of 0..=999, an `instance_rect` and a `click`
+    /// `order`, an optional `suppress_iou_milli` of 0..=999 and (since 0.12.206) an optional
+    /// `instance_suppress_iou_milli` of 0..=999, an `instance_rect` and a `click`
     /// relative to the anchor match (a signed origin and a positive size), and an optional
     /// `readable_band` inside the coordinate space; each of its features reads a target at an
     /// offset, except (Workflow #404 FS-2) an `anchor_milli` feature, which only a
@@ -3811,6 +3816,7 @@ impl Declaration<'_> {
                     "max_instances",
                     "order",
                     "suppress_iou_milli",
+                    LAYOUT_INSTANCE_SUPPRESS,
                     "instance_rect",
                     "click",
                     "readable_band",
@@ -3857,6 +3863,7 @@ impl Declaration<'_> {
                     "max_instances",
                     "order",
                     "suppress_iou_milli",
+                    LAYOUT_INSTANCE_SUPPRESS,
                     "instance_rect",
                     "click",
                     "readable_band",
@@ -4010,8 +4017,13 @@ impl Declaration<'_> {
                 if !matches!(order.as_str(), Some("top_to_bottom" | "left_to_right")) {
                     return Err(self.error(&order_pointer, ResourceDeclarationReason::InvalidValue));
                 }
-                if let Some(suppress) = object.get("suppress_iou_milli") {
-                    let suppress_pointer = child(&pointer, "suppress_iou_milli");
+                // Since 0.12.206 the suppression of its instance rectangles, bounded as that of its
+                // anchor matches.
+                for field in ["suppress_iou_milli", LAYOUT_INSTANCE_SUPPRESS] {
+                    let Some(suppress) = object.get(field) else {
+                        continue;
+                    };
+                    let suppress_pointer = child(&pointer, field);
                     self.unsigned(suppress, &suppress_pointer)?;
                     if suppress.as_u64().is_none_or(|milli| milli > 999) {
                         return Err(

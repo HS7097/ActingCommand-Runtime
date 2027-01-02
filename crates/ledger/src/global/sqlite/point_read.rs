@@ -13,15 +13,24 @@
 //!   some records more at both ends.
 //! - **A run** ([`run_span`]) is its first and its last record by the run's link index, and the first
 //!   application one of its records names.
+//! - **A record that may be gone** ([`record_side`], Workflow #285 R3, `contracts/ledger-observer.md`
+//!   §11.12) is looked up by its event id. One that is not there was reclaimed; on which side of a
+//!   sequence it lay then follows when only one side has reclaimed records. Where neither side has one
+//!   the record was lost, which is damage. From where on the facts can be told in such a ledger is one
+//!   value of its state ([`facts_kept_from`]).
 //!
-//! No record is authenticated here: what is read decides only what is left where it is. No failure of
-//! these reads is fatal.
+//! No record is authenticated here: what is read decides what is left where it is, or whether a fact is
+//! told at an earlier position. No failure of these reads is fatal.
 
-use super::{decode, encode, failure, read_rows_bound, sql_error, views};
+use super::reclaimed::Reclaimed;
+use super::{
+    RECLAIMED_FORMAT_VERSION, decode, encode, failure, format_version, read_rows_bound, sql_error,
+    views,
+};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::Location;
-use actingcommand_contract::{InstanceId, RunId};
+use actingcommand_contract::{EventId, InstanceId, RunId};
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, TransactionBehavior, types::Value as SqlValue};
 
@@ -34,15 +43,21 @@ const RECORD_FROM: &str = "SELECT sequence,timestamp_unix_ms FROM ledger_events 
 const FIRST_OF_RUN: &str = "SELECT sequence FROM ledger_links INDEXED BY ledger_links_run WHERE run_id=?1 ORDER BY sequence LIMIT 1";
 const LAST_OF_RUN: &str = "SELECT sequence FROM ledger_links INDEXED BY ledger_links_run WHERE run_id=?1 ORDER BY sequence DESC LIMIT 1";
 const INSTANCE_OF_RUN: &str = "SELECT instance_id FROM ledger_links INDEXED BY ledger_links_run WHERE run_id=?1 AND instance_id IS NOT NULL ORDER BY sequence LIMIT 1";
+// The event id is unique: its own index has the sequence.
+const RECORD_OF_EVENT: &str = "SELECT sequence FROM ledger_events WHERE event_id=?1";
+// The one row of a table that only a ledger with reclaimed records has.
+const FACTS_KEPT_FROM: &str =
+    "SELECT facts_before_sequence FROM ledger_reclaim_state WHERE singleton=1";
 
-/// Tests: every statement of these reads, for the plan check.
+/// Tests: every statement of these reads on the tables every ledger has, for the plan check.
 #[cfg(test)]
-pub(super) const STATEMENTS: [&str; 5] = [
+pub(super) const STATEMENTS: [&str; 6] = [
     HEAD,
     RECORD_FROM,
     FIRST_OF_RUN,
     LAST_OF_RUN,
     INSTANCE_OF_RUN,
+    RECORD_OF_EVENT,
 ];
 
 /// Where a time stands in the ledger.
@@ -64,6 +79,17 @@ pub struct LedgerRunSpan {
     pub last_sequence: u64,
     /// The application the first of its records that names one names.
     pub instance_id: Option<InstanceId>,
+}
+
+/// On which side of a position a record lies that may be gone (`GlobalLedger::record_side`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerRecordSide {
+    /// At the position or before it.
+    Through,
+    /// After it.
+    After,
+    /// The record was reclaimed, as records on both sides were: nothing tells on which it lay.
+    Unknown,
 }
 
 fn unreadable() -> GlobalLedgerError {
@@ -160,18 +186,7 @@ pub(super) fn run_span_on(
     run_id: RunId,
 ) -> GlobalLedgerResult<Option<LedgerRunSpan>> {
     let run = [SqlValue::Text(views::key(run_id)?)];
-    let one = |sql: &str| -> GlobalLedgerResult<Option<SqlValue>> {
-        let rows = read_rows_bound(connection, sql, &run, None, &mut 0, false)?;
-        Ok(rows
-            .into_iter()
-            .next()
-            .and_then(|row| row.into_iter().next()))
-    };
-    let sequence = |value: Option<SqlValue>| match value {
-        Some(SqlValue::Integer(value)) => Ok(Some(decode(value))),
-        None => Ok(None),
-        Some(_) => Err(unreadable()),
-    };
+    let one = |sql: &str| first_value(connection, sql, &run);
     let Some(first_sequence) = sequence(one(FIRST_OF_RUN)?)? else {
         return Ok(None);
     };
@@ -188,6 +203,75 @@ pub(super) fn run_span_on(
         last_sequence,
         instance_id,
     }))
+}
+
+/// The first column of the first row `sql` selects.
+fn first_value(
+    connection: &Connection,
+    sql: &str,
+    values: &[SqlValue],
+) -> GlobalLedgerResult<Option<SqlValue>> {
+    let rows = read_rows_bound(connection, sql, values, None, &mut 0, false)?;
+    Ok(rows
+        .into_iter()
+        .next()
+        .and_then(|row| row.into_iter().next()))
+}
+
+/// The sequence a statement gave, if it gave a row.
+fn sequence(value: Option<SqlValue>) -> GlobalLedgerResult<Option<u64>> {
+    match value {
+        Some(SqlValue::Integer(value)) => Ok(Some(decode(value))),
+        None => Ok(None),
+        Some(_) => Err(unreadable()),
+    }
+}
+
+/// From which position on the facts can be told in the ledger of `database`
+/// (`GlobalLedger::facts_kept_from`).
+pub(in crate::global) fn facts_kept_from(
+    database: &RuntimeDatabase,
+) -> GlobalLedgerResult<Option<u64>> {
+    reading(database, |connection| {
+        if format_version(connection)? != RECLAIMED_FORMAT_VERSION {
+            return Ok(None);
+        }
+        match first_value(connection, FACTS_KEPT_FROM, &[])? {
+            Some(SqlValue::Null) => Ok(Some(0)),
+            Some(value) => sequence(Some(value)),
+            None => Err(unreadable()),
+        }
+    })
+}
+
+/// On which side of `position` the record `event_id` of `database` lies, which lies between the
+/// records `after` and `before` (`GlobalLedger::record_side`). `sequence_discontinuity` when it is not
+/// there and none between them is recorded as reclaimed.
+pub(in crate::global) fn record_side(
+    database: &RuntimeDatabase,
+    event_id: &EventId,
+    (after, before): (u64, u64),
+    position: u64,
+) -> GlobalLedgerResult<LedgerRecordSide> {
+    reading(database, |connection| {
+        let event = [SqlValue::Text(views::key(event_id)?)];
+        if let Some(stored) = sequence(first_value(connection, RECORD_OF_EVENT, &event)?)? {
+            return Ok(if stored <= position {
+                LedgerRecordSide::Through
+            } else {
+                LedgerRecordSide::After
+            });
+        }
+        let mut reclaimed = Reclaimed::of(database, connection);
+        let through = reclaimed.any((after.saturating_add(1), position))?;
+        let later = reclaimed.any((position.saturating_add(1), before.saturating_sub(1)))?;
+        match (through, later) {
+            (true, false) => Ok(LedgerRecordSide::Through),
+            (false, true) => Ok(LedgerRecordSide::After),
+            (true, true) => Ok(LedgerRecordSide::Unknown),
+            (false, false) => Err(failure(LedgerCode::SequenceDiscontinuity.code(), OPERATION)),
+        }
+    })
 }
 
 /// Tests: the halving alone, over given times: the record it ends at and how many were read.

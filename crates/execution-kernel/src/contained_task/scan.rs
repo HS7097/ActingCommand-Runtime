@@ -483,13 +483,15 @@ pub(super) struct ScanNameRead {
 }
 
 /// A settled viewport frame, read once: its instances, the start and end checks, and the frame's
-/// identity when the runtime gave one.
+/// identity when the runtime gave one; since 0.12.206, for a layout that declares
+/// `instance_suppress_iou_milli`, also how many anchor matches that took out of its instances.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ScanReading {
     pub(super) instances: Vec<ScanReadInstance>,
     pub(super) start_check: bool,
     pub(super) end_check: bool,
     pub(super) frame_id: Option<FrameId>,
+    pub(super) suppressed_instances: Option<u32>,
 }
 
 /// Why a move is made: a forward advance, the corrective reverse advance of a gap, a reversed
@@ -1317,6 +1319,7 @@ struct CoverageViewport {
     unknown: u32,
     frame_id: Option<FrameId>,
     end_check: bool,
+    suppressed: Option<u32>,
 }
 
 /// A value of a reading compared across viewports: its type and value, never its confidence.
@@ -3263,6 +3266,7 @@ impl<'a> ScanSession<'a> {
             unknown: 0,
             frame_id: reading.frame_id,
             end_check: reading.end_check,
+            suppressed: reading.suppressed_instances,
         });
         self.bands.push((
             offset + self.geometry.band.axis,
@@ -3896,6 +3900,7 @@ impl<'a> ScanSession<'a> {
                     readable_instances: viewport.readable,
                     unknown_instances: viewport.unknown,
                     end_check: viewport.end_check,
+                    suppressed_instances: viewport.suppressed,
                 })
                 .collect(),
             rewind_viewports: self.rewind_viewports,
@@ -3981,7 +3986,10 @@ pub struct ScanDryRun {
     pub decision: Option<SelectionDecision>,
 }
 
-/// One coverage viewport of a scan.
+/// One coverage viewport of a scan. Since 0.12.206 `suppressed_instances`, for a layout that declares
+/// `instance_suppress_iou_milli` only: how many anchor matches of the viewport's frame that took out
+/// before its instances were numbered (`contracts/resource-readings.md`, "Offline"); no record
+/// carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ScanDryRunViewport {
     pub motion: ScanViewportMotion,
@@ -3991,6 +3999,8 @@ pub struct ScanDryRunViewport {
     pub readable_instances: u32,
     pub unknown_instances: u32,
     pub end_check: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppressed_instances: Option<u32>,
 }
 
 /// One member: a position whose first complete reading the evaluator ranked.

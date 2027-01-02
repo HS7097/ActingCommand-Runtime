@@ -17,7 +17,8 @@ facts", "Row bound"), `fact.invalidated` drops one record. The store loads
 at startup from the ledger's tagged state (Workflow #422 LN-2; "Start load" below),
 afterwards synchronizes incrementally from
 `last_sequence + 1`, and can replay history at an exact ledger position
-(`at_position`; position 0 or one beyond the latest sequence is refused).
+(`at_position`; position 0 or one beyond the latest sequence is refused, and so is one whose facts can
+no longer be told, "History without some records").
 `docs/live-fact-pools.md` describes the adapter publication path and the
 store's acceptance rules (idempotent identical retries, `not newer`, capacity,
 invalidated snapshots, incomplete refreshes).
@@ -199,6 +200,38 @@ change ships in one release, one way). Since 0.12.103 a publication reclaims tha
   store at its start, but stops at the first reclamation in range wherever it reads history at a
   position (`fact_invalidation_source_mismatch`); so `ledger` rises to 11, one way
   ([component-interfaces.md](component-interfaces.md)).
+
+## History without some records (Workflow #285 R3, since 0.12.206)
+
+The facts at a ledger position are replayed from the records that change one: the fact records, the
+input results and the records of each type a published fact lists in `invalidate_on`, each read by its
+type. In a ledger that has every record the answer is the one a replay of all of them gives, and a
+`fact.invalidated` no earlier record accounts for stops the Runtime as before. A ledger with reclaimed
+records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trigger or a publication:
+
+- A `fact.invalidated` stands for itself: it drops the record it names, whether its trigger is there
+  or not. Through `facts_before_sequence` the publication it names may be gone. The key then has no
+  reading, unless another record of it is active that is known to be the newer one: published after
+  the trigger, or with nothing reclaimed between it and the `fact.invalidated`.
+- A snapshot that was replaced can be published again. Where the earlier of two publications of one
+  snapshot lies through `facts_before_sequence`, the record between them may be gone: the later one
+  replaces the earlier, also one that a trigger has dropped meanwhile, and a `fact.invalidated` of the
+  later one, when that is gone too, drops the earlier. Anywhere else such a pair stops the Runtime as
+  before.
+- A record still active at the position is looked up by its State tombstone when it lists any type but
+  the two input results, whether that type can be reclaimed today or not. Had its trigger come by then,
+  and only the `fact.invalidated` later, it is dropped. That is told by the trigger where it is there,
+  by two publications between the position and the `fact.invalidated` (a publication first writes what
+  was dropped before it, so the trigger came after them), or by the reclaimed sequences lying on one
+  side of the position alone.
+- A position whose facts cannot be told is refused `fact_history_reclaimed`, which names in
+  `ledger_sequence` a position to ask from: one before `facts_before_sequence`, and one where the
+  trigger of such a record is gone and nothing says on which side of the position it lay. A trigger
+  that is neither there nor reclaimed was lost: that is damage, and the position is refused
+  `sequence_discontinuity`. Only what asked is refused; no reading is guessed, and the Runtime goes on.
+
+The start's load needs nothing that is reclaimed: the latest record of each key is always kept, and so
+is the `fact.invalidated` of every State tombstone.
 
 ## Policy instance facts
 

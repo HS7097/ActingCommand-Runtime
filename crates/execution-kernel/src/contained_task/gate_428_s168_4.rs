@@ -244,6 +244,7 @@ impl ScanSource for Fake {
             start_check: view.start,
             end_check: view.end,
             frame_id: Some(frame_id(self.captures)),
+            suppressed_instances: None,
         })
     }
 
