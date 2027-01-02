@@ -300,7 +300,7 @@
 //! stopped, so that a failure brings it back too. Without the key nothing here holds or decides
 //! anything.
 //!
-//! Workflow #526 standby read (`runtime-client` revision 54; `contracts/runtime-config.md`, "Reading the
+//! Workflow #526 standby read (`runtime-client` revision 53; `contracts/runtime-config.md`, "Reading the
 //! standby state"): a status that asks for it is answered what this planner holds of an instance's
 //! standby ([`IdlePlanner::standby_shown`]). It reads and decides nothing. Two things are kept for it
 //! alone: whether a rest at home got there (`LeftOn::Home`), and the plan the last check read

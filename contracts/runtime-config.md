@@ -2554,9 +2554,9 @@ back to a Runtime before 0.12.193.
 
 ### Reading the standby state
 
-Workflow #526 standby read, since 0.12.205 (`runtime-client` revision 54). A `Status` with
+Workflow #526 standby read, since 0.12.205 (`runtime-client` revision 53). A `Status` with
 `with_standby: true` answers `standby` on every instance, on any channel. Send it only to a Runtime
-whose manifest includes 54; without it the request and the answer are those of before, byte for byte.
+whose manifest includes 53; without it the request and the answer are those of before, byte for byte.
 
 | Member | Value | Absent |
 |---|---|---|

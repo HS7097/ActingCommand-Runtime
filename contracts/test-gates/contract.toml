@@ -1481,7 +1481,7 @@ tests = [
 ]
 incident = ["PAUSE-EXPIRY"]
 
-# Workflow #526 standby read (since 0.12.205; runtime-client 54; contracts/runtime-config.md, "Reading the standby state"; contracts/component-interfaces.md, the runtime-client row of revision 54), the contract: every Status of revision 52 encodes to the bytes it had and with_standby false is omitted, the standby is asked beside the pending move and the pause deadlines in any combination, and a status of two instances without it is, as text, the members of before and no other (sr_c1); each word of rest and place, the standby package and the move set aside, the latter with and without a time, and a plan with and without next work have their own wire form and read back, and an unknown word, an unknown member, a rest without its place and a standby without its rest are refused (sr_c2)
+# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/component-interfaces.md, the runtime-client row of revision 53), the contract: every Status of revision 52 encodes to the bytes it had and with_standby false is omitted, the standby is asked beside the pending move and the pause deadlines in any combination, and a status of two instances without it is, as text, the members of before and no other (sr_c1); each word of rest and place, the standby package and the move set aside, the latter with and without a time, and a plan with and without next work have their own wire form and read back, and an unknown word, an unknown member, a rest without its place and a standby without its rest are refused (sr_c2)
 [[gate]]
 coverage = "Y"
 tests = [

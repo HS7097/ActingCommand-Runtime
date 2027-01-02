@@ -5068,17 +5068,17 @@ ruling = "Conditional handset group binding (contracts/component-interfaces.md, 
 reason = "Renamed for the declared range [18, 52] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so, in the same apps.toml row."
 
-# The instances' standby on request (runtime-client [18, 54]).
+# The instances' standby on request (runtime-client [18, 53]).
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52"
-ruling = "Status with the instances' standby (contracts/component-interfaces.md, runtime-client revision 54: Status.with_standby)"
-reason = "Renamed for the declared range [18, 54]; the previous console [18, 52] still pairs."
-covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_54, in the same apps.toml row."
+ruling = "Status with the instances' standby (contracts/component-interfaces.md, runtime-client revision 53: Status.with_standby)"
+reason = "Renamed for the declared range [18, 53]; the previous console [18, 52] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_53, in the same apps.toml row."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so"
-ruling = "Status with the instances' standby (contracts/component-interfaces.md, runtime-client revision 54: Status.with_standby)"
-reason = "Renamed for the declared range [18, 54] and the row stating it; the floor stays 18."
-covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so, in the same apps.toml row."
+ruling = "Status with the instances' standby (contracts/component-interfaces.md, runtime-client revision 53: Status.with_standby)"
+reason = "Renamed for the declared range [18, 53] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_53_and_its_rows_say_so, in the same apps.toml row."

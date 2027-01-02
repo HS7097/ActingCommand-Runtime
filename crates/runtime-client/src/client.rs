@@ -1286,7 +1286,7 @@ impl RuntimeClient {
     /// Workflow #526 standby read: [`Self::status`] that asks how each instance's standby stands
     /// too (`RuntimeInstanceStatus::standby`), in the same read as the pending move and the pause
     /// deadlines where the caller shows those. Call only when the connected Runtime's manifest
-    /// includes `runtime-client` 54. A dropped request is handled as for
+    /// includes `runtime-client` 53. A dropped request is handled as for
     /// [`Self::status_with_pending_move`], without replay.
     pub fn status_with_standby(
         &self,

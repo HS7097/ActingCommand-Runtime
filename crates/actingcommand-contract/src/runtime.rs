@@ -116,7 +116,7 @@ pub use live_view_control::*;
 // of why and its answer.
 mod task_pause_lift;
 pub use task_pause_lift::*;
-// Workflow #526 standby read (`runtime-client` 54): how an instance's standby stands, the status
+// Workflow #526 standby read (`runtime-client` 53): how an instance's standby stands, the status
 // member `standby`.
 mod standby;
 pub use standby::*;
@@ -283,8 +283,8 @@ pub use standby::*;
 // requests and their answers retain their bytes; `min` stays 18, declared [18, 51].
 // Revision 52: only `ApplyInstanceChange.expected_group_binding` selects an entire named
 // group and answers `HandsetGroupBindingApplied`. Earlier requests keep their bytes: [18, 52].
-// Revision 54 (Workflow #526 standby read): only a Status with `with_standby` gets the instances'
-// `standby` (`standby.rs`). Earlier requests and their answers keep their bytes: [18, 54].
+// Revision 53 (Workflow #526 standby read): only a Status with `with_standby` gets the instances'
+// `standby` (`standby.rs`). Earlier requests and their answers keep their bytes: [18, 53].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -1905,7 +1905,7 @@ pub struct RuntimeInstanceStatus {
     /// whose Runtime first answers it raises `runtime-client`'s `min` to 14.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unavailable: Option<InstanceUnavailable>,
-    /// Workflow #526 standby read (`runtime-client` 54): how the instance's standby stands, from
+    /// Workflow #526 standby read (`runtime-client` 53): how the instance's standby stands, from
     /// memory; absent unless the `Status` asked for it, and then there for every instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     standby: Option<InstanceStandby>,
@@ -2404,7 +2404,7 @@ impl RuntimeControlPlaneStatus {
         self.emulator_host.as_deref()
     }
 
-    /// Workflow #526 standby read (revision 54): this status with the standby of each of its
+    /// Workflow #526 standby read (revision 53): this status with the standby of each of its
     /// instances, by instance id.
     #[must_use]
     pub fn with_standby(mut self, mut standbys: BTreeMap<InstanceId, InstanceStandby>) -> Self {
@@ -4594,7 +4594,7 @@ pub enum RuntimeOperation {
     /// `emulator_host.pending_move` too ([`EmulatorHostStatus::pending_move`]), on any channel.
     /// Revision 49: `with_pause_expiry` asks for [`InstancePauseState::expires_at_unix_ms`] on
     /// a console connection. Revision 50: `with_handset_bindings` asks for the effective handset
-    /// bindings. Revision 54: `with_standby` asks for [`RuntimeInstanceStatus::standby`] on any
+    /// bindings. Revision 53: `with_standby` asks for [`RuntimeInstanceStatus::standby`] on any
     /// channel. The flags are independent and omitted when false. Send each only to a Runtime
     /// whose manifest includes its revision.
     Status {
@@ -5321,7 +5321,7 @@ impl RuntimeOperation {
         }
     }
 
-    /// Revision 54: ask how each instance's standby stands, in the same read as the pending move
+    /// Revision 53: ask how each instance's standby stands, in the same read as the pending move
     /// (25) and the pause deadlines (49) where a client shows those too.
     pub const fn status_with_standby(with_pending_move: bool, with_pause_expiry: bool) -> Self {
         Self::Status {
@@ -8515,7 +8515,7 @@ mod gate_instance_device_46;
 mod gate_pause_expiry;
 
 // Workflow #526 standby read: the request member `Status.with_standby` and the status member
-// `RuntimeInstanceStatus.standby` (`runtime-client` 54).
+// `RuntimeInstanceStatus.standby` (`runtime-client` 53).
 #[cfg(test)]
 mod gate_526_standby_read;
 

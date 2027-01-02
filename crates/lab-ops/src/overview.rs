@@ -84,11 +84,11 @@
 //! while the adb server is on adb's own port. MCP cuts `refused` before anything else and never the
 //! rest. The gate's own answer, asked now, is the `watchdog` block's `adb_gate`.
 //!
-//! Workflow #526 standby read (since 0.12.205; `runtime-client` 54; `contracts/runtime-config.md`,
+//! Workflow #526 standby read (since 0.12.205; `runtime-client` 53; `contracts/runtime-config.md`,
 //! "Reading the standby state"): each instance row carries `standby`, whether the idle instance rests
 //! and on what, a standby package set aside, the next work and the member its device is told to rest
 //! on: the member of the block's one Status read, which asks it (`Status.with_standby`) only of a
-//! Runtime whose manifest in the program root declares `runtime-client` 54 or later. MCP cuts it
+//! Runtime whose manifest in the program root declares `runtime-client` 53 or later. MCP cuts it
 //! last of the row blocks.
 
 use crate::budget::Budget;
@@ -1525,7 +1525,7 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
 const PENDING_MOVE_REVISION: u64 = 25;
 /// Workflow #526 standby read: the `runtime-client` revision from which a Runtime answers the
 /// instances' `standby` to a `Status` that asks it (`with_standby`).
-const STANDBY_REVISION: u64 = 54;
+const STANDBY_REVISION: u64 = 53;
 /// The schema of a component interface declaration (`contracts/component-interfaces.md`).
 const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
 
@@ -2638,7 +2638,7 @@ mod tests {
                 .to_string()
         };
         for (text, revision) in [
-            (declares(INTERFACES_SCHEMA, 53), Some(53)),
+            (declares(INTERFACES_SCHEMA, 52), Some(52)),
             (
                 declares(INTERFACES_SCHEMA, STANDBY_REVISION),
                 Some(STANDBY_REVISION),

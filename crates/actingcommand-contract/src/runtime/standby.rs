@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #526 standby read (since 0.12.205; `runtime-client` revision 54;
+//! Workflow #526 standby read (since 0.12.205; `runtime-client` revision 53;
 //! `contracts/runtime-config.md`, "Reading the standby state"): the member `standby` of an
 //! instance's status, which only a `Status` that asks for it (`with_standby`) is answered: whether
 //! the idle instance rests now and on what, the standby package set aside and until when, the next

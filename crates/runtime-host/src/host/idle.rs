@@ -2301,7 +2301,7 @@ impl HostShared {
             })
     }
 
-    /// Workflow #526 standby read (`runtime-client` 54; `contracts/runtime-config.md`, "Reading the
+    /// Workflow #526 standby read (`runtime-client` 53; `contracts/runtime-config.md`, "Reading the
     /// standby state"): how the standby of each of `instances` stands now, by instance id, for a
     /// status that asks: what the idle planner holds of it ([`IdlePlanner::standby_shown`]) and the
     /// member its device of several is told to rest on, by the configuration in effect. Read from

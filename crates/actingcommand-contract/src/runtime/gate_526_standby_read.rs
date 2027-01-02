@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Workflow #526 standby read (`runtime-client` 54; contracts/runtime-config.md, "Reading the standby
+// Workflow #526 standby read (`runtime-client` 53; contracts/runtime-config.md, "Reading the standby
 // state"): the request member `Status.with_standby` and the status member
 // `RuntimeInstanceStatus.standby`.
 // - sr_c1: every `Status` of before encodes to the bytes it had, false is omitted, and a status read
