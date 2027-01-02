@@ -51,7 +51,8 @@ use std::collections::BTreeMap;
 /// - `ledger_reclaim_state`: what the reclaiming goes by; `generation` counts the changes.
 ///   `facts_before_sequence` is the plan's fact watermark itself, the last position whose facts can
 ///   still be restored, that position included, as `contracts/ledger-observer.md` §11.12 says it: of
-///   the facts through it the latest of each key stays, and none after it goes.
+///   the facts through it the last publication of each key and its last invalidation stay, and none
+///   after it goes.
 const SCHEMA: &str = "CREATE TABLE ledger_reclaimed (
     segment INTEGER PRIMARY KEY CHECK (segment >= 0),
     bits BLOB NOT NULL,

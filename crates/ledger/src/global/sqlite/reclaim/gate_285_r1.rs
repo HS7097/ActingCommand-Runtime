@@ -1030,6 +1030,42 @@ fn r4_k9_a_publication_stays_before_the_late_invalidation_of_an_older_one() {
 }
 
 #[test]
+fn r4_k9_of_several_of_each_kind_the_last_publication_and_the_last_invalidation_stay() {
+    let mut book = Book::new();
+    // One key whose last publication is followed by several invalidations, and one whose last
+    // invalidation is followed by several publications.
+    let (dropped, set) = ("fixture_dropped", "fixture_set");
+    let of_dropped = [
+        book.published(dropped),
+        book.invalidated(dropped),
+        book.published(dropped),
+        book.published(dropped),
+        book.invalidated(dropped),
+        book.invalidated(dropped),
+    ];
+    let of_set = [
+        book.published(set),
+        book.invalidated(set),
+        book.invalidated(set),
+        book.published(set),
+        book.published(set),
+    ];
+    book.finish().keeps(
+        LedgerReclaimRule::Fact,
+        &[of_dropped[3], of_dropped[5], of_set[2], of_set[4]],
+        &[
+            of_dropped[0],
+            of_dropped[1],
+            of_dropped[2],
+            of_dropped[4],
+            of_set[0],
+            of_set[1],
+            of_set[3],
+        ],
+    );
+}
+
+#[test]
 fn r1_k10_what_a_hold_covers_stays_with_its_run() {
     let mut book = Book::new();
     let held = [STEP, LOOK].map(|kind| book.row(kind, Some("run_held")));

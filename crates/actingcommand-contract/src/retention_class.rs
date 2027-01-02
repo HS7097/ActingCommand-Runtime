@@ -30,9 +30,11 @@
 //!   with the frame it names; without it the two count as the same problem.
 //! - `capture.completed` of a frame that belongs to no run: for as long as the frame is stored.
 //!   Without it the frame counts as still being captured, and the frame cleaner never takes it.
-//! - `fact.published` and `fact.invalidated`: the latest of each key, without which a start is refused;
-//!   and a `fact.published` for as long as a frame or file it names is stored: the frame cleaner keeps
-//!   the frame of a resource reading longer than an ordinary one because of it.
+//! - `fact.published` and `fact.invalidated`: the last publication of each key, whatever follows it, and
+//!   its last invalidation, without which a start is refused (the later of the two alone can be the
+//!   invalidation of an older reading, written after the reading that holds); and a `fact.published`
+//!   for as long as a frame or file it names is stored: the frame cleaner keeps the frame of a resource
+//!   reading longer than an ordinary one because of it.
 //! - `runtime.fact_snapshot`: the newest complete set; a start rebuilds the fact table from it.
 //! - `fact.invalidated`, and any other record an entry of the State projection names
 //!   (`projection_entries`): the entry is checked against the record it was written from.

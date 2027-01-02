@@ -32,7 +32,7 @@ have a provably closed owner.
 
 Workflow #453 S11 (since 0.12.60, [state-root-installation.md](state-root-installation.md)): when
 the directory of `--config` holds the installer's own `install\state.json`, every pass (`dry-run`,
-`import`, `backup`, `restore`, `usage`, `archive-plan`, `reclaim-plan` of a stopped root and `verify`, with or without `--full` and `--frame-query`) first
+`import`, `backup`, `restore`, `usage`, `archive-plan`, `reclaim-plan` and `reclaim-build` of a stopped root and `verify`, with or without `--full` and `--frame-query`) first
 reads the state root's installation record as a start does, before it takes the owner: every pass
 takes the owner and so writes to the state root (the owner journal's open and close records),
 `verify` without flags included. Another installation's record, or a record while the
@@ -50,10 +50,12 @@ actingd ledger-maintenance verify --config runtime.json --structure
 actingd ledger-maintenance usage --config runtime.json
 actingd ledger-maintenance archive-plan --config runtime.json --after <u64> --through <u64>
 actingd ledger-maintenance reclaim-plan --config runtime.json --request request.json
+actingd ledger-maintenance reclaim-build --config runtime.json --request request.json
 actingd ledger-maintenance restore --config runtime.json --backup frozen-backup --target restored-root
 ```
 
-`usage`, `archive-plan` and `reclaim-plan` accept only their options shown above, each exactly once.
+`usage`, `archive-plan`, `reclaim-plan` and `reclaim-build` accept only their options shown above, each
+exactly once.
 Extra flags are `maintenance_option_invalid`;
 the following flag rules apply to the other operations.
 
@@ -314,16 +316,17 @@ files written).
 | `steps_before_unix_ms`, `observations_before_unix_ms`, `evidence_before_unix_ms` | Instead of `profile`, all three: the cutoffs themselves, `evidence` ≤ `steps` ≤ `observations` ≤ the newest record's time. |
 | `files_list` | Only for a copy, and required there: a UTF-8 text file with the relative path of every file below `artifacts` and `kept`, one a line. |
 | `no_frames_in` | Which of the two frame folders, `artifacts` and `kept`, hold no frame (`[]` by default). What is kept for a folder's frames goes where the plan is given none of them, and a folder that is missing or was not listed gives none. So each folder the plan gets no frame of has to be named here, and one it gets frames of may not be: otherwise the request is refused. |
+| `holds_file` | An exported list of the holds ([ledger-store.md](ledger-store.md), "Ledger holds"), for a copy older than a mark: kept to beside the holds the database has itself. |
 | `progress_interval_ms` | How long it is silent at most; 30,000 by default, 1,000 to 3,600,000. |
 
 **A stopped root or a copy.** A stopped root is held as by every other pass, and its two frame folders
 are listed, names only. A copy taken of a running Runtime's root says that its writer is at work, which
 every pass refuses (`source_writer_not_closed`). The file `ledger-copy.json` directly below the root marks
 it as a copy: `{"schema": "actingcommand.ledger-copy.v1", "copied_at_unix_ms": …, "files": [{"relative_path",
-"byte_count", "sha256"}, …]}`, `files` being `runtime-state.sqlite` and, where there is one,
-`runtime-state.sqlite-wal`, and optionally `source` (what it was copied from, in the copier's words),
-`source_head_sequence` and `files_list` (`{"byte_count", "sha256"}` of the list made with the copy, which
-then is the only one taken). Whoever copies writes it last. With it
+"byte_count", "sha256"}, …], "files_list": {"byte_count", "sha256"}}`, `files` being
+`runtime-state.sqlite` and, where there is one, `runtime-state.sqlite-wal`, and `files_list` the list made
+with the copy, the only one taken; and optionally `source` (what it was copied from, in the copier's
+words) and `source_head_sequence`. Whoever copies writes it last. With it
 the writer record is not asked, only the ledger's file lock is taken, and no owner journal is written; the
 lengths of `files` are compared (`ledger_copy_record_invalid`), their digests are for whoever checks the copy
 whole. The copy's write-ahead log is read with its database file and is not merged into it: neither of the
@@ -341,16 +344,16 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `rule` | What stays |
 |---|---|
 | `within_look_back` | What has not outlived its look-back, or whose run is not settled. |
-| `time_out_of_order` | What has outlived it by the time it names and not by its place: it, or the end of its run, stands after the first record of the cutoff or a later time (`cutoff_lines` in `plan.json`). The ledger's times need not rise: a clock that was set back writes old times after newer records. One record of a clock that ran ahead keeps everything after it, until its own time has passed. |
+| `time_out_of_order` | What has outlived it by the time it names and not by its place: it, or the end of its run, does not stand before the record (`cutoff_lines` in `plan.json`) that follows the latest one of a time before the cutoff, of those before the first record of the cutoff or a later time. The ledger's times need not rise: a clock that was set back writes old times after newer records. One record of a clock that ran ahead keeps everything after it, until its own time has passed. Where a gap as long as the look-back has no record in it, the line is right after the latest record before the gap, so what a clock set back wrote after that one stays too. |
 | `after_start_line` | Everything from the start line on, the least of four places the next start reads back to: the first record of the owner epochs it still settles, the start that last settled direct runs, the planning signals' checkpoint, and the first part of the newest complete image of the Runtime's facts. Where one is not known, the frame index does not cover every record, or a dump of records the ledger never took waits for the next start (`ledger-dump.jsonl` in the root, or this root's in the fallback folder, which is not asked for a copy), the line is 1 and **nothing goes**. |
 | `named_by_index`, `named_by_projection` | What a row of `ledger_index` or an entry of the State projection names. |
-| `unfinished_run` | Every record of a run that began something without a known end, for the first of these causes that holds (`unfinished` in `plan.json` has the runs and records of each): `open_effect`, a `task.effect_intent` with no later `task.effect_completed` or `task.step_finished` of the same action, which is one attempt of one step; `open_dispatch`, an admitted dispatch without its completion; `open_intent`, an open intent in `ledger_index`; `cut`, a run that had begun a step and was cut (no terminal, or the cancellation a restart writes), whether or not the step announced a press: an application step and an external step write no `task.effect_intent`. |
+| `unfinished_run` | Every record of a run that began something without a known end, for the first of these causes that holds (`unfinished` in `plan.json` has the runs and records of each): `open_effect`, a `task.effect_intent` with no later `task.effect_completed` or `task.step_finished` of the same action, which is one attempt of one step; `open_dispatch`, an admitted dispatch without its completion; `open_intent`, an open intent in `ledger_index`; `cut`, a run that had begun a step and was cut (no terminal, or the cancellation a restart writes), whether or not the step announced a press: an application step and an external step write no `task.effect_intent`; `made_effect`, as `open_effect`, but of each such press the run recorded the input it made (`input.committed`) before its next one: nothing is in doubt, and it is counted apart to see how much stays for it. |
 | `live_frame` | Every record of a run with a frame below `artifacts`, and every record that names such a frame. |
 | `kept_frame` | Of a run with a frame below `kept`, the steps and what is at Warning or above, and every record that names the frame. |
 | `lab` | What the Lab wrote. |
 | `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
-| `fact` | Of each key the latest `fact.published` and the latest `fact.invalidated` as of the steps' cutoff, every one after it, and one that names a stored file. Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
-| `held` | What a person marked. The command takes no marks yet. |
+| `fact` | Of each key the last `fact.published`, whatever follows it, and the last `fact.invalidated` as of the steps' cutoff, each by its sequence; every one after the cutoff; and one that names a stored file. Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
+| `held` | What a person marked: every record of a run that is held or reaches into a range that is held, and every record of that range, by the Runtime's fact `host.ledger_holds` in the database and the request's `holds_file`. A mark that says neither a run nor a range refuses the plan. |
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 
 What cannot be judged (a type or severity this build does not know, no link row, a payload that does not
@@ -371,6 +374,85 @@ On success `status` is `reclaim-plan-sqlite`, with `plan_sha256`, `head_sequence
 leave to the reader: a dispatch completion that links no run leaves its run `unfinished_run`, which only
 keeps more; and only the rows the plan reads the payload of are checked to decode, none is authenticated
 but the owners' of the latest starts and the head's place in the chain.
+
+`rule_version` in `plan.json` says by which rules it was made. A build carries out plans of its own
+version alone: a plan of another is refused (`ledger_reclaim_plan_mismatch`, `field` `/plan/rule_version`),
+so what an earlier build let go has to be planned again. 2: the line of `time_out_of_order` and the marks;
+3: `fact` keeps both the latest publication and the latest invalidation of a key.
+
+## A database without the reclaimed records (since 0.12.206)
+
+`reclaim-build --config <config> --request <request.json>` (Workflow #285 R4) carries out an approved plan:
+it writes a new database into a folder of its own, compares it with the one it was made from, and only
+when it passes every check writes `build.json` beside it. **The state root's database and its log are only
+read**, and nothing puts the new database in their place. No other command and no start runs it. It takes
+a stopped root, or a marked copy, as `reclaim-plan` does, and a running Runtime's root is refused. It has
+no time limit, says at every `progress_interval_ms` how far it is, and the first Ctrl+C stops it
+(`maintenance_check_interrupted`).
+
+**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`.
+
+| Member | |
+|---|---|
+| `schema` | `actingcommand.ledger-reclaim-build-request.v1` |
+| `plan_dir`, `plan_sha256` | The folder of the plan, and the digest of it that was approved. |
+| `out_dir` | An empty folder, or one that is not there yet, outside the state root; with `compare`, the folder of a database that passed. |
+| `compare` | `true` only compares the two databases again and writes nothing; `false` by default. |
+| `files_list`, `no_frames_in`, `holds_file` | As for `reclaim-plan`, for the root as it is now. |
+| `temp_dir` | A folder that is there, where SQLite sorts what does not fit in memory; `out_dir` by default. |
+| `cache_bytes` | How much of the new database is held in memory at most; 1 GiB by default, 1 MiB to 64 GiB. |
+| `progress_interval_ms` | How long it is silent at most; 30,000 by default, 1,000 to 3,600,000. |
+| `approved_by`, `approved_at_unix_ms` | Who approved the plan, up to 64 characters, and when, for the new ledger to say; left out by default. |
+| `start_read_log` | What a rehearsed start read (`ledger_observer.start_read_log_path`, [ledger-observer.md](ledger-observer.md) §15): none of it may be gone. Not checked by default. |
+
+**What goes** is never more than the plan: a record goes when the plan lets it go and the same rules, asked
+again of the ledger as it is now with the plan's own cutoffs, let it go too. So a mark made since, a fact
+that is the latest now and everything recorded after the plan stays; `spared_records` counts the plan's
+records that stayed. The plan has to be of this ledger: its head's record is still there with the same hash
+(`ledger_reclaim_plan_mismatch`).
+
+**How it is written.** An empty database with incremental auto-vacuum and then the write-ahead log; every
+record that stays with its link and artifact rows, in the ledger's order, each checked against its keyed
+hash on the way; every other table whole, but the frame index without the records that go; the four tables
+of [ledger-observer.md](ledger-observer.md) §11.12; the indexes and views; the format 3 last. The moment in
+`ledger_reclaimed_runs` and `ledger_reclaimed` is when the command began. While it is written nothing is
+synchronized, so a crash leaves a file that is no ledger.
+
+**What it has to pass**, each told in `checks` by its word. Both databases are read anew for it:
+
+| `checks` | |
+|---|---|
+| `schema_same` | Format 3, incremental auto-vacuum, a write-ahead log, and every table, index and view in the same words, with the four tables and nothing else. |
+| `head_same` | The same head, its hash and its keyed row, and the rows end there. |
+| `records_accounted` | Every sequence has its row or its bit, never both, never neither; only the plan's have a bit. |
+| `records_same` | Every record that stays has the same row, link row and artifact rows, and no others are there. |
+| `tables_same` | Every other table has the same rows; the frame index those of the records that stay. |
+| `reclaimed_told` | How much went, by segment and type, of which runs, by which plan and up to where, is as the old ledger has it. |
+| `named_present` | Every record the index table or the State projection names is there, and is the one it names. |
+| `latest_present` | Of each package and application the latest admission and the latest end of each kind, and the last frame of the latest failed run. |
+| `starts_same` | The next start reads back to the same record and reads the same runs, scopes and Lab relations. |
+| `start_reads_present` | No record of `start_read_log` is gone. Only when it was given. |
+| `frames_same` | The frame cleaner gets the same answers about every stored file. |
+| `structure_sound` | SQLite finds the whole new file sound ("The structure of the whole file" above). |
+| `file_same` | The file has the length and digest `build.json` names. Only with `compare`. |
+| `source_unchanged` | The old database file has the length and time of its last write it had before, and its log the same bytes. |
+
+A check that does not pass is `ledger_reclaim_build_mismatch`, with the first one's word as `name` and how
+many did not pass as `count`; one that could not be made did not pass.
+
+**`build.json`** is the last thing written: `{"schema": "actingcommand.ledger-reclaim-build.v1", "qualified":
+true, "build_sha256", "build"}`, `build_sha256` the digest of the member `build` as compact JSON. `build` has
+`plan_sha256`, `rule_version`, `head_sequence`, `head_sha256`, `left` and `removed` (each `records` and
+`bytes`), `spared_records`, `built_at_unix_ms`, `approved_by`, `approved_at_unix_ms`, `database`
+(`relative_path`, `byte_count`, `sha256` of the new file) and `checks`. **A folder without a whole `build.json`
+holds no database to use**, whatever else is in it: after a stop, a failure or a crash there is none, no
+file ever says `"qualified": false`, and the next run needs an empty folder. The integrity key is not
+copied; the new database is read with the key of its root. Beside it an empty `-wal` and its `-shm` may
+remain of the reading.
+
+On success `status` is `reclaim-build-sqlite`, or `reclaim-compare-sqlite` with `compare`, with `qualified`
+true, `plan_sha256`, `head_sequence`, `left`, `removed`, `spared_records` (not with `compare`), `database`,
+`checks` and, of a copy, `copied_at_unix_ms`.
 
 ## Frozen source and one transaction
 
