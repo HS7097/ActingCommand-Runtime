@@ -5278,9 +5278,8 @@ actingcommand_contract::outcome_codes! {
         /// the control where it is.
         ControlOtherDisplay => "live_view_control_other_display": error / none,
         /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is not shorter
-        /// than the device's touch can make one, `limit_ms`. Denied before any intent or, where an
-        /// emulator's command turns out too short for it on the way, just before the finger, its input
-        /// then recorded as not performed; the control stays either way.
+        /// than the device's touch can make one, `limit_ms`. Denied before any intent, and neither the
+        /// window nor the hold is renewed for it; the control stays.
         ControlGestureTooLong => "live_view_control_gesture_too_long": error / none,
         /// Error (since 0.12.206). A gesture of `required_ms` on a window's live video is not shorter
         /// than the window can be kept for it, `limit_ms`: a view's longest lease less
@@ -5288,11 +5287,12 @@ actingcommand_contract::outcome_codes! {
         /// the hold is renewed for it; the control stays.
         ControlGestureOutlastsWindow => "live_view_control_gesture_outlasts_window": error / none,
         /// Error (since 0.12.206). A press on a window's live video took longer on its way to the
-        /// finger than `live_view.control.press_margin_ms`, so that of the window or the hold, which
-        /// were made to last for its gesture of `required_ms`, no more than `remaining_ms` was left.
-        /// The gesture is none too long, and made again it has the margin anew. Denied before the
-        /// intent or, its input recorded as not performed, behind it or just before the finger;
-        /// nothing was pressed and the control stays.
+        /// finger than there was to spare. Of the window or the hold, which were made to last for its
+        /// gesture of `required_ms` and `live_view.control.press_margin_ms` more, or of an emulator's
+        /// command, which has to last for its lift too, no more than `remaining_ms` was left for it.
+        /// The gesture is none too long, and made again it has all of that time anew. Denied before
+        /// the intent or, its input recorded as not performed, behind it or just before the finger,
+        /// where alone the command is looked at; nothing was pressed and the control stays.
         ControlTimeRanOut => "live_view_control_time_ran_out": error / none,
         /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
         /// open, or its controller's refresh or gesture was not carried out and the control given

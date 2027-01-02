@@ -20,8 +20,8 @@
 //! press. The last look ([`VideoPress::land`]) is the input backend's own, on the device's thread: the
 //! lease and the connection as for every window, then whether the frame is too old or of another
 //! geometry by now, and in the backend the screen once more. Where the way there took longer than the
-//! margin the window was kept with, the gesture does not fit into what is left: each look on that way
-//! refuses it with one code ([`time_ran_out`]).
+//! margin the window was kept with, or than an emulator's command had to spare, the gesture does not fit
+//! into what is left: each look on that way refuses it with one code ([`time_ran_out`]).
 //!
 //! **A refusal leaves the window the device**, and the next press goes by what this one found: a
 //! screen read anew replaces the known one whole, its size and its rotation, and one that could only
@@ -137,12 +137,8 @@ struct Found {
 #[derive(Clone, Copy)]
 enum Stop {
     Video(VideoRefusal),
-    /// The gesture is longer than its command has time for.
-    TooLong {
-        required: Duration,
-        limit: Duration,
-    },
-    /// The gesture takes as long as the window or its hold has left, or longer.
+    /// The gesture takes as long as the window, its hold or an emulator's command has left for it, or
+    /// longer.
     OutOfTime {
         required: Duration,
         remaining: Duration,
@@ -193,9 +189,9 @@ fn outlasts_window(required: Duration, limit: Duration) -> RuntimeHostError {
         .with_outcome_values(|outcome| outcome.required_ms(required).limit_ms(limit))
 }
 
-/// A gesture of `required`, which its window was kept for, met `remaining` of the window or the hold on
-/// its way to the finger. It is none too long: made again, it has the whole margin again. The window
-/// keeps the device.
+/// A gesture of `required`, which its window was kept for, met `remaining` of the window, of the hold or
+/// of an emulator's command on its way to the finger. It is none too long: made again, it has all of that
+/// time again. The window keeps the device.
 pub(super) fn time_ran_out(required: Duration, remaining: Duration) -> RuntimeHostError {
     refused(LiveViewCode::ControlTimeRanOut)
         .with_outcome_values(|outcome| outcome.required_ms(required).remaining_ms(remaining))
@@ -302,7 +298,9 @@ impl VideoPress {
 
     /// The last look before the finger comes down, on the device's thread: whether the frame may
     /// still be pressed on, and whether the command of an emulator, which has `left` of its time,
-    /// lasts for the whole gesture and its lift (`planned`, once its backend has the plan). An emulator
+    /// lasts for the whole gesture and its lift (`planned`, once its backend has the plan). Where it does
+    /// not, the way here took the time: a hold or a drag that the whole command is too short for was not
+    /// aimed. Only a tap's own length, an emulator's setting, nobody compared with it before. An emulator
     /// says its screen before it waits for its vendor's gate and not again, so a picture of another
     /// geometry that came meanwhile is all there is to tell that it turned.
     pub(super) fn land(
@@ -316,16 +314,19 @@ impl VideoPress {
         let judged = self
             .frames
             .judge_on_stream(self.frame_seq, self.gesture_ms, now_ms);
-        let limit = left.map(|left| left.saturating_sub(self.lift_reserve));
+        let remaining = left.map(|left| left.saturating_sub(self.lift_reserve));
         let mut found = self.found();
         found.stopped = match judged {
             Err(refusal) => Some(Stop::Video(refusal)),
             Ok((fresh, stream)) => {
                 found.newest = Some((stream, fresh.stream_seq));
                 planned
-                    .zip(limit)
-                    .filter(|(required, limit)| required >= limit)
-                    .map(|(required, limit)| Stop::TooLong { required, limit })
+                    .zip(remaining)
+                    .filter(|(required, remaining)| required >= remaining)
+                    .map(|(required, remaining)| Stop::OutOfTime {
+                        required,
+                        remaining,
+                    })
             }
         };
         Ok(found.stopped.is_none())
@@ -358,9 +359,6 @@ impl VideoPress {
             (Some(InputCheckStop::Cancelled), _) => return refused(LiveViewCode::ControlInvalid),
             (Some(InputCheckStop::Deadline), Some(Stop::Video(refusal))) => {
                 return video_refused(refusal);
-            }
-            (Some(InputCheckStop::Deadline), Some(Stop::TooLong { required, limit })) => {
-                return too_long(required, limit);
             }
             (
                 Some(InputCheckStop::Deadline),

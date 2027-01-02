@@ -24,8 +24,8 @@
 //   if it happens only then, just before the finger. The picture of a press refused there is stored.
 //   When the video was gone for a while, the frame it left is refused and the new one's is not.
 // - s6_v6: a hold longer than the touch can make is refused before anything is written, on a phone and
-//   on an emulator; one that only then turns out too long for an emulator's command is refused with the
-//   session open.
+//   on an emulator. One that fits into an emulator's command, and no more once it is about to begin, is
+//   refused with the code of s6_v19 and what was left, the session open, and is made when it is made again.
 // - s6_v7: once the session that read the screen is gone, whoever closed it, the next press confirms the
 //   device and reads the screen again; turned meanwhile, it is not pressed on, unless the window shows
 //   the turn; with somebody at the device it is not waited for. A capture that another work's look left
@@ -1136,13 +1136,17 @@ fn s6_v6_a_hold_longer_than_the_touch_can_make_is_refused_before_it_is_written()
     let clock = Arc::clone(&video.managed.clock);
     video.meanwhile(move || clock.advance(1));
     let refused = video.press(control_id, &frame, hold(limit - 1));
-    video.assert_held_back(control_id, &refused, code, &lengths(limit - 1, limit - 1));
+    let left = json!({"required_ms": limit - 1, "remaining_ms": limit - 1});
+    video.assert_held_back(control_id, &refused, RAN_OUT, &left);
     assert_eq!(
         video.state().close_count.load(Ordering::Acquire),
         closes,
         "its session stays open"
     );
     assert_eq!(gestures(&video.managed).len(), 1);
+    // The hold is none too long: made again as it was, it has all of a command's time.
+    pressed(&video.press(control_id, &frame, hold(limit - 1)));
+    assert_eq!(gestures(&video.managed).len(), 2);
     video.done();
 }
 

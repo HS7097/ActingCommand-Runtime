@@ -420,8 +420,6 @@ again what was not answered.
   within the time of its input command less what the lift needs, `command_timeout_ms` less
   `shutdown_timeout_ms` of the instance, 11 s by default. Longer ones are
   `live_view_control_gesture_too_long` before anything is written; a phone's drag has no such bound.
-  One that an emulator's command turns out too short for only on the way is refused so just before the
-  finger, its input recorded as not performed.
   **The window:** a view's longest lease, 30 s, less `live_view.control.press_margin_ms` (5 s by
   default, 3 to 10). A gesture that is not shorter is `live_view_control_gesture_outlasts_window` before
   anything is written, **and the window still has the device**: shorten the gesture and press again, no
@@ -432,15 +430,19 @@ again what was not answered.
   as it is. So a hold of 8 s in a window of 6 s is made, and its window ends 13 s after it was let
   through unless it is renewed: about 5 s after the answer. The answer does not say so, and a renewal
   counts from its own time as ever: **renew as soon as a long press is answered.**
-- *Too slow on the way.* More than the margin can go by before the finger: another work is taking a
-  picture of the device, which the press waits for, the ledger is slow to take the intent, or a handset's
-  touch has to be opened again. What is left of the window or of the grant is then no longer than the
-  gesture, and the press is refused `live_view_control_time_ran_out`, by the same code before the intent,
-  behind it and just before the finger. **The gesture is not too long, and the window still has the
-  device:** renew the window, for little of it may be left, and let the person make the same press again,
-  which has the whole margin anew. No `poll` is needed. Once the window's lease itself is over, the answer
-  is `live_view_control_invalid`, and the control is over with the window. A tap takes so little time that
-  this is mostly what it meets.
+- *Too slow on the way.* More time than there is to spare can go by before the finger: another work is
+  taking a picture of the device, which the press waits for, the ledger is slow to take the intent, or a
+  handset's touch has to be opened again. What is left of the window, of the grant or, on an emulator, of
+  the input command less what the lift needs is then no longer than the gesture, and the press is refused
+  `live_view_control_time_ran_out`, by the same code before the intent, behind it and just before the
+  finger, where alone the command is looked at. **The gesture is not too long, and the window still has
+  the device:** renew the window, for little of it may be left, and let the person make the same press
+  again, which has all of that time anew. No `poll` is needed. The window may also have ended before the
+  answer arrived: then the renewal is refused, or the next press is `live_view_control_invalid`. Once the
+  window's lease itself is over on the way, the answer to this press is `live_view_control_invalid`, and
+  the control is over with the window. A tap takes so little time that this is mostly what it meets. An
+  emulator's command that is over altogether by then, 12 s by default after the press was let through, is
+  a failure of the device (`input_backend_operation_failed`), which ends the control too.
 - *The session.* Another work's failure can close the device's session under a control. The press
   after it confirms the device and opens the touch again by itself, which takes as long as a takeover.
   While the session is there, nobody asks again whether it is the same device. A phone's capture that such
@@ -516,7 +518,7 @@ full detail alone. A request whose source is `ui` gets codes and words by defaul
 | `live_view_control_video_unusable`, `live_view_video_problem` `not_live` or `geometry_unknown` | there is no video now, or none whose place on the screen is known | waits for `live` and a new frame; if none comes, `release` and `take_over`, which needs captures by the same backend as the touch ("Which kind", above) |
 | `live_view_control_gesture_too_long` | the device's touch cannot make it, whatever the screen does; `required_ms` is not below `limit_ms` | says how long it may be |
 | `live_view_control_gesture_outlasts_window` | no window can be kept for a gesture of `required_ms`, which is not below `limit_ms`; the device is the window's still | says how long it may be; the person makes a shorter one, and no `poll` is needed |
-| `live_view_control_time_ran_out` | the press took too long on its way: of the window or the grant `remaining_ms` was left, no more than the `required_ms` of the gesture, which is not too long; the device is the window's still | renews the window; the person makes the same press again, and no `poll` is needed. If it comes back, something slows the computer or the device down |
+| `live_view_control_time_ran_out` | the press took too long on its way: of the window, the grant or an emulator's command `remaining_ms` was left for it, no more than the `required_ms` of the gesture, which is not too long; the device is the window's still | renews the window; the person makes the same press again, and no `poll` is needed. If it comes back, something slows the computer or the device down |
 | `live_view_control_unavailable` at a press | the device was given back, as at a fence, a loan or a host too busy to show video, and the control is over: never anything else in this kind of control | shuts the input; takes over anew once the device can be had |
 | `live_view_control_lost` at a press | somebody who comes first asked for the device while the press was on its way, or the grant ended then, and the control is over: never for want of time in this kind of control | shuts the input; takes over anew |
 | `live_view_control_busy` at a press | another work is at the device, or closed its session just then | the person can press again |
