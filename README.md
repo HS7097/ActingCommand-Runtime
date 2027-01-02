@@ -12,14 +12,14 @@ Clock and fact triggers · Visual execution · Device arbitration · SQLite even
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-1f2328?style=flat-square&labelColor=0d1117" alt="Windows x64">
   <img src="https://img.shields.io/badge/core-Rust-3b434b?style=flat-square&labelColor=0d1117" alt="Rust">
-  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.205"><img src="https://img.shields.io/badge/release-v0.12.205%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.205 pre-release"></a>
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.206"><img src="https://img.shields.io/badge/release-v0.12.206%20pre--release-8a6d3b?style=flat-square&labelColor=0d1117" alt="v0.12.206 pre-release"></a>
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-2d333b?style=flat-square&labelColor=0d1117" alt="AGPL-3.0-only">
   <a href="https://github.com/HS7097/ActingCommand-Runtime/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/HS7097/ActingCommand-Runtime/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
 </p>
 
 <p>
   <a href="https://github.com/HS7097/ActingCommand">Project overview</a> ·
-  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.205">Download Runtime / Tools</a> ·
+  <a href="https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.206">Download Runtime / Tools</a> ·
   <a href="https://github.com/HS7097/ActingCommand-UI">Console</a> ·
   <a href="distribution/windows/INSTALL.md">Windows installation</a> ·
   <a href="apps/actinglab-mcp/MANUAL.md">MCP manual</a> ·
@@ -32,7 +32,7 @@ Clock and fact triggers · Visual execution · Device arbitration · SQLite even
 
 ## Release and single-root installation
 
-[Runtime v0.12.205](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.205) (pre-release). Both ZIPs use the same full commit as `<sha>`. `SHA256SUMS` covers the archives; each `BUILD-MANIFEST.json` binds the source, files and interfaces.
+[Runtime v0.12.206](https://github.com/HS7097/ActingCommand-Runtime/releases/tag/v0.12.206) (pre-release). Both ZIPs use the same full commit as `<sha>`. `SHA256SUMS` covers the archives; each `BUILD-MANIFEST.json` binds the source, files and interfaces.
 
 | Archive | Payload |
 |---|---|
@@ -75,16 +75,16 @@ $lab = "$PWD\AC\tools\actinglab.exe"
 
 ## Compatibility and upgrades
 
-[UI v0.12.96](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.96) (pre-release) was built against the Runtime libraries of commit [3376f110](https://github.com/HS7097/ActingCommand-Runtime/commit/3376f11006e43ea1fc7dcd927a51bee6b5afc022), which v0.12.204 contains, and ships `acui.exe` and `acsetup.exe` without an installation set. The [shared revisions](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.96/component-interfaces.json) for single-root installs cover ordinary previews and [device windows](contracts/live-view.md), which require `runtime-client` 47 for viewing and 48 for explicit takeover. The standby read (`runtime-client` 53), the window of an iOS handset (54) and the start report's timings (55) are beyond UI v0.12.96.
+[UI v0.12.98](https://github.com/HS7097/ActingCommand-UI/releases/tag/v0.12.98) (pre-release) was built against the Runtime libraries of commit [7cc0893a](https://github.com/HS7097/ActingCommand-Runtime/commit/7cc0893a59fe4741b38d8294e8c87e42e6240565), which v0.12.205 contains, and ships `acui.exe` and `acsetup.exe` without an installation set. The [shared revisions](https://github.com/HS7097/ActingCommand-UI/blob/v0.12.98/component-interfaces.json) for single-root installs cover ordinary previews, [device windows](contracts/live-view.md), which require `runtime-client` 47 for viewing and 48 for explicit takeover, and the standby read (53). The window of an iOS handset (`runtime-client` 54), the start report's timings (55), ledger holds (56), control on a window's live video (57) and the read of what was reclaimed of runs (58) are beyond UI v0.12.98.
 
-| Interface | Runtime / Tools v0.12.205 | Shared with UI v0.12.96 |
+| Interface | Runtime / Tools v0.12.206 | Shared with UI v0.12.98 |
 |---|---|---|
-| `actingd-config` | `[5, 83]` | `[5, 79]` |
+| `actingd-config` | `[5, 88]` | `[5, 79]` |
 | `ledger` | `[3, 21]` | `[3, 21]` |
-| `runtime-client` | `[18, 55]` | `[18, 50]` |
+| `runtime-client` | `[18, 58]` | `[18, 53]` |
 | `runtime-outcomes` | `[1, 1]` | `[1, 1]` |
 
-The [full declaration](distribution/windows/component-interfaces.json) also covers `package [3, 59]`, `external-proxy [1, 1]`, `install-selection [0, 0]` and `install-control [0, 0]`. A bundle's maximum `package` revision must fit both installer and Runtime ranges. Releases since v0.12.168 omit `actingctl` and the first-generation MCP entry.
+The [full declaration](distribution/windows/component-interfaces.json) also covers `package [3, 60]`, `external-proxy [1, 1]`, `install-selection [0, 0]` and `install-control [0, 0]`. A bundle's maximum `package` revision must fit both installer and Runtime ranges. Releases since v0.12.168 omit `actingctl` and the first-generation MCP entry.
 
 > [!WARNING]
 > This build refuses roots containing `install\active.json` and cannot run from A/B slots. The [v0.11.4 suite](https://github.com/HS7097/ActingCommand/releases/tag/v0.11.4) is for the old series. Start 0.12 in a fresh root with empty state. **Upgrading from a maximum ledger revision below 21 to this build is one-way.** `deploy <commit> --plan` previews a staged build. Binary rollback requires the [rollback gate](contracts/install-cli.md#the-rollback-gate) and does not restore ledger, configuration or packs.
