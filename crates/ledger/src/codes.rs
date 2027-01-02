@@ -536,6 +536,9 @@ actingcommand_contract::outcome_locations! {
         /// Copying the write-ahead log back into the database file on a thread and a connection of
         /// its own, so that no commit does it.
         LedgerWalCheckpoint => "ledger_wal_checkpoint",
+        /// Workflow #285 M1: the usage tally, its tables at the writer open, its counts' write with
+        /// a batch and at the close, and its read.
+        LedgerUsageTally => "ledger_usage_tally",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",
         LockWriterWithoutMetadataWrite => "lock_writer_without_metadata_write",

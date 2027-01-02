@@ -57,6 +57,9 @@ pub(super) mod wal_checkpoint;
 pub(super) mod frame_refs;
 // Workflow #468 S1 (ledger-observer.md §11.9): the run index, written with each batch.
 pub(super) mod run_facts;
+// Workflow #285 M1 (ledger-observer.md §11.10): the records and bytes of each event type, counted as
+// they are written.
+pub(super) mod usage_tally;
 // Workflow #468 S4a (global-ledger-query.md): a `QueryRuns` page chosen by the run index.
 mod query_runs;
 // #422 LN-7c Q (final-query.md §1): the frame cleaner's ledger query.
@@ -712,6 +715,9 @@ pub(super) fn open_formal(
         // never spend the deadline the steps below share); it never fails the open, and what it
         // reset is actingd's own line, not a note of `ledger_opened`.
         timing.run_facts = run_facts::complete(&database, head);
+        // Workflow #285 M1 (ledger-observer.md §11.10): the usage tally goes on where it stopped,
+        // from the lengths of a few thousand records at most; it never fails the open either.
+        let usage = usage_tally::UsageTally::open(&database, head, Arc::clone(&config.usage_tally));
         let meta_has_marker = {
             let connection =
                 database.connection(LedgerLocation::InspectLedgerMarkerSchema.location())?;
@@ -734,6 +740,7 @@ pub(super) fn open_formal(
             marker,
             meta_has_marker,
             run_facts: config.run_facts.clone(),
+            usage,
         };
         // LN-7 (#422): the retention state is read by type and by index; LN-8d: within the
         // open's deadline, in pages of `ledger_observer.history_page_rows` rows.
@@ -1070,6 +1077,8 @@ pub(super) struct SqliteStorage {
     /// Workflow #468 S2a: the run index's background fill, which a batch that could not write its
     /// rows tells (the Runtime's writer, one with a scrub).
     run_facts: Option<Arc<run_facts::RunFactsShared>>,
+    /// Workflow #285 M1: the counts of committed records the usage tally's tables do not hold yet.
+    usage: usage_tally::UsageTally,
 }
 
 impl From<RuntimeDatabaseError> for GlobalLedgerError {
@@ -1154,6 +1163,8 @@ impl SqliteLedgerStore {
         };
         let head = events.last().map_or(0, PersistedEvent::sequence);
         let next = increment_sequence(head)?;
+        // Workflow #285 M1: the usage tally, as the formal open's.
+        let usage = usage_tally::UsageTally::open(&database, head, Arc::clone(&config.usage_tally));
         let backend = SqliteStorage {
             database,
             ownership,
@@ -1162,6 +1173,7 @@ impl SqliteLedgerStore {
             marker: SqliteMarker::candidate(),
             meta_has_marker,
             run_facts: None,
+            usage,
         };
         // LN-5 (#422): the records are dropped; LN-7: the retention state is read by type and by
         // index, not from them.
@@ -1267,6 +1279,11 @@ impl SqliteStorage {
             Some(&last_hash),
             &self.marker,
         );
+        // Workflow #285 M1: the batch's counts, and the counts it is to take to the usage tally's
+        // tables when they are due. Whatever becomes of them, the batch commits as it would have.
+        let mut counted =
+            self.usage
+                .attempt(self.database.root(), events, &projected, work.is_some());
         let attempt = self.commit_batch(
             &mut connection,
             &BatchRows {
@@ -1276,6 +1293,15 @@ impl SqliteStorage {
                 meta: &meta,
             },
             work,
+            counted.flush(),
+        );
+        self.usage.ended(
+            counted,
+            match &attempt {
+                JointCommit::Committed => usage_tally::AttemptEnd::Committed,
+                JointCommit::RolledBack(_) => usage_tally::AttemptEnd::Absent,
+                JointCommit::CommitFailed(_) => usage_tally::AttemptEnd::Unknown,
+            },
         );
         // Workflow #468 S2a: a stall of the run index the batch staged in its transaction is
         // handed out only now that its commit is known (dropped when it did not commit), still
@@ -1419,15 +1445,22 @@ impl SqliteStorage {
         connection: &mut Connection,
         batch: &BatchRows<'_>,
         work: Option<&dyn super::LedgerTransactionWork>,
+        counts: Option<&mut usage_tally::Flush>,
     ) -> JointCommit {
-        let transaction = match connection.transaction_with_behavior(TransactionBehavior::Immediate)
-        {
+        let transaction = match begin_append(connection) {
             Ok(transaction) => transaction,
-            Err(error) => {
-                return JointCommit::RolledBack(sql_error(
-                    error,
-                    LedgerLocation::BeginSqliteAppend.location(),
-                ));
+            Err(error) => return JointCommit::RolledBack(error),
+        };
+        // Workflow #285 M1 (ledger-observer.md §11.10): the counts that are due go first, under a
+        // savepoint of their own. A failure that took the transaction with it took nothing of the
+        // batch: the batch begins again without them.
+        let transaction = if counts.is_none_or(|counts| counts.write(&transaction)) {
+            transaction
+        } else {
+            drop(transaction);
+            match begin_append(connection) {
+                Ok(transaction) => transaction,
+                Err(error) => return JointCommit::RolledBack(error),
             }
         };
         let prepared: GlobalLedgerResult<()> = (|| {
@@ -1516,6 +1549,13 @@ impl SqliteStorage {
             )),
         }
     }
+}
+
+/// The write transaction of one attempt of a batch.
+fn begin_append(connection: &mut Connection) -> GlobalLedgerResult<rusqlite::Transaction<'_>> {
+    connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteAppend.location()))
 }
 
 /// One batch's rows: its records, their projections, the index rows they change and the head
@@ -2032,10 +2072,13 @@ impl DurableStorage for SqliteStorage {
             )?;
             (meta, rows)
         };
+        // Workflow #285 M1: the usage tally's counts went with the batch, or stayed with it.
         if meta == previous_meta && rows.is_empty() {
+            self.usage.read_back(false);
             return Ok(ReadBack::Absent);
         }
         if meta == committed_meta && rows == vec![last_record.event.clone()] {
+            self.usage.read_back(true);
             self.head = last.sequence();
             self.head_hash = Some(last_record.hash.clone());
             return Ok(ReadBack::Committed);
@@ -2051,6 +2094,8 @@ impl DurableStorage for SqliteStorage {
         // storage at the next durable commit or checkpoint; close adds no barrier (the
         // Host's last append before a successful close is durable). The shared
         // connection belongs to RuntimeDatabase.
+        // Workflow #285 M1: the usage tally's last counts, which never fail the close.
+        self.usage.close(&self.database);
         self.ownership.close()
     }
 }
@@ -6312,3 +6357,10 @@ mod gate_468_s4a;
 #[cfg(test)]
 #[path = "sqlite/gate_468_s4c.rs"]
 mod gate_468_s4c;
+
+// Workflow #285 M1: the usage tally, written with the batches (counts that cannot be written, a
+// writer killed between two writes, a root without the tables, records an older build wrote, a
+// commit whose end is not known) and the plans of its statements.
+#[cfg(test)]
+#[path = "sqlite/gate_285_m1.rs"]
+mod gate_285_m1;

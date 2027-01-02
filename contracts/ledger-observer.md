@@ -1372,6 +1372,33 @@ transaction, to choose a page's runs ([global-ledger-query.md](global-ledger-que
 by the run index"); its rows come from each run's own records, and the instances whose entry
 facts it reads from the link rows, never from this table.
 
+### 11.10 The usage tally (Workflow #285 M1, since 0.12.205)
+
+Two derived tables that say what the ledger's records take, without reading the ledger for it. A
+segment is 65,536 consecutive sequences from 1. `ledger_usage_tally` holds, by segment, event type
+and whether the severity is warning or above, the records and the bytes of their
+`canonical_record`; `ledger_usage_segments` holds, by segment, how many records were counted, the
+last one and the first and last time among them. It only counts: nothing is deleted or moved.
+Like §11.7 it has no `ledger_view_` name and leaves the four-table count alone, so an older build
+opens, writes and scrubs the root unchanged and no revision is raised. What a segment is goes with
+the tables' names, as in §11.9.
+
+- **Written** by the writer: it adds each committed batch in memory, and once 1,024 records wait the
+  next batch takes the counts to the tables in its own transaction, under a savepoint (a joint
+  record's batch never does); a clean close writes the rest. **A count never fails a batch or a
+  close.** Counts that cannot be written are taken back and wait for the next write, and the batch
+  commits as always: `actingd ledger usage_tally=failed cause=<code> cause_operation=<operation>
+  waiting_records=<n>`, once until the tables take some again. When 4,096 records wait they are
+  given up: `actingd ledger usage_tally=uncounted from_sequence=<…> through_sequence=<…>`.
+- **The open** counts the records after the last one counted from their types, severities, times and
+  lengths when there are at most 4,096 of them, and reads no record. A longer stretch (an older
+  build wrote it) is not counted and is the same `usage_tally=uncounted` line. A root without the
+  tables gets them empty: its history is not counted, and no line says so.
+- **Read** by `GlobalLedger::usage_tally`. A segment is `complete` only when as many records were
+  counted as the ledger holds of it; that is worked out at the read and stored nowhere, so no
+  writer can leave a segment that only looks complete. The newest segment trails the head by what
+  still waits in the writer's memory. A segment that is not listed is not known, never empty.
+
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 
 1. take the owner; open the ledger; verify it (#422 LN-8: the meta row, `MAX(sequence)` and the

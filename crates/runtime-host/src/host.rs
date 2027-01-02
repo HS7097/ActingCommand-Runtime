@@ -3901,6 +3901,9 @@ impl RuntimeHost {
         // Workflow #468 S2a (ledger-observer.md §11.9): the run index's background fill and the
         // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
         shared.report_ledger_run_facts();
+        // Workflow #285 M1 (ledger-observer.md §11.10): counts the usage tally could not write or
+        // does not have, a line each; nothing is latched.
+        shared.report_ledger_usage_tally();
         // Since 0.12.193 (ledger-observer.md §15): the whole-file checks that gave their snapshot
         // back and the edges of the write-ahead log's background copy; since 0.12.196 how far the
         // scrub stood at the open, its rounds and a missing one; nothing is latched.

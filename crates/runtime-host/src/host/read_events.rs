@@ -73,6 +73,15 @@ impl HostShared {
         }
     }
 
+    /// Workflow #285 M1 (`contracts/ledger-observer.md` §11.10): what the ledger's writer said about
+    /// its usage tally, in order, each a line of its own (`actingd ledger
+    /// usage_tally=failed|uncounted …`). No record was held up by it and nothing is latched.
+    pub(super) fn report_ledger_usage_tally(&self) {
+        for line in self.ledger.take_usage_tally_lines() {
+            println!("actingd ledger {}", line.line());
+        }
+    }
+
     /// Since 0.12.193 (`contracts/ledger-observer.md` §15): what the ledger's storage threads said,
     /// in order, each to the daemon's log: a whole-file check that gave its read snapshot back
     /// (`ledger_whole_file_check_stopped`), and the edges of a write-ahead log that is not copied

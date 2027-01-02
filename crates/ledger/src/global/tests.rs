@@ -2982,6 +2982,8 @@ fn shutdown_waits_for_a_full_ingress_queue_to_drain() {
         scrub: None,
         // Workflow #468 S2a: and so no run index fill.
         run_facts: None,
+        // Workflow #285 M1: nor a usage tally that says anything.
+        usage_tally: Arc::default(),
         // Since 0.12.193: nor a background copy of its log, which then says nothing.
         wal: None,
         closing_reports: Vec::new(),
