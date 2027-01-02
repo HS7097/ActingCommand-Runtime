@@ -16,7 +16,11 @@
 //!   machine, and one on any other port nowhere. Nobody but a test, whose gate is on another port, gives it;
 //! - `--log` (since 0.12.200): the file the gate writes what it has to say to, behind what is in it. Without
 //!   it that goes to the standard output and error it was started with, which whoever starts it leads to the
-//!   same log; WMI can give it none (`crates/adb-gate-link/src/wmi.rs`).
+//!   same log; WMI can give it none (`crates/adb-gate-link/src/wmi.rs`);
+//! - `--not-after` (since 0.12.205): the moment past which the gate does not stand any more, in milliseconds
+//!   of the Unix time. Whoever has WMI start it waits for no longer and takes it for not started then, and a
+//!   gate that came later would end what stands on its port all the same. Without it the gate stands
+//!   whenever it comes, as one a person starts does.
 //!
 //! Or, alone, `--leave` with the port of a gate that stands: that one ends and starts no adb server any
 //! more, and this program stands nowhere.
@@ -44,6 +48,8 @@ pub(crate) struct Settings {
     pub(crate) check_device_registration: bool,
     pub(crate) known: Known,
     pub(crate) look_below: Option<PathBuf>,
+    /// In milliseconds of the Unix time.
+    pub(crate) not_after: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +90,7 @@ impl fmt::Display for ArgumentError {
 const LEAVE: &str = "--leave";
 const LOG: &str = "--log";
 
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 10] = [
     "--port",
     "--server-port",
     "--protected-adb",
@@ -93,6 +99,7 @@ const OPTIONS: [&str; 9] = [
     "--check-device-registration",
     "--look-below",
     LOG,
+    "--not-after",
     "--allow",
 ];
 
@@ -111,7 +118,7 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
     let (mut port, mut server_port, mut mode) = (None, None, None);
     let mut check_device_registration = None;
     let (mut adb, mut digest, mut listed) = (None, None, Vec::new());
-    let (mut look_below, mut log) = (None, None);
+    let (mut look_below, mut log, mut not_after) = (None, None, None);
     let mut first = true;
     while let Some(option) = arguments.next() {
         let option = option.to_string_lossy().into_owned();
@@ -145,6 +152,7 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
             "--look-below" => take(&mut look_below, full_path(&value)),
             // It is open already ([`log`]).
             LOG => take(&mut log, full_path(&value)),
+            "--not-after" => take(&mut not_after, value.parse().ok()),
             _ => listed_program(&value).map(|program| listed.push(program)),
         }
         .map_err(wrong)?;
@@ -174,6 +182,7 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
             listed,
         ),
         look_below,
+        not_after,
     }))
 }
 

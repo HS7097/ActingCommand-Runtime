@@ -9,8 +9,13 @@
 //!
 //! A hidden Windows PowerShell asks, with a script that is always the same: the command line and the
 //! folder travel in two variables of its environment.
+//!
+//! WMI may start the gate long after nobody waits for it any more. So the gate is told up to when somebody
+//! may (`--not-after`, since 0.12.205): as long as WMI has to answer, and then as long as a gate that was
+//! started has to (`keep`). One that comes past that moment ends by itself and touches nothing.
 
 use crate::codes::AdbGateTrouble;
+use crate::keep::START;
 use crate::words::Trouble;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, RawSource};
@@ -23,7 +28,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long WMI has to answer. A tick of the watchdog turns to the Runtime only after that.
 const ANSWER: Duration = Duration::from_secs(30);
@@ -44,8 +49,21 @@ const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
 /// Has WMI start `program` with `arguments` in `folder`: its process id, or the outcome of a gate that
 /// does not stand for that.
 pub(crate) fn start(program: &Path, arguments: &[OsString], folder: &Path) -> Result<u32, Outcome> {
-    let line = command_line(program, arguments);
+    // Read before the asking begins, so that the gate's time is over no later than the longest wait for it.
+    let line = command_line(program, &in_time(arguments, SystemTime::now()));
     process_id(program, &ask(program, &line, folder, ANSWER)?)
+}
+
+/// `arguments` of a gate that is asked for at `now`, and up to when it is to stand.
+fn in_time(arguments: &[OsString], now: SystemTime) -> Vec<OsString> {
+    let not_after = (now + ANSWER + START)
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    arguments
+        .iter()
+        .cloned()
+        .chain(["--not-after".into(), not_after.to_string().into()])
+        .collect()
 }
 
 /// The outcome of a gate WMI did not start, `why`.
@@ -93,7 +111,8 @@ fn ask(program: &Path, line: &OsStr, folder: &Path, limit: Duration) -> Result<O
                     .map_err(|error| unanswered().caused_by(failure(&error, IoOp::Read)));
             }
             Ok(None) if Instant::now() < until => thread::sleep(LOOK),
-            // WMI may start the gate all the same; the next look finds it then.
+            // WMI may have started the gate all the same, or do so yet, and the next look finds it then;
+            // one that comes later than [`START`] from here does not stand.
             Ok(None) => {
                 let late = unanswered().timeout_ms(limit);
                 return Err(match asks.kill().and_then(|()| asks.wait()) {
@@ -172,7 +191,7 @@ fn command_line(program: &Path, arguments: &[OsString]) -> OsString {
 
 #[cfg(test)]
 mod tests {
-    use super::{ask, command_line, process_id, start};
+    use super::{ask, command_line, in_time, process_id, start};
     use crate::codes::AdbGateTrouble;
     use actingcommand_contract::outcome::Outcome;
     use serde_json::json;
@@ -180,7 +199,7 @@ mod tests {
     use std::os::windows::process::ExitStatusExt;
     use std::path::Path;
     use std::process::{ExitStatus, Output};
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     #[track_caller]
     fn is_for(outcome: &Outcome, why: AdbGateTrouble) {
@@ -210,6 +229,18 @@ mod tests {
                 r#""a \"b\\\" c""#,
             ))
         );
+    }
+
+    // A gate that is asked for has its own options as they are, and behind them the moment forty seconds
+    // later, in milliseconds of the Unix time: the thirty WMI has to answer, and the ten whoever asked then
+    // waits for the gate.
+    #[test]
+    fn a_gate_is_told_how_long_whoever_asked_waits() {
+        let told = in_time(
+            &["--mode", "off"].map(OsString::from),
+            UNIX_EPOCH + Duration::from_millis(1_000_000),
+        );
+        assert_eq!(told, ["--mode", "off", "--not-after", "1040000"]);
     }
 
     // What WMI answers is told apart: the process it started, a start it refused, by its number, and no
