@@ -6453,3 +6453,10 @@ mod gate_468_s4c;
 #[cfg(test)]
 #[path = "sqlite/gate_285_m1.rs"]
 mod gate_285_m1;
+
+// Workflow #285 R2: each reader that wants every record, on a ledger some of whose records are
+// reclaimed (it goes on), lost (the code it always had) or recorded as reclaimed and stored all the
+// same; the formats; a ledger of format 2 from open to close.
+#[cfg(test)]
+#[path = "sqlite/gate_285_r2.rs"]
+mod gate_285_r2;

@@ -94,11 +94,11 @@ const _: () = assert!(SEGMENT_BYTES as u64 * 8 == SEGMENT_RECORDS);
 /// The domain of a row's tag.
 const TAG_DOMAIN: &str = "ledger-reclaimed-v1";
 
-// The statements; the gate holds each to the plan rule (`plan_check`).
 const READ_SEGMENT: &str = "SELECT segment,bits,records,rule_version,at_unix_ms,integrity_tag FROM ledger_reclaimed WHERE segment=?1";
 // Every row: one for each 65,536 sequences.
 const READ_SEGMENTS: &str = "SELECT segment,bits,records,rule_version,at_unix_ms,integrity_tag FROM ledger_reclaimed ORDER BY segment";
-const COUNT_STORED: &str =
+// Of an unreadable row's segment; the gate holds it to the plan rule (`plan_check`).
+pub(super) const COUNT_STORED: &str =
     "SELECT COUNT(*) FROM ledger_events NOT INDEXED WHERE sequence>=?1 AND sequence<=?2";
 
 /// What the table holds of one segment.
@@ -436,10 +436,3 @@ fn count_stored(
     };
     count.ok_or_else(|| mismatch("stored=invalid".to_owned()))
 }
-
-/// Tests: every statement a reader adds, for the plan check.
-#[cfg(test)]
-pub(super) const STATEMENTS: [&str; 3] = [READ_SEGMENT, READ_SEGMENTS, COUNT_STORED];
-/// Tests: the tables those statements read, which a new root does not have.
-#[cfg(test)]
-pub(super) const TABLES: &str = SCHEMA;

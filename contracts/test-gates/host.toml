@@ -2753,6 +2753,14 @@ tests = [
 ]
 incident = ["#285 S2"]
 
+# The OCR of a saved frame whose closed source ledger is without some records (#285 R2, since 0.12.206; contracts/ledger-observer.md section 11.12): with two records before the frame's and the one its declared prefix ends with reclaimed, the frame's three records are found by their sequences and the OCR completes; with the same records lost the source is refused with sequence_discontinuity and the host goes on
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_r2::r2_a_saved_frame_is_found_in_a_source_without_its_reclaimed_records",
+]
+incident = ["#285 R2"]
+
 # `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
 [[gate]]
 coverage = "Y"

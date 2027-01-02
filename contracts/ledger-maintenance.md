@@ -127,7 +127,8 @@ report has `status: "usage-sqlite"`, `activated: false` and two objects:
   key, the inclusive `first_sequence` and `last_sequence`, `sample_count` and the sum of
   their BLOB lengths (`sample_bytes`). An empty ledger has null endpoints and zero count
   and bytes. A missing sampled row, invalid length or read failure refuses the pass, with
-  no partial figures. No record contents, identities, keys or paths are reported; failures
+  no partial figures; a reclaimed record ([ledger-observer.md](ledger-observer.md) §11.12) is
+  only left out of the count and the sum. No record contents, identities, keys or paths are reported; failures
   keep registered names and links only, including on the developer line.
 
 This does not verify history or measure all record bytes. It inventories no materials,
@@ -227,7 +228,9 @@ the migrated prefix, the frame index rows, and the refusal of an unsettled evict
 S2b: it also compares the run index rows inside their extent with the verified records and fails
 on a difference (`ledger_index_mismatch` of `verify_ledger_run_facts`, with the sequence); it
 resets nothing, and a root without the run index is not compared
-([ledger-observer.md §11.9](ledger-observer.md)). `--frame-query`
+([ledger-observer.md §11.9](ledger-observer.md)). An imported prefix of which records were reclaimed
+(§11.12 there) has no identity left to compare: the receipt's `ledger` then says `"prefix_reclaimed":
+true`, which no other receipt has. `--frame-query`
 is `--full` with its check. The installer and `acsetup` never pass them.
 
 **On a large ledger `--full` is refused before the read** (#285 S2, since 0.12.205). When the main

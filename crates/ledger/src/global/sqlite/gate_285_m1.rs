@@ -92,7 +92,7 @@ fn record(ids: &IdentifierIssuer, before: u64) -> SanitizedEventDraft {
 }
 
 /// Appends `records` records, each a batch of its own. Each is committed at the next sequence.
-fn append(ledger: &GlobalLedger, records: u64) {
+pub(super) fn append(ledger: &GlobalLedger, records: u64) {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     for _ in 0..records {
         let before = head_of(ledger);
