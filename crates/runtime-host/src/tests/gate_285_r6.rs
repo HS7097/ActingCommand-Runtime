@@ -129,8 +129,12 @@ impl Bed {
         .expect("runtime host")
     }
 
+    /// The Runtime's clock moved to `minutes` after [`T0`]; the time it reads then, not how far it went,
+    /// which is what the helper answers.
     fn at(&self, minutes: u64) -> u64 {
-        advance_manual_clock_to(&self.clock, T0 + minutes * MINUTE_MS)
+        let unix_ms = T0 + minutes * MINUTE_MS;
+        advance_manual_clock_to(&self.clock, unix_ms);
+        unix_ms
     }
 
     /// One record of a new run of the application; the run and the record's sequence.
