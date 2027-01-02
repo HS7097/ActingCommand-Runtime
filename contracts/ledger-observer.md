@@ -928,7 +928,8 @@ CREATE TABLE ledger_index (
   or continued task therefore reads after a restart the failure state and the round it read
   before.
 - Derived on load for the instance store: `latest_observed` = the latest record's observation
-  time; tombstones = keys whose latest record is an invalidation (in memory at most 256 a scope,
+  time; tombstones = keys whose latest record is an invalidation (since 0.12.206 such a key can have an
+  active reading all the same, §11.5 step 2; in memory at most 256 a scope,
   the oldest written dropped first; after a tombstone rolls out, a resend of the same identity is
   still refused by `latest_observed` as
   `fact_observation_not_newer`, no longer `fact_source_snapshot_invalidated`); the input
@@ -961,7 +962,19 @@ CREATE TABLE ledger_index (
 ### 11.5 Start loading (AO-6)
 
 1. read `ledger_index` completely (rows = keys, bounded);
-2. read each `state` row's record by its `sequence` (point reads, bounded);
+2. read each `state` row's record by its `sequence` (point reads, bounded). Since 0.12.206 (Workflow
+   #285): where that is a `fact.invalidated`, a newer reading of the key can stand before it. A
+   publication takes effect before it is written, and a record another thread writes in between can end
+   the reading before it, whose `fact.invalidated` then follows the newer publication. Every publication
+   first writes each `fact.invalidated` that is due, so at most one of them lies between the record that
+   ended a reading and that reading's `fact.invalidated`, and mostly none does: only the last
+   `fact.published` between the two is looked at, or the last before the `fact.invalidated` where the
+   record that ended the reading was reclaimed. When it publishes the key under another snapshot, it is
+   loaded as well, or the `fact.invalidated` of that snapshot when one was written by then. Before an
+   adjustment's `fact.invalidated` (every one of an instance's `resource.*` or `inventory.*` key by a
+   `task.step_finished` passes for one) none is looked for: it is written when the run ends, so other
+   keys' publications often lie after the step it names, but none of its own key, for it is written only
+   while the reading it ends is the key's newest;
 3. check each: record key = row key and record hash = `value_sha256`; otherwise
    `ledger_tag_index_mismatch` (fatal: an invariant of persisted state is broken and would recur
    at every start);
@@ -972,7 +985,8 @@ CREATE TABLE ledger_index (
 6. report `ledger_tagged_state_loaded` (info; counts per source, records read, elapsed).
 
 Then both stores open a new lineage and G16 writes the base record (§12 step 7). The read volume
-equals index rows plus as many point reads, whatever the ledger's length (test AO6-a). The load
+equals index rows plus as many point reads, and a few more for a key whose record is a
+`fact.invalidated` no adjustment wrote (step 2), whatever the ledger's length (test AO6-a). The load
 time L that D2 needs (D2 A-7) is the end of step 7.
 
 | Situation | Code | Then |
@@ -1439,12 +1453,12 @@ read.
   - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
     to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
     one was made from. `facts_before_sequence` is the last sequence whose fact records
-    (`fact.published`, `fact.invalidated`) may have been reclaimed: of those through it the last
-    publication of each key and its last invalidation are sure to be there, every one after it is. NULL
-    when none was reclaimed. A reclaiming writes it in the transaction that takes the first of them out;
-    `reclaim-build` writes the plan's watermark itself, no one added to it or taken from it.
-    `reclaim-restore` leaves it where it is, whatever facts it writes back, until no record of any type
-    through it is missing: then it is NULL.
+    (`fact.published`, `fact.invalidated`) may have been reclaimed: of those through it each key's last
+    `fact.published` and its last `fact.invalidated` are always there, and every one after it is. What
+    reads the facts of such a ledger relies on it. NULL when none was reclaimed. A reclaiming writes it
+    in the transaction that takes the first of them out; `reclaim-build` writes the plan's watermark
+    itself, no one added to it or taken from it. `reclaim-restore` leaves it where it is, whatever facts
+    it writes back, until no record of any type through it is missing: then it is NULL.
 - **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
   set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
   were never recorded. No row and no bit: damage.

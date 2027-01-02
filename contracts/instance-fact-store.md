@@ -82,6 +82,11 @@ AO-3 implements the entry, the revisions and the gate order; AO-6 the start load
     active record, pending invalidations (a fact whose trigger came before the stop but whose
     `fact.invalidated` was not written) and position. A tombstone older than its key's latest
     record is no longer in memory; the State document's tombstone still refuses the snapshot.
+  - **A reading its forerunner's end was written after** (Workflow #285, since 0.12.206). The last record
+    of a key can be the `fact.invalidated` of an older reading, written after the publication of the
+    newer one (ledger-observer.md §11.5 step 2). The load finds that publication and has the newer
+    reading, as the replay does; before 0.12.206 a start lost it. In every other order the load gives
+    what it gave.
 - The projection below reads the store at the evaluation's revision pair instead of a
   `ledger_position` (AO-4; the `input_ledger_position` member of the dispatch intent follows
   [the v0.12.0 plan](v012-register.md)).
@@ -207,17 +212,22 @@ The facts at a ledger position are replayed from the records that change one: th
 input results and the records of each type a published fact lists in `invalidate_on`, each read by its
 type. In a ledger that has every record the answer is the one a replay of all of them gives, and a
 `fact.invalidated` no earlier record accounts for stops the Runtime as before. A ledger with reclaimed
-records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trigger or a publication:
+records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trigger or a publication, but
+of the fact records through `facts_before_sequence` each key's last `fact.published` and its last
+`fact.invalidated` are always there, and every one after it is:
 
 - A `fact.invalidated` stands for itself: it drops the record it names, whether its trigger is there
-  or not. Through `facts_before_sequence` the publication it names may be gone. The key then has no
-  reading, unless another record of it is active that is known to be the newer one: published after
-  the trigger, or with nothing reclaimed between it and the `fact.invalidated`.
-- A snapshot that was replaced can be published again. Where the earlier of two publications of one
+  or not. Through `facts_before_sequence` the publication it names may be gone. Another record of its
+  key stays active: the key's last `fact.published` is there, so from `facts_before_sequence` on the
+  active one is the newer reading, whatever else was reclaimed. While `facts_before_sequence` is NULL no
+  publication is gone, and a `fact.invalidated` of a record that was neither active nor dropped or
+  replaced before stops the Runtime as in a ledger with every record.
+- A snapshot that was replaced can be published again. Where the later of two publications of one
   snapshot lies through `facts_before_sequence`, the record between them may be gone: the later one
   replaces the earlier, also one that a trigger has dropped meanwhile, and a `fact.invalidated` of the
-  later one, when that is gone too, drops the earlier. Anywhere else such a pair stops the Runtime as
-  before.
+  later one, when that is gone too, drops the earlier. After it such a pair stops the Runtime as
+  before, however old the earlier of the two is, and so does a snapshot published after the trigger
+  that dropped it.
 - A record still active at the position is looked up by its State tombstone when it lists any type but
   the two input results, whether that type can be reclaimed today or not. Had its trigger come by then,
   and only the `fact.invalidated` later, it is dropped. That is told by the trigger where it is there,
@@ -229,9 +239,11 @@ records ([ledger-observer.md](ledger-observer.md) §11.12) may be without a trig
   trigger of such a record is gone and nothing says on which side of the position it lay. A trigger
   that is neither there nor reclaimed was lost: that is damage, and the position is refused
   `sequence_discontinuity`. Only what asked is refused; no reading is guessed, and the Runtime goes on.
+  A record lost right before one that is read here, as a trigger before its own `fact.invalidated`,
+  is found by that read first, which stops the Runtime as it does in every ledger.
 
-The start's load needs nothing that is reclaimed: the latest record of each key is always kept, and so
-is the `fact.invalidated` of every State tombstone.
+The start's load needs nothing that is reclaimed: each key's last `fact.published` and its last
+`fact.invalidated` are always there, and so is the `fact.invalidated` of every State tombstone.
 
 ## Policy instance facts
 

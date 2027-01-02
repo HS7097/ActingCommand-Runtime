@@ -44,7 +44,7 @@ const FIRST_OF_RUN: &str = "SELECT sequence FROM ledger_links INDEXED BY ledger_
 const LAST_OF_RUN: &str = "SELECT sequence FROM ledger_links INDEXED BY ledger_links_run WHERE run_id=?1 ORDER BY sequence DESC LIMIT 1";
 const INSTANCE_OF_RUN: &str = "SELECT instance_id FROM ledger_links INDEXED BY ledger_links_run WHERE run_id=?1 AND instance_id IS NOT NULL ORDER BY sequence LIMIT 1";
 // The event id is unique: its own index has the sequence.
-const RECORD_OF_EVENT: &str = "SELECT sequence FROM ledger_events WHERE event_id=?1";
+pub(super) const RECORD_OF_EVENT: &str = "SELECT sequence FROM ledger_events WHERE event_id=?1";
 // The one row of a table that only a ledger with reclaimed records has.
 const FACTS_KEPT_FROM: &str =
     "SELECT facts_before_sequence FROM ledger_reclaim_state WHERE singleton=1";
@@ -206,7 +206,7 @@ pub(super) fn run_span_on(
 }
 
 /// The first column of the first row `sql` selects.
-fn first_value(
+pub(super) fn first_value(
     connection: &Connection,
     sql: &str,
     values: &[SqlValue],
@@ -219,7 +219,7 @@ fn first_value(
 }
 
 /// The sequence a statement gave, if it gave a row.
-fn sequence(value: Option<SqlValue>) -> GlobalLedgerResult<Option<u64>> {
+pub(super) fn sequence(value: Option<SqlValue>) -> GlobalLedgerResult<Option<u64>> {
     match value {
         Some(SqlValue::Integer(value)) => Ok(Some(decode(value))),
         None => Ok(None),

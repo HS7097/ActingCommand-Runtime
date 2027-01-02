@@ -9,12 +9,16 @@
 // - (b) on which side of a position a record lies: a stored one by its own sequence, in both formats; a
 //   reclaimed one where only one side has reclaimed records, across segments too; where both have some
 //   and where a row that cannot be trusted stands for one of them, as little as is known is said; where
-//   neither has any the record was lost, a failed read, not fatal, with the code of that damage.
+//   neither has any the record was lost, a failed read, not fatal, with the code of that damage;
+// - (c) the statement by which a start finds the publication that stands before the latest record of a
+//   fact (§11.5 step 2) goes by the type index between its two bounds, without a sort.
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep. In tests a segment is 64 records.
 
 use super::gate_285_m1::append;
 use super::gate_468_s1::{doctor, formal_root};
+use super::plan_check::check_plan;
+use super::tagged::LAST_BETWEEN;
 use super::usage_tally::SEGMENT_RECORDS;
 use super::*;
 use crate::global::{
@@ -122,4 +126,14 @@ fn r3_b_a_record_lies_on_the_side_its_sequence_or_the_reclaimed_ones_tell() {
     assert_eq!(side(&ledger, 150, (100, 160), 120), After);
     assert_eq!(side(&ledger, 150, (100, 160), 155), Unknown);
     ledger.close().expect("close the writer");
+}
+
+#[test]
+fn r3_c_the_last_record_of_a_type_between_two_is_found_by_the_type_index() {
+    let check = check_plan(LAST_BETWEEN);
+    assert!(check.violations.is_empty(), "{check:?}");
+    assert!(
+        check.plan.iter().all(|step| step.starts_with("SEARCH ")),
+        "{check:?}"
+    );
 }

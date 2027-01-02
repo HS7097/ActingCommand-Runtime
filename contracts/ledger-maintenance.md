@@ -355,7 +355,7 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `kept_frame` | Of a run with a frame below `kept`, the steps and what is at Warning or above, and every record that names the frame. |
 | `lab` | What the Lab wrote. |
 | `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
-| `fact` | Of each key the last `fact.published`, whatever follows it, and the last `fact.invalidated` as of the steps' cutoff, each by its sequence; every one after the cutoff; and one that names a stored file. Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
+| `fact` | Each key's last `fact.published` and its last `fact.invalidated` as of the steps' cutoff, each by its sequence and whatever follows it; every one after the cutoff; and one that names a stored file. What reads the facts afterwards relies on it ([ledger-observer.md](ledger-observer.md) §11.12, `facts_before_sequence`). Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
 | `held` | What a person marked: every record of a run that is held or reaches into a range that is held, and every record of that range, by the Runtime's fact `host.ledger_holds` in the database and the request's `holds_file`. A mark that says neither a run nor a range refuses the plan. |
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 
@@ -381,7 +381,8 @@ but the owners' of the latest starts and the head's place in the chain.
 `rule_version` in `plan.json` says by which rules it was made. A build carries out plans of its own
 version alone: a plan of another is refused (`ledger_reclaim_plan_mismatch`, `field` `/plan/rule_version`),
 so what an earlier build let go has to be planned again. 2: the line of `time_out_of_order` and the marks;
-3: `fact` keeps both the latest publication and the latest invalidation of a key.
+3: `fact` keeps each key's last `fact.published` and its last `fact.invalidated`, not the later of the two
+alone.
 
 ## A database without the reclaimed records (since 0.12.206)
 
@@ -478,6 +479,28 @@ checks_not_passed=<words or none>`; the lines after it are of `pass=wait`. Ctrl+
 pass, answers with what was found, `structure_sound` among the ones not passed. A comparison that broke off
 has in its developer line what the check of the structure had found, and that the folder can be compared
 again.
+
+**What a rehearsal looks at besides.** No check starts a Runtime on the new database. So on a copy, before
+any database is put in the place of a root's own:
+
+1. Start a Runtime once on the unchanged copy and once on a copy with the new database in place of the
+   old, and compare the instance facts one by one: the active ones, the ended ones, those whose
+   `fact.invalidated` is still to be written, and when each was last observed; above all the keys whose
+   last record is a `fact.invalidated`. **This is never left out**, `start_reads_present` or not. Where
+   what ended a reading was reclaimed, a start looks at the last `fact.published` before its
+   `fact.invalidated` ([ledger-observer.md](ledger-observer.md) §11.5 step 2), and that no older reading of
+   the key passes for a newer one then rests on the publication which that `fact.invalidated` names being
+   there still. The log of a start on the unchanged copy cannot tell: what ended the reading is still
+   there, so that start does not read this publication, and only the facts the two starts load show whether
+   it is missing.
+2. Count the keys whose last record is a `fact.invalidated`, and those of them where the record that ended
+   the reading is among the plan's. For each of these, see that the publication its `fact.invalidated`
+   names is in the new database.
+3. Read `fact_store_ms` in the `actingd startup_recovery` line of both starts, each of them cold. It has to
+   lie well below `ledger_observer.read_budget_ms` (1,000 by default): the facts are read as one command
+   under that budget, and a start that spends it fails with `fact_store_recovery_failed`.
+4. Compare the facts at `facts_before_sequence` and at some positions after it. At the position before it
+   the new database answers `fact_history_reclaimed`, and its Runtime goes on.
 
 **`build.json`** is the last thing written: `{"schema": "actingcommand.ledger-reclaim-build.v1", "qualified":
 true, "build_sha256", "build"}`, `build_sha256` the digest of the member `build` as compact JSON. `build` has
