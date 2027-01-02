@@ -29,7 +29,7 @@ use super::journal::{self, Operation, StepKind, StepState};
 use super::lock::WriterLock;
 use super::place::{self, UndoneScheduling};
 use super::plan::{self, PlanInputs, PlanKind};
-use super::state::{self, CurrentState, OperationKind, Paths};
+use super::state::{self, CurrentState, KindLocation, OperationKind, Paths};
 use super::update::{self, SwapIntent};
 use super::{Answer, FlagLists, Flags};
 use crate::cli_line;
