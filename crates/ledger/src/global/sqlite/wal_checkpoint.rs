@@ -31,6 +31,9 @@
 //! - **While that check reads a table** (since 0.12.200) its snapshot holds the log, which is no
 //!   trouble of the copy: the limit the log is watched against is then the check's own,
 //!   `ledger_observer.scrub_whole_file_check_wal_limit_bytes`.
+//! - **How fast the log grows** ([`Growth`], since 0.12.205) is measured at each copy when
+//!   `ledger_observer.scrub_table_check_estimate_window_ms` names a time, and not at all by default:
+//!   what commits added to the log over that time, for the scrub's estimate before each table.
 //! - **The close** ends the thread after the writer and gives the shared connection its level back;
 //!   the last connection to close copies what is left and removes the log, as before. A thread that
 //!   does not end within the close bound (`ledger_observer.close_timeout_ms`) is left behind, and
@@ -51,6 +54,7 @@ use actingcommand_runtime_database::{
     WalCheckpointer, WalCopy,
 };
 use rusqlite::InterruptHandle;
+use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -63,6 +67,8 @@ use std::time::Duration;
 const MAX_COPIES: usize = 8;
 /// The log's length was not measured by a round: its file's length stands for it.
 const UNMEASURED: u64 = u64::MAX;
+/// The times a window of the log's growth is kept at, about.
+const GROWTH_POINTS: u64 = 60;
 
 const fn operation() -> Location {
     LedgerLocation::LedgerWalCheckpoint.location()
@@ -81,6 +87,8 @@ pub struct LedgerWalPolicy {
     limit_bytes: u64,
     check_limit_bytes: u64,
     over_limit_ms: u64,
+    /// Since 0.12.205: over how long the log's growth is measured; 0: it is not.
+    growth_window_ms: u64,
     clock: Arc<dyn LedgerScrubClock>,
 }
 
@@ -92,6 +100,7 @@ impl fmt::Debug for LedgerWalPolicy {
             .field("limit_bytes", &self.limit_bytes)
             .field("check_limit_bytes", &self.check_limit_bytes)
             .field("over_limit_ms", &self.over_limit_ms)
+            .field("growth_window_ms", &self.growth_window_ms)
             .finish()
     }
 }
@@ -112,6 +121,7 @@ impl LedgerWalPolicy {
             limit_bytes,
             check_limit_bytes: limit_bytes,
             over_limit_ms,
+            growth_window_ms: 0,
             clock: process_clock(),
         })
     }
@@ -125,6 +135,14 @@ impl LedgerWalPolicy {
         }
         self.check_limit_bytes = check_limit_bytes;
         Ok(self)
+    }
+
+    /// Since 0.12.205: how fast the log grows is measured over the latest `window_ms`
+    /// (`ledger_observer.scrub_table_check_estimate_window_ms`), and the scrub estimates from it
+    /// before each table whether the log holds out for it. 0, as without it: neither is done.
+    pub fn with_growth_window_ms(mut self, window_ms: u64) -> Self {
+        self.growth_window_ms = window_ms;
+        self
     }
 
     /// The clock the rounds are paced on (a test drives its own, never the scrub's).
@@ -151,6 +169,116 @@ pub(super) struct WalOverLimit {
     pub(super) limit: u64,
 }
 
+/// What commits added to the log, and over how long, at least a millisecond.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LogGrowth {
+    pub(super) bytes: u64,
+    pub(super) over_ms: u64,
+}
+
+/// Why nothing is known of the log's growth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum GrowthUnknown {
+    /// The copy has not seen the log at two times yet, or does not run.
+    Unmeasured,
+    /// The log's file could not be read at the latest copy.
+    Unreadable { developer: String },
+}
+
+impl fmt::Display for GrowthUnknown {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unmeasured => formatter.write_str("unmeasured"),
+            Self::Unreadable { developer } => write!(formatter, "unreadable ({developer})"),
+        }
+    }
+}
+
+/// Since 0.12.205: what commits added to the log over the latest `window_ms`, or since the first copy
+/// while that is shorter. The log's length alone does not say it: a log that is copied whole starts
+/// again at the next commit, so a length is compared with the one before only within one stretch of
+/// the log ([`RuntimeDatabase::wal_generation`]), and the first length of a new stretch was all added
+/// since. What a process before this one left in the log is not counted.
+struct Growth {
+    window_ms: u64,
+    /// The stretch of the log the latest copy saw, and its length.
+    seen: Option<(Option<u32>, u64)>,
+    /// All that was added since the first copy.
+    added: u64,
+    /// `added` at some times of the window, oldest first; the first is from its beginning or before.
+    points: VecDeque<(u64, u64)>,
+    /// The same at the latest copy.
+    latest: Option<(u64, u64)>,
+    unreadable: Option<String>,
+}
+
+impl Growth {
+    const fn new(window_ms: u64) -> Self {
+        Self {
+            window_ms,
+            seen: None,
+            added: 0,
+            points: VecDeque::new(),
+            latest: None,
+            unreadable: None,
+        }
+    }
+
+    /// A copy at `now_ms` left the log of `bytes` in the stretch `generation`. One whose stretch
+    /// cannot be read starts the measure anew, for what was added meanwhile is not known.
+    fn saw(&mut self, now_ms: u64, generation: &RuntimeDatabaseResult<Option<u32>>, bytes: u64) {
+        let generation = match generation {
+            Ok(generation) => *generation,
+            Err(error) => {
+                *self = Self {
+                    unreadable: Some(error.to_string()),
+                    ..Self::new(self.window_ms)
+                };
+                return;
+            }
+        };
+        self.unreadable = None;
+        let added = match self.seen {
+            None => 0,
+            Some((before, length)) if before == generation && bytes >= length => bytes - length,
+            Some(_) => bytes,
+        };
+        self.seen = Some((generation, bytes));
+        self.added = self.added.saturating_add(added);
+        self.latest = Some((now_ms, self.added));
+        let step_ms = self.window_ms / GROWTH_POINTS;
+        if self
+            .points
+            .back()
+            .is_none_or(|(at, _)| now_ms.saturating_sub(*at) >= step_ms.max(1))
+        {
+            self.points.push_back((now_ms, self.added));
+        }
+        while self
+            .points
+            .get(1)
+            .is_some_and(|(at, _)| at.saturating_add(self.window_ms) <= now_ms)
+        {
+            self.points.pop_front();
+        }
+    }
+
+    fn rate(&self) -> Result<LogGrowth, GrowthUnknown> {
+        if let Some(developer) = &self.unreadable {
+            return Err(GrowthUnknown::Unreadable {
+                developer: developer.clone(),
+            });
+        }
+        match (self.points.front(), self.latest) {
+            (Some((from, before)), Some((until, added))) if until > *from => Ok(LogGrowth {
+                bytes: added.saturating_sub(*before),
+                over_ms: until - from,
+            }),
+            _ => Err(GrowthUnknown::Unmeasured),
+        }
+    }
+}
+
 /// What the thread, the scrub and the ledger share.
 pub(in crate::global) struct WalShared {
     database: Arc<RuntimeDatabase>,
@@ -165,6 +293,8 @@ pub(in crate::global) struct WalShared {
     copied_back: AtomicBool,
     /// Since 0.12.200: the scrub's whole-file check reads a table, whose snapshot holds the log.
     check_reads: AtomicBool,
+    /// Since 0.12.205: how fast the log grows; `None`: the policy names no window for it.
+    growth: Option<Mutex<Growth>>,
     /// The interrupt of the thread's connection while a round copies.
     interrupt: Mutex<Option<InterruptHandle>>,
     reports: Mutex<Vec<LedgerStorageReport>>,
@@ -179,9 +309,12 @@ impl WalShared {
         policy: LedgerWalPolicy,
         database: Arc<RuntimeDatabase>,
     ) -> Arc<Self> {
+        let growth =
+            (policy.growth_window_ms > 0).then(|| Mutex::new(Growth::new(policy.growth_window_ms)));
         Arc::new(Self {
             database,
             policy,
+            growth,
             stop: LedgerScrubStop::new(),
             ended: LedgerScrubStop::new(),
             bytes: AtomicU64::new(UNMEASURED),
@@ -195,7 +328,7 @@ impl WalShared {
     /// The log's length as the latest round measured it, 0 once it is copied whole and no commit has
     /// touched it since. Without a round (none has run yet, the thread did not start, or it ended) the
     /// log's file is measured, which is never shorter; `None` when that cannot be read.
-    fn length(&self) -> Option<u64> {
+    pub(super) fn length(&self) -> Option<u64> {
         match self.bytes.load(Ordering::Relaxed) {
             UNMEASURED => self.database.wal_file_bytes(operation()).ok(),
             bytes => Some(bytes),
@@ -247,6 +380,33 @@ impl WalShared {
     /// How long a log over its limit goes unsaid (`ledger_observer.wal_over_limit_ms`).
     pub(super) fn over_limit_ms(&self) -> u64 {
         self.policy.over_limit_ms
+    }
+
+    /// The log's limit while the whole-file check reads a table
+    /// (`ledger_observer.scrub_whole_file_check_wal_limit_bytes`).
+    pub(super) fn check_limit_bytes(&self) -> u64 {
+        self.policy.check_limit_bytes
+    }
+
+    /// Since 0.12.205: whether the log's growth is measured at all.
+    pub(super) fn measures_growth(&self) -> bool {
+        self.growth.is_some()
+    }
+
+    /// Since 0.12.205: how fast commits lengthened the log lately.
+    pub(super) fn growth(&self) -> Result<LogGrowth, GrowthUnknown> {
+        self.growth
+            .as_ref()
+            .map_or(Err(GrowthUnknown::Unmeasured), |growth| lock(growth).rate())
+    }
+
+    /// Takes the log as a copy left it into the measure of its growth.
+    fn copy_seen(&self, copy: WalCopy) {
+        if let Some(growth) = &self.growth {
+            let generation = self.database.wal_generation(operation());
+            let now_ms = self.policy.clock.now_ms();
+            lock(growth).saw(now_ms, &generation, copy.wal_bytes());
+        }
     }
 
     /// Sets whether the shared connection's commits copy the log; waits for that connection.
@@ -560,6 +720,7 @@ fn catch_up(
         let Some(copy) = checkpointer.copy(operation())? else {
             break;
         };
+        shared.copy_seen(copy);
         let nothing_new = latest.is_some_and(|before| copy.wal_frames() <= before.wal_frames());
         latest = Some(copy);
         if nothing_new || copy.copied_frames() < copy.wal_frames() {

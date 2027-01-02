@@ -31,6 +31,13 @@
 //! - **The read budget** estimates the bytes read by the check from page cache misses on this
 //!   connection, not from VM steps. It is shared across tables. Low memory or an unavailable
 //!   budget ends this attempt, leaving unfinished tables in place until a later pass.
+//! - **The estimate** ([`forecast`], since 0.12.205, off by default): before a table is read, whether
+//!   the log stays within that limit until it is. A table for which it does not is not begun, which
+//!   is said as `ledger_check_table_not_begun` (info) with what was estimated; the others are read,
+//!   and that one is estimated again at the end of the next pass.
+//! - **A table put off again and again** (since 0.12.205), for the log, for a resource or not begun, is
+//!   `ledger_check_table_deferred` (warning) at each `ledger_observer.scrub_table_check_deferrals_warn`
+//!   times in a row, over restarts, until it is found sound.
 //! - **The log's limit** while a table is read is
 //!   `ledger_observer.scrub_whole_file_check_wal_limit_bytes`. A log past
 //!   `ledger_observer.wal_limit_bytes` within it is said once for the table, as
@@ -86,12 +93,15 @@
 //! row's hash.
 
 mod budget;
+mod forecast;
 mod progress;
 
+pub use budget::LedgerTableCheckLimits;
 pub use progress::LedgerScrubProgressPolicy;
 
 use budget::{Before, Budget, HookFailure, Pressure};
-use progress::Progress;
+use forecast::{Forecast, Forecasts, Judged};
+use progress::{Deferrals, Progress};
 
 use super::run_facts::{self, DerivedFact, RunFactsShared};
 use super::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy, WalOverLimit, WalShared};
@@ -124,6 +134,9 @@ const DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS: u64 = 86_400_000;
 /// Maximum progress-handler interval for stop, log and budget checks. SQLite VM steps
 /// are not a byte count; some page reads occur between calls to the handler.
 const WHOLE_FILE_CHECK_STEPS: c_int = 1_000;
+/// How often in a row a table is put off before that is said, of a policy that names none, the
+/// default of `ledger_observer.scrub_table_check_deferrals_warn`.
+const DEFAULT_DEFERRALS_WARN: u64 = 3;
 /// A long pass may have used its entire start interval. A resource refusal must not then
 /// send the next pass straight back into the same table.
 const RESOURCE_RETRY_MS: u64 = 60_000;
@@ -138,6 +151,8 @@ pub struct LedgerScrubPolicy {
     chunk_rows: usize,
     pass_interval_ms: u64,
     whole_file_check_interval_ms: u64,
+    table_check: LedgerTableCheckLimits,
+    deferrals_warn: u64,
     wal: Option<LedgerWalPolicy>,
     progress: Option<LedgerScrubProgressPolicy>,
     clock: Arc<dyn LedgerScrubClock>,
@@ -154,6 +169,8 @@ impl fmt::Debug for LedgerScrubPolicy {
                 "whole_file_check_interval_ms",
                 &self.whole_file_check_interval_ms,
             )
+            .field("table_check", &self.table_check)
+            .field("deferrals_warn", &self.deferrals_warn)
             .field("wal", &self.wal)
             .field("progress", &self.progress)
             .finish()
@@ -180,6 +197,8 @@ impl LedgerScrubPolicy {
             chunk_rows,
             pass_interval_ms,
             whole_file_check_interval_ms: DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS,
+            table_check: LedgerTableCheckLimits::default(),
+            deferrals_warn: DEFAULT_DEFERRALS_WARN,
             wal: None,
             progress: None,
             clock: Arc::new(ProcessScrubClock {
@@ -199,6 +218,31 @@ impl LedgerScrubPolicy {
             return Err(invalid_config());
         }
         self.whole_file_check_interval_ms = interval_ms;
+        Ok(self)
+    }
+
+    /// Since 0.12.205: how fast the check of a table reads and when low memory makes it yield
+    /// (`ledger_observer.scrub_table_check_*`); limits no check can go on within are
+    /// `invalid_ledger_config`.
+    pub fn with_table_check_limits(
+        mut self,
+        limits: LedgerTableCheckLimits,
+    ) -> GlobalLedgerResult<Self> {
+        if !limits.hold_together() {
+            return Err(invalid_config());
+        }
+        self.table_check = limits;
+        Ok(self)
+    }
+
+    /// Since 0.12.205: a table put off or not begun this often in a row is said
+    /// (`ledger_observer.scrub_table_check_deferrals_warn`), and again each time as often once more;
+    /// at least 2, for it is not said each time. Any less is `invalid_ledger_config`.
+    pub fn with_deferrals_warn(mut self, times: u64) -> GlobalLedgerResult<Self> {
+        if times < 2 {
+            return Err(invalid_config());
+        }
+        self.deferrals_warn = times;
         Ok(self)
     }
 
@@ -360,6 +404,9 @@ struct ScrubShared {
     run_facts: Option<Arc<RunFactsShared>>,
     /// `ledger_observer.scrub_whole_file_check_interval_ms`.
     whole_file_check_interval_ms: u64,
+    /// Since 0.12.205: `ledger_observer.scrub_table_check_*`.
+    table_check: LedgerTableCheckLimits,
+    deferrals_warn: u64,
     /// The write-ahead log's length and limit, which the whole-file check watches; `None` for a
     /// writer that copies its log at its commits.
     wal: Option<Arc<WalShared>>,
@@ -409,6 +456,8 @@ impl ScrubThread {
             frame_refs_finding: Mutex::new(None),
             run_facts,
             whole_file_check_interval_ms: policy.whole_file_check_interval_ms,
+            table_check: policy.table_check,
+            deferrals_warn: policy.deferrals_warn,
             wal,
             reports: Mutex::new(Vec::new()),
             progress: policy.progress,
@@ -575,8 +624,12 @@ fn passes(
         left: progress
             .as_ref()
             .map_or_else(Vec::new, Progress::tables_left),
+        deferrals: progress
+            .as_ref()
+            .map_or_else(Deferrals::default, Progress::deferrals),
         long_log_said: Vec::new(),
-        budget: Budget::default(),
+        budget: Budget::new(shared.table_check),
+        forecasts: Forecasts::default(),
     };
     loop {
         wait_for_pass(shared, progress.as_mut(), due);
@@ -881,10 +934,35 @@ struct WholeFileCheck {
     /// The tables of the round that are not yet found sound, the next to be read first; empty before
     /// the round's first table and after its last.
     left: Vec<String>,
+    /// Since 0.12.205: how often in a row each of them was put off or not begun, over restarts too.
+    deferrals: Deferrals,
     /// Those of them of which a log past its ordinary limit was said in this round.
     long_log_said: Vec<String>,
     /// Owned by this scrub alone. Neither a new table nor its fresh connection mints a burst.
     budget: Budget,
+    /// Since 0.12.205: what is known of how long the tables take to read.
+    forecasts: Forecasts,
+}
+
+impl WholeFileCheck {
+    /// `table` is put off or not begun once more: how often in a row it is now, which the next record
+    /// of the scrub's progress carries.
+    fn put_off(&mut self, table: &str, progress: Option<&mut Progress>) -> u64 {
+        let times = self.deferrals.put_off(table);
+        if let Some(progress) = progress {
+            progress.keep_deferrals(&self.deferrals);
+        }
+        times
+    }
+
+    /// The first of the tables left is found sound.
+    fn found_sound(&mut self, table: &str, progress: Option<&mut Progress>) {
+        self.left.remove(0);
+        self.deferrals.found_sound(table);
+        if let Some(progress) = progress {
+            progress.keep_deferrals(&self.deferrals);
+        }
+    }
 }
 
 /// The whole-file check on the pass's connection, when it is due: the tables its round has left (all
@@ -893,10 +971,11 @@ struct WholeFileCheck {
 /// the log stopped goes behind the others, which are read all the same, and stays for the next
 /// pass's end; a log that is not copied back leaves all that remain to it, in the order they have.
 /// So only a table whose statement began goes behind the others, and each comes to be the first,
-/// whichever of them the log stops at every pass. The round has ended once no table is left, and the
-/// next is due an interval after this part of it began. A table dropped since the round began is left
-/// out, and one created since is read from the next round on. Since 0.12.196 `progress` records how
-/// far it is.
+/// whichever of them the log stops at every pass. Since 0.12.205 one that is not begun for what the log
+/// would become goes behind them too, and keeps none from its turn ([`forecast`]). The round has ended
+/// once no table is left, and the next is due an interval after this part of it began. A table dropped
+/// since the round began is left out, and one created since is read from the next round on. Since
+/// 0.12.196 `progress` records how far it is.
 fn whole_file_check(
     shared: &Arc<ScrubShared>,
     connection: &Connection,
@@ -917,38 +996,76 @@ fn whole_file_check(
         check.left = tables;
     } else {
         check.left.retain(|table| tables.contains(table));
+        check.deferrals.keep(&check.left);
     }
+    check.forecasts.begin();
     for others in (0..check.left.len()).rev() {
         let waited_from = clock.now_ms();
         let not_copied_back = wait_for_log(shared);
         if shared.stop.is_raised() {
             return Ok(());
         }
+        let table = check.left[0].clone();
         if let Some(log) = not_copied_back {
             // The first of them did not begin, so it stays the first.
-            put_off(
+            let times = check.put_off(&table, progress.as_deref_mut());
+            let why = put_off(
                 shared,
                 &check.left,
-                &check.left[0],
+                &table,
                 log,
                 waited_from,
                 false,
                 progress,
             );
+            say_deferrals(shared, &check.left, &table, times, why);
             return Ok(());
         }
+        // Since 0.12.205: a table the log does not hold out for is not begun, and so holds no
+        // snapshot; the others have their turn.
+        let judged = match check.forecasts.of(shared, connection, &table) {
+            Ok(judged) => judged,
+            Err(error) if error.is_sqlite_interrupt() && shared.stop.is_raised() => return Ok(()),
+            Err(error) => return Err(in_scrub(error.into())),
+        };
+        if let Judged::Known(forecast) = &judged
+            && !forecast.holds_out()
+        {
+            check.left.rotate_left(1);
+            let times = check.put_off(&table, progress.as_deref_mut());
+            let why = not_begun(
+                shared,
+                &check.left,
+                &table,
+                forecast,
+                others > 0,
+                progress.as_deref_mut(),
+            );
+            say_deferrals(shared, &check.left, &table, times, why);
+            continue;
+        }
+        say_forecast(shared, &check.left, &table, &judged, progress.as_deref());
         if let Some(progress) = progress.as_deref_mut() {
             progress.table_begins(shared, &check.left);
         }
         let began = clock.now_ms();
-        let table = check.left[0].clone();
+        let read_before = check.budget.read_bytes();
         let (read, warnings) = check_table(shared, connection, check, progress.as_deref());
         let yield_now = warnings.iter().any(Option::is_some);
         let goes_on = others > 0 && !yield_now;
         let elapsed_ms = clock.now_ms().saturating_sub(began);
+        if matches!(
+            read,
+            Ok(TableRead::Sound | TableRead::Log { started: true, .. })
+        ) {
+            let read_bytes = check.budget.read_bytes().saturating_sub(read_before);
+            check.forecasts.table_read(&table, read_bytes, elapsed_ms);
+        }
+        // How often in a row the table is put off now, if it is, and what put it off.
+        let (mut times, mut why) = (None, None);
         match &read {
             Ok(TableRead::Sound) => {
-                check.left.remove(0);
+                check.found_sound(&table, progress.as_deref_mut());
                 if let Some(progress) = progress.as_deref_mut() {
                     progress.table_ended(shared, &table, &check.left, goes_on, elapsed_ms);
                 }
@@ -957,7 +1074,8 @@ fn whole_file_check(
                 if *started {
                     check.left.rotate_left(1);
                 }
-                put_off(
+                times = Some(check.put_off(&table, progress.as_deref_mut()));
+                why = Some(put_off(
                     shared,
                     &check.left,
                     &table,
@@ -965,9 +1083,12 @@ fn whole_file_check(
                     began,
                     *started && goes_on,
                     progress.as_deref_mut(),
-                );
+                ));
             }
-            Ok(TableRead::Pressure | TableRead::Closing) | Err(_) => {}
+            Ok(TableRead::Pressure) => {
+                times = Some(check.put_off(&table, progress.as_deref_mut()));
+            }
+            Ok(TableRead::Closing) | Err(_) => {}
         }
         // The snapshot has ended. A late accounting or priority failure is separate
         // from the result: preserve a verified table as well as any actual SQL failure.
@@ -979,8 +1100,12 @@ fn whole_file_check(
                 progress.tables_waiting(shared);
             }
             for warning in warnings.into_iter().flatten() {
-                report_pressure(shared, &check.left, &table, elapsed_ms, warning);
+                let said = report_pressure(shared, &check.left, &table, elapsed_ms, warning);
+                why.get_or_insert(said);
             }
+        }
+        if let (Some(times), Some(why)) = (times, why) {
+            say_deferrals(shared, &check.left, &table, times, why);
         }
         if matches!(
             read?,
@@ -1177,13 +1302,14 @@ fn hook_failure(hook: HookFailure) -> GlobalLedgerError {
 }
 
 /// Resource warnings describe this attempt alone. Only progress records carry resume state.
+/// The warning it said.
 fn report_pressure(
     shared: &ScrubShared,
     left: &[String],
     table: &str,
     elapsed_ms: u64,
     pressure: Pressure,
-) {
+) -> Outcome {
     let (outcome, detail) = match pressure {
         Pressure::MemoryLow {
             actual_bytes,
@@ -1210,7 +1336,104 @@ fn report_pressure(
         "{detail} elapsed_ms={elapsed_ms} table={table} tables_left={}",
         left.join(",")
     );
+    lock(&shared.reports).push(LedgerStorageReport {
+        outcome: outcome.clone(),
+        developer,
+    });
+    outcome
+}
+
+/// `ledger_check_table_deferred`, once `table` was put off or not begun as often in a row as
+/// `ledger_observer.scrub_table_check_deferrals_warn` says and each time as often once more, with
+/// `why` it was the latest time. Each deferral has a word of its own; this one says that they do not
+/// end. It carries no progress of the scrub, as no warning about a resource does.
+fn say_deferrals(shared: &ScrubShared, left: &[String], table: &str, times: u64, why: Outcome) {
+    if !times.is_multiple_of(shared.deferrals_warn) {
+        return;
+    }
+    let developer = format!(
+        "table={table} deferrals={times} warn_after={} cause={} tables_left={}",
+        shared.deferrals_warn,
+        why.code(),
+        left.join(",")
+    );
+    let outcome = Outcome::new(LedgerCode::LedgerCheckTableDeferred)
+        .operation(LedgerLocation::LedgerScrub)
+        .check_table(table)
+        .count(times)
+        .limit_count(shared.deferrals_warn)
+        .check_tables_left(left.iter().map(String::as_str))
+        .caused_by(why);
+    if shared.progress.is_some() {
+        shared.queue.capture_finding(outcome.clone());
+    }
     lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
+}
+
+/// `ledger_check_table_not_begun`: `table` is not read now, for the log is expected to pass the
+/// check's limit before it would be. It is the last of the tables `left`. Nothing was read of it, and
+/// that is no interruption: none had begun. It is a record of the scrub's progress as
+/// [`put_off`]'s is, and returned.
+fn not_begun(
+    shared: &ScrubShared,
+    left: &[String],
+    table: &str,
+    forecast: &Forecast,
+    goes_on: bool,
+    progress: Option<&mut Progress>,
+) -> Outcome {
+    let outcome = forecast
+        .stamp(Outcome::new(LedgerCode::LedgerCheckTableNotBegun))
+        .operation(LedgerLocation::LedgerScrub)
+        .check_table(table);
+    let outcome = match progress {
+        Some(progress) => progress.table_put_off(shared, left, goes_on, false, outcome),
+        None => outcome.check_tables_left(left.iter().map(String::as_str)),
+    };
+    let developer = format!(
+        "table={table} {} tables_left={}",
+        forecast.text(),
+        left.join(",")
+    );
+    lock(&shared.reports).push(LedgerStorageReport {
+        outcome: outcome.clone(),
+        developer,
+    });
+    outcome
+}
+
+/// A line for the daemon's log about a table that is begun: what was estimated of it, to be held
+/// against the time it then takes (`at=table`), or what of that is not known. None without an
+/// estimate.
+fn say_forecast(
+    shared: &ScrubShared,
+    left: &[String],
+    table: &str,
+    judged: &Judged,
+    progress: Option<&Progress>,
+) {
+    let estimate = match judged {
+        Judged::Off => return,
+        Judged::Unknown { developer } => format!("estimate=unknown {developer}"),
+        Judged::Known(forecast) => forecast.text(),
+    };
+    let outcome = progress_outcome(left, progress);
+    let developer = format!("at=estimate table={table} {estimate}");
+    lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
+}
+
+/// `ledger_check_progress` while the tables `left` are checked.
+fn progress_outcome(left: &[String], progress: Option<&Progress>) -> Outcome {
+    progress.map_or_else(
+        || {
+            Outcome::new(LedgerCode::LedgerCheckProgress)
+                .operation(LedgerLocation::LedgerScrub)
+                .check_position(0_u64)
+                .check_phase(LedgerCheckPhase::WholeFile)
+                .check_tables_left(left.iter().map(String::as_str))
+        },
+        Progress::outcome,
+    )
 }
 
 /// What is said once in a round of a table during whose check the log passes its ordinary limit and
@@ -1225,19 +1448,9 @@ struct LongLog {
 
 impl LongLog {
     fn new(table: &str, left: &[String], progress: Option<&Progress>) -> Self {
-        let outcome = progress.map_or_else(
-            || {
-                Outcome::new(LedgerCode::LedgerCheckProgress)
-                    .operation(LedgerLocation::LedgerScrub)
-                    .check_position(0_u64)
-                    .check_phase(LedgerCheckPhase::WholeFile)
-                    .check_tables_left(left.iter().map(String::as_str))
-            },
-            Progress::outcome,
-        );
         Self {
             table: table.to_owned(),
-            outcome,
+            outcome: progress_outcome(left, progress),
             recorded: progress.is_some(),
         }
     }
@@ -1261,7 +1474,7 @@ impl LongLog {
 /// length could not be read), the limit it was watched against, and for how long, since `began`, the
 /// table was read or waited for. Since 0.12.196 a scrub that keeps its progress records it too.
 /// `goes_on`: the check reads the next of the tables now; otherwise it is over until the next pass's
-/// end.
+/// end. What it said is returned.
 fn put_off(
     shared: &ScrubShared,
     left: &[String],
@@ -1270,7 +1483,7 @@ fn put_off(
     began: u64,
     goes_on: bool,
     progress: Option<&mut Progress>,
-) {
+) -> Outcome {
     let elapsed_ms = shared.clock.now_ms().saturating_sub(began);
     let mut outcome = Outcome::new(LedgerCode::LedgerWholeFileCheckStopped)
         .operation(LedgerLocation::LedgerScrub)
@@ -1280,7 +1493,7 @@ fn put_off(
         outcome = outcome.actual_bytes(bytes);
     }
     outcome = match progress {
-        Some(progress) => progress.table_put_off(shared, left, goes_on, outcome),
+        Some(progress) => progress.table_put_off(shared, left, goes_on, true, outcome),
         None => outcome.check_tables_left(left.iter().map(String::as_str)),
     };
     let developer = format!(
@@ -1288,7 +1501,11 @@ fn put_off(
         log_text(log),
         left.join(",")
     );
-    lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
+    lock(&shared.reports).push(LedgerStorageReport {
+        outcome: outcome.clone(),
+        developer,
+    });
+    outcome
 }
 
 /// The developer text of the log's length and the limit it was watched against.

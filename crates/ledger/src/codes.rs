@@ -128,6 +128,15 @@ actingcommand_contract::outcome_codes! {
         /// Info (since 0.12.196). A round of the background check ended: every record and the whole
         /// database file were read, and the ledger is sound.
         LedgerCheckRoundEnded => "ledger_check_round_ended": info / none,
+        /// Warning (since 0.12.205). The background check put `check_table` off, or did not begin it,
+        /// `count` times in a row without finding it sound, the latest time for the linked cause; said
+        /// at each `ledger_observer.scrub_table_check_deferrals_warn` (`limit_count`) times.
+        LedgerCheckTableDeferred => "ledger_check_table_deferred": warning / none,
+        /// Info (since 0.12.205). The background check did not begin `check_table`: by its size, the
+        /// pace of the check and the recent growth of the write-ahead log, the log would pass
+        /// `ledger_observer.scrub_whole_file_check_wal_limit_bytes` before it was read. It is estimated
+        /// again at the end of the next pass.
+        LedgerCheckTableNotBegun => "ledger_check_table_not_begun": info / none,
         /// Error (#411 A51 R4). The close waited `ledger_observer.close_timeout_ms`
         /// (`timeout_ms`) for the writer to answer its shutdown and end, and the writer was still
         /// busy (`stage`, the operation of its command in progress, for `elapsed_ms`); the

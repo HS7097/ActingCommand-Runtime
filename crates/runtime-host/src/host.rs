@@ -10430,6 +10430,21 @@ fn frame_query_check(
     })
 }
 
+/// Since 0.12.205 (`contracts/ledger-observer.md` §15): what the ledger's background check of a table
+/// may use, from `ledger_observer.scrub_table_check_*` in effect.
+fn table_check_limits(
+    section: &actingcommand_runtime_config::LedgerObserverConfig,
+) -> actingcommand_ledger::LedgerTableCheckLimits {
+    actingcommand_ledger::LedgerTableCheckLimits {
+        bytes_per_second: section.scrub_table_check_bytes_per_second,
+        burst_bytes: section.scrub_table_check_burst_bytes,
+        memory_yield_milli: section.scrub_table_check_memory_yield_milli,
+        memory_yield_min_bytes: section.scrub_table_check_memory_yield_min_bytes,
+        memory_yield_max_bytes: section.scrub_table_check_memory_yield_max_bytes,
+        memory_resume_milli: section.scrub_table_check_memory_resume_milli,
+    }
+}
+
 /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1-§9.3, §15): the writer's failure
 /// plan from the `ledger_observer` section in effect: its write policy, its dump file in the
 /// state root and in `%LOCALAPPDATA%\ActingCommand\ledger-dumps` when the variable is set, and
@@ -10525,7 +10540,10 @@ fn ledger_failure_plan(
     )
     // Since 0.12.200: the log's limit while the whole-file check reads a table.
     .and_then(|wal| wal.with_check_limit_bytes(section.scrub_whole_file_check_wal_limit_bytes))
-    .map_err(refused)?;
+    .map_err(refused)?
+    // Since 0.12.205: over how long its growth is measured, for the estimate before each table; 0,
+    // the default, is neither.
+    .with_growth_window_ms(section.scrub_table_check_estimate_window_ms);
     #[cfg(test)]
     let wal = match &config.ledger_wal_clock_for_test {
         Some(clock) => wal.with_clock(Arc::clone(clock)),
@@ -10539,6 +10557,10 @@ fn ledger_failure_plan(
     .and_then(|scrub| {
         scrub.with_whole_file_check_interval_ms(section.scrub_whole_file_check_interval_ms)
     })
+    // Since 0.12.205: what the check of a table may use, and after how many deferrals of one table
+    // in a row that is said.
+    .and_then(|scrub| scrub.with_table_check_limits(table_check_limits(section)))
+    .and_then(|scrub| scrub.with_deferrals_warn(section.scrub_table_check_deferrals_warn))
     .map_err(refused)?
     .with_wal_checkpoint(wal)
     // Since 0.12.196: the scrub goes on over a restart where it stood, and says a round that is

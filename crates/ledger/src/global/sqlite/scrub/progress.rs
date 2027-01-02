@@ -12,7 +12,8 @@
 //! - **What is kept** ([`Kept`]) lies in the ledger, in the scrub's own records
 //!   `ledger.health_observed`: a stretch of a pass read (`ledger_check_progress`), a round ended
 //!   (`ledger_check_round_ended`), a whole-file check that gave its snapshot back
-//!   (`ledger_whole_file_check_stopped`) and a round missing for too long
+//!   (`ledger_whole_file_check_stopped`), since 0.12.205 a table it did not begin
+//!   (`ledger_check_table_not_begun`), and a round missing for too long
 //!   (`ledger_check_overdue`). Each carries all of it, so an open reads the newest one alone, by the
 //!   type index.
 //! - **An open goes on** where that record says: the last record the pass had authenticated is read
@@ -90,6 +91,60 @@ impl LedgerScrubProgressPolicy {
     }
 }
 
+/// Since 0.12.205: how often in a row each table was put off or not begun since it was last found
+/// sound; one that is not named was not. It is kept beside the tables the round has left, in their
+/// order (`check_deferrals`), so a restart goes on counting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Deferrals(Vec<(String, u64)>);
+
+impl Deferrals {
+    fn times(&self, table: &str) -> u64 {
+        self.0
+            .iter()
+            .find(|(deferred, _)| deferred == table)
+            .map_or(0, |(_, times)| *times)
+    }
+
+    /// Once more for `table`: how often it is now.
+    pub(super) fn put_off(&mut self, table: &str) -> u64 {
+        if let Some((_, times)) = self.0.iter_mut().find(|(deferred, _)| deferred == table) {
+            *times = times.saturating_add(1);
+            return *times;
+        }
+        self.0.push((table.to_owned(), 1));
+        1
+    }
+
+    pub(super) fn found_sound(&mut self, table: &str) {
+        self.0.retain(|(deferred, _)| deferred != table);
+    }
+
+    /// Without the tables that are none of `tables`.
+    pub(super) fn keep(&mut self, tables: &[String]) {
+        self.0.retain(|(deferred, _)| tables.contains(deferred));
+    }
+
+    /// For each of `tables`, in their order; `None` while none of them was put off.
+    fn of(&self, tables: &[String]) -> Option<Vec<u64>> {
+        let times: Vec<u64> = tables.iter().map(|table| self.times(table)).collect();
+        times.iter().any(|times| *times > 0).then_some(times)
+    }
+
+    /// What [`Self::of`] gave for `tables`; `None` when it is not as long as they are.
+    fn read(tables: &[String], times: Vec<u64>) -> Option<Self> {
+        (tables.len() == times.len()).then(|| {
+            Self(
+                tables
+                    .iter()
+                    .cloned()
+                    .zip(times)
+                    .filter(|(_, times)| *times > 0)
+                    .collect(),
+            )
+        })
+    }
+}
+
 /// The latest round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LastRound {
@@ -125,6 +180,8 @@ struct Kept {
     /// read first and those the log stopped last. Empty before the first of a round and after the
     /// last: a check that begins then reads them all.
     tables_left: Vec<String>,
+    /// Since 0.12.205: how often in a row each of them was put off.
+    deferrals: Deferrals,
     /// When the round that is missing was last said.
     overdue_said_at: Option<u64>,
     interrupted: Option<LedgerCheckInterrupted>,
@@ -140,6 +197,7 @@ impl Kept {
             rows_checked_at: None,
             tail_only: false,
             tables_left: Vec::new(),
+            deferrals: Deferrals(Vec::new()),
             overdue_said_at: None,
             interrupted: None,
         }
@@ -174,6 +232,9 @@ impl Kept {
         }
         if !self.tables_left.is_empty() {
             outcome = outcome.check_tables_left(self.tables_left.iter().map(String::as_str));
+        }
+        if let Some(times) = self.deferrals.of(&self.tables_left) {
+            outcome = outcome.check_deferrals(times);
         }
         if let Some(at) = self.overdue_said_at {
             outcome = outcome.overdue_said_unix_ms(at);
@@ -215,12 +276,20 @@ impl Kept {
             None => false,
             Some(value) => value.as_bool()?,
         };
-        let tables_left = match outcome.value("check_tables_left") {
+        let tables_left: Vec<String> = match outcome.value("check_tables_left") {
             // A list cut at the length a value may have does not name every table that is left, so
             // the check reads them all again.
             Some(_) if outcome.value("check_tables_left_total").is_some() => Vec::new(),
             Some(tables) => serde_json::from_value(tables.clone()).ok()?,
             None => Vec::new(),
+        };
+        let deferrals = match outcome.value("check_deferrals") {
+            // Without the list of the tables their counts say nothing.
+            Some(_) if outcome.value("check_tables_left_total").is_some() => Deferrals::default(),
+            Some(times) => {
+                Deferrals::read(&tables_left, serde_json::from_value(times.clone()).ok()?)?
+            }
+            None => Deferrals::default(),
         };
         // An open that still searches knows nothing to keep, so no record says it.
         (position < sequence && phase != LedgerCheckPhase::Searching).then_some(Self {
@@ -230,6 +299,7 @@ impl Kept {
             rows_checked_at: time(outcome, "rows_checked_at_unix_ms")?,
             tail_only,
             tables_left,
+            deferrals,
             overdue_said_at: time(outcome, "overdue_said_unix_ms")?,
             interrupted,
         })
@@ -381,6 +451,7 @@ fn carries_progress(outcome: &Outcome) -> bool {
         LedgerCode::LedgerCheckOverdue,
         LedgerCode::LedgerCheckProgress,
         LedgerCode::LedgerCheckRoundEnded,
+        LedgerCode::LedgerCheckTableNotBegun,
         LedgerCode::LedgerWholeFileCheckStopped,
     ]
     .into_iter()
@@ -549,6 +620,16 @@ impl Progress {
         self.kept.tables_left.clone()
     }
 
+    /// How often in a row each of them was put off, as it recorded that.
+    pub(super) fn deferrals(&self) -> Deferrals {
+        self.kept.deferrals.clone()
+    }
+
+    /// The same as it is now, for the next record.
+    pub(super) fn keep_deferrals(&mut self, deferrals: &Deferrals) {
+        self.kept.deferrals = deferrals.clone();
+    }
+
     /// The whole-file check goes on with the first of the tables `left`.
     pub(super) fn table_begins(&mut self, shared: &ScrubShared, left: &[String]) {
         self.kept.tables_left = left.to_vec();
@@ -616,7 +697,8 @@ impl Progress {
         );
     }
 
-    /// The whole-file check put a table off because of the log, which `outcome` says. The next open
+    /// The whole-file check put a table off because of the log, which `outcome` says: the log
+    /// `interrupted` it, or it was not begun for what the log was expected to become. The next open
     /// goes on with the tables `left` in their order, as the next pass's end does. Without `goes_on` it
     /// reads no other of them now: the pass is over without a round. `outcome` with what is kept, as
     /// it is recorded.
@@ -625,16 +707,19 @@ impl Progress {
         shared: &ScrubShared,
         left: &[String],
         goes_on: bool,
+        interrupted: bool,
         outcome: Outcome,
     ) -> Outcome {
         self.kept.tables_left = left.to_vec();
         if !goes_on {
             self.wait_for_next_pass();
         }
-        self.kept.interrupted = Some(LedgerCheckInterrupted {
-            at_unix_ms: shared.clock.now_unix_ms(),
-            by: LedgerCheckInterruption::LogOverLimit,
-        });
+        if interrupted {
+            self.kept.interrupted = Some(LedgerCheckInterrupted {
+                at_unix_ms: shared.clock.now_unix_ms(),
+                by: LedgerCheckInterruption::LogOverLimit,
+            });
+        }
         self.publish(shared);
         self.record(shared, outcome)
     }

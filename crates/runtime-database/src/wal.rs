@@ -16,11 +16,14 @@
 
 use super::*;
 use rusqlite::InterruptHandle;
+use std::io::{ErrorKind, Read};
 
 /// SQLite's own default (`SQLITE_DEFAULT_WAL_AUTOCHECKPOINT`), which every connection opens with.
 const COMMIT_CHECKPOINT_PAGES: i64 = 1_000;
 /// The header SQLite writes before each page in the log.
 const FRAME_HEADER_BYTES: u64 = 24;
+/// The header at the beginning of the log's file (SQLite's file format, "WAL File Format").
+const WAL_HEADER_BYTES: usize = 32;
 
 /// Whether a commit on the shared connection copies the write-ahead log back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,16 +181,45 @@ impl RuntimeDatabase {
     /// The length of the log's file, 0 without one: at least the log in use
     /// ([`WalCopy::wal_bytes`]), and more once the log has started again from its beginning.
     pub fn wal_file_bytes(&self, operation: Location) -> RuntimeDatabaseResult<u64> {
-        let mut path = self.database_path.clone().into_os_string();
-        path.push("-wal");
-        match fs::metadata(PathBuf::from(path)) {
+        match fs::metadata(self.wal_path()) {
             Ok(metadata) => Ok(metadata.len()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
             Err(error) => Err(RuntimeDatabaseError::io(
                 DatabaseCode::StateDatabaseInspectFailed.code(),
                 operation,
                 &error,
             )),
         }
+    }
+
+    /// Since 0.12.205: a number that is another one each time the log has started again from its
+    /// beginning, by which two lengths of it can be told apart that are of one stretch or of two: the
+    /// first salt in the header of its file, which SQLite changes at each such start. `None`: the
+    /// file is missing or has no header yet, as before the first commit.
+    pub fn wal_generation(&self, operation: Location) -> RuntimeDatabaseResult<Option<u32>> {
+        let mut header = [0_u8; WAL_HEADER_BYTES];
+        let read =
+            fs::File::open(self.wal_path()).and_then(|mut file| file.read_exact(&mut header));
+        match read {
+            Ok(()) => Ok(Some(u32::from_be_bytes([
+                header[16], header[17], header[18], header[19],
+            ]))),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::UnexpectedEof) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(RuntimeDatabaseError::io(
+                DatabaseCode::StateDatabaseInspectFailed.code(),
+                operation,
+                &error,
+            )),
+        }
+    }
+
+    fn wal_path(&self) -> PathBuf {
+        let mut path = self.database_path.clone().into_os_string();
+        path.push("-wal");
+        path.into()
     }
 }

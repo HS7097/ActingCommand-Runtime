@@ -12,6 +12,7 @@ mod error;
 mod gate_l1;
 mod maintenance;
 mod structure;
+mod table_reads;
 mod wal;
 pub use maintenance::*;
 

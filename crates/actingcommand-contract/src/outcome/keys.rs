@@ -1216,6 +1216,14 @@ outcome_keys! {
     overdue_said_unix_ms: unix_ms,
     interrupted_at_unix_ms: unix_ms,
     interrupted_by: vocab(ledger_check_interruption),
+    // Since 0.12.205: how often in a row each table of `check_tables_left` was put off; the table a
+    // record is about; what its check is expected to read and how long; and how fast the write-ahead
+    // log grows.
+    check_deferrals: list(integer),
+    check_table: name,
+    check_read_bytes: integer,
+    check_read_ms: duration_ms,
+    wal_bytes_per_second: integer,
     // ---- Since 0.12.198 (contracts/capacity-admission.md, "While the gate is closed"): what the
     // volume that closed the disk capacity gate is used for, beside its `free_bytes` and the line
     // `limit_bytes` (`capacity_gate_closed`). ----

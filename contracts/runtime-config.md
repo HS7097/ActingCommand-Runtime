@@ -1030,6 +1030,14 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.scrub_progress_interval_ms` (0.12.196) | milliseconds `60000..=86400000` | `600000` | no |
 | `ledger_observer.scrub_overdue_days` (0.12.196) | integer `1..=365` (days) | `7` | no |
 | `ledger_observer.scrub_whole_file_check_wal_limit_bytes` (0.12.200) | integer `16777216..=68719476736` (bytes), not below `wal_limit_bytes` | `17179869184` | no |
+| `ledger_observer.scrub_table_check_bytes_per_second` (0.12.205) | integer `1048576..=1073741824` (bytes) | `33554432` | no |
+| `ledger_observer.scrub_table_check_burst_bytes` (0.12.205) | integer `65536..=268435456` (bytes) | `4194304` | no |
+| `ledger_observer.scrub_table_check_memory_yield_milli` (0.12.205) | integer `10..=500` (thousandths of the physical memory) | `125` | no |
+| `ledger_observer.scrub_table_check_memory_yield_min_bytes` (0.12.205) | integer `67108864..=68719476736` (bytes) | `536870912` | no |
+| `ledger_observer.scrub_table_check_memory_yield_max_bytes` (0.12.205) | integer `67108864..=68719476736` (bytes), not below the one before | `8589934592` | no |
+| `ledger_observer.scrub_table_check_memory_resume_milli` (0.12.205) | integer `1000..=2000` (thousandths of the yield line) | `1250` | no |
+| `ledger_observer.scrub_table_check_estimate_window_ms` (0.12.205) | milliseconds `0` (no estimate) or `60000..=86400000` | `0` | no |
+| `ledger_observer.scrub_table_check_deferrals_warn` (0.12.205) | integer `2..=100` | `3` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -1146,6 +1154,26 @@ log ends that table's read, which is tried again at the end of the next pass; an
 `ledger_wal_over_limit` is judged by this limit. The disk needs that much room beside the database. It
 is read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
 (`out_of_range`), and so is one below `wal_limit_bytes` in effect (`section_check`).
+
+0.12.205 (`actingd-config` revision 81;
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)): what the scrub's
+check of one table of the file may use. The first six were fixed until then, at their defaults.
+`scrub_table_check_bytes_per_second` is how much it reads a second, by its estimate, and
+`scrub_table_check_burst_bytes` how much at once before it waits. It gives way when the machine's
+available memory is at or below `scrub_table_check_memory_yield_milli` thousandths of the physical
+memory, kept between `scrub_table_check_memory_yield_min_bytes` and
+`scrub_table_check_memory_yield_max_bytes`, and begins again once available memory has reached
+`scrub_table_check_memory_resume_milli` thousandths of that line.
+`scrub_table_check_estimate_window_ms` turns the estimate on: before each table the scrub works out
+how long its check would take and what the write-ahead log, growing as it did over that time, would
+become; a table whose check the log would not outlast within `scrub_whole_file_check_wal_limit_bytes`
+is not begun. An hour (`3600000`) suits a large database: about as long as its largest table takes, so
+that neither a lull nor a burst stands for what is usual. `0`, the default, measures and estimates
+nothing. `scrub_table_check_deferrals_warn` is after how many deferrals of the same table in a row, for
+whatever cause, the warning `ledger_check_table_deferred` is written, and then after each as many more.
+All are read when the ledger opens (not settable); a value outside its range is
+`config_value_invalid` (`out_of_range`), and so are a greatest yield line below the least and a window
+between 0 and a minute (`section_check`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, settable since 0.12.197 and taken at each
