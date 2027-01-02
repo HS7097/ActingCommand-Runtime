@@ -76,7 +76,7 @@ pub use display_stream::{
 pub use inputbridge::InputBridgeSource;
 pub use inputbridge::acipb::{
     AcipbInputBackend, AcipbTouchOpened, acipb_capture_backend, acipb_frame_geometry,
-    acipb_gesture_refusal, open_acipb_touch,
+    acipb_gesture_refusal, acipb_hold_limit, open_acipb_touch,
 };
 // Workflow #515 S2b: what is known of a handset's clock, kept by its application's registration.
 pub use inputbridge::clock::InputBridgePhoneClock;

@@ -213,10 +213,12 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `ios_picture_max_age_ms`, four keys), which an earlier Runtime refuses; every earlier revision is
 ///   still read, so [5, 84]. What the ledger holds go by (#285, 0.12.206) raises it to 85: the member
 ///   `ledger_holds` of the section `storage` (`widen_records`, `max_holds`), which an earlier Runtime
-///   refuses; every earlier revision is still read, so [5, 85]. The log of a rehearsal's reads (#285 R4,
-///   0.12.206) raises it to 87: the member `start_read_log_path` of the section `ledger_observer`, which
-///   an earlier Runtime refuses; revision 86 is another slice's, and every earlier revision is still
-///   read, so [5, 87].
+///   refuses; every earlier revision is still read, so [5, 85]. Control on a window's live video
+///   (0.12.206) raises it to 86: twelve more keys of `live_view.control`, each of which an earlier
+///   Runtime refuses; every earlier revision is still read, so [5, 86]. The log of a rehearsal's
+///   reads (#285 R4, 0.12.206) raises it to 87: the member `start_read_log_path` of the section
+///   `ledger_observer`, which an earlier Runtime refuses; every earlier revision is still read, so
+///   [5, 87].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -616,6 +618,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Only a `StartReport` with `with_timings` gets how long the start took (53 and 54 are other
 ///   slices'): [18, 55].
 ///   Only a client of 56 sends `LedgerHold` and `LedgerHoldView`: [18, 56].
+///   Only a console of 57 sends the actions `take_over_video`, `press` and `presence`: [18, 57].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -628,7 +631,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 56]),
+    ("runtime-client", [18, 57]),
     ("runtime-outcomes", [1, 1]),
 ];
 

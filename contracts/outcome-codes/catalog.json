@@ -3362,6 +3362,108 @@
       "type": "vocab:live_view_picture_absence",
       "description": "Why a press on a window's live video has no stored picture of the screen after it, on live_view_press_after_absent (since 0.12.206)."
     },
+    "live_view_geometry_part": {
+      "type": "vocab:live_view_geometry_part",
+      "description": "In what the device's screen was not the one a press on a window's live video was for, on live_view_control_geometry_changed (contracts/live-view.md \"Control on the live video\", since 0.12.206)."
+    },
+    "live_view_late_cause": {
+      "type": "vocab:live_view_late_cause",
+      "description": "What made a press on a window's live video come too late, on live_view_control_video_late; elapsed_ms beside it is by how much, or the gesture's length, and limit_ms the setting it passes (contracts/live-view.md \"Control on the live video\", since 0.12.206)."
+    },
+    "live_view_video_problem": {
+      "type": "vocab:live_view_video_problem",
+      "description": "Why a window's video was none to press on, on live_view_control_video_unusable (contracts/live-view.md \"Control on the live video\", since 0.12.206)."
+    },
+    "live_view_press_picture": {
+      "type": "vocab:live_view_press_picture",
+      "description": "What became of the picture of the frame a press was made on, on live_view_press_mapped (contracts/live-view.md \"Control on the live video\", since 0.12.206)."
+    },
+    "frame_seq": {
+      "type": "integer",
+      "description": "The number of a frame on a live view's surface, which a press named, on live_view_press_mapped (since 0.12.206)."
+    },
+    "geometry_seq": {
+      "type": "integer",
+      "description": "The number of that frame's geometry on the live view's surface, on live_view_press_mapped (since 0.12.206)."
+    },
+    "source_seq": {
+      "type": "integer",
+      "description": "The video stream's own number of the picture that frame shows, on live_view_press_mapped (since 0.12.206)."
+    },
+    "picture_frame_seq": {
+      "type": "integer",
+      "description": "The number of the frame whose picture is stored for a press: the one it named, or the nearest still kept, on live_view_press_mapped (since 0.12.206)."
+    },
+    "image_width": {
+      "type": "integer",
+      "description": "The width of a live view's frame in its own pixels, on live_view_press_mapped (since 0.12.206)."
+    },
+    "image_height": {
+      "type": "integer",
+      "description": "The height of a live view's frame in its own pixels, on live_view_press_mapped (since 0.12.206)."
+    },
+    "video_width": {
+      "type": "integer",
+      "description": "The width of the video's picture a live view's frame was sampled from, on live_view_press_mapped (since 0.12.206)."
+    },
+    "video_height": {
+      "type": "integer",
+      "description": "The height of the video's picture a live view's frame was sampled from, on live_view_press_mapped (since 0.12.206)."
+    },
+    "screen_width": {
+      "type": "integer",
+      "description": "The width of the device's screen a press was sent for, as its input backend read it, on live_view_press_mapped (since 0.12.206)."
+    },
+    "screen_height": {
+      "type": "integer",
+      "description": "The height of the device's screen a press was sent for, as its input backend read it, on live_view_press_mapped (since 0.12.206)."
+    },
+    "crop_left": {
+      "type": "integer",
+      "description": "The device's column the video's first column shows: 0 unless the video leaves out part of the screen, on live_view_press_mapped (since 0.12.206)."
+    },
+    "crop_top": {
+      "type": "integer",
+      "description": "The device's row the video's first row shows: 0 unless the video leaves out part of the screen, on live_view_press_mapped (since 0.12.206)."
+    },
+    "image_x": {
+      "type": "integer",
+      "description": "The column of a point of a gesture in the live view's frame, in an item of press_points (since 0.12.206)."
+    },
+    "image_y": {
+      "type": "integer",
+      "description": "The row of a point of a gesture in the live view's frame, in an item of press_points (since 0.12.206)."
+    },
+    "device_x": {
+      "type": "integer",
+      "description": "The device's column pressed for that point, in an item of press_points (since 0.12.206)."
+    },
+    "device_y": {
+      "type": "integer",
+      "description": "The device's row pressed for that point, in an item of press_points (since 0.12.206)."
+    },
+    "press_points": {
+      "type": "records",
+      "fields": {
+        "image_x": "required",
+        "image_y": "required",
+        "device_x": "required",
+        "device_y": "required"
+      },
+      "description": "The points of a gesture on a window's live video, in its order, one for a tap or a long tap and two for a swipe: where each is in the frame and on the device, on live_view_press_mapped (since 0.12.206)."
+    },
+    "video_lag_ms": {
+      "type": "duration_ms",
+      "description": "How much later than the fastest picture of its stream the frame a press named came to the Runtime, in milliseconds; absent when the stream no longer knew, on live_view_press_mapped (since 0.12.206)."
+    },
+    "superseded_ms": {
+      "type": "duration_ms",
+      "description": "For how long the device's screen had been another one than the frame a press named when its gesture began, in milliseconds; absent while the screen had not changed, on live_view_press_mapped (since 0.12.206)."
+    },
+    "frame_age_ms": {
+      "type": "duration_ms",
+      "description": "How long before the press the frame it named came to the Runtime, in milliseconds: on a screen that stands still it only grows, and its stored picture carries the time of the press, on live_view_press_mapped (since 0.12.206)."
+    },
     "live_view_probe_step": {
       "type": "vocab:live_view_probe_step",
       "description": "The step at which the Lab's live-view probe could not map or read the surface of the view it opened, on lab_live_view_surface_unreadable, with os_error beside it when a system call refused (the console's live view, the Lab's probe, contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183)."
@@ -13729,6 +13831,85 @@
         },
         "store_failed": {
           "description": "The picture was taken but could not be stored, or the Runtime was already stopping when it was to be taken. The linked cause names what failed, and so does the capture.failed record of the same request and action where writing it had begun."
+        }
+      }
+    },
+    "live_view_geometry_part": {
+      "description": "In what the device's screen was not the one a press on a window's live video was for: the value live_view_geometry_part of live_view_control_geometry_changed. Nothing was pressed, and the window keeps the device.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewGeometryPart"
+      },
+      "tokens": {
+        "sequence": {
+          "description": "The press named another geometry than the window's newest frame has, so its points were chosen on a picture of another shape."
+        },
+        "size": {
+          "description": "The device's screen, or the video's newest picture of it, has another size than the frame pressed on shows. The window will show it with a new geometry, unless the screen turned back at once."
+        },
+        "rotation": {
+          "description": "The screen was turned, and the window shows it as it is now or cannot tell: half a turn looks the same in the video. The Runtime goes by the new screen from here on, so the same press can be made again at once."
+        }
+      }
+    },
+    "live_view_late_cause": {
+      "description": "What made a press on a window's live video come too late: the value live_view_late_cause of live_view_control_video_late. Nothing was pressed, and the window keeps the device.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewLateCause"
+      },
+      "tokens": {
+        "behind": {
+          "description": "The video is behind the device: the frame pressed on, or the one that replaced it, came late, or the stream is not done with what it received. elapsed_ms is by how much."
+        },
+        "superseded": {
+          "description": "The screen had been another one for too long when the gesture began. So it counts from when the frame came where the video was gone since, for nobody saw the screen then. Or the window no longer knows the frame, in which case there is no elapsed_ms."
+        },
+        "gesture": {
+          "description": "The screen changed while the gesture was made, and the gesture, elapsed_ms long, is longer than may be played on a changed screen."
+        }
+      }
+    },
+    "live_view_video_problem": {
+      "description": "Why a window's video was none to press on: the value live_view_video_problem of live_view_control_video_unusable. Nothing was pressed, and the window keeps the device.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewVideoProblem"
+      },
+      "tokens": {
+        "not_live": {
+          "description": "The window shows no live video now: it is paused, its stream ended, or no frame came yet."
+        },
+        "geometry_unknown": {
+          "description": "The Runtime does not know where the frame's pixels are on the device: the video does not say what part of the screen it shows, or that screen is not the one the input backend reads now."
+        }
+      }
+    },
+    "live_view_press_picture": {
+      "description": "What became of the picture of the frame a press on a window's live video was made on: the value live_view_press_picture of live_view_press_mapped. None of these words says anything against the press.",
+      "review": "pending",
+      "source": {
+        "file": "crates/runtime-host/src/codes.rs",
+        "enum": "LiveViewPressPictureFate"
+      },
+      "tokens": {
+        "bound": {
+          "description": "The input's intent names the picture and it is handed over to be stored; its own records, under the same request, say whether it was."
+        },
+        "shared": {
+          "description": "An earlier press of this control was made on the same frame, so the intent names the picture stored for that one, and there are no further records of it under this request unless storing it had failed."
+        },
+        "not_kept": {
+          "description": "The window had no picture of that frame any more, nor of one of its geometry near it, so the intent names none."
+        },
+        "busy": {
+          "description": "As many pictures as may wait to be stored were waiting, so the intent names none."
+        },
+        "capacity": {
+          "description": "The disk's capacity gate takes no new material, so the intent names none."
         }
       }
     },

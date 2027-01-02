@@ -224,7 +224,8 @@ and keeps the session too, with no screen read to tell. The screen can be read a
 opens the touch and takes no frame, and only the session that read it is pressed through; one that
 waits for its owner's close after a failure presses nothing and is left to that close
 (`execution_session_close_pending`). Every other input and every other touch refuses before
-anything is sent. No request uses it yet, and the press on a frame is unchanged.
+anything is sent. A press on a window's live video is made so ([live-view.md](live-view.md), "Control
+on the live video"), and nothing else is; the press on a frame is unchanged.
 
 ## The ACIPB backends (Workflow #515 ACIPB-WIRE)
 
