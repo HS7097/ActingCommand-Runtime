@@ -189,6 +189,10 @@ actingcommand_contract::outcome_codes! {
         /// other rules, or is not of this ledger: the member of `plan.json` (`field`). Nothing was
         /// written by it.
         LedgerReclaimPlanMismatch => "ledger_reclaim_plan_mismatch": error / none,
+        /// Workflow #285 R4 (since 0.12.206): of an approved reclaim plan too little goes now: `count`
+        /// records, and `limit_count` at least have to. `ledger_sequence` is the start line, from which
+        /// on everything stays. Nothing was written.
+        LedgerReclaimShortfall => "ledger_reclaim_shortfall": error / none,
         LedgerRecordMismatch => "ledger_record_mismatch": error / none,
         LedgerRecordMissing => "ledger_record_missing": error / none,
         LedgerRecordRejected => "ledger_record_rejected": error / none,

@@ -2000,11 +2000,13 @@ impl RuntimeHost {
     /// beside a stopped root, or a marked copy of one, without the records of an approved plan, and
     /// compares the two; with the request's `compare` it only compares them again. The root is only
     /// read, and the new database is put nowhere. `look` is asked while it runs, and stops it with
-    /// `true`; see `contracts/ledger-maintenance.md`, "A database without the reclaimed records".
+    /// `true`; `judged` is told, before anything is written, what of the plan goes now; see
+    /// `contracts/ledger-maintenance.md`, "A database without the reclaimed records".
     pub fn ledger_reclaim_build(
         config: RuntimeHostConfig,
         request: &crate::LedgerReclaimBuildRequest,
         look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+        judged: impl FnOnce(&crate::LedgerReclaimJudged),
     ) -> Result<crate::LedgerReclaimBuildReceipt, crate::LedgerMaintenanceFailure> {
         crate::ledger_maintenance::reclaim::build::run(
             &config.state_root,
@@ -2012,7 +2014,7 @@ impl RuntimeHost {
             &config.secret_fingerprint_salt,
             config.clock,
             request,
-            look,
+            (look, judged),
         )
     }
 

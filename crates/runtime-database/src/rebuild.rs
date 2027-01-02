@@ -22,8 +22,12 @@ pub struct RebuildSettings {
     /// Where SQLite puts what it cannot sort in memory as it builds the indexes: a folder that is
     /// there.
     pub temp_dir: PathBuf,
-    /// How many bytes of the new file SQLite holds in memory at most.
+    /// How many bytes of the new file SQLite holds in memory at most; it sorts as many at a time, but
+    /// never more than 512 MiB.
     pub cache_bytes: u64,
+    /// How many threads help the one that sorts, 0 to 8: what is sorted comes out the same. Each of them
+    /// holds as much as one sorting does.
+    pub sort_threads: u32,
 }
 
 /// A new database file being filled by the one connection it has.
@@ -84,6 +88,9 @@ impl DatabaseRebuild {
                 // A negative number is one of KiB.
                 let kib = i64::try_from(settings.cache_bytes / 1_024).unwrap_or(i64::MAX);
                 connection.pragma_update(None, "cache_size", kib.saturating_neg())
+            })
+            .and_then(|()| {
+                connection.execute_batch(&format!("PRAGMA threads = {}", settings.sort_threads))
             })
             .map_err(sql)?;
         let _temp_directory = TempDirectory::set(&connection, &settings.temp_dir, operation)?;

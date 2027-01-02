@@ -212,7 +212,7 @@ fn started(root: &TempDir, instance: InstanceId) -> RuntimeHost {
     .expect("runtime host")
 }
 
-/// A root five Runtimes ran on in turn: the first published one fact three times, and the last sealed
+/// A root five Runtimes ran on in turn: the first published one fact four times, and the last sealed
 /// its facts into the ledger. A start may still settle what the two before it left and began on, so the
 /// first one's records lie before every place it reads back to.
 fn root_of_five_starts() -> TempDir {
@@ -223,7 +223,7 @@ fn root_of_five_starts() -> TempDir {
 fn root_of_five_starts_with(instance: InstanceId) -> TempDir {
     let root = TempDir::new().expect("tempdir");
     let host = started(&root, instance);
-    for observation in 1..=3_u64 {
+    for observation in 1..=4_u64 {
         host.publish_fact(FactRecord {
             scope: FactScope::Server {
                 server_id: "fixture-server".to_owned(),
@@ -301,7 +301,7 @@ fn r1_h1_a_stopped_root_gives_the_same_plan_twice_and_no_file_of_it_changes() {
     }
     assert_eq!(line["frame_index_whole"], true);
     assert_eq!(line["sequence"], receipt.start_line_sequence);
-    // The two observations of the fact the third one replaced are among what goes, and not the third.
+    // The three observations of the fact the last one replaced are among what goes, and not the last.
     let facts = stored["plan"]["kinds"]
         .as_array()
         .expect("the kinds")
@@ -312,7 +312,7 @@ fn r1_h1_a_stopped_root_gives_the_same_plan_twice_and_no_file_of_it_changes() {
         facts["total"]["records"].as_u64().expect("how many"),
         facts["remove"]["records"].as_u64().expect("how many go"),
     );
-    assert!((2..total).contains(&goes), "{facts}");
+    assert!((3..total).contains(&goes), "{facts}");
     assert!(receipt.remove.records >= goes, "{receipt:?}");
 }
 

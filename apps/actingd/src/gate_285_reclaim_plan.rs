@@ -5,10 +5,12 @@
 // a running plan says how far it is. And `reclaim-build` (Workflow #285 R4) by such a plan.
 
 use super::gate_ln_verify::{closed_root, config_file};
-use super::ledger_maintenance::{ReclaimLines, SCHEMA_VERSION};
+use super::ledger_maintenance::{ReclaimLines, SCHEMA_VERSION, judged_line};
 use super::{ActingdError, Reported, codes::ActingdCode, report_line};
 use actingcommand_contract::outcome::Detail;
-use actingcommand_runtime_host::{LedgerReclaimPass, LedgerReclaimProgress};
+use actingcommand_runtime_host::{
+    LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimStartLine,
+};
 use serde_json::{Value, json};
 use std::ffi::{OsStr, OsString};
 use tempfile::TempDir;
@@ -159,6 +161,14 @@ fn r4_a1_reclaim_build_takes_the_same_two_files_and_reports_the_new_database() {
     assert_eq!(stored["schema"], "actingcommand.ledger-reclaim-build.v1");
     assert_eq!(stored["qualified"], true);
     assert_eq!(stored["build"]["database"], built["database"]);
+    assert_eq!(stored["build"]["source"]["root"], "stopped", "{stored}");
+    assert_eq!(stored["build"]["steps"], built["steps"]);
+    assert!(
+        built["steps"]
+            .as_array()
+            .is_some_and(|steps| steps.iter().any(|step| step["pass"] == "copy")),
+        "{built}"
+    );
 
     // Compared again on the same words; another folder is refused with the member, and nothing says
     // that it is one to use.
@@ -183,6 +193,43 @@ fn r4_a1_reclaim_build_takes_the_same_two_files_and_reports_the_new_database() {
     assert!(
         line.contains("reclaim-build")
             && line.contains("elapsed_ms=0 pass=copy sequence=7 head_sequence=9"),
+        "{line}"
+    );
+    // The check of the structure runs beside the comparison: each has its own line in an interval.
+    let mut lines = ReclaimLines::of("reclaim-build", 30_000);
+    let at = |pass| LedgerReclaimProgress {
+        pass,
+        sequence: 1,
+        head_sequence: 2,
+    };
+    for elapsed_ms in [0, 30_000] {
+        for pass in [LedgerReclaimPass::Compare, LedgerReclaimPass::Structure] {
+            let line = lines.due(elapsed_ms, at(pass)).expect("a line of each");
+            assert!(line.contains(&format!("pass={}", pass.as_str())), "{line}");
+            assert_eq!(lines.due(elapsed_ms + 29_999, at(pass)), None);
+        }
+    }
+
+    // What of the plan goes now is a line of its own, with what the start line is the least of.
+    let line = judged_line(&LedgerReclaimJudged {
+        planned_records: 90,
+        now_records: 0,
+        least_records: 81,
+        start_line: LedgerReclaimStartLine {
+            sequence: 1,
+            owner_epochs: Some(70),
+            contained_settlement: Some(60),
+            planning_checkpoint: None,
+            fact_snapshot: Some(80),
+            frame_index_whole: true,
+            dump_waits: false,
+        },
+    });
+    assert!(
+        line.starts_with("INFO actingd: ledger-maintenance reclaim-build ")
+            && line.ends_with(
+                " planned_records=90 now_records=0 least_records=81 start_line=1 owner_epochs=70 contained_settlement=60 planning_checkpoint=unknown fact_snapshot=80 frame_index_whole=true dump_waits=false\n"
+            ),
         "{line}"
     );
 }

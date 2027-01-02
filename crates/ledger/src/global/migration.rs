@@ -166,11 +166,11 @@ pub use super::sqlite::reclaim::{
     LedgerReclaimBits, LedgerReclaimBuildInputs, LedgerReclaimBuilt, LedgerReclaimCheck,
     LedgerReclaimCheckResult, LedgerReclaimClass, LedgerReclaimCompareInputs,
     LedgerReclaimComparison, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
-    LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimKept, LedgerReclaimKind,
-    LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress,
-    LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimStartLine, LedgerReclaimStarts,
-    LedgerReclaimUndecided, LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns,
-    LedgerReclaimUnjudged, LedgerReclaimWatch,
+    LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimJudged, LedgerReclaimKept,
+    LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan,
+    LedgerReclaimProgress, LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimStartLine,
+    LedgerReclaimStarts, LedgerReclaimStep, LedgerReclaimUndecided, LedgerReclaimUnfinished,
+    LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, LedgerReclaimWatch,
 };
 
 /// No journal writes occur until this same held file is moved into the final writer.
@@ -305,16 +305,19 @@ impl LedgerMaintenance {
     /// Workflow #285 R4 (`contracts/ledger-maintenance.md`, "A database without the reclaimed
     /// records"): writes a new database from `database`, which [`Self::open_for_reclaim`] opened,
     /// without the records both the approved plan and a judgment made now let go. `database` is only
-    /// read. No time limit; `None`: `watch` stopped it, and what is in the folder is no database. What
-    /// it returns is none to use before [`Self::reclaim_compare`] passed it.
+    /// read. `judged` is told what that comes to before a file is made; where it is too little of the
+    /// plan, none is (`ledger_reclaim_shortfall`). No time limit; `None`: `watch` stopped it, and what is
+    /// in the folder is no database. What it returns is none to use before [`Self::reclaim_compare`]
+    /// passed it.
     pub fn reclaim_build(
         &self,
         database: &RuntimeDatabase,
         inputs: &LedgerReclaimBuildInputs,
         watch: &Arc<LedgerReclaimWatch>,
+        judged: impl FnOnce(&LedgerReclaimJudged),
     ) -> GlobalLedgerResult<Option<LedgerReclaimBuilt>> {
         self.require_root(database.root())?;
-        sqlite::reclaim::build(database, inputs, watch)
+        sqlite::reclaim::build(database, inputs, watch, judged)
     }
 
     /// Workflow #285 R4: holds `built`, a database [`Self::reclaim_build`] wrote, against the `database`

@@ -27,7 +27,9 @@ mod judge;
 mod plan;
 
 pub(in crate::global) use build::build;
-pub use build::{LedgerReclaimApproval, LedgerReclaimBuildInputs, LedgerReclaimBuilt};
+pub use build::{
+    LedgerReclaimApproval, LedgerReclaimBuildInputs, LedgerReclaimBuilt, LedgerReclaimJudged,
+};
 pub(in crate::global) use compare::compare;
 pub use compare::{
     LedgerReclaimCheck, LedgerReclaimCheckResult, LedgerReclaimCompareInputs,
@@ -54,8 +56,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 const PLAN: LedgerLocation = LedgerLocation::LedgerReclaimPlan;
 const WRITE: LedgerLocation = LedgerLocation::WriteLedgerReclaimPlan;
@@ -231,7 +233,8 @@ pub struct LedgerReclaimInputs {
 }
 
 /// What a running plan, build or comparison is at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LedgerReclaimPass {
     Runs,
     Named,
@@ -248,14 +251,17 @@ pub enum LedgerReclaimPass {
     Compare,
     /// The two are asked what the frame cleaner asks, of each stored file.
     Frames,
-    /// SQLite checks the structure of the new file.
+    /// SQLite checks the structure of the new file, beside the two before.
     Structure,
     /// The digests of files are taken.
     Digest,
+    /// The plan is read, the root is taken and its files are listed, and a database is opened and its
+    /// Runtime's own state read.
+    Open,
 }
 
 impl LedgerReclaimPass {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Runs,
         Self::Named,
         Self::Records,
@@ -267,6 +273,7 @@ impl LedgerReclaimPass {
         Self::Frames,
         Self::Structure,
         Self::Digest,
+        Self::Open,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -282,8 +289,17 @@ impl LedgerReclaimPass {
             Self::Frames => "frames",
             Self::Structure => "structure",
             Self::Digest => "digest",
+            Self::Open => "open",
         }
     }
+}
+
+/// How long a command was in a pass, in all the times it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerReclaimStep {
+    pub pass: LedgerReclaimPass,
+    pub elapsed_ms: u64,
 }
 
 /// How far it is: the pass, and the record it was at last, of how many. The first two passes go over
@@ -304,29 +320,73 @@ pub enum LedgerReclaimAnswer {
 }
 
 type Look = Box<dyn FnMut(LedgerReclaimProgress) -> bool + Send>;
+type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
 /// Whoever asked for the plan, the build or the comparison: told how far it is, and asked each time
-/// whether it goes on. One is enough for a build and everything that follows it.
+/// whether it goes on. One is enough for a build and everything that follows it; work that another
+/// thread does beside it has one of the same look ([`Self::beside`]).
 pub struct LedgerReclaimWatch {
-    look: Mutex<Look>,
+    asked: Arc<Asked>,
     pass: AtomicUsize,
     sequence: AtomicU64,
     head_sequence: AtomicU64,
+    /// The pass it is in, and when that began; none before the first.
+    under_way: Mutex<Option<(LedgerReclaimPass, u64)>>,
+}
+
+/// What all the watches of one command have together.
+struct Asked {
+    look: Mutex<Look>,
+    /// Milliseconds since the command began.
+    clock: Clock,
     stopped: AtomicBool,
+    /// The passes that began, in that order.
+    steps: Mutex<Vec<LedgerReclaimStep>>,
 }
 
 type Watch = LedgerReclaimWatch;
 
+/// What `mutex` holds, also after somebody who held it panicked: none of it is ever left half changed.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl LedgerReclaimWatch {
     /// `look` is asked while the work runs; the first `true` stops it.
     pub fn new(look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static) -> Arc<Self> {
-        Arc::new(Self {
+        let began = Instant::now();
+        Self::timed(look, move || {
+            u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// The same by `clock`, which tells the milliseconds since the command began.
+    pub(in crate::global) fn timed(
+        look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
+        clock: impl Fn() -> u64 + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Self::of(Arc::new(Asked {
             look: Mutex::new(Box::new(look)),
+            clock: Box::new(clock),
+            stopped: AtomicBool::new(false),
+            steps: Mutex::new(Vec::new()),
+        }))
+    }
+
+    fn of(asked: Arc<Asked>) -> Arc<Self> {
+        Arc::new(Self {
+            asked,
             pass: AtomicUsize::new(0),
             sequence: AtomicU64::new(0),
             head_sequence: AtomicU64::new(0),
-            stopped: AtomicBool::new(false),
+            under_way: Mutex::new(None),
         })
+    }
+
+    /// A watch for work done on another thread at the same time: asked by the same look and stopped
+    /// with this one, in passes of its own.
+    pub fn beside(&self) -> Arc<Self> {
+        Self::of(Arc::clone(&self.asked))
     }
 
     fn head(&self, head: u64) {
@@ -334,15 +394,52 @@ impl LedgerReclaimWatch {
     }
 
     fn enter(&self, pass: LedgerReclaimPass) {
+        self.leave();
+        *lock(&self.under_way) = Some((pass, self.elapsed_ms()));
+        {
+            let mut steps = lock(&self.asked.steps);
+            if steps.iter().all(|step| step.pass != pass) {
+                steps.push(LedgerReclaimStep {
+                    pass,
+                    elapsed_ms: 0,
+                });
+            }
+        }
         let at = LedgerReclaimPass::ALL.iter().position(|one| *one == pass);
         self.pass.store(at.unwrap_or(0), Ordering::Relaxed);
         self.at(0);
+    }
+
+    /// Ends the pass it is in: what follows is none's before the next one begins.
+    pub fn leave(&self) {
+        let Some((pass, began)) = lock(&self.under_way).take() else {
+            return;
+        };
+        let took = self.elapsed_ms().saturating_sub(began);
+        if let Some(step) = lock(&self.asked.steps)
+            .iter_mut()
+            .find(|step| step.pass == pass)
+        {
+            step.elapsed_ms = step.elapsed_ms.saturating_add(took);
+        }
     }
 
     /// Begins `pass`, which goes over `of` things; 0 where nobody knows how many.
     pub fn begin(&self, pass: LedgerReclaimPass, of: u64) {
         self.head(of);
         self.enter(pass);
+    }
+
+    /// How long the command was in each of its passes, in the order they first began. It ends the one
+    /// this watch is in. Passes of two watches ran at the same time.
+    pub fn steps(&self) -> Vec<LedgerReclaimStep> {
+        self.leave();
+        lock(&self.asked.steps).clone()
+    }
+
+    /// How long the command has run.
+    pub fn elapsed_ms(&self) -> u64 {
+        (self.asked.clock)()
     }
 
     /// How far the pass is.
@@ -352,7 +449,7 @@ impl LedgerReclaimWatch {
 
     /// Whether it was told to stop.
     pub fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::SeqCst)
+        self.asked.stopped.load(Ordering::SeqCst)
     }
 
     /// Does `work`, with a look at least every second, also where SQLite sorts, a statement reads for
@@ -385,9 +482,10 @@ impl LedgerReclaimWatch {
             sequence: self.sequence.load(Ordering::Relaxed),
             head_sequence: self.head_sequence.load(Ordering::Relaxed),
         };
-        let mut look = self.look.lock().unwrap_or_else(PoisonError::into_inner);
-        if (*look)(progress) {
-            self.stopped.store(true, Ordering::SeqCst);
+        let mut look = lock(&self.asked.look);
+        // Another thread may have been told meanwhile.
+        if !self.stopped() && (*look)(progress) {
+            self.asked.stopped.store(true, Ordering::SeqCst);
         }
         self.stopped()
     }

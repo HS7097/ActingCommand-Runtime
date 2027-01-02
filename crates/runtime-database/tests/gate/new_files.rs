@@ -3,7 +3,8 @@
 //! Workflow #285 R4 (`contracts/runtime-database.md`, "A new file gives its free pages back"): the
 //! database of a new root can give the pages its deleted rows leave back a few at a time; one that was
 //! there stays as it was made; and a database written anew has the same gift, no copy of the key and no
-//! log until it is finished.
+//! log until it is finished, and what of its indexes does not fit in memory is sorted in the folder its
+//! caller names.
 
 use actingcommand_contract::outcome::Location;
 use actingcommand_runtime_database::{
@@ -13,8 +14,13 @@ use actingcommand_runtime_database::{
 use rusqlite::Connection;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 const OPERATION: Location = DatabaseLocation::OpenExistingDatabase.location();
+/// SQLite's folder for temporary files is the process's and not a connection's: a test that fills a new
+/// file holds this, so that no other one names another folder meanwhile.
+static FILLING: Mutex<()> = Mutex::new(());
 const SEED: &[u8] = b"neutral-fixture-seed";
 /// Where the file's first page holds the largest root page and the mode, four bytes each: both 0 in a
 /// file that gives nothing back.
@@ -116,6 +122,7 @@ fn gate_a_new_roots_file_gives_its_free_pages_back_and_an_older_one_stays_as_it_
 
 #[test]
 fn gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_was_made_by() {
+    let _alone = FILLING.lock().unwrap_or_else(PoisonError::into_inner);
     let directory = tempfile::tempdir().expect("a directory");
     let database = open(&directory.path().join("state"));
     let folder = directory.path().join("anew");
@@ -123,6 +130,7 @@ fn gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_wa
     let settings = RebuildSettings {
         temp_dir: directory.path().to_path_buf(),
         cache_bytes: 1_048_576,
+        sort_threads: 0,
     };
     let create = || {
         let source = database.connection(OPERATION).expect("the connection");
@@ -172,4 +180,76 @@ fn gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_wa
     connection
         .execute_batch("INSERT INTO rows VALUES (8)")
         .expect_err("it is only read");
+}
+
+#[test]
+fn gate_what_does_not_fit_in_memory_is_sorted_in_the_folder_the_caller_names() {
+    let _alone = FILLING.lock().unwrap_or_else(PoisonError::into_inner);
+    let directory = tempfile::tempdir().expect("a directory");
+    let database = open(&directory.path().join("state"));
+    let files_in = |folder: &Path| fs::read_dir(folder).expect("the folder").count();
+    // With nobody to help the one that sorts, and with two that do.
+    for sort_threads in [0, 2] {
+        let folder = directory.path().join(format!("anew-{sort_threads}"));
+        let sorting = directory.path().join(format!("sorting-{sort_threads}"));
+        for made in [&folder, &sorting] {
+            fs::create_dir(made).expect("a folder of the test");
+        }
+        let settings = RebuildSettings {
+            // In the form `reclaim-build` names the folder of the new file in.
+            temp_dir: sorting.canonicalize().expect("the folder's whole path"),
+            cache_bytes: 1_048_576,
+            sort_threads,
+        };
+        let anew = {
+            let source = database.connection(OPERATION).expect("the connection");
+            DatabaseRebuild::create(&source, &folder, &settings, OPERATION).expect("a new file")
+        };
+        let connection = anew.connection();
+        // Eight times as long as what it may hold, and the last word first.
+        connection
+            .execute_batch(
+                "CREATE TABLE rows (id INTEGER PRIMARY KEY, word TEXT NOT NULL);
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+                 INSERT INTO rows (id, word)
+                     SELECT i, hex(zeroblob(4096)) || printf('%04d', 1000 - i) FROM n;",
+            )
+            .expect("its rows");
+        assert_eq!(files_in(&sorting), 0, "nothing was sorted yet");
+        let most = Arc::new(AtomicUsize::new(0));
+        let (seen, looked_at) = (Arc::clone(&most), sorting.clone());
+        let look = move || {
+            let files = fs::read_dir(&looked_at).map_or(0, |files| files.count());
+            seen.fetch_max(files, Ordering::SeqCst);
+            false
+        };
+        connection
+            .progress_handler(100, Some(look))
+            .expect("a look at the folder while it sorts");
+        connection
+            .execute_batch("CREATE INDEX rows_word ON rows(word)")
+            .expect("an index that does not fit in memory");
+        connection
+            .progress_handler(0, None::<fn() -> bool>)
+            .expect("no more looks");
+        assert!(
+            most.load(Ordering::SeqCst) > 0,
+            "nothing was sorted in the folder with {sort_threads} more threads"
+        );
+        assert_eq!(files_in(&sorting), 0, "SQLite takes its files away");
+
+        anew.finish(OPERATION).expect("the finished file");
+        let read = database
+            .open_rebuilt(&folder, OPERATION)
+            .expect("the finished file");
+        let connection = read.connection(OPERATION).expect("its connection");
+        let by_word = connection
+            .prepare("SELECT id FROM rows INDEXED BY rows_word ORDER BY word")
+            .expect("the rows by the index")
+            .query_map([], |row| row.get::<_, i64>(0))
+            .expect("the rows by the index")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("the rows by the index");
+        assert_eq!(by_word, (1..=1000).rev().collect::<Vec<i64>>());
+    }
 }

@@ -152,6 +152,18 @@ impl Bits {
         let bit = u64::from(self.0[at].trailing_zeros());
         Some(at as u64 * 8 + bit + 1)
     }
+
+    /// Each that is set, in order.
+    pub(super) fn each(&self) -> impl Iterator<Item = u64> + '_ {
+        (0_u64..)
+            .zip(self.0.iter().copied())
+            .filter(|(_, byte)| *byte != 0)
+            .flat_map(|(at, byte)| {
+                (0_u64..8)
+                    .filter(move |bit| byte & (1_u8 << *bit) != 0)
+                    .map(move |bit| at * 8 + bit + 1)
+            })
+    }
 }
 
 /// The end of a look-back, by the clock and by the ledger's order.

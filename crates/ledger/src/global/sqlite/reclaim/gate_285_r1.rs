@@ -369,9 +369,10 @@ impl Book {
     /// The ledger as it is, with every other place of the start line at `line`.
     fn laid(self, line: u64) -> Fixture {
         self.append();
-        // What the neutral records themselves left in the two indexes is not what the test is about.
+        // What the neutral records themselves left in the two indexes is not what the test is about; and
+        // the usage tally counted them as what they were, so this is the ledger of a build that has none.
         let sql = format!(
-            "DELETE FROM ledger_index; DELETE FROM ledger_run_facts; {}",
+            "DELETE FROM ledger_index; DELETE FROM ledger_run_facts; DELETE FROM ledger_usage_tally; DELETE FROM ledger_usage_segments; {}",
             self.sql.join("; ")
         );
         self.database

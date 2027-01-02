@@ -4,16 +4,17 @@
 //! without the reclaimed records"), through `RuntimeHost::ledger_reclaim_build` on roots real Runtimes
 //! wrote. What the writing and each check do on their own is the ledger's `gate_285_r4`.
 //! - r4_h1: a stopped root gives a new database that passes, beside it `build.json`, whose record says
-//!   which file it is of; no file of the root and not its log changes but the owner journal. Compared
-//!   again it passes and nothing is written. A Runtime starts on it in the place of the old one, and
-//!   what it then publishes is in it.
+//!   which file it is of, what it was made from and how long each pass took; no file of the root and not
+//!   its log changes but the owner journal. Compared again it passes and nothing is written. A Runtime
+//!   starts on it in the place of the old one, and what it then publishes is in it.
 //! - r4_h2: a marked copy whose log was not merged, as one taken of a writer at work is, gives a new
-//!   database with what is in the log alone; neither its file nor its log changes, and no owner journal
-//!   appears in it.
-//! - r4_h3: stopped in any part it leaves no `build.json`, and what it left is not taken for a database:
-//!   neither compared nor written into again.
+//!   database with what is in the log alone; neither its file nor its log changes, no owner journal
+//!   appears in it, and the record says that it was a copy.
+//! - r4_h3: stopped in any part it leaves no `build.json` and is not written into again. What was not
+//!   written to its end is not compared either; what was is, as often as asked, and stays one that may
+//!   not be used.
 //! - r4_h4: what cannot be carried out is refused with the member that is wrong, a folder given no frame
-//!   of among it, and a running Runtime refuses it.
+//!   of among it, as is a folder to sort in that lies in the root, and a running Runtime refuses it.
 //! - r4_h5: a record the plan let go stays when a person marked it after the plan, and so does everything
 //!   the ledger came to have since; a mark from an exported list does the same.
 //! - r4_h6: with `ledger_observer.start_read_log_path` a Runtime on a copy of the root writes which
@@ -23,13 +24,15 @@
 //!   comparison.
 //! - r4_h7: the three checks of the files themselves, each against the one thing it is there for: an old
 //!   database written to meanwhile, a new one whose pages do not fit together, and one changed in a byte
-//!   nothing reads.
+//!   nothing reads. The first is compared again without being written again, and still may not be used.
+//! - r4_h8: a dump that came after the plan keeps every record: that is told before anything is written,
+//!   and nothing is.
 
 use super::super::gate_285_r6::{change, changed, lab};
 use super::*;
 use crate::{
-    LEDGER_RECLAIM_BUILD_FILE, LedgerReclaimBuildReceipt, LedgerReclaimBuildRecord,
-    LedgerReclaimBuildRequest, LedgerReclaimPass,
+    LEDGER_RECLAIM_BUILD_FILE, LEDGER_RECLAIM_WRITTEN_FILE, LedgerReclaimBuildReceipt,
+    LedgerReclaimBuildRecord, LedgerReclaimBuildRequest, LedgerReclaimPass, LedgerReclaimRoot,
 };
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, LedgerHeld, LedgerHold, LedgerHoldAction,
@@ -45,13 +48,14 @@ const BUILD_SCHEMA: &str = "actingcommand.ledger-reclaim-build-request.v1";
 const OPERATION: actingcommand_contract::outcome::Location =
     DatabaseLocation::OpenExistingDatabase.location();
 /// What a database that was just written passes, without a start's log.
-const CHECKS: [LedgerReclaimCheck; 12] = [
+const CHECKS: [LedgerReclaimCheck; 13] = [
     LedgerReclaimCheck::SchemaSame,
     LedgerReclaimCheck::HeadSame,
     LedgerReclaimCheck::RecordsAccounted,
     LedgerReclaimCheck::RecordsSame,
     LedgerReclaimCheck::TablesSame,
     LedgerReclaimCheck::ReclaimedTold,
+    LedgerReclaimCheck::UsageAccounted,
     LedgerReclaimCheck::NamedPresent,
     LedgerReclaimCheck::LatestPresent,
     LedgerReclaimCheck::StartsSame,
@@ -85,7 +89,7 @@ fn build_looked_at(
     members: &serde_json::Value,
     look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
 ) -> Answer {
-    RuntimeHost::ledger_reclaim_build(config(root), &asked(members)?, look)
+    RuntimeHost::ledger_reclaim_build(config(root), &asked(members)?, look, |_| {})
 }
 
 /// A plan of `root` in a folder of its own, and the members of the request that carries it out into
@@ -154,6 +158,7 @@ fn r4_h1_a_stopped_root_gives_a_database_a_runtime_starts_on() {
     let (folder, mut members) = planned(&root, out.path());
     members["approved_by"] = "fixture".into();
     let untouched = everything(root.path());
+    let old = fs::metadata(root.path().join(DATABASE_FILE)).expect("the old file");
     let receipt = build(&root, &members).expect("a new database");
     assert!(
         everything(root.path()) == untouched,
@@ -186,11 +191,68 @@ fn r4_h1_a_stopped_root_gives_a_database_a_runtime_starts_on() {
     );
     assert!(!out.path().join(INTEGRITY_KEY_FILE).exists());
 
+    // What it was made from.
+    let modified = old
+        .modified()
+        .expect("when it was last written")
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time of ours");
+    let source = &record.source;
+    assert_eq!(
+        (source.root, source.copied_at_unix_ms, source.database_bytes),
+        (LedgerReclaimRoot::Stopped, None, old.len())
+    );
+    assert_eq!(
+        source.database_modified_unix_ms.map(u128::from),
+        Some(modified.as_millis())
+    );
+    assert_eq!(
+        (source.log.byte_count, source.log.sha256.clone()),
+        (0, digest(b"")),
+        "a closed root's log holds nothing"
+    );
+    // And how long it took: each pass once, whichever of two that ran at once began first.
+    let mut passes = record
+        .steps
+        .iter()
+        .map(|step| step.pass.as_str())
+        .collect::<Vec<_>>();
+    passes.sort_unstable();
+    assert_eq!(
+        passes,
+        [
+            "compare",
+            "copy",
+            "digest",
+            "finish",
+            "frames",
+            "indexes",
+            "named",
+            "open",
+            "records",
+            "runs",
+            "structure",
+            "tables",
+        ]
+    );
+    assert!(
+        record
+            .steps
+            .iter()
+            .all(|step| step.elapsed_ms <= record.elapsed_ms),
+        "{record:?}"
+    );
+    assert_eq!(
+        (&receipt.steps, receipt.elapsed_ms),
+        (&record.steps, record.elapsed_ms)
+    );
+
     // Compared again: nothing is written, and the same passes.
     let before_comparison = files(out.path());
     members["compare"] = true.into();
     let compared = build(&root, &members).expect("the two are as they were");
     assert_eq!(compared.status, "reclaim-compare-sqlite");
+    assert!(compared.qualified);
     assert_eq!(compared.spared_records, None);
     assert!(compared.checks.contains(&LedgerReclaimCheck::FileSame));
     assert!(
@@ -241,17 +303,8 @@ fn r4_h1_a_stopped_root_gives_a_database_a_runtime_starts_on() {
 
 #[test]
 fn r4_h2_a_copy_with_its_log_is_read_with_it_and_neither_changes() {
-    const TALLIED: &str = "SELECT SUM(bytes) FROM ledger_usage_tally";
+    const NOTED: &str = "SELECT COUNT(*) FROM state_meta WHERE key='fixture'";
     let root = root_of_five_starts();
-    let bytes = |root: &Path| {
-        RuntimeDatabase::open_existing_unchecked(root)
-            .expect("the state database")
-            .connection(OPERATION)
-            .expect("its connection")
-            .query_row(TALLIED, [], |row| row.get::<_, i64>(0))
-            .expect("what it counted")
-    };
-    let of_root = bytes(root.path());
     // A writer at work: what it committed last is in its log alone, and the copy is taken of both files
     // while it holds them open.
     let writing = copied(&root);
@@ -260,9 +313,7 @@ fn r4_h2_a_copy_with_its_log_is_read_with_it_and_neither_changes() {
     database
         .connection(OPERATION)
         .expect("the state database's connection")
-        .execute_batch(
-            "UPDATE ledger_usage_tally SET bytes=bytes+1 WHERE segment=0 AND event_type='fact.published' AND warning=0",
-        )
+        .execute_batch("INSERT INTO state_meta(key,value) VALUES('fixture','in the log alone')")
         .expect("a commit");
     let copy = TempDir::new().expect("the copy's root");
     write_files(copy.path(), files(writing.path()));
@@ -294,6 +345,18 @@ fn r4_h2_a_copy_with_its_log_is_read_with_it_and_neither_changes() {
     members["files_list"] = serde_json::json!(list);
     let receipt = build(&copy, &members).expect("a new database of the copy");
     assert_eq!(receipt.copied_at_unix_ms, Some(COPIED_AT_MS));
+    let source = LedgerReclaimBuildRecord::read(out.path())
+        .expect("it passed")
+        .source;
+    assert_eq!(
+        (source.root, source.copied_at_unix_ms),
+        (LedgerReclaimRoot::Copy, Some(COPIED_AT_MS)),
+        "whoever puts it in place of a root can tell that it is of none"
+    );
+    assert_eq!(
+        (source.log.byte_count, source.log.sha256),
+        (committed.len() as u64, digest(&committed))
+    );
     members["compare"] = true.into();
     build(&copy, &members).expect("compared again");
     assert!(
@@ -305,8 +368,8 @@ fn r4_h2_a_copy_with_its_log_is_read_with_it_and_neither_changes() {
         "nor does the log"
     );
     assert_eq!(
-        read_new(copy.path(), out.path(), TALLIED),
-        of_root + 1,
+        read_new(copy.path(), out.path(), NOTED),
+        1,
         "what was in the log alone is in the new database"
     );
 }
@@ -316,12 +379,12 @@ fn r4_h3_a_stop_anywhere_leaves_no_word_that_the_database_may_be_used() {
     let root = root_of_five_starts();
     let parent = TempDir::new().expect("a folder for the answers");
     let (_folder, members) = planned(&root, parent.path());
-    for pass in [
-        LedgerReclaimPass::Copy,
-        LedgerReclaimPass::Indexes,
-        LedgerReclaimPass::Finish,
-        LedgerReclaimPass::Compare,
-        LedgerReclaimPass::Structure,
+    for (pass, written) in [
+        (LedgerReclaimPass::Copy, false),
+        (LedgerReclaimPass::Indexes, false),
+        (LedgerReclaimPass::Finish, false),
+        (LedgerReclaimPass::Compare, true),
+        (LedgerReclaimPass::Structure, true),
     ] {
         let out = parent.path().join(pass.as_str());
         let mut members = members.clone();
@@ -336,13 +399,31 @@ fn r4_h3_a_stop_anywhere_leaves_no_word_that_the_database_may_be_used() {
         assert!(out.join(DATABASE_FILE).exists(), "{pass:?}");
         assert!(!out.join(LEDGER_RECLAIM_BUILD_FILE).exists(), "{pass:?}");
         LedgerReclaimBuildRecord::read(&out).expect_err("it is none to use");
+        assert_eq!(
+            out.join(LEDGER_RECLAIM_WRITTEN_FILE).exists(),
+            written,
+            "{pass:?}"
+        );
 
-        // Neither is it compared, nor written over.
+        // It is not written over.
         let again = build(&root, &members).expect_err("the folder is not empty");
         assert_eq!(refused(&again), arguments("/out_dir"), "{again}");
         members["compare"] = true.into();
-        let compared = build(&root, &members).expect_err("nothing says that it passed");
-        assert_eq!(refused(&compared), arguments("/out_dir"), "{compared}");
+        if !written {
+            let compared = build(&root, &members).expect_err("nothing says that it is whole");
+            assert_eq!(refused(&compared), arguments("/out_dir"), "{compared}");
+            continue;
+        }
+        // Its comparison is made up for, twice the same, and makes it none to use.
+        let left = files(&out);
+        for _ in 0..2 {
+            let compared = build(&root, &members).expect("what was written is whole");
+            assert_eq!(compared.status, "reclaim-compare-sqlite");
+            assert!(!compared.qualified, "{compared:?}");
+            assert_eq!(compared.checks, CHECKS);
+        }
+        assert!(files(&out) == left, "a comparison writes");
+        LedgerReclaimBuildRecord::read(&out).expect_err("it is still none to use");
     }
     let mut members = members;
     members["out_dir"] = serde_json::json!(parent.path().join("whole"));
@@ -375,6 +456,11 @@ fn r4_h4_what_cannot_be_carried_out_is_refused_with_its_member() {
             "/progress_interval_ms",
         ),
         (with("cache_bytes", 1.into()), "/cache_bytes"),
+        (with("sort_threads", 9.into()), "/sort_threads"),
+        (
+            with("max_spared_percent", 101.into()),
+            "/max_spared_percent",
+        ),
         (with("approved_by", " ".into()), "/approved_by"),
         (
             with("plan_dir", serde_json::json!(desk.path())),
@@ -405,6 +491,11 @@ fn r4_h4_what_cannot_be_carried_out_is_refused_with_its_member() {
         assert_eq!(refused(&refusal), arguments(member), "{refusal}");
         assert!(empty(out.path()), "{members}");
     }
+    // SQLite's files are none of the root's either.
+    let in_the_root = with("temp_dir", serde_json::json!(root.path().join("ledger")));
+    let refusal = build(&root, &in_the_root).expect_err("it would sort in the root");
+    assert_eq!(shape(&refusal).0, "maintenance_paths_overlap", "{refusal}");
+    assert!(empty(out.path()));
     assert!(everything(root.path()) == untouched);
 
     let host = started(&root, instance);
@@ -425,7 +516,7 @@ fn r4_h5_what_was_marked_or_recorded_after_the_plan_stays() {
         .expect("where the plan ends");
     let gone = goes(folder.path());
     let (marked, listed) = (gone[0], gone[gone.len() - 1]);
-    assert_ne!(marked, listed);
+    assert!(gone.len() >= 3, "one goes beside the two: {gone:?}");
     let hold = |name: &str, sequence: u64| LedgerHold {
         name: name.to_owned(),
         held: LedgerHeld::Range {
@@ -458,6 +549,8 @@ fn r4_h5_what_was_marked_or_recorded_after_the_plan_stays() {
     )
     .expect("the list of holds");
     members["holds_file"] = serde_json::json!(list);
+    // Two records of a handful, and what the other start keeps, are more than one in ten.
+    members["max_spared_percent"] = 100.into();
 
     let receipt = build(&root, &members).expect("a new database");
     assert!(receipt.head_sequence > planned_head);
@@ -516,6 +609,13 @@ fn r4_h7_a_file_written_to_meanwhile_damaged_or_changed_does_not_pass() {
         "{refusal}"
     );
     assert!(!out.join(LEDGER_RECLAIM_BUILD_FILE).exists());
+    // Nobody writes to it any more: what was written is held against it again, and passes, which
+    // does not make it one to use.
+    members["compare"] = true.into();
+    let compared = build(&root, &members).expect("the comparison alone");
+    assert!(!compared.qualified, "{compared:?}");
+    assert!(!out.join(LEDGER_RECLAIM_BUILD_FILE).exists());
+    members["compare"] = false.into();
 
     let out = parent.path().join("whole");
     members["out_dir"] = serde_json::json!(out);
@@ -534,6 +634,51 @@ fn r4_h7_a_file_written_to_meanwhile_damaged_or_changed_does_not_pass() {
     }
     fs::write(&new, &whole).expect("as it was");
     build(&root, &members).expect("the one that passed");
+}
+
+#[test]
+fn r4_h8_a_root_that_keeps_everything_now_is_told_first_and_nothing_is_written() {
+    let root = root_of_five_starts();
+    let out = TempDir::new().expect("an empty folder");
+    let (_folder, members) = planned(&root, out.path());
+    let dump = root.path().join(LEDGER_DUMP_FILE_NAME);
+    fs::write(&dump, "").expect("a dump an earlier Runtime left");
+    let mut told = None;
+    let refusal = RuntimeHost::ledger_reclaim_build(
+        config(&root),
+        &asked(&members).expect("a whole request"),
+        |_| false,
+        |judged| told = Some(*judged),
+    )
+    .expect_err("nothing of the plan goes");
+    let told = told.expect("what of the plan goes now");
+    assert!(told.planned_records > 0);
+    assert_eq!((told.now_records, told.start_line.sequence), (0, 1));
+    assert!(told.start_line.dump_waits);
+    let (code, operation, _) = shape(&refusal);
+    assert_eq!(
+        (code.as_str(), operation.as_deref()),
+        ("ledger_reclaim_shortfall", Some("ledger_reclaim_build")),
+        "{refusal}"
+    );
+    for (name, value) in [
+        ("count", 0),
+        ("limit_count", told.least_records),
+        ("ledger_sequence", 1),
+    ] {
+        assert_eq!(
+            refusal.outcome().value(name),
+            Some(&serde_json::json!(value))
+        );
+    }
+    assert!(
+        refusal.to_string().contains("dump_waits=true"),
+        "the developer line says what keeps them: {refusal}"
+    );
+    assert!(empty(out.path()), "no file was begun");
+
+    fs::remove_file(&dump).expect("the next start took it");
+    build(&root, &members).expect("the same request, and the folder is still empty");
 }
 
 #[test]
@@ -632,5 +777,10 @@ fn r4_h6_what_a_start_reads_is_told_when_asked_and_is_none_of_what_goes() {
             .value("name")
             .and_then(serde_json::Value::as_str),
         Some("start_reads_present")
+    );
+    let told = refusal.to_string();
+    assert!(
+        told.contains(" records=1 types=") && told.contains("the same request with compare"),
+        "the developer line says which types, and how to look again: {told}"
     );
 }

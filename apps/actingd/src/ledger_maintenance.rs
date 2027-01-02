@@ -4,8 +4,8 @@ use super::*;
 use actingcommand_host_metrics::console_interrupt;
 use actingcommand_runtime_host::{
     LedgerMaintenanceFailure, LedgerMaintenanceOperation, LedgerMaintenanceRequest,
-    LedgerReclaimBuildRequest, LedgerReclaimPlanRequest, LedgerReclaimProgress,
-    LedgerStructureProgress, RuntimeHostConfig,
+    LedgerReclaimBuildRequest, LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimPlanRequest,
+    LedgerReclaimProgress, LedgerStructureProgress, RuntimeHostConfig,
 };
 
 /// Workflow #378 A6a (model section 7.4): the ledger-maintenance report, the receipt's members
@@ -238,9 +238,19 @@ fn reclaim_build(options: &[std::ffi::OsString]) -> Result<Reported, ActingdErro
     let request = LedgerReclaimBuildRequest::read(request).map_err(reclaim_refused)?;
     let config = load_config(config, false)?;
     let look = reclaim_look("reclaim-build", request.progress_interval_ms());
-    let receipt =
-        RuntimeHost::ledger_reclaim_build(config, &request, look).map_err(reclaim_refused)?;
+    let judged = |judged: &LedgerReclaimJudged| write_stderr(&judged_line(judged));
+    let receipt = RuntimeHost::ledger_reclaim_build(config, &request, look, judged)
+        .map_err(reclaim_refused)?;
     completed(&receipt)
+}
+
+/// What of the plan goes now, said once, before the new database is begun: whoever sees that it is
+/// little need not wait for the end to know it.
+pub(super) fn judged_line(judged: &LedgerReclaimJudged) -> String {
+    format!(
+        "INFO actingd: ledger-maintenance reclaim-build judged the ledger as it is now: {}\n",
+        judged.words()
+    )
 }
 
 fn reclaim_refused(error: LedgerMaintenanceFailure) -> ActingdError {
@@ -296,11 +306,13 @@ fn reclaim_look(
 }
 
 /// When a reclaim command says how far it is, and the line: the first at once, each other one at least
-/// the request's interval after the one before.
+/// the request's interval after the one before. The check of the new file's structure runs beside the
+/// comparison and is counted apart, so that neither hides the other.
 pub(super) struct ReclaimLines {
     command: &'static str,
     interval_ms: u64,
     next_ms: u64,
+    next_of_structure_ms: u64,
 }
 
 impl ReclaimLines {
@@ -309,6 +321,7 @@ impl ReclaimLines {
             command,
             interval_ms,
             next_ms: 0,
+            next_of_structure_ms: 0,
         }
     }
 
@@ -317,10 +330,15 @@ impl ReclaimLines {
         elapsed_ms: u64,
         progress: LedgerReclaimProgress,
     ) -> Option<String> {
-        if elapsed_ms < self.next_ms {
+        let next_ms = if progress.pass == LedgerReclaimPass::Structure {
+            &mut self.next_of_structure_ms
+        } else {
+            &mut self.next_ms
+        };
+        if elapsed_ms < *next_ms {
             return None;
         }
-        self.next_ms = elapsed_ms.saturating_add(self.interval_ms);
+        *next_ms = elapsed_ms.saturating_add(self.interval_ms);
         Some(format!(
             "INFO actingd: ledger-maintenance {} is running, no answer yet: elapsed_ms={elapsed_ms} pass={} sequence={} head_sequence={}\n",
             self.command,

@@ -7,13 +7,19 @@
 //!
 //! It trusts nothing the writing told: the records that are missing are the ones the new database
 //! itself says were reclaimed, and the rest is read side by side with the old one, value for value.
+//!
+//! A check that is not passed says what differs so far that the next look is at the one record, run or
+//! file it is about: the two databases are large, and a second comparison takes as long as the first.
 
-use super::super::frame_query::{FrameQuery, FrameQueryOutcome, FrameQuerySettings};
+use super::super::frame_query::{
+    DiagnosticAnswer, FrameQuery, FrameQueryOutcome, FrameQuerySettings, KeptFrameAnswer,
+    LiveFrameAnswer,
+};
 use super::super::{
     RECLAIMED_FORMAT_VERSION, RUN_STARTS, SCOPE_EXTENTS, SqlRow, SqlValue, authenticated_head,
     decode, encode, read_lab_relations, read_rows_bound, reclaimed, rows_end_at,
     scope_extent_values, sql_error, stored_format, stored_record_hash,
-    usage_tally::{last_of, segment_of},
+    usage_tally::{self, LedgerUsageSegment, last_of, segment_of},
     views,
 };
 use super::build::{
@@ -30,12 +36,13 @@ use crate::global::history::LabRelations;
 use crate::global::{
     DEFAULT_REPORT_CHECK_VM_STEPS, FrameRetentionSwitches, GlobalLedgerError, GlobalLedgerResult,
 };
+use actingcommand_contract::EventType;
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{ArtifactId, EventType};
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, Row, Statement, TransactionBehavior, params_from_iter};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The stored files the frame cleaner's questions are asked of at a time.
@@ -56,6 +63,7 @@ const LATEST_OF_PAIRS: &str = "SELECT sequence,run_id,kind FROM ledger_run_facts
 /// A run's last frame.
 const LAST_CAPTURE: &str = "SELECT MAX(l.sequence) FROM ledger_links l INDEXED BY ledger_links_run CROSS JOIN ledger_events e ON e.sequence=l.sequence WHERE l.run_id=?1 AND +e.event_type=?2";
 const TIME_OF: &str = "SELECT timestamp_unix_ms FROM ledger_events WHERE sequence=?1";
+const TYPE_OF: &str = "SELECT event_type FROM ledger_events WHERE sequence=?1";
 
 /// One thing a new database has to pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -72,12 +80,16 @@ pub enum LedgerReclaimCheck {
     /// Every record that stays has the same row, link row and artifact rows, and no other rows are
     /// there.
     RecordsSame,
-    /// Every other table has the same rows: the State's among them, the index table, the run index and
-    /// the usage counts; the frame index those of the records that stay.
+    /// Every other table has the same rows: the State's among them, the index table and the run index;
+    /// the frame index those of the records that stay.
     TablesSame,
     /// What was reclaimed is told as the old ledger has it: of each segment and type how much, of each
     /// run how many records, by which plan and up to where.
     ReclaimedTold,
+    /// The usage tally has of every segment and type, below warning and from there on, what the records
+    /// of the old ledger come to, each read for it: so it is what is there and what was reclaimed
+    /// together. Of a segment the old ledger had counted whole it has the same rows too.
+    UsageAccounted,
     /// Every record the index table or the State projection names is there, and is the one it names.
     NamedPresent,
     /// The frame cleaner gets the same answers about every stored file.
@@ -107,6 +119,7 @@ impl LedgerReclaimCheck {
             Self::RecordsSame => "records_same",
             Self::TablesSame => "tables_same",
             Self::ReclaimedTold => "reclaimed_told",
+            Self::UsageAccounted => "usage_accounted",
             Self::NamedPresent => "named_present",
             Self::FramesSame => "frames_same",
             Self::StartsSame => "starts_same",
@@ -309,14 +322,24 @@ impl Comparer<'_> {
         comparison.add(Check::RecordsAccounted, accounted);
         comparison.add(Check::RecordsSame, same);
         (comparison.left, comparison.removed) = (tally.left, tally.removed);
-        comparison.add(Check::TablesSame, met(self.tables(&schema, &removed)));
+        let tallied = usage_tally::has_tables(self.old)?;
+        let tables = met(self.tables(&schema, (&removed, tallied)));
+        comparison.add(Check::TablesSame, tables);
         let told = met(self.told(head, &comparison.head_sha256, &tally));
         comparison.add(Check::ReclaimedTold, told);
+        // Without both of its tables there is no tally, and what there is of it was copied.
+        let usage = if tallied {
+            met(self.usage(&tally))
+        } else {
+            None
+        };
+        comparison.add(Check::UsageAccounted, usage);
         comparison.add(Check::NamedPresent, met(self.named(head, &removed)));
         comparison.add(Check::LatestPresent, met(self.latest(&removed)));
         comparison.add(Check::StartsSame, met(self.starts(head)));
         if let Some(read) = self.inputs.start_reads {
-            comparison.add(Check::StartReadsPresent, start_reads(read, &removed));
+            let gone = met(self.start_reads(read, &removed));
+            comparison.add(Check::StartReadsPresent, gone);
         }
         comparison.add(Check::FramesSame, met(self.frames(head)));
         Ok(comparison)
@@ -465,10 +488,10 @@ impl Comparer<'_> {
         })
     }
 
-    fn tables(&self, schema: &[SchemaObject], removed: &Bits) -> Found {
+    fn tables(&self, schema: &[SchemaObject], (removed, tallied): (&Bits, bool)) -> Found {
         for table in schema
             .iter()
-            .filter(|object| object.is_table() && !RECORD_TABLES.contains(&object.name.as_str()))
+            .filter(|object| object.has_the_same_rows(tallied))
         {
             self.watch.go_on()?;
             let sql = format!("SELECT * FROM {} NOT INDEXED", quoted(&table.name));
@@ -507,6 +530,27 @@ impl Comparer<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// `tally` counted every record of the old ledger: those whose row is there, which
+    /// [`Self::records`] found the same in both, and those [`Self::told`] found told as reclaimed.
+    fn usage(&self, tally: &Tally) -> Found {
+        let counted = tally.counted.of_every_record();
+        let stored = usage_tally::stored(self.new, 0)?.segments;
+        if let Some(found) = usage_difference(&stored, &counted) {
+            return Ok(Some(found));
+        }
+        // What the writer counted as it wrote the records is the one count that is not this walk's.
+        let whole = usage_tally::stored(self.old, 0)?
+            .segments
+            .into_iter()
+            .filter(|segment| segment.complete)
+            .collect::<Vec<_>>();
+        let of_those = counted
+            .into_iter()
+            .filter(|segment| whole.iter().any(|one| one.segment == segment.segment))
+            .collect::<Vec<_>>();
+        Ok(usage_difference(&of_those, &whole).map(|found| format!("counted_before {found}")))
     }
 
     fn named(&self, head: u64, removed: &Bits) -> Found {
@@ -591,7 +635,44 @@ impl Comparer<'_> {
         let none = LabRelations::default();
         let lab = [self.old, self.new].map(|one| read_lab_relations(one, head, &none));
         let [old, new] = lab;
-        Ok((old? != new?).then(|| "lab_relations".to_owned()))
+        let (old, new) = (old?, new?);
+        // The runs follow from the other two, but it is a run somebody can look at.
+        let found = match only_in_one("run", &old.runs, &new.runs)? {
+            Some(run) => Some(run),
+            None => match only_in_one("request", &old.requests, &new.requests)? {
+                Some(request) => Some(request),
+                None => only_in_one("correlation", &old.correlations, &new.correlations)?,
+            },
+        };
+        Ok(found.map(|found| format!("lab_relations {found}")))
+    }
+
+    /// The records a rehearsed start read that are gone: the first one, and how many there are of each
+    /// type, the most first. Which reader the rules miss is told by the types.
+    fn start_reads(&self, read: &[u8], removed: &Bits) -> Found {
+        let both = removed.clone().and(read);
+        let Some(first) = both.first() else {
+            return Ok(None);
+        };
+        let mut type_of = self.old.prepare(TYPE_OF).map_err(sql_failed)?;
+        let mut types = BTreeMap::<String, u64>::new();
+        for sequence in both.each() {
+            let name: String = type_of
+                .query_row([encode(sequence)], |row| row.get(0))
+                .map_err(sql_failed)?;
+            *types.entry(name).or_default() += 1;
+        }
+        let mut types = types.into_iter().collect::<Vec<_>>();
+        types.sort_by_key(|(_, records)| Reverse(*records));
+        let types = types
+            .iter()
+            .map(|(name, records)| format!("{name}:{records}"))
+            .collect::<Vec<_>>();
+        Ok(Some(format!(
+            "sequence={first} records={} types={}",
+            both.count(),
+            types.join(",")
+        )))
     }
 
     /// What the frame cleaner asks, at the time of the ledger's newest record: of each live frame its
@@ -620,8 +701,13 @@ impl Comparer<'_> {
         let (mut old, mut new) = (open(self.databases.0)?, open(self.databases.1)?);
         let waits = match (answered(old.waits()?)?, answered(new.waits()?)?) {
             (Some(old), Some(new)) if old == new => old,
-            (Some(_), Some(_)) => return Ok(Some("waits".to_owned())),
-            _ => return Ok(Some("frame_index=incomplete".to_owned())),
+            (Some(old), Some(new)) => {
+                let told = [&old, &new]
+                    .map(|waits| format!("{}@{}", waits.open_runs().len(), waits.head()));
+                let [old, new] = told;
+                return Ok(Some(format!("open_runs old={old} new={new}")));
+            }
+            (old, _) => return Ok(Some(incomplete("open_runs", old.is_none()))),
         };
         let settings = |on: bool| FrameQuerySettings {
             now_unix_ms,
@@ -633,37 +719,37 @@ impl Comparer<'_> {
         };
         let mut asked = 0;
         for chunk in live.chunks(FILES_AT_A_TIME) {
-            for on in [true, false] {
-                let (old, new) = (
+            for (on, what) in [(true, "live switches=on"), (false, "live switches=off")] {
+                let answers = (
                     answered(old.live(chunk, &waits, &settings(on))?)?,
                     answered(new.live(chunk, &waits, &settings(on))?)?,
                 );
-                if old.is_none() || old != new {
-                    return Ok(Some(among("live", chunk)));
+                if let Some(found) = answers_differ(what, answers, live_words)? {
+                    return Ok(Some(found));
                 }
             }
             asked += chunk.len() as u64;
             self.watch.at(asked);
         }
         for chunk in kept.chunks(FILES_AT_A_TIME) {
-            let (old, new) = (
+            let answers = (
                 answered(old.kept(chunk, &settings(false))?)?,
                 answered(new.kept(chunk, &settings(false))?)?,
             );
-            if old.is_none() || old != new {
-                return Ok(Some(among("kept", chunk)));
+            if let Some(found) = answers_differ("kept", answers, kept_words)? {
+                return Ok(Some(found));
             }
             asked += chunk.len() as u64;
             self.watch.at(asked);
         }
         for chunk in documents.chunks(FILES_AT_A_TIME) {
-            for max_age_ms in [0, NEVER_MS] {
-                let (old, new) = (
+            for (max_age_ms, what) in [(0, "document age=any"), (NEVER_MS, "document age=none")] {
+                let answers = (
                     answered(old.diagnostics(chunk, now_unix_ms, max_age_ms)?)?,
                     answered(new.diagnostics(chunk, now_unix_ms, max_age_ms)?)?,
                 );
-                if old.is_none() || old != new {
-                    return Ok(Some(among("documents", chunk)));
+                if let Some(found) = answers_differ(what, answers, document_words)? {
+                    return Ok(Some(found));
                 }
             }
             asked += chunk.len() as u64;
@@ -673,14 +759,165 @@ impl Comparer<'_> {
     }
 }
 
-/// Which files the two answered differently about: the first and the last of those asked together.
-fn among(what: &str, chunk: &[ArtifactId]) -> String {
-    let name = |id: Option<&ArtifactId>| id.and_then(|id| views::key(id).ok()).unwrap_or_default();
-    format!(
-        "{what} files {}..={}",
-        name(chunk.first()),
-        name(chunk.last())
-    )
+/// The frame index of one of the two does not cover every record, so it answers nothing.
+fn incomplete(what: &str, of_the_old: bool) -> String {
+    let database = if of_the_old { "old" } else { "new" };
+    format!("{what} frame_index=incomplete database={database}")
+}
+
+/// A file's id and, in words, what was answered about it.
+type FileAnswer = (String, String);
+
+/// What two answers about the same files differ in: the first file that is not answered the same about,
+/// and both answers; none of a file is an answer too.
+fn answers_differ<T: PartialEq>(
+    what: &str,
+    (old, new): (Option<Vec<T>>, Option<Vec<T>>),
+    words: impl Fn(&T) -> GlobalLedgerResult<FileAnswer>,
+) -> Found {
+    let (old, new) = match (old, new) {
+        (Some(old), Some(new)) if old == new => return Ok(None),
+        (Some(old), Some(new)) => (old, new),
+        (old, _) => return Ok(Some(incomplete(what, old.is_none()))),
+    };
+    let by_file = |answers: &[T]| {
+        answers
+            .iter()
+            .map(&words)
+            .collect::<GlobalLedgerResult<BTreeMap<String, String>>>()
+    };
+    let (old, new) = (by_file(&old)?, by_file(&new)?);
+    let differs = old
+        .keys()
+        .chain(new.keys())
+        .filter(|file| old.get(*file) != new.get(*file))
+        .min();
+    Ok(Some(match differs {
+        Some(file) => {
+            let [old, new] =
+                [&old, &new].map(|side| side.get(file).map_or("none", |words| words.as_str()));
+            format!("{what} file={file} old=[{old}] new=[{new}]")
+        }
+        // The same of each file, and not the same answer: more than one of a file, or another order.
+        None => format!("{what} answers old={} new={}", old.len(), new.len()),
+    }))
+}
+
+/// The id of a link, where there is one.
+fn link(id: Option<impl Serialize>) -> GlobalLedgerResult<String> {
+    match id {
+        Some(id) => views::key(id),
+        None => Ok("none".to_owned()),
+    }
+}
+
+fn live_words(answer: &LiveFrameAnswer) -> GlobalLedgerResult<FileAnswer> {
+    let words = format!(
+        "class={:?} action={} at={} frame={} instance={} run={} lease={}",
+        answer.class,
+        answer.action.as_str(),
+        answer.created_at_unix_ms,
+        link(answer.frame_id.as_ref())?,
+        link(answer.instance_id.as_ref())?,
+        link(answer.run_id.as_ref())?,
+        link(answer.lease_id.as_ref())?
+    );
+    Ok((views::key(answer.artifact_id)?, words))
+}
+
+fn kept_words(answer: &KeptFrameAnswer) -> GlobalLedgerResult<FileAnswer> {
+    let words = format!(
+        "action={} at={} run={}",
+        answer.action.as_str(),
+        answer.created_at_unix_ms,
+        link(answer.run_id.as_ref())?
+    );
+    Ok((views::key(answer.artifact_id)?, words))
+}
+
+fn document_words(answer: &DiagnosticAnswer) -> GlobalLedgerResult<FileAnswer> {
+    let words = format!(
+        "action={} at={} run={}",
+        answer.action.as_str(),
+        answer.created_at_unix_ms,
+        link(Some(&answer.run_id))?
+    );
+    Ok((views::key(answer.artifact_id)?, words))
+}
+
+/// The first of `old` and `new` that only one of them has, which one, and how many such there are.
+fn only_in_one<T: Ord + Serialize>(
+    what: &str,
+    old: &BTreeSet<T>,
+    new: &BTreeSet<T>,
+) -> GlobalLedgerResult<Option<String>> {
+    let Some(first) = old.symmetric_difference(new).next() else {
+        return Ok(None);
+    };
+    let only_in = if old.contains(first) { "old" } else { "new" };
+    Ok(Some(format!(
+        "{what}={} only_in={only_in} differing={}",
+        views::key(first)?,
+        old.symmetric_difference(new).count()
+    )))
+}
+
+/// The first segment two lists of them do not have the same of, with what each counted of it.
+fn usage_difference(
+    stored: &[LedgerUsageSegment],
+    expected: &[LedgerUsageSegment],
+) -> Option<String> {
+    let both = stored.len().min(expected.len());
+    let at = (0..both)
+        .find(|at| stored[*at] != expected[*at])
+        .or_else(|| (stored.len() != expected.len()).then_some(both))?;
+    let (stored, expected) = (stored.get(at), expected.get(at));
+    let told = |one: Option<&LedgerUsageSegment>| {
+        one.map_or_else(
+            || "none".to_owned(),
+            |one| {
+                format!(
+                    "segment={} records={} through={} from_ms={} to_ms={}",
+                    one.segment,
+                    one.records,
+                    one.through_sequence,
+                    one.first_timestamp_unix_ms,
+                    one.last_timestamp_unix_ms
+                )
+            },
+        )
+    };
+    // Of two that count as many, the first type they do not count the same of.
+    let counts = |one: Option<&LedgerUsageSegment>, name: &str, warning: bool| {
+        one.and_then(|one| {
+            one.counts
+                .iter()
+                .find(|count| count.event_type == name && count.warning == warning)
+        })
+        .map_or_else(
+            || "none".to_owned(),
+            |count| format!("{}/{}", count.records, count.bytes),
+        )
+    };
+    let of_type = stored
+        .into_iter()
+        .chain(expected)
+        .flat_map(|one| &one.counts)
+        .map(|count| (count.event_type.as_str(), count.warning))
+        .find(|(name, warning)| counts(stored, name, *warning) != counts(expected, name, *warning))
+        .map(|(name, warning)| {
+            format!(
+                " type={name} warning={warning} records/bytes={} expected={}",
+                counts(stored, name, warning),
+                counts(expected, name, warning)
+            )
+        });
+    Some(format!(
+        "{} expected={}{}",
+        told(stored),
+        told(expected),
+        of_type.unwrap_or_default()
+    ))
 }
 
 /// The value of an answer; `None` where the frame index does not cover every record.
@@ -694,12 +931,6 @@ fn answered<T>(outcome: FrameQueryOutcome<T>) -> GlobalLedgerResult<Option<T>> {
             COMPARE.location(),
         )),
     }
-}
-
-fn start_reads(read: &[u8], removed: &Bits) -> Option<String> {
-    let both = removed.clone().and(read);
-    both.first()
-        .map(|first| format!("sequence={first} records={}", both.count()))
 }
 
 fn count_of<const N: usize>(

@@ -6,7 +6,8 @@
 //!
 //! - **Only less than the plan goes.** The ledger is judged once more as it is now, with the plan's own
 //!   cutoffs, and only what both let go is left out: a record that came after the plan, or that a new
-//!   hold, a new frame or anything else names since, stays.
+//!   hold, a new frame or anything else names since, stays. What that comes to is told before a byte is
+//!   written, and where it is too little of the plan nothing is ([`LedgerReclaimJudged`]).
 //! - **What stays is checked and written value for value**: the bytes of each record against its hash,
 //!   its tag and the hash of the record before it, which is read where that one goes. Nothing is
 //!   decoded and written again.
@@ -14,22 +15,26 @@
 //! - **The new file is filled in one transaction** without indexes, which are made at the end of it in
 //!   the words the old file has for them. The format's number is the last thing written: a file that is
 //!   not finished has none.
+//! - **The usage tally** of the new file is counted anew on the way, every record that stays and every
+//!   one that goes, for an older build's records were never counted. What is there of a segment is then
+//!   what the tally has of it less what `ledger_reclaimed_counts` has.
 
 use super::super::{
     ARTIFACT_COLUMNS, EVENT_COLUMNS, FORMAL_FORMAT_VERSION, LINK_COLUMNS, RECLAIMED_FORMAT_VERSION,
     SqlRow, SqlValue, authenticated_head, encode, failure, reclaimed, record_tag,
     sequence_discontinuity, sql_error, stored_format, stored_record_hash,
-    usage_tally::{last_of, segment_of},
+    usage_tally::{self, CountedRecord, Counts, last_of, segment_of},
 };
 use super::judge::{Bits, WALK, count, judge, ordered, severities, text};
 use super::plan::mismatch;
 use super::{
     BUILD, LedgerReclaimAmount, LedgerReclaimClass, LedgerReclaimInputs, LedgerReclaimPass,
-    LedgerReclaimPlan, LedgerReclaimWatch, STEPS_PER_LOOK, identifier,
+    LedgerReclaimPlan, LedgerReclaimStartLine, LedgerReclaimWatch, STEPS_PER_LOOK, identifier,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::EventType;
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_database::{DatabaseRebuild, RebuildSettings, RuntimeDatabase, digest};
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, Row, Statement, TransactionBehavior, params_from_iter};
@@ -66,12 +71,84 @@ pub struct LedgerReclaimBuildInputs {
     pub plan_sha256: String,
     /// What the ledger is judged with as it is now. Its cutoffs are not asked: they are the plan's.
     pub now: LedgerReclaimInputs,
+    /// How many of a hundred of the plan's records may stay before it is too little to write for.
+    pub max_spared_percent: u64,
     /// An empty folder for the new file.
     pub folder: PathBuf,
     pub settings: RebuildSettings,
     pub approval: LedgerReclaimApproval,
     /// When the records were reclaimed, as the new ledger says it.
     pub at_unix_ms: u64,
+}
+
+/// What the judgment of the ledger as it is now leaves of a plan. It is told before anything is written,
+/// for the writing takes long and is worth nothing where nothing goes: a start line whose places are not
+/// all known, or a dump that waits for the next start, keeps every record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerReclaimJudged {
+    /// The records the plan lets go, and those of them that go now.
+    pub planned_records: u64,
+    pub now_records: u64,
+    /// The least of them that have to go for anything to be written.
+    pub least_records: u64,
+    /// How far back the next start reads, as it is now.
+    pub start_line: LedgerReclaimStartLine,
+}
+
+impl LedgerReclaimJudged {
+    fn of(
+        (planned_records, now_records): (u64, u64),
+        max_spared_percent: u64,
+        start_line: LedgerReclaimStartLine,
+    ) -> Self {
+        let may_stay = u128::from(planned_records) * u128::from(max_spared_percent.min(100)) / 100;
+        let may_stay = u64::try_from(may_stay).unwrap_or(planned_records);
+        Self {
+            planned_records,
+            now_records,
+            // One at least, however many may stay, where the plan lets any go.
+            least_records: (planned_records - may_stay).max(planned_records.min(1)),
+            start_line,
+        }
+    }
+
+    /// It in `key=value` words, for a person to read.
+    pub fn words(&self) -> String {
+        let place =
+            |place: Option<u64>| place.map_or_else(|| "unknown".to_owned(), |at| at.to_string());
+        let line = &self.start_line;
+        format!(
+            "planned_records={} now_records={} least_records={} start_line={} owner_epochs={} contained_settlement={} planning_checkpoint={} fact_snapshot={} frame_index_whole={} dump_waits={}",
+            self.planned_records,
+            self.now_records,
+            self.least_records,
+            line.sequence,
+            place(line.owner_epochs),
+            place(line.contained_settlement),
+            place(line.planning_checkpoint),
+            place(line.fact_snapshot),
+            line.frame_index_whole,
+            line.dump_waits
+        )
+    }
+
+    /// `ledger_reclaim_shortfall` where less goes than has to.
+    fn admit(&self) -> GlobalLedgerResult<()> {
+        if self.now_records >= self.least_records {
+            return Ok(());
+        }
+        Err(
+            GlobalLedgerError::request(LedgerCode::LedgerReclaimShortfall.code(), BUILD.location())
+                .with_detail(self.words())
+                .with_outcome(
+                    Outcome::new(LedgerCode::LedgerReclaimShortfall)
+                        .operation(BUILD)
+                        .count(self.now_records)
+                        .limit_count(self.least_records)
+                        .ledger_sequence(self.start_line.sequence),
+                ),
+        )
+    }
 }
 
 /// A database that was written to its end. It is none to use before it was compared.
@@ -109,19 +186,21 @@ pub(super) fn unstoppable(connection: &Connection) -> rusqlite::Result<()> {
     connection.progress_handler(0, None::<fn() -> bool>)
 }
 
-/// Writes the new database of `database`, on its shared connection, which is held to the end. `None`:
-/// it was told to stop, and what is in the folder is no database.
+/// Writes the new database of `database`, on its shared connection, which is held to the end. `judged` is
+/// told what goes before a file is made. `None`: it was told to stop, and what is in the folder is no
+/// database.
 pub(in crate::global) fn build(
     database: &RuntimeDatabase,
     inputs: &LedgerReclaimBuildInputs,
     watch: &Arc<LedgerReclaimWatch>,
+    judged: impl FnOnce(&LedgerReclaimJudged),
 ) -> GlobalLedgerResult<Option<LedgerReclaimBuilt>> {
     if watch.asks_to_stop() {
         return Ok(None);
     }
     let mut connection = database.connection(BUILD.location())?;
     stoppable(&connection, watch).map_err(sql_failed)?;
-    let built = watch.attend(|| write(database, &mut connection, inputs, watch));
+    let built = watch.attend(|| write(database, &mut connection, inputs, watch, judged));
     unstoppable(&connection).map_err(sql_failed)?;
     if watch.stopped() {
         // Whatever the interrupted statement said of itself, it was stopped.
@@ -135,6 +214,7 @@ fn write(
     connection: &mut Connection,
     inputs: &LedgerReclaimBuildInputs,
     watch: &Arc<LedgerReclaimWatch>,
+    judged: impl FnOnce(&LedgerReclaimJudged),
 ) -> GlobalLedgerResult<LedgerReclaimBuilt> {
     let snapshot = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
@@ -151,6 +231,13 @@ fn write(
         watch,
     )?;
     let removed = Bits(std::mem::take(&mut now.removed)).and(&inputs.plan.removed);
+    let left_of_the_plan = LedgerReclaimJudged::of(
+        (inputs.plan.remove.records, removed.count()),
+        inputs.max_spared_percent,
+        now.start_line,
+    );
+    judged(&left_of_the_plan);
+    left_of_the_plan.admit()?;
 
     let rebuild =
         DatabaseRebuild::create(source, &inputs.folder, &inputs.settings, BUILD.location())?;
@@ -165,7 +252,11 @@ fn write(
     }
     let head = now.head_sequence;
     let tally = copy_records(database, (source, target), (&removed, head), watch)?;
-    copy_tables((source, target), &schema, &removed, watch)?;
+    let tallied = usage_tally::has_tables(source)?;
+    copy_tables((source, target), &schema, (&removed, tallied), watch)?;
+    if tallied {
+        usage_tally::write_counts(target, &tally.counted)?;
+    }
     let rest = schema
         .iter()
         .filter(|object| !object.is_table())
@@ -240,6 +331,16 @@ pub(super) struct SchemaObject {
 impl SchemaObject {
     pub(super) fn is_table(&self) -> bool {
         self.kind == "table"
+    }
+
+    /// Whether it is a table the new file has the same rows of, the frame index those of the records that
+    /// stay. The tables of the records are not, and where the old file has the usage tally (`tallied`)
+    /// its two tables are not: that is counted anew.
+    pub(super) fn has_the_same_rows(&self, tallied: bool) -> bool {
+        let name = self.name.as_str();
+        self.is_table()
+            && !RECORD_TABLES.contains(&name)
+            && !(tallied && usage_tally::TABLE_NAMES.contains(&name))
     }
 }
 
@@ -342,6 +443,8 @@ impl<'s, 't> Transfer<'s, 't> {
 #[derive(Default)]
 pub(super) struct Tally {
     classes: HashMap<String, LedgerReclaimClass>,
+    /// Every record, what goes and what stays together, as the usage tally counts them.
+    pub(super) counted: Counts,
     /// What goes, by segment and type: below warning, and warning or above.
     counts: BTreeMap<u64, BTreeMap<String, [LedgerReclaimAmount; 2]>>,
     /// Of each run with a record that goes, how many of its steps and how many of its observations do.
@@ -371,16 +474,24 @@ impl Tally {
             records: 1,
             bytes: count(row, 5)?,
         };
+        let severity = text(row, 2)?.ok_or_else(invalid)?;
+        let warning = known
+            .iter()
+            .find_map(|(known, warning)| (known == severity).then_some(*warning));
+        self.counted.add(&CountedRecord {
+            sequence,
+            event_type: name,
+            // One this build does not know stays, and counts with the warnings as it does in the plan.
+            warning: warning.unwrap_or(true),
+            timestamp_unix_ms: ordered(row, 4)?,
+            bytes: amount.bytes,
+        });
         if !goes {
             self.left.add(amount);
             return Ok(());
         }
         self.removed.add(amount);
-        let severity = text(row, 2)?.ok_or_else(invalid)?;
-        let warning = known
-            .iter()
-            .find_map(|(known, warning)| (known == severity).then_some(*warning))
-            .ok_or_else(invalid)?;
+        let warning = warning.ok_or_else(invalid)?;
         let types = self.counts.entry(segment_of(sequence)).or_default();
         let sides = match types.get_mut(name) {
             Some(sides) => sides,
@@ -584,12 +695,12 @@ fn authenticated(
 fn copy_tables(
     (source, target): (&Connection, &Connection),
     schema: &[SchemaObject],
-    removed: &Bits,
+    (removed, tallied): (&Bits, bool),
     watch: &LedgerReclaimWatch,
 ) -> GlobalLedgerResult<()> {
     let tables = schema
         .iter()
-        .filter(|object| object.is_table() && !RECORD_TABLES.contains(&object.name.as_str()))
+        .filter(|object| object.has_the_same_rows(tallied))
         .collect::<Vec<_>>();
     watch.begin(LedgerReclaimPass::Tables, tables.len() as u64);
     for (written, table) in (1_u64..).zip(tables) {
