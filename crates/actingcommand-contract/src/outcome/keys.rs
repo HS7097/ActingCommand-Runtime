@@ -1264,4 +1264,10 @@ outcome_keys! {
     measure_p95: integer,
     measure_max: integer,
     capture_measures: records(capture_measure, count, measure_min, measure_median, measure_p95, measure_max),
+    // ---- Workflow #285, ledger holds (since 0.12.206; contracts/ledger-store.md, "Ledger holds"): what
+    // the ledger does not have of the time a hold is to keep (`ledger_hold_range_unrecorded`), and, of an
+    // exported one that begins after the ledger's last record (`ledger_sequence` its first), that
+    // record's sequence. ----
+    hold_range_problem: vocab(hold_range_problem),
+    head_sequence: integer,
 }

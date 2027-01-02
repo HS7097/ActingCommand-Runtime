@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #285, ledger holds (`contracts/ledger-store.md`, "Ledger holds"), the contract:
-// - c1: `covers` and `touches_run`, each combination a row of a table;
+// - c1: `covers` and `touches_run`, each combination a row of a table; and which lists keep all that
+//   another one keeps;
 // - c2: a hold and its row of the fact say each other; a row that does not read whole holds as far as
 //   it reads, what is missing counting as covered, never stops the others and is counted;
 // - c3: the two requests and their answers on the wire, what the requests' validation refuses, and the
@@ -264,6 +265,18 @@ fn hold_c1_what_a_hold_covers_case_by_case() {
         unread: Vec::new(),
     };
     assert!(named.has_range() && named.names_instance());
+
+    // Whatever order they stand in, holds that were only added to keep what they kept; with one let go,
+    // or another in its place, they may not.
+    let both = LedgerHolds {
+        holds: [&ranges, &runs]
+            .iter()
+            .flat_map(|of| of.holds.clone())
+            .collect(),
+        unread: Vec::new(),
+    };
+    assert!(runs.keep_all_of(&none) && both.keep_all_of(&runs) && both.keep_all_of(&both));
+    assert!(!runs.keep_all_of(&both) && !named.keep_all_of(&ranges) && !none.keep_all_of(&runs));
 }
 
 #[test]
@@ -581,11 +594,13 @@ fn hold_c3_the_requests_their_answers_and_the_exported_file() {
             hold: hold("one", range(Some(ids.ours))),
             instance_alias: None,
         }],
+        held_files: 7,
         unread_rows: 0,
         unread_names: Vec::new(),
         limit: 256,
     };
     let answered = serde_json::to_value(&view).expect("the answer's JSON");
+    assert_eq!(answered["held_files"], 7);
     assert!(answered["holds"][0].get("instance_alias").is_none());
     assert!(answered.get("unread_names").is_none());
     assert_eq!(

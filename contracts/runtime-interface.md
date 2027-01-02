@@ -2040,14 +2040,17 @@ holds"). Both are on the UI list.
   `total` and `limit`. The change is one record of the fact `host.ledger_holds`; an import that changes
   nothing records none.
 - Refused, nothing recorded, an import whole: a name in use, of an import by a hold of other contents
-  (`ledger_hold_name_taken`), no hold of the released name (`ledger_hold_unknown`), more than 256 in all
-  (`ledger_hold_limit_reached`), a run the ledger has no record of (`ledger_hold_run_unknown`), a time that is
-  not recorded at one end, or an import's that begins after the ledger's head
+  (`ledger_hold_name_taken`), no hold of the released name (`ledger_hold_unknown`), more in all than
+  `storage.ledger_holds.max_holds` (`ledger_hold_limit_reached`), a run the ledger has no record of
+  (`ledger_hold_run_unknown`), a time the ledger has not recorded, `hold_range_problem` saying what of it
   (`ledger_hold_range_unrecorded`), an application the Runtime does not have (`instance_unknown`), a name, a
   reason or a pair of times that is none (`invalid_arguments`).
+- A release cannot be undone: what the hold kept past its age the next cleaning deletes. The Runtime asks
+  nothing before it, so a button of a console for it asks the person first. An import only adds holds.
 - `LedgerHoldView` (general, read, from memory, recording nothing) answers `ledger_holds_read {view}`:
-  `holds`, each `{hold, instance_alias?}` with the alias its application has now, `unread_rows` and
-  `unread_names`, the rows that do not read whole, and `limit`.
+  `holds`, each `{hold, instance_alias?}` with the alias its application has now, `held_files`, how many
+  files past their age the holds together keep, as the frame cleaner has found them since this start,
+  `unread_rows` and `unread_names`, the rows that do not read whole, and `limit`.
 - A client sends them only to a Runtime whose manifest declares `runtime-client` 56 or later; one of 55 or
   lower ends the connection, which the client reports as `runtime_operation_unsupported`.
 

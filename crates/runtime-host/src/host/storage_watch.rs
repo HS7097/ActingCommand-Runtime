@@ -692,8 +692,9 @@ impl HostShared {
     /// One `runtime.lifecycle_observed` record of `outcome` in the phase `device_state_observed`, which
     /// takes any outcome, with system links, and its line of the daemon's log. As the adb gate's
     /// records it is no `runtime.failed`, one of which without an instance ends every fact that lists
-    /// that type in its `invalidate_on`: a disk that fills up changes nothing a fact says of a game.
-    fn say_of_storage(&self, outcome: Outcome) -> RuntimeHostResult<()> {
+    /// that type in its `invalidate_on`: a disk that fills up changes nothing a fact says of a game, and
+    /// neither does a ledger hold that does not read (`ledger_holds`).
+    pub(super) fn say_of_storage(&self, outcome: Outcome) -> RuntimeHostResult<()> {
         self.fatal.report_warning(&outcome);
         self.append_event_raw(
             // The envelope derives the record's severity from the outcome's category.

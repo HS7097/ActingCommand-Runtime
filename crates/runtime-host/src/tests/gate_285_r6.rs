@@ -4,8 +4,10 @@
 //! `contracts/ledger-store.md`, "Ledger holds"), on real hosts and their real ledger.
 //! - a: a run and a time of one application are marked, by the word of the entry each request came
 //!   through and with the sequences the Runtime found for the time; what is marked reads back as it was
-//!   made, over a restart too, and what is let go is gone after the next one.
-//! - b: what a hold cannot be made of is refused with its own code and writes nothing.
+//!   made, over a restart too, and what is let go is gone after the next one. The frame cleaner of each
+//!   start has made no round and has no hold; its first round has them all.
+//! - b: what a hold cannot be made of is refused with its own code and writes nothing; of a time that is
+//!   not recorded the word says what: not over, before the first record, or no record in it.
 //! - c: 256 holds are taken in, the next one is refused; an export taken in again changes nothing; an
 //!   import with one name of other contents, one unknown run, one time after the ledger's head or one
 //!   hold too many is refused whole. Nothing refused writes a record.
@@ -13,22 +15,29 @@
 //!   warning for each list it reads, in the ledger and in the daemon's log, and a list that is none
 //!   leaves the holds of before; a change keeps such a row and a release of its name takes it away.
 //! - e: the fact's key is in the table of what the writer tags, and that table is the defaults file's.
+//! - f: a row that does not read ends no fact of a game, not one that any `runtime.failed` of no instance
+//!   ends, which the warning is not.
+//! - g: how much wider a time is taken and how many holds there may be are the configuration's, read at
+//!   each change: what the file says, then what an instruction sets, holds there are staying as they are.
 //!
 //! What the cleaner does with the holds is `host/frame_retention/tests/gate_285_r6.rs`. Each host's
 //! Runtime clock is manual and its performance loop held. Nothing sleeps.
 
 use super::instance_workers::all_events;
 use super::*;
-use crate::codes::LedgerHoldCode;
+use crate::codes::{HoldRangeProblem, HostLocation, LedgerHoldCode};
 use crate::failure_identity::identifier_text;
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    AuditInput, CommandPayloadDraft, EventAction, EventLinksDraft, FactScalar, Initiator,
+    AuditInput, CommandPayloadDraft, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
+    DiagnosticCode, DiagnosticDetailDraft, EventAction, EventLinksDraft, FactScalar, Initiator,
     LEDGER_HOLDS_FACT_KEY, LedgerHeld, LedgerHold, LedgerHoldAction, LedgerHoldChange,
-    LedgerHoldReason, LedgerHoldRow, LedgerHoldTarget, LedgerHoldView, RuntimeChannel,
-    RuntimeFactRecord, RuntimeFactScope, RuntimePayload,
+    LedgerHoldReason, LedgerHoldRow, LedgerHoldTarget, LedgerHoldView, LedgerHolds, RuntimeChannel,
+    RuntimeConfigManifest, RuntimeFactRecord, RuntimeFactScope, RuntimePayload,
+    RuntimePayloadDraft,
 };
+use actingcommand_runtime_config::storage::{LEDGER_HOLDS_MAX_HOLDS, LEDGER_HOLDS_WIDEN_RECORDS};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
@@ -36,9 +45,11 @@ const ALIAS: &str = "node.a";
 const T0: u64 = 1_793_000_000_000;
 const MINUTE_MS: u64 = 60_000;
 /// How many records more than its times say a range takes at each end, and how many holds there may
-/// be: the Runtime's defaults.
+/// be: the defaults file's.
 const WIDEN_RECORDS: u64 = 4_096;
 const LIMIT: u32 = 256;
+/// The key of the one fact of a game these tests publish.
+const GAME_FACT_KEY: &str = "session.example.count";
 
 /// The daemon's log, as actingd's reporter writes it.
 #[derive(Default)]
@@ -75,9 +86,37 @@ impl Bed {
     }
 
     fn start(&self) -> RuntimeHost {
+        self.start_as(|config| config)
+    }
+
+    /// A host whose configuration file sets each of `keys`.
+    fn start_with(&self, keys: &[(&str, i64)]) -> RuntimeHost {
+        let mut parameters = keys
+            .iter()
+            .map(|(key, value)| ConfigParameter {
+                key: (*key).to_owned(),
+                value: FactScalar::Integer(*value),
+                source: ConfigParameterSource::Explicit,
+                settable: false,
+            })
+            .collect::<Vec<_>>();
+        actingcommand_runtime_config::annotate_settable(&mut parameters)
+            .expect("every key is in the key table");
+        self.start_as(|config| {
+            config.with_config_manifest(RuntimeConfigManifest {
+                subsystems: Vec::new(),
+                parameters,
+            })
+        })
+    }
+
+    fn start_as(
+        &self,
+        configured: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+    ) -> RuntimeHost {
         let clock: Arc<dyn RuntimeClock> = self.clock.clone();
         RuntimeHost::start(
-            config(&self.root)
+            configured(config(&self.root))
                 .with_runtime_clock(clock)
                 .with_daemon_reporter(self.log.clone())
                 .with_performance_ticks_held_for_test(),
@@ -207,6 +246,27 @@ fn view(client: &mut TestClient) -> LedgerHoldView {
     view.clone()
 }
 
+/// The holds the frame cleaner of `host` has once it made one round more.
+#[track_caller]
+fn cleaned(host: &RuntimeHost) -> LedgerHolds {
+    assert!(
+        host.clean_frames_for_test()
+            .expect("a round of the cleaner")
+    );
+    host.frame_cleaner_holds_for_test().expect("its holds")
+}
+
+/// A row that holds `run` and has a member this build does not know.
+fn odd_row(run: RunId) -> BTreeMap<String, FactScalar> {
+    let text = |value: &str| FactScalar::String(value.to_owned());
+    BTreeMap::from([
+        ("name".to_owned(), text("odd")),
+        ("kind".to_owned(), text("run")),
+        ("run_id".to_owned(), text(&identifier_text(&run))),
+        ("until".to_owned(), FactScalar::Integer(1)),
+    ])
+}
+
 /// The fact's record as the store has it.
 fn stored(host: &RuntimeHost) -> Option<RuntimeFactRecord> {
     host.runtime_fact_for_test(&RuntimeFactScope::Runtime, LEDGER_HOLDS_FACT_KEY)
@@ -267,6 +327,7 @@ fn r6_host_a_holds_are_made_listed_and_let_go_and_a_restart_keeps_them() {
     let mut client = lab(&host);
     let none = LedgerHoldView {
         holds: Vec::new(),
+        held_files: 0,
         unread_rows: 0,
         unread_names: Vec::new(),
         limit: LIMIT,
@@ -351,8 +412,21 @@ fn r6_host_a_holds_are_made_listed_and_let_go_and_a_restart_keeps_them() {
     drop((client, plain));
     host.close().expect("close the host");
 
+    // This start's cleaner made no round yet; its first one takes the holds, which a round does before it
+    // removes anything.
+    let made = both
+        .holds
+        .iter()
+        .map(|row| row.hold.clone())
+        .collect::<Vec<_>>();
+    let before_any_round = |host: &RuntimeHost| {
+        let holds = host.frame_cleaner_holds_for_test().expect("its holds");
+        assert!(holds.is_empty(), "no round yet: {holds:?}");
+    };
     bed.at(5);
     let host = bed.start();
+    before_any_round(&host);
+    assert_eq!(cleaned(&host).holds, made, "the first round of this start");
     let mut client = lab(&host);
     assert_eq!(view(&mut client), both, "over a restart");
     let gone = changed(&change(&mut client, release("trial")));
@@ -364,6 +438,8 @@ fn r6_host_a_holds_are_made_listed_and_let_go_and_a_restart_keeps_them() {
 
     bed.at(6);
     let host = bed.start();
+    before_any_round(&host);
+    assert_eq!(cleaned(&host).holds, made[1..]);
     let left = view(&mut lab(&host));
     assert_eq!(left.holds, both.holds[1..], "what was let go stays gone");
     assert!(host.fatal_error().expect("runtime health").is_none());
@@ -378,10 +454,15 @@ fn r6_host_b_what_no_hold_can_be_made_of_is_refused_and_writes_nothing() {
     bed.at(1);
     let (run, _) = bed.record_run(&host);
     let now = bed.at(2);
-    let time = |instance_alias: Option<&str>, to_unix_ms: u64| LedgerHoldTarget::Range {
-        instance_alias: instance_alias.map(str::to_owned),
-        from_unix_ms: T0 - 2 * MINUTE_MS,
-        to_unix_ms,
+    let between = |instance_alias: Option<&str>, from_unix_ms: u64, to_unix_ms: u64| {
+        LedgerHoldTarget::Range {
+            instance_alias: instance_alias.map(str::to_owned),
+            from_unix_ms,
+            to_unix_ms,
+        }
+    };
+    let time = |instance_alias: Option<&str>, to_unix_ms: u64| {
+        between(instance_alias, T0 - 2 * MINUTE_MS, to_unix_ms)
     };
 
     let stranger = *bed.ids.mint_run_id().expect("run").transport();
@@ -390,11 +471,31 @@ fn r6_host_b_what_no_hold_can_be_made_of_is_refused_and_writes_nothing() {
         add("a", LedgerHoldTarget::Run { run_id: stranger }),
     );
     assert_refused(&receipt, LedgerHoldCode::RunUnknown, "a");
-    // A time that is not over yet, and one before the ledger's first record.
-    for end in [now + 1, T0 - MINUTE_MS] {
-        let receipt = change(&mut client, add("a", time(None, end)));
+    // A time that is not over yet, one before the ledger's first record, and the time between two records
+    // that are next to each other, each with the word and the end it is about.
+    let (after_the_run, before_now) = (T0 + MINUTE_MS + 1, now - 1);
+    for (target, problem, at) in [
+        (time(None, now + 1), HoldRangeProblem::NotOver, now + 1),
+        (
+            time(None, T0 - MINUTE_MS),
+            HoldRangeProblem::BeforeFirstRecord,
+            T0 - MINUTE_MS,
+        ),
+        (
+            between(None, after_the_run, before_now),
+            HoldRangeProblem::NoRecord,
+            after_the_run,
+        ),
+    ] {
+        let receipt = change(&mut client, add("a", target));
         assert_refused(&receipt, LedgerHoldCode::RangeUnrecorded, "a");
-        assert_eq!(refused(&receipt).value("at_unix_ms"), Some(&json!(end)));
+        let outcome = refused(&receipt);
+        assert_eq!(
+            outcome.value("hold_range_problem"),
+            Some(&json!(problem.as_str())),
+            "{outcome:?}"
+        );
+        assert_eq!(outcome.value("at_unix_ms"), Some(&json!(at)), "{outcome:?}");
     }
     let receipt = change(&mut client, add("a", time(Some("node.z"), now)));
     assert!(
@@ -484,6 +585,21 @@ fn r6_host_c_there_are_256_holds_at_most_and_an_import_is_taken_in_whole_or_not_
         let receipt = change(&mut client, import(&[fresh.clone(), hold.clone()]));
         assert_refused(&receipt, code, &hold.name);
         assert_eq!(stored(&host), before, "{code:?} wrote nothing");
+        if code == LedgerHoldCode::RangeUnrecorded {
+            // The two sequences, and no time: that of the range looks like any other.
+            let outcome = refused(&receipt);
+            assert_eq!(
+                outcome.value("hold_range_problem"),
+                Some(&json!(HoldRangeProblem::AfterHead.as_str()))
+            );
+            assert_eq!(outcome.value("ledger_sequence"), Some(&json!(1_000_000)));
+            let head = outcome.value("head_sequence").and_then(Value::as_u64);
+            assert!(
+                head.is_some_and(|head| (1..1_000_000).contains(&head)),
+                "{outcome:?}"
+            );
+            assert_eq!(outcome.value("at_unix_ms"), None);
+        }
     }
     // One that is there and one that is not.
     let both = changed(&change(&mut client, import(&[exported(1), fresh.clone()])));
@@ -504,13 +620,7 @@ fn r6_host_d_the_cleaner_has_the_holds_at_its_next_round_and_says_once_what_does
     let (run, _) = bed.record_run(&host);
     let (other, _) = bed.record_run(&host);
     bed.at(2);
-    let round = || {
-        assert!(
-            host.clean_frames_for_test()
-                .expect("a round of the cleaner")
-        );
-        host.frame_cleaner_holds_for_test().expect("its holds")
-    };
+    let round = || cleaned(&host);
     assert!(round().is_empty());
     let trial = changed(&change(
         &mut client,
@@ -523,17 +633,10 @@ fn r6_host_d_the_cleaner_has_the_holds_at_its_next_round_and_says_once_what_does
 
     // A row with a member this build does not know, beside one that reads.
     let now = bed.at(3);
-    let text = |value: &str| FactScalar::String(value.to_owned());
-    let odd = BTreeMap::from([
-        ("name".to_owned(), text("odd")),
-        ("kind".to_owned(), text("run")),
-        ("run_id".to_owned(), text(&identifier_text(&other))),
-        ("until".to_owned(), FactScalar::Integer(1)),
-    ]);
     let reads = trial[0].to_row().expect("the hold's row");
     store(
         &host,
-        ContractFactValue::RecordList(vec![odd.clone(), reads]),
+        ContractFactValue::RecordList(vec![odd_row(other), reads]),
         now,
     );
     let held = round();
@@ -547,12 +650,20 @@ fn r6_host_d_the_cleaner_has_the_holds_at_its_next_round_and_says_once_what_does
         said[0].value("fact_key"),
         Some(&json!(LEDGER_HOLDS_FACT_KEY))
     );
+    // In the ledger one Warning of no instance, as the disk's are, and no `runtime.failed`.
     let recorded = all_events(&host)
         .iter()
         .filter(|event| match event.payload() {
-            EventPayload::Runtime(RuntimePayload::Failed(failed)) => {
-                failed.outcome().is(LedgerHoldCode::RowsUnread)
+            EventPayload::Runtime(RuntimePayload::LifecycleObserved(observed)) => {
+                observed
+                    .outcome()
+                    .is_some_and(|outcome| outcome.is(LedgerHoldCode::RowsUnread))
                     && event.severity() == EventSeverity::Warning
+                    && event.links().instance_id().is_none()
+            }
+            EventPayload::Runtime(RuntimePayload::Failed(failed)) => {
+                assert!(!failed.outcome().is(LedgerHoldCode::RowsUnread));
+                false
             }
             _ => false,
         })
@@ -613,4 +724,180 @@ fn r6_host_e_the_fact_is_tagged_and_the_tag_table_is_the_defaults_files() {
         &listed,
         LEDGER_HOLDS_FACT_KEY
     ));
+}
+
+#[test]
+fn r6_host_f_a_hold_that_does_not_read_ends_no_fact_of_a_game() {
+    const CLEANER: HostLocation = HostLocation::MaintainFrameRetention;
+    let bed = Bed::new();
+    let host = bed.start();
+    bed.at(1);
+    let (run, _) = bed.record_run(&host);
+    let now = bed.at(2);
+    // A fact of the application that every `runtime.failed` of no instance ends.
+    host.publish_fact(FactRecord {
+        observed_at_unix_ms: now,
+        expires_at_unix_ms: None,
+        ttl_policy: None,
+        ..stored_fact(
+            FactScope::Instance {
+                instance_id: ALIAS.to_owned(),
+            },
+            GAME_FACT_KEY,
+            ContractFactValue::Integer(7),
+            "snapshot:ledger-holds",
+            vec![EventType::RuntimeFailed],
+        )
+    })
+    .expect("a fact of the game");
+    let there = || {
+        host.instance_fact_snapshot(InstanceFactContext {
+            instance_id: ALIAS.to_owned(),
+            server_id: "test".to_owned(),
+            game_id: "neutral".to_owned(),
+        })
+        .expect("the application's facts")
+        .records
+        .iter()
+        .any(|record| record.key == GAME_FACT_KEY)
+    };
+    assert!(there());
+    let invalidated = || {
+        host.query_persisted_events_for_test(EventQuery {
+            event_type: Some(EventType::FactInvalidated),
+            ..EventQuery::default()
+        })
+        .expect("the invalidations")
+        .len()
+    };
+    let before = invalidated();
+
+    // A row that does not read whole, and then a list that is none: each is said, and ends nothing.
+    store(
+        &host,
+        ContractFactValue::RecordList(vec![odd_row(run)]),
+        now,
+    );
+    assert_eq!(cleaned(&host).unread.len(), 1);
+    let now = bed.at(3);
+    store(&host, ContractFactValue::String("none".to_owned()), now);
+    assert_eq!(cleaned(&host).unread.len(), 1, "the holds of before");
+    assert_eq!(bed.unread_said().len(), 2);
+    assert!(there(), "what a game's fact says did not change");
+    assert_eq!(invalidated(), before);
+
+    // The same warning as a `runtime.failed` of no instance ends it.
+    host.append_pipeline_event_for_test(
+        EventSource::Runtime,
+        OriginModule::Runtime,
+        EventLinksDraft::default()
+            .with_request_id(bed.ids.mint_request_id().expect("request"))
+            .with_correlation_id(bed.ids.mint_correlation_id().expect("correlation")),
+        RuntimePayloadDraft::failed(
+            DiagnosticCode::RuntimeDiagnostic,
+            EffectDisposition::NotPerformed,
+            bed.unread_said()[0].clone(),
+            DiagnosticDetailDraft::new("fixture", CLEANER, "runtime_host", CLEANER.as_str()),
+            AuditInput::new(),
+        ),
+    )
+    .expect("a record of no instance");
+    assert!(!there());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+#[test]
+fn r6_host_g_how_much_wider_a_time_is_and_how_many_holds_are_the_configurations() {
+    let bed = Bed::new();
+    // No record wider, and two holds.
+    let host = bed.start_with(&[(LEDGER_HOLDS_WIDEN_RECORDS, 0), (LEDGER_HOLDS_MAX_HOLDS, 2)]);
+    let mut client = lab(&host);
+    let runs = [1, 2, 3].map(|minute| {
+        bed.at(minute);
+        bed.record_run(&host)
+    });
+    bed.at(4);
+    let minute = T0 + 2 * MINUTE_MS;
+    let second_minute = || LedgerHoldTarget::Range {
+        instance_alias: None,
+        from_unix_ms: minute,
+        to_unix_ms: minute,
+    };
+    let first = changed(&change(&mut client, add("one", second_minute())));
+    assert_eq!((first.total, first.limit), (1, 2));
+    let LedgerHeld::Range {
+        from_sequence,
+        to_sequence,
+        ..
+    } = first.holds[0].held
+    else {
+        panic!("a range: {first:?}");
+    };
+    // That minute's own records alone: the second run's is among them, the others' are not.
+    let range = from_sequence..=to_sequence;
+    assert_eq!(
+        runs.map(|(_, sequence)| range.contains(&sequence)),
+        [false, true, false],
+        "{range:?}"
+    );
+
+    let of_run = |name: &str| add(name, LedgerHoldTarget::Run { run_id: runs[0].0 });
+    assert_eq!(changed(&change(&mut client, of_run("two"))).total, 2);
+    let full = refused(&change(&mut client, of_run("three")));
+    assert!(full.is(LedgerHoldCode::LimitReached), "{full:?}");
+    assert_eq!(full.value("count"), Some(&json!(3)));
+    assert_eq!(full.value("limit_count"), Some(&json!(2)));
+    assert_eq!(view(&mut client).limit, 2);
+
+    // An instruction is in effect at the next change: room for one more, each time taken a record wider.
+    let set = |client: &mut TestClient, max_holds: u32, widen_records: u32| {
+        let changes = [
+            (LEDGER_HOLDS_MAX_HOLDS, max_holds),
+            (LEDGER_HOLDS_WIDEN_RECORDS, widen_records),
+        ];
+        let request = client.request(RuntimeOperation::ConfigureSettings {
+            changes: changes
+                .map(|(key, value)| ConfigSettingChange {
+                    key: key.to_owned(),
+                    value: Some(json!(value)),
+                })
+                .to_vec(),
+            expected_version: None,
+        });
+        let receipt = client.send(&request);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{receipt:?}"
+        );
+    };
+    let mut operator = TestClient::connect(&host);
+    set(&mut operator, 3, 1);
+    let third = changed(&change(&mut client, add("three", second_minute())));
+    assert_eq!((third.total, third.limit), (3, 3));
+    assert_eq!(
+        third.holds[0].held,
+        LedgerHeld::Range {
+            instance_id: None,
+            from_sequence: from_sequence - 1,
+            to_sequence: to_sequence + 1,
+            from_unix_ms: minute,
+            to_unix_ms: minute,
+        }
+    );
+
+    // Fewer than there are: none is let go, none comes in until there is room, and one may go.
+    set(&mut operator, 1, 1);
+    let seen = view(&mut client);
+    assert_eq!((seen.holds.len(), seen.limit), (3, 1));
+    assert_eq!(
+        seen.holds[0].hold, first.holds[0],
+        "as wide as it was taken"
+    );
+    let full = refused(&change(&mut client, of_run("four")));
+    assert!(full.is(LedgerHoldCode::LimitReached), "{full:?}");
+    assert_eq!(changed(&change(&mut client, release("three"))).total, 2);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
 }

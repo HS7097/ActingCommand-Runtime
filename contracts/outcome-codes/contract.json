@@ -19310,7 +19310,7 @@
       "since": "0.12.206",
       "description": "The Runtime made a ledger hold, let one go or took in an exported list. The frame cleaner goes by the new list from its next round on.",
       "common_causes": "The request named a run or a time the ledger has recorded, a hold there is, or holds that are all new or there already with the same contents.",
-      "handling": "Read the holds answered, how many were there already and the total. A hold brings nothing back that was deleted before it; what a released one kept goes by its age again."
+      "handling": "Read the holds answered, how many were there already and the total. A hold brings nothing back that was deleted before it, and what a released one kept past its age the next cleaning deletes for good."
     },
     "request_ledger_hold_view_completed": {
       "category": "success",

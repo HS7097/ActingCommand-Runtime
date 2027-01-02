@@ -1465,31 +1465,49 @@ ledger or its files later by the same list.
 - **A hold** keeps one run, or what was recorded from one time to another (both included) of one
   application or of every one. It has a name (1 to 48 of `a-z`, `0-9`, `_`, `.`, `-`; no two the same), a
   reason (1 to 200 characters), who made it (the word the Lab's connection declared, else the channel;
-  never given by the caller) and when.
+  never given by the caller who makes one) and when. An import alone keeps the two as its file says them:
+  they are those of whoever made the hold first.
 - **Where.** The holds are the rows of the runtime fact `host.ledger_holds`
   ([runtime-fact-store.md](runtime-fact-store.md)), the only place; they outlive a restart. There are at
-  most 256, the rows a fact carries.
+  most `storage.ledger_holds.max_holds` (`1..=256`, 256 by default, which is what one fact carries;
+  [runtime-config.md](runtime-config.md), "The `storage` section").
 - **A time's sequences.** A range is stored with the ledger's sequences of its time beside the two times,
   found when it is made by halving the sequences, one record read at a time by its sequence (some
-  twenty-odd reads on any ledger), never by the time index, and taken 4 096 records wider at each end,
-  since neighbouring records' times may step back a little. A range that ends later than the Runtime's
-  clock, or before the first record, is refused; so is a run the ledger has no record of.
+  twenty-odd reads on any ledger), never by the time index, and taken
+  `storage.ledger_holds.widen_records` records wider at each end (`0..=1000000`, 4096 by default), since
+  neighbouring records' times may step back a little. A range that is not recorded is refused
+  (`ledger_hold_range_unrecorded`), and `hold_range_problem` says what of it: it ends later than the
+  Runtime's clock (`not_over`) or before the first record (`before_first_record`), no record lies in it
+  (`no_record`: one record is the last before its start and the last before its end), or an exported one
+  begins after the ledger's last record (`after_head`). So is a run the ledger has no record of.
 - **What a hold covers.** Of a run, what is of that run. Of a range, what lies in it by its sequence or by
   its time, and every run whose records touch its sequences, whole; only what is of its application where
   it names one. What is not known of something counts as covered: a file whose application nobody can
   tell is any application's.
 - **The cleaner.** It reads the list from memory at each of its rounds, a few seconds apart, when it
   changed, so a hold is in effect from the next round on and brings nothing back that was removed before.
-  A file it left is not asked about again until the holds change; then it goes by the cleaner's rules, at
-  the next pass.
+  A round takes the list before it removes anything, the first round after a start too. A file it left is
+  not asked about again until a hold is let go; then it goes by the cleaner's rules, at the next pass. The
+  records of a run are read for one file of it: once a hold is found to keep the run whole, its other
+  files are left as they are examined. How many files the holds keep whose removal is due, as the cleaner
+  has found them since the start, is `held_now` of its line and `held_files` of `LedgerHoldView`.
+- **Letting one go cannot be undone.** What its age had passed meanwhile the next pass removes, which
+  begins some ten minutes later at most, and the same hold made again brings nothing back. An import only
+  adds holds.
+- **Going back to a Runtime before 0.12.206 puts the holds out of effect.** That Runtime does not know
+  them, and its cleaner's first pass removes what they kept past its age. Copy what is still needed out of
+  the state root before going back.
 - **What cannot be read** stops neither the cleaner nor the other holds. A row that does not read whole
   (another build wrote it) keeps the run, or the range, it names as far as it reads, and nothing where it
   names neither; a change of the list leaves the row as it is, and a release of its name takes it away. A
   value that is no list of rows, which no build writes, leaves the holds the cleaner read last in effect;
   right after a start there are none. Either is one Warning `ledger_hold_rows_unread` (`fact_key`,
-  `count`) for each record read, in the ledger and in the daemon's log, and everything no hold covers is
+  `count`) for each record read, in the daemon's log and in the ledger, there a
+  `runtime.lifecycle_observed` of the phase `device_state_observed` and no `runtime.failed`: one of no
+  instance would end every fact that lists that type in its `invalidate_on`. Everything no hold covers is
   removed as ever. A run whose records cannot be read at that moment, which only a range asks for, leaves
-  that one file to the next pass; the failure is the round's error.
+  that one file to the next pass, and so does the own record of a kept frame of no run, which only a range
+  of one application asks for; the failure is the round's error.
 - **Changing them.** `LedgerHold` makes one, releases one or takes in an exported list, and
   `LedgerHoldView` reads them ([runtime-interface.md](runtime-interface.md), "Ledger hold request kinds").
 

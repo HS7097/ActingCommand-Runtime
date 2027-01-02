@@ -28202,9 +28202,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "There would be more ledger holds than there may be. The host wrote nothing; of an import, none of its holds was taken in.",
-      "common_causes": "The list is full, or an import has more new holds than there is room for.",
-      "handling": "Release holds that are not needed any more, or keep several runs by one hold of the time they lie in."
+      "description": "There would be more ledger holds (count) than there may be (limit_count, storage.ledger_holds.max_holds in effect). The host wrote nothing; of an import, none of its holds was taken in.",
+      "common_causes": "The list is full, an import has more new holds than there is room for, or storage.ledger_holds.max_holds was lowered.",
+      "handling": "Keep several runs by one hold of the time they lie in, raise storage.ledger_holds.max_holds where it is below 256, or release holds nobody needs any more: what such a one kept past its age is then deleted for good."
     },
     "ledger_hold_run_unknown": {
       "category": "error",
@@ -28235,7 +28235,10 @@
       "uncertain": false,
       "values": {
         "name": "required",
-        "at_unix_ms": "required",
+        "hold_range_problem": "required",
+        "at_unix_ms": "optional",
+        "ledger_sequence": "optional",
+        "head_sequence": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -28245,9 +28248,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The time a hold is to keep lies, at the end at_unix_ms gives, outside what the ledger has recorded. The host wrote nothing; of an import, none of its holds was taken in.",
-      "common_causes": "The range ends later than the Runtime's clock or before the ledger's first record, or an exported range begins after the ledger's last record because it comes from another ledger.",
-      "handling": "Give an end that is not later than now; a hold of what is still to come is made once it is over."
+      "description": "The ledger has not recorded the time a hold is to keep; hold_range_problem says what of it. The host wrote nothing; of an import, none of its holds was taken in.",
+      "common_causes": "The time is not over yet, lies before the ledger's first record or has no record in it, each with the end it is about in at_unix_ms; or an exported one begins after the ledger's last record, with the two sequences.",
+      "handling": "Go by hold_range_problem: give a time that is over and recorded, or hold the run itself by its run_id. An import comes from an export of this same ledger."
     },
     "ledger_hold_rows_unread": {
       "category": "warning",
@@ -28263,9 +28266,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The frame cleaner read stored ledger holds that do not read whole. Each keeps what it says as far as it reads; the cleaner goes on with everything no hold keeps. Said once for each list it reads.",
+      "description": "The frame cleaner read stored ledger holds that do not read whole. Each keeps what it says as far as it reads; the cleaner goes on with everything no hold keeps. Said once for each list it reads; no game fact ends by it.",
       "common_causes": "Another build, usually a later one before a way back, wrote the holds with a member this one does not know.",
-      "handling": "List the holds: unread_names gives the rows' names. Update the Runtime, or release such a hold and make it again."
+      "handling": "List the holds: unread_names gives the rows' names. Update the Runtime; or make the hold anew under another name first and release this one only then, since what no hold keeps the next cleaning may delete."
     }
   },
   "locations": {

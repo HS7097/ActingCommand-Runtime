@@ -4339,7 +4339,7 @@ tests = [
 ]
 incident = ["TASK-LIFT"]
 
-# Workflow #285, the Lab's rows of the ledger holds (0.12.206; contracts/lab-two-entries.md §9.3, "Ledger holds"), on the runtime client's scripted Runtime: ledger hold add of a run sends one LedgerHold and nothing else, of a time of one application one status read before it and the alias that read gave, release its name, each answering the Runtime's change (t1); export writes every hold of the view to the file it names and import of that file sends exactly those, list answers the view as it is (t2); a name, a reason, a run or a time that is none, a run beside a time, a file that is no export and an export into a folder are refused before the Runtime is reached (t3); from a root declaring 55 and from no root every row is refused before any connection, and the Runtime's refusal fails the row with its code (t4)
+# Workflow #285, the Lab's rows of the ledger holds (0.12.206; contracts/lab-two-entries.md §9.3, "Ledger holds"), on the runtime client's scripted Runtime: ledger hold add of a run sends one LedgerHold and nothing else, of a time of one application one status read before it and the alias that read gave, release its name, each answering the Runtime's change (t1); export writes every hold of the view to the file it names and import of that file sends exactly those, list answers the view as it is (t2); a name, a reason, a run or a time that is none, a run beside a time, a file that is no export and an export into a folder are refused before the Runtime is reached (t3); from a root declaring 55 and from no root every row is refused before any connection, and the Runtime's refusal fails the row with its code (t4); of the five rows the release alone is irreversible, which marks its tool destructiveHint, and section 5's list names it (t5)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4347,6 +4347,7 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t2_an_export_is_taken_in_again_as_it_was",
     "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t3_what_the_words_say_wrong_is_refused_before_the_runtime",
     "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t4_an_older_runtime_is_asked_nothing_and_a_refusal_fails_the_row",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t5_only_the_release_is_irreversible_and_says_so_before_it_is_called",
 ]
 incident = ["#285"]
 

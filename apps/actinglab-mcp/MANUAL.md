@@ -472,10 +472,14 @@ naming this file.
   `ac_ledger_hold_add` (`name`, `reason` required) keeps one run whole (`run`, a run_id) or everything
   recorded from `from_unix_ms` to `to_unix_ms`, of one application (`instance`) or of all, with every run
   that touches that time: its frames, its kept frames and its diagnostics are not deleted.
-  `ac_ledger_hold_list` shows every hold; `ac_ledger_hold_release` (`name`) lets one go, and what its age
-  had passed meanwhile the next cleaning may delete. `ac_ledger_hold_export` (`out`, a file) writes them
-  all to a file and `ac_ledger_hold_import` (`file`) takes such a file in, all of it or nothing
-  (`ledger_hold_name_taken`: a name in use by a hold of other contents). At most 256. A hold is in effect
+  `ac_ledger_hold_list` shows every hold, and in `held_files` how many files past their age they keep now.
+  `ac_ledger_hold_release` (`name`) lets one go: what its age had passed meanwhile the next cleaning
+  deletes, and a cleaning is never more than some ten minutes away. Marking it again brings nothing back,
+  so the release cannot be undone and the tool carries `destructiveHint`; the server asks nothing before
+  it: call it only when nobody needs what the hold keeps any more. `ac_ledger_hold_export` (`out`, a file) writes them all to a file and
+  `ac_ledger_hold_import` (`file`) takes such a file in, all of it or nothing (`ledger_hold_name_taken`: a
+  name in use by a hold of other contents); it only adds and lets none go. At most
+  `storage.ledger_holds.max_holds` of them, 256 by default. A hold is in effect
   a few seconds after its answer; it does not bring back what is deleted already. A Runtime whose root
   does not declare `runtime-client` 56 refuses these tools before anything is sent.
 - `ac_standby` (`instance` optional; `all`) shows the package an idle application rests by, whether

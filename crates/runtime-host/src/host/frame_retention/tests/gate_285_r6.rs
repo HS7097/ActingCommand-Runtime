@@ -11,9 +11,12 @@
 //!   lies outside.
 //! - c: a row that does not read whole holds as far as it reads, and a record that is no list leaves the
 //!   holds of before in effect: neither stops the removal of what no hold keeps.
-//! - d: a run whose records cannot be read now leaves its own file to the next pass, which removes it;
-//!   the others go in the same pass, and the round has the failure to report.
+//! - d: a run whose records cannot be read now, and a kept frame of no run whose own record cannot, leave
+//!   their own file to the next pass, which removes it; the others go in the same pass, a kept frame of a
+//!   run by its run's records alone, and the round has the failure to report.
 //! - e: on a formal writer ledger and its real query, a range by time keeps the frame captured in it.
+//! - f: a hold added asks about no kept file again; one let go has all of them examined, and only what no
+//!   other hold keeps takes a place in the queue, a run's records read once for all its files.
 
 use super::gate_diag_evict::{Object, assert_kept, assert_removed, between, object_at, with_days};
 use super::gate_h5g13::{
@@ -371,6 +374,10 @@ fn r6_cleaner_d_a_run_that_cannot_be_read_now_keeps_its_own_file_to_the_next_pas
     let before = T0 - HOUR_MS;
     let waits = due_frame(&mut root, before, Some(unread));
     let goes = due_frame(&mut root, before, Some(read));
+    // Of two kept frames neither's own record can be read; only the one of no run asks for it.
+    let old = before - 20 * DAY_MS;
+    let kept_waits = kept_frame(&mut root, old, None);
+    let kept_goes = kept_frame(&mut root, old, Some(read));
     let mut fake = root.answers();
     for run in [unread, read] {
         fake.spans.insert(
@@ -383,6 +390,8 @@ fn r6_cleaner_d_a_run_that_cannot_be_read_now_keeps_its_own_file_to_the_next_pas
         );
     }
     fake.unread_spans.insert(unread);
+    fake.unread_frames
+        .extend([root.id(kept_waits), root.id(kept_goes)]);
     let object = object_at(&root, &mut fake, before, Some(unread), false);
 
     let mut retention = cleaner();
@@ -391,7 +400,7 @@ fn r6_cleaner_d_a_run_that_cannot_be_read_now_keeps_its_own_file_to_the_next_pas
         held(&[hold(
             "evening",
             LedgerHeld::Range {
-                instance_id: None,
+                instance_id: Some(root.instance),
                 from_sequence: 100,
                 to_sequence: 200,
                 from_unix_ms: T0,
@@ -400,9 +409,14 @@ fn r6_cleaner_d_a_run_that_cannot_be_read_now_keeps_its_own_file_to_the_next_pas
         )]),
     );
     let first = pass(&mut retention, &root, &mut fake).expect("the first pass prints its line");
-    assert_eq!((first.deleted, first.held), (1, 0), "{first:?}");
+    assert_eq!((first.deleted, first.held), (2, 0), "{first:?}");
     assert!(!root.object(goes).exists(), "the others go all the same");
     assert!(root.object(waits).is_file());
+    assert!(
+        !root.kept(kept_goes).exists(),
+        "the records of its run say whose it is"
+    );
+    assert!(root.kept(kept_waits).is_file());
     assert_kept(&object, "the run that cannot be read");
     let failure = retention
         .take_diagnostic_failure()
@@ -410,11 +424,98 @@ fn r6_cleaner_d_a_run_that_cannot_be_read_now_keeps_its_own_file_to_the_next_pas
     assert!(!failure.is_fatal(), "{failure:?}");
 
     fake.unread_spans.clear();
+    fake.unread_frames.clear();
     let second = pass(&mut retention, &root, &mut fake).expect("a pass that removes");
-    assert_eq!((second.deleted, second.held_now), (1, 0), "{second:?}");
-    assert!(!root.object(waits).exists());
+    assert_eq!((second.deleted, second.held_now), (2, 0), "{second:?}");
+    assert!(!root.object(waits).exists() && !root.kept(kept_waits).exists());
     assert_removed(&object, "the run that reads again");
     assert!(retention.take_diagnostic_failure().is_none());
+}
+
+#[test]
+fn r6_cleaner_f_a_hold_added_asks_nothing_again_and_one_released_queues_only_what_none_keeps() {
+    const FRAMES: u64 = 40;
+    let mut root = Root::new();
+    let (long, trial) = (run_of(&root), run_of(&root));
+    let before = T0 - HOUR_MS;
+    // A run that began before the range and goes on into it, and one that ended long before.
+    let of_long = (0..FRAMES)
+        .map(|_| due_frame(&mut root, before, Some(long)))
+        .collect::<Vec<_>>();
+    let of_trial = due_frame(&mut root, before, Some(trial));
+    let kept_of_long = kept_frame(&mut root, before - 20 * DAY_MS, Some(long));
+    let mut fake = root.answers();
+    for (run, first_sequence, last_sequence) in [(long, 90, 150), (trial, 10, 20)] {
+        fake.spans.insert(
+            run,
+            LedgerRunSpan {
+                first_sequence,
+                last_sequence,
+                instance_id: Some(root.instance),
+            },
+        );
+    }
+    let object = object_at(&root, &mut fake, before, Some(long), false);
+    let evening = hold(
+        "evening",
+        LedgerHeld::Range {
+            instance_id: None,
+            from_sequence: 100,
+            to_sequence: 200,
+            from_unix_ms: T0,
+            to_unix_ms: T0 + HOUR_MS,
+        },
+    );
+    let of_the_trial = hold("trial", LedgerHeld::Run { run_id: trial });
+    let elsewhere = hold(
+        "elsewhere",
+        LedgerHeld::Run {
+            run_id: run_of(&root),
+        },
+    );
+
+    // The run's first file reads where its records lie; no other file of it does.
+    let mut retention = cleaner();
+    retention.take_holds(Some(1), held(&[evening.clone(), of_the_trial.clone()]));
+    let first = pass(&mut retention, &root, &mut fake).expect("the first pass prints its line");
+    assert_eq!((first.held, first.deleted), (FRAMES + 2, 0), "{first:?}");
+    assert_eq!(fake.asked_spans, [long]);
+    assert_eq!(retention.held_files(), FRAMES + 3, "and the diagnostic");
+
+    // One hold more: nothing that is kept is asked about again.
+    retention.take_holds(
+        Some(2),
+        held(&[evening.clone(), of_the_trial, elsewhere.clone()]),
+    );
+    forget_asked(&mut fake);
+    let second = pass(&mut retention, &root, &mut fake).expect("a diagnostic was kept since");
+    assert_eq!(second.held_now, FRAMES + 3, "{second:?}");
+    assert!(asked(&fake).is_empty());
+
+    // One let go: its frame alone is queued and removed, in the pass's one round; what another hold
+    // keeps is settled as it is examined, its run's records not read again.
+    retention.take_holds(Some(3), held(&[evening, elsewhere.clone()]));
+    let third = pass(&mut retention, &root, &mut fake).expect("a pass that removes");
+    assert_eq!(
+        (third.frames, third.deleted, third.rounds),
+        (1, 1, 1),
+        "{third:?}"
+    );
+    assert_eq!(fake.asked_spans, [long, trial]);
+    assert!(!root.object(of_trial).exists());
+    assert!(of_long.iter().all(|index| root.object(*index).is_file()));
+    assert!(root.kept(kept_of_long).is_file());
+    assert_kept(&object, "the long run's diagnostic");
+    assert_eq!(retention.held_files(), FRAMES + 2);
+
+    // The range let go as well: nothing of the run is kept any more.
+    retention.take_holds(Some(4), held(std::slice::from_ref(&elsewhere)));
+    let last = pass(&mut retention, &root, &mut fake).expect("a pass that removes");
+    assert_eq!((last.deleted, last.held_now), (FRAMES + 1, 0), "{last:?}");
+    assert!(of_long.iter().all(|index| !root.object(*index).exists()));
+    assert!(!root.kept(kept_of_long).exists());
+    assert_removed(&object, "the long run's diagnostic");
+    assert_eq!(retention.held_files(), 0);
 }
 
 #[test]

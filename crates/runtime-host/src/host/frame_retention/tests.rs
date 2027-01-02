@@ -113,6 +113,8 @@ struct Fake {
     spans: BTreeMap<RunId, LedgerRunSpan>,
     unread_spans: BTreeSet<RunId>,
     asked_spans: Vec<RunId>,
+    /// Workflow #285: the frames whose own verified record cannot be read now.
+    unread_frames: BTreeSet<ArtifactId>,
 }
 
 /// A statement D that does not answer: it fails (an error that is not fatal, as a failed
@@ -286,6 +288,9 @@ impl FrameAnswers for Fake {
         &mut self,
         artifact: ArtifactId,
     ) -> RuntimeHostResult<Option<FrameQueryFrame>> {
+        if self.unread_frames.contains(&artifact) {
+            return Err(read_failure());
+        }
         Ok(self.frames.get(&artifact).map(|frame| frame.frame.clone()))
     }
 

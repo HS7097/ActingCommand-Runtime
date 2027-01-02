@@ -430,6 +430,9 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   programs may run beside a device), `evidence mark-seen` (since 0.12.200: what it marks as seen the
   next cleaning may delete, and no confirmation can be taken back; a core row, it writes no
   installation journal, and its initiator is bound with its connection, section 4.3, "Online"),
+  `ledger hold release` (Workflow #285, since 0.12.206: what the hold kept past its age the next
+  cleaning deletes, and the same hold made again brings nothing back; a core row as the one before it.
+  `ledger hold import` is not on the list: it only adds holds and lets none go),
   `kept clear` and `resource import-mpe` (the last two reserved).
 - **The rule:** record the initiator (section 4.3), nothing more. No parameter, no second
   confirmation, no plan id carried back by the caller. A plan id is still computed and journalled,

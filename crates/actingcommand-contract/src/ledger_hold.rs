@@ -424,6 +424,12 @@ impl LedgerHolds {
             .any(|held| matches!(held, LedgerHeld::Range { .. }))
     }
 
+    /// Whether every one of `before` is among them, so that whatever `before` kept these keep too: holds
+    /// were added to it at most, none let go.
+    pub fn keep_all_of(&self, before: &Self) -> bool {
+        before.held().all(|held| self.held().any(|now| now == held))
+    }
+
     /// Whether a range names its application: only then does it matter whose something is.
     pub fn names_instance(&self) -> bool {
         self.held().any(|held| {
@@ -599,12 +605,15 @@ pub struct LedgerHoldRow {
 }
 
 /// What a `LedgerHoldView` answers (`RuntimeResult::LedgerHoldsRead`): every hold that reads, in the
-/// order they were made, and how many rows do not read whole. Those hold as far as they read, and a
-/// release of their name lets them go.
+/// order they were made, how many files they keep, and how many rows do not read whole. Those hold as
+/// far as they read, and a release of their name lets them go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerHoldView {
     pub holds: Vec<LedgerHoldRow>,
+    /// How many files past their age (frames, kept frames and diagnostics) the holds together keep from
+    /// being removed, as the frame cleaner has found them since this start: 0 before its first pass.
+    pub held_files: u64,
     pub unread_rows: u32,
     /// The names of the rows that do not read whole, of those that carry one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

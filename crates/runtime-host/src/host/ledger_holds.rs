@@ -9,12 +9,13 @@
 //!   fact. Changes take one lock of their own, so that none is lost to another made at the same time.
 //! - **A change.** `LedgerHold` makes one hold, lets one go, or takes in an exported list, all of it or
 //!   nothing. A new range is given in time and stored with the ledger's sequences of that time, found by
-//!   point reads and taken [`LedgerHoldSettings::widen_records`] wider at each end, since neighbouring
+//!   point reads and taken [`StorageLedgerHolds::widen_records`] wider at each end, since neighbouring
 //!   records' times may step back. A hold of a run asks that the ledger has a record of it. What is
 //!   refused writes nothing.
 //! - **Who asks them.** The frame cleaner, before each of its removals; its round takes the list from
 //!   memory when it changed ([`HostShared::take_ledger_holds`]). So a change is in effect from the
-//!   cleaner's next round on.
+//!   cleaner's next round on, and a start's first round has the holds before it removes anything. How
+//!   many files they keep is what the cleaner counted ([`LedgerHoldsAtWork::note_held_files`]).
 //! - **A row that does not read whole** (another build wrote it) stops neither the cleaner nor the other
 //!   holds: it holds as far as it reads, one warning says so, a change of the list leaves it as it is,
 //!   and the release of its name takes it away.
@@ -22,43 +23,33 @@
 use super::frame_retention::{FrameRetention, ledger_failure};
 use super::planning::planning_request_failure;
 use super::*;
-use crate::codes::{HostCode, HostLocation, LedgerHoldCode};
+use crate::codes::{ConfigHostLocation, HoldRangeProblem, HostCode, HostLocation, LedgerHoldCode};
 use actingcommand_contract::codes::{ContractLocation, SanitizationCode};
 use actingcommand_contract::{
     LEDGER_HOLDS_FACT_KEY, LedgerHeld, LedgerHold, LedgerHoldAction, LedgerHoldChange,
     LedgerHoldReason, LedgerHoldRow, LedgerHoldTarget, LedgerHoldView, LedgerHolds,
-    MAX_LEDGER_HOLDS, ledger_hold_row_name,
+    ledger_hold_row_name,
 };
+use actingcommand_runtime_config::StorageLedgerHolds;
 
 const OPERATION: ContractLocation = ContractLocation::LedgerHold;
 
 /// One row of the fact.
 type Row = BTreeMap<String, FactScalar>;
 
-/// What the Runtime itself decides about a hold; the values of [`Default`] are its only ones.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct LedgerHoldSettings {
-    /// How many records more than its times say a range takes at each end.
-    pub(super) widen_records: u64,
-    /// The most holds there may be, never more than the fact carries ([`MAX_LEDGER_HOLDS`]).
-    pub(super) max_holds: usize,
-}
-
-impl Default for LedgerHoldSettings {
-    fn default() -> Self {
-        Self {
-            widen_records: 4_096,
-            max_holds: MAX_LEDGER_HOLDS,
-        }
-    }
-}
-
-/// What a change of the holds is made by, and the lock the changes take one after another: taken
-/// before the facts' write gate, and never while another lock is held.
+/// The lock the changes of the holds take one after another, taken before the facts' write gate and
+/// never while another lock is held; and how many files the holds keep, which no restart would miss.
 #[derive(Default)]
-pub(super) struct LedgerHoldWrites {
-    settings: LedgerHoldSettings,
+pub(super) struct LedgerHoldsAtWork {
     gate: Mutex<()>,
+    held_files: AtomicU64,
+}
+
+impl LedgerHoldsAtWork {
+    /// How many files past their age the holds keep, as a round of the frame cleaner left it.
+    pub(super) fn note_held_files(&self, held_files: u64) {
+        self.held_files.store(held_files, Ordering::Release);
+    }
 }
 
 /// The holds as the fact has them: its rows, and when its record was observed.
@@ -128,6 +119,7 @@ impl HostShared {
 
     fn ledger_holds_read(&self) -> RuntimeHostResult<LedgerHoldView> {
         const READ: ContractLocation = ContractLocation::LedgerHoldView;
+        let limit = count_of(self.ledger_hold_settings()?.max_holds);
         let stored = self.stored_ledger_holds(READ)?;
         let aliases = lock(&self.registered_instances, READ)?
             .values()
@@ -135,9 +127,10 @@ impl HostShared {
             .collect::<BTreeMap<_, _>>();
         let mut view = LedgerHoldView {
             holds: Vec::new(),
+            held_files: self.ledger_holds.held_files.load(Ordering::Acquire),
             unread_rows: 0,
             unread_names: Vec::new(),
-            limit: count_of(self.max_ledger_holds()),
+            limit,
         };
         for row in &stored.rows {
             match LedgerHold::of_row(row) {
@@ -164,8 +157,19 @@ impl HostShared {
         Ok(view)
     }
 
-    fn max_ledger_holds(&self) -> usize {
-        self.ledger_holds.settings.max_holds.min(MAX_LEDGER_HOLDS)
+    /// `storage.ledger_holds.*` in effect. The section passed its check when it was assembled or changed,
+    /// so a failure here is an invariant breach; it fails the one request.
+    fn ledger_hold_settings(&self) -> RuntimeHostResult<StorageLedgerHolds> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .storage_ledger_holds()
+            .map_err(|failure| {
+                RuntimeHostError::request(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::InvalidRequest,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
     }
 
     /// Who makes the change: the word the request's Lab connection declared, else the request's
@@ -226,6 +230,10 @@ impl HostShared {
         action: &LedgerHoldAction,
         marked_by: String,
     ) -> RuntimeHostResult<LedgerHoldChange> {
+        let StorageLedgerHolds {
+            widen_records,
+            max_holds: limit,
+        } = self.ledger_hold_settings()?;
         let _gate = lock(&self.ledger_holds.gate, OPERATION)?;
         let StoredHolds {
             rows,
@@ -237,11 +245,13 @@ impl HostShared {
                 name,
                 target,
                 reason,
-            } => self.hold_added(&rows, (name.as_str(), target, reason), marked_by, now)?,
+            } => {
+                let asked = (name.as_str(), target, reason);
+                self.hold_added(&rows, asked, marked_by, now, widen_records)?
+            }
             LedgerHoldAction::Release { name } => hold_released(&rows, name)?,
             LedgerHoldAction::Import { holds } => self.holds_imported(&rows, holds)?,
         };
-        let limit = self.max_ledger_holds();
         let total = changed.rows.len();
         if total > limit && total > rows.len() {
             return Err(RuntimeHostError::request(
@@ -271,13 +281,14 @@ impl HostShared {
     }
 
     /// `rows` with one new hold, under a name no row has: of a run the ledger has a record of, or of a
-    /// range that is all recorded.
+    /// range that is all recorded, `widen_records` wider at each end.
     fn hold_added(
         &self,
         rows: &[Row],
         (name, target, reason): (&str, &LedgerHoldTarget, &LedgerHoldReason),
         marked_by: String,
         now_unix_ms: u64,
+        widen_records: u64,
     ) -> RuntimeHostResult<Changed> {
         if row_named(rows, name).is_some() {
             return Err(refused(LedgerHoldCode::NameTaken, name));
@@ -296,8 +307,9 @@ impl HostShared {
                     .as_deref()
                     .map(|alias| self.instance_of_alias(alias))
                     .transpose()?;
+                let times = (*from_unix_ms, *to_unix_ms);
                 let (from_sequence, to_sequence) =
-                    self.recorded_sequences(name, (*from_unix_ms, *to_unix_ms), now_unix_ms)?;
+                    self.recorded_sequences(name, times, now_unix_ms, widen_records)?;
                 LedgerHeld::Range {
                     instance_id,
                     from_sequence,
@@ -345,12 +357,11 @@ impl HostShared {
                         LedgerHeld::Run { run_id } => {
                             self.require_recorded_run(&hold.name, *run_id)?;
                         }
-                        LedgerHeld::Range {
-                            from_sequence,
-                            from_unix_ms,
-                            ..
-                        } if *from_sequence > head => {
-                            return Err(range_unrecorded(&hold.name, *from_unix_ms));
+                        LedgerHeld::Range { from_sequence, .. } if *from_sequence > head => {
+                            return Err(range_unrecorded(&hold.name, HoldRangeProblem::AfterHead)
+                                .with_more_outcome_values(|outcome| {
+                                    outcome.ledger_sequence(*from_sequence).head_sequence(head)
+                                }));
                         }
                         LedgerHeld::Range { .. } => {}
                     }
@@ -370,37 +381,51 @@ impl HostShared {
     }
 
     /// The sequences the ledger's records of `from..=to` lie in, `widen_records` wider at each end. A
-    /// range that ends later than the Runtime's clock, or before the ledger's first record, is refused:
-    /// what it asks for is not recorded.
+    /// range that ends later than the Runtime's clock, that ends before the ledger's first record or that
+    /// no record lies in is refused: what it asks for is not recorded.
     fn recorded_sequences(
         &self,
         name: &str,
         (from_unix_ms, to_unix_ms): (u64, u64),
         now_unix_ms: u64,
+        widen_records: u64,
     ) -> RuntimeHostResult<(u64, u64)> {
+        let unrecorded = |problem: HoldRangeProblem, at_unix_ms: u64| {
+            range_unrecorded(name, problem)
+                .with_more_outcome_values(|outcome| outcome.at_unix_ms(at_unix_ms))
+        };
         if to_unix_ms > now_unix_ms {
-            return Err(range_unrecorded(name, to_unix_ms));
+            return Err(unrecorded(HoldRangeProblem::NotOver, to_unix_ms));
         }
         let last = self
             .ledger
             .sequence_at(to_unix_ms)
-            .map_err(ledger_failure)?;
-        if last.sequence == 0 {
-            return Err(range_unrecorded(name, to_unix_ms));
+            .map_err(ledger_failure)?
+            .sequence;
+        if last == 0 {
+            return Err(unrecorded(HoldRangeProblem::BeforeFirstRecord, to_unix_ms));
         }
-        // The record after the last one before the range.
-        let first = match from_unix_ms.checked_sub(1) {
-            None => 1,
-            Some(before) => self
-                .ledger
-                .sequence_at(before)
-                .map_err(ledger_failure)?
-                .sequence
-                .saturating_add(1),
+        // The last record before the range.
+        let before = match from_unix_ms.checked_sub(1) {
+            None => 0,
+            Some(before) => {
+                self.ledger
+                    .sequence_at(before)
+                    .map_err(ledger_failure)?
+                    .sequence
+            }
         };
-        let widen = self.ledger_holds.settings.widen_records;
-        let from_sequence = first.saturating_sub(widen).max(1);
-        let to_sequence = last.sequence.saturating_add(widen).max(from_sequence);
+        // One record is the last before the range and the last before its end: the next one is later than
+        // all of it. Where a clock was set back the two can lie anywhere, `last` before `before` too; then
+        // there may be records of it, and the range is taken.
+        if before == last {
+            return Err(unrecorded(HoldRangeProblem::NoRecord, from_unix_ms));
+        }
+        let from_sequence = before
+            .saturating_add(1)
+            .saturating_sub(widen_records)
+            .max(1);
+        let to_sequence = last.saturating_add(widen_records).max(from_sequence);
         Ok((from_sequence, to_sequence))
     }
 
@@ -419,11 +444,13 @@ impl HostShared {
             })
     }
 
-    /// The frame cleaner's look at the holds, at each of its rounds: it takes the list when its record
-    /// is another than the one it read last. Rows that do not read whole hold as far as they read, and
-    /// one warning counts them, in the ledger and in the daemon's log; a record that is no list at all,
-    /// which no build writes, leaves the holds the cleaner has in effect and is the same warning. Either
-    /// way the cleaner goes on with everything no hold covers.
+    /// The frame cleaner's look at the holds, at each of its rounds and before the round removes
+    /// anything, the first after a start too: it takes the list when its record is another than the one
+    /// it read last. Rows that do not read whole hold as far as they read, and one warning counts them,
+    /// in the ledger and in the daemon's log ([`Self::say_of_storage`]: no `runtime.failed`, which would
+    /// end facts of games); a record that is no list at all, which no build writes, leaves the holds the
+    /// cleaner has in effect and is the same warning. Either way the cleaner goes on with everything no
+    /// hold covers.
     pub(super) fn take_ledger_holds(
         &self,
         retention: &mut FrameRetention,
@@ -460,31 +487,12 @@ impl HostShared {
         if unread == 0 {
             return Ok(());
         }
-        let warning = Outcome::new(LedgerHoldCode::RowsUnread)
-            .operation(CLEANER)
-            .fact_key(LEDGER_HOLDS_FACT_KEY)
-            .count(unread);
-        self.fatal.report_warning(&warning);
-        self.append_event_raw(
-            EventSeverity::Warning,
-            EventSource::Runtime,
-            OriginModule::Runtime,
-            EventActor::Runtime,
-            self.events.system_links()?,
-            RuntimePayloadDraft::failed(
-                DiagnosticCode::RuntimeDiagnostic,
-                EffectDisposition::NotPerformed,
-                warning,
-                DiagnosticDetailDraft::new(
-                    "frame_retention",
-                    CLEANER,
-                    "runtime_host",
-                    CLEANER.as_str(),
-                ),
-                AuditInput::new(),
-            ),
+        self.say_of_storage(
+            Outcome::new(LedgerHoldCode::RowsUnread)
+                .operation(CLEANER)
+                .fact_key(LEDGER_HOLDS_FACT_KEY)
+                .count(unread),
         )
-        .map(|_| ())
     }
 }
 
@@ -522,11 +530,8 @@ fn hold_released(rows: &[Row], name: &str) -> RuntimeHostResult<Changed> {
     })
 }
 
-fn range_unrecorded(name: &str, at_unix_ms: u64) -> RuntimeHostError {
-    RuntimeHostError::request(
-        LedgerHoldCode::RangeUnrecorded,
-        OPERATION,
-        RuntimeErrorCode::InvalidRequest,
-    )
-    .with_outcome_values(|outcome| outcome.name(name).at_unix_ms(at_unix_ms))
+/// The time the hold `name` is to keep is not recorded; what it is about the caller adds.
+fn range_unrecorded(name: &str, problem: HoldRangeProblem) -> RuntimeHostError {
+    refused(LedgerHoldCode::RangeUnrecorded, name)
+        .with_more_outcome_values(|outcome| outcome.hold_range_problem(problem))
 }

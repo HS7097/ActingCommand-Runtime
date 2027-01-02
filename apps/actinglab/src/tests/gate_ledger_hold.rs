@@ -16,6 +16,8 @@
 // - t4: from a root whose manifest declares 55, and from no root, every row is refused
 //   `runtime_operation_unsupported` (`ledger_hold`) before any connection; the Runtime's refusal of a
 //   change fails the row with its code.
+// - t5: of the five rows the release alone is irreversible, which makes its tool `destructiveHint`: what
+//   it lets go of the next cleaning may delete for good. An import only adds holds.
 
 use super::*;
 use crate::cli_module::{self, words};
@@ -298,6 +300,7 @@ fn ledger_hold_t2_an_export_is_taken_in_again_as_it_was() {
                 instance_alias: None,
             })
             .collect(),
+        held_files: 12,
         unread_rows: 1,
         unread_names: vec!["odd".to_owned()],
         limit: LIMIT,
@@ -328,6 +331,7 @@ fn ledger_hold_t2_an_export_is_taken_in_again_as_it_was() {
     );
     assert_eq!(list["holds"], json!(view.holds), "{list}");
     assert_eq!(list["unread_names"], json!(["odd"]), "{list}");
+    assert_eq!(list["held_files"], 12, "{list}");
     let bytes = fs::read(&out).expect("the export");
     let file = serde_json::from_slice::<LedgerHoldsFile>(&bytes).expect("an export of holds");
     assert_eq!(file, LedgerHoldsFile::new(holds.to_vec()));
@@ -493,4 +497,37 @@ fn ledger_hold_t4_an_older_runtime_is_asked_nothing_and_a_refusal_fails_the_row(
     );
     assert!(record.unscripted.is_empty(), "a connection beyond the one");
     assert_eq!(record.connections.len(), 1);
+}
+
+#[test]
+fn ledger_hold_t5_only_the_release_is_irreversible_and_says_so_before_it_is_called() {
+    let table = cli_module::table().expect("the operation table");
+    let rows = ["list", "add", "release", "export", "import"].map(|word| {
+        let row = table
+            .operation(&format!("ledger hold {word}"))
+            .expect("the row");
+        (word, row.writes, row.irreversible)
+    });
+    assert_eq!(
+        rows,
+        [
+            ("list", false, false),
+            ("add", true, false),
+            ("release", true, true),
+            ("export", false, false),
+            ("import", true, false),
+        ]
+    );
+    // The list of section 5 names it, and why the import, which only adds, is not on it.
+    let contract = include_str!("../../../../contracts/lab-two-entries.md");
+    let section = contract
+        .split_once("## 5 Irreversible operations")
+        .and_then(|(_, rest)| rest.split_once("- **The rule:**"))
+        .map(|(list, _)| list)
+        .expect("the list of section 5");
+    assert!(section.contains("`ledger hold release`"), "{section}");
+    assert!(
+        section.contains("`ledger hold import` is not on the list"),
+        "{section}"
+    );
 }

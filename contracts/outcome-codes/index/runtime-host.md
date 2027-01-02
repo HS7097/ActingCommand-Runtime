@@ -639,9 +639,9 @@ hand. The [summary](README.md) says what each column means. 1358 codes.
 | `lease_transfer_context_missing` | error | none | 0.12.0 | active | settled | written | The host could not find the queued request selected for a lease transfer. |
 | `lease_transfer_request_invalid` | error | none | 0.12.0 | active | settled | written | The saved recipient request failed revalidation before the transfer intent. |
 | `lease_transfer_token_mismatch_after_durable_fact` | error | none | 0.12.0 | active | settled | written | A committed transfer returned a different token from the prepared grant. |
-| `ledger_hold_limit_reached` | error | none | 0.12.206 | active | pending | written | There would be more ledger holds than there may be. |
+| `ledger_hold_limit_reached` | error | none | 0.12.206 | active | pending | written | There would be more ledger holds (count) than there may be (limit_count, storage.ledger_holds.max_holds in effect). |
 | `ledger_hold_name_taken` | error | none | 0.12.206 | active | pending | written | Another ledger hold has the name. |
-| `ledger_hold_range_unrecorded` | error | none | 0.12.206 | active | pending | written | The time a hold is to keep lies, at the end at_unix_ms gives, outside what the ledger has recorded. |
+| `ledger_hold_range_unrecorded` | error | none | 0.12.206 | active | pending | written | The ledger has not recorded the time a hold is to keep; hold_range_problem says what of it. |
 | `ledger_hold_rows_unread` | warning | none | 0.12.206 | active | pending | written | The frame cleaner read stored ledger holds that do not read whole. |
 | `ledger_hold_run_unknown` | error | none | 0.12.206 | active | pending | written | The ledger has no record of the run a hold is to keep. |
 | `ledger_hold_unknown` | error | none | 0.12.206 | active | pending | written | No ledger hold has the name a release gives. |

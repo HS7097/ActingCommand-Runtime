@@ -1701,7 +1701,7 @@ tests = [
 ]
 incident = ["a gate WMI starts after it was given up"]
 
-# Workflow #285, ledger holds, the contract's half (0.12.206; contracts/ledger-store.md, "Ledger holds"): one table of what a hold covers, a run and a range each asked with every combination of sequence, time, application and run known, unknown, inside and outside (c1); a row reads back as it was written, and one that does not read whole, a member more, less or of another type, holds the run or the range it names as far as it reads and nothing where it names neither (c2); the two requests, their answers and the exported file keep their bytes and refuse a name, a reason, a pair of times or a list that is none (c3)
+# Workflow #285, ledger holds, the contract's half (0.12.206; contracts/ledger-store.md, "Ledger holds"): one table of what a hold covers, a run and a range each asked with every combination of sequence, time, application and run known, unknown, inside and outside, and which lists keep all that another one keeps (c1); a row reads back as it was written, and one that does not read whole, a member more, less or of another type, holds the run or the range it names as far as it reads and nothing where it names neither (c2); the two requests, their answers and the exported file keep their bytes and refuse a name, a reason, a pair of times or a list that is none (c3)
 [[gate]]
 coverage = "Y"
 tests = [

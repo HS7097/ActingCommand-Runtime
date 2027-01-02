@@ -5440,13 +5440,28 @@ actingcommand_contract::outcome_codes! {
         LimitReached => "ledger_hold_limit_reached": error / none,
         /// Error. The ledger has no record of the run a hold (`name`) is to keep.
         RunUnknown => "ledger_hold_run_unknown": error / none,
-        /// Error. What a hold (`name`) is to keep lies, at one end, outside what the ledger has
-        /// recorded: later than the Runtime's clock, or before the first record. `at_unix_ms` is that
-        /// end.
+        /// Error. The ledger has not recorded the time a hold (`name`) is to keep: what of it is
+        /// `hold_range_problem`, with the end it is about (`at_unix_ms`), or for an exported range its
+        /// first sequence (`ledger_sequence`) and the ledger's head (`head_sequence`).
         RangeUnrecorded => "ledger_hold_range_unrecorded": error / none,
         /// Warning. Rows (`count`) of the stored holds (`fact_key`) do not read whole; each holds as
         /// far as it reads. Said once for each list the cleaner reads.
         RowsUnread => "ledger_hold_rows_unread": warning / none,
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// What the ledger does not have of the time a hold is to keep (vocabulary `hold_range_problem`,
+    /// since 0.12.206): one word per cause.
+    pub enum HoldRangeProblem: "hold_range_problem" {
+        /// It ends later than the Runtime's clock.
+        NotOver => "not_over",
+        /// It ends before the ledger's first record.
+        BeforeFirstRecord => "before_first_record",
+        /// Nothing was recorded from its start to its end.
+        NoRecord => "no_record",
+        /// An exported one begins after the ledger's last record.
+        AfterHead => "after_head",
     }
 }
 // ---- Ledger holds: end ----

@@ -120,7 +120,14 @@ pub fn write_out(out: &Path, view: LedgerHoldView) -> Result<Map<String, Value>,
 }
 
 /// The members of an answer that stay beside the file when the answer is written whole instead.
-const HEADER: [&str; 5] = ["unchanged", "total", "unread_rows", "unread_names", "limit"];
+const HEADER: [&str; 6] = [
+    "unchanged",
+    "total",
+    "held_files",
+    "unread_rows",
+    "unread_names",
+    "limit",
+];
 
 /// The members of the line of `answer`, every hold or the holds a change answered (`changed`), within
 /// `budget`: written whole through the caller's export when it does not fit ([`budget::exported`]). A
