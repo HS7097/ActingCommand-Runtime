@@ -112,6 +112,10 @@ actingcommand_contract::outcome_codes! {
         /// The background table check could not establish or maintain its resource budget.
         /// The daemon reports the cause. A failure after a table passed does not undo that check.
         LedgerCheckBudgetUnavailable => "ledger_check_budget_unavailable": warning / none,
+        /// Warning (since 0.12.205, `contracts/ledger-observer.md` §15). A statement of the estimate
+        /// before `check_table` failed for the linked cause; the table is begun as without an estimate.
+        /// Said once in a round of the table. It is no finding about what the file holds.
+        LedgerCheckEstimateFailed => "ledger_check_estimate_failed": warning / none,
         /// Available physical memory (`actual_bytes`) did not meet the current reserve
         /// (`limit_bytes`). Neither this nor a missing budget is an integrity finding.
         LedgerCheckMemoryLow => "ledger_check_memory_low": warning / none,
@@ -135,7 +139,8 @@ actingcommand_contract::outcome_codes! {
         /// Info (since 0.12.205). The background check did not begin `check_table`: by its size, the
         /// pace of the check and the recent growth of the write-ahead log, the log would pass
         /// `ledger_observer.scrub_whole_file_check_wal_limit_bytes` before it was read. It is estimated
-        /// again at the end of the next pass.
+        /// again at the end of the next pass, and begun whatever is estimated once it was not for
+        /// `ledger_observer.scrub_table_check_deferrals_warn` turns in a row (`check_not_begun`).
         LedgerCheckTableNotBegun => "ledger_check_table_not_begun": info / none,
         /// Error (#411 A51 R4). The close waited `ledger_observer.close_timeout_ms`
         /// (`timeout_ms`) for the writer to answer its shutdown and end, and the writer was still

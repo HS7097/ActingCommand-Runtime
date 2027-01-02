@@ -3466,6 +3466,10 @@
       "type": "list<integer>",
       "description": "For each table of check_tables_left, in the same order, how many times in a row the background check put it off or did not begin it since it was last found sound; 0 for one that was not. Absent while all are 0. A restart goes on counting (contracts/ledger-observer.md §15, since 0.12.205)."
     },
+    "check_not_begun": {
+      "type": "list<integer>",
+      "description": "For each table of check_tables_left, in the same order, how many times in a row the background check did not begin it for its estimate, since it was last begun; 0 for one that it did not skip so. At ledger_observer.scrub_table_check_deferrals_warn it is begun in its next turn whatever is estimated. Absent while all are 0. A restart goes on counting (contracts/ledger-observer.md §15, since 0.12.205)."
+    },
     "check_table": {
       "type": "name",
       "description": "The table of the database file that a record of the ledger's background check is about (contracts/ledger-observer.md §15, since 0.12.205)."

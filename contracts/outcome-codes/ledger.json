@@ -2012,6 +2012,23 @@
       "common_causes": "The scrub could not obtain a reliable page size, cache-miss count or memory sample, or could not set or restore the checking thread's priority.",
       "handling": "Read the source and error on the daemon's warning line. Check the separate ledger_check_progress or ledger_check_round_ended record for the result. A missing sample proves neither low memory nor corruption. Investigate repeated warnings and any ledger_check_overdue."
     },
+    "ledger_check_estimate_failed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "required",
+        "check_table": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.205",
+      "description": "The ledger's background check could not estimate how long check_table takes to read, because a database statement of the estimate failed; the linked cause is that failure. The table is begun as without an estimate, and its own check says what is wrong with it, if anything is. Written once for a table in a round of the check, and again after a restart. It reports neither corruption nor incomplete work. Only with ledger_observer.scrub_table_check_estimate_window_ms set.",
+      "common_causes": "A damaged page on the way to the first rows of some table, not always of this one; a read of the disk that failed; too little memory for the statement.",
+      "handling": "Look for what the check of the tables then says: a ledger failure that names a table, or ledger_check_round_ended. If the round ends and the warning comes back in the next one, read the SQLite number on the daemon's warning line. The estimate can be turned off with ledger_observer.scrub_table_check_estimate_window_ms 0."
+    },
     "ledger_check_memory_low": {
       "category": "warning",
       "ladder_class": "none",
@@ -2050,6 +2067,7 @@
         "check_tail_only": "optional",
         "check_tables_left": "optional",
         "check_deferrals": "optional",
+        "check_not_begun": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional",
@@ -2084,6 +2102,7 @@
         "check_tail_only": "optional",
         "check_tables_left": "optional",
         "check_deferrals": "optional",
+        "check_not_begun": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional",
@@ -2148,7 +2167,7 @@
       "since": "0.12.205",
       "description": "The ledger's background check put check_table off, or did not begin it, count times in a row without finding it sound. The linked cause is the latest of them, with its own values. limit_count is ledger_observer.scrub_table_check_deferrals_warn: the warning is written each time the count reaches another multiple of it, over restarts too, and the count ends once the table is found sound. It does not report corruption; what the table holds is not checked meanwhile.",
       "common_causes": "The write-ahead log passes the check's limit while the table is read (ledger_whole_file_check_stopped), is not copied back in time before it, or is expected to pass it (ledger_check_table_not_begun); physical memory is low (ledger_check_memory_low); the check's resource budget cannot be measured (ledger_check_budget_unavailable). A large table and a steadily busy Runtime give the same cause every time.",
-      "handling": "Read the linked cause. For the log, leave the Runtime quiet for about as long as the table takes to read, near the end of a pass, or raise ledger_observer.scrub_whole_file_check_wal_limit_bytes if the disk has the room. For memory, free some. ledger-maintenance verify --structure on a stopped Runtime checks the whole file meanwhile, without ending the count."
+      "handling": "Read the linked cause. A table that only its estimate kept from its check (ledger_check_table_not_begun) is begun in its next turn all the same. For the log, leave the Runtime quiet for about as long as the table takes to read, near the end of a pass, or raise ledger_observer.scrub_whole_file_check_wal_limit_bytes if the disk has the room. For memory, free some. ledger-maintenance verify --structure on a stopped Runtime checks the whole file meanwhile, without ending the count."
     },
     "ledger_check_table_not_begun": {
       "category": "info",
@@ -2173,6 +2192,7 @@
         "check_tail_only": "optional",
         "check_tables_left": "optional",
         "check_deferrals": "optional",
+        "check_not_begun": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional"
@@ -2180,7 +2200,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.205",
-      "description": "The ledger's background check did not begin check_table, because the write-ahead log was expected to pass the check's limit before the table was read: the log holds actual_bytes now and grows by wal_bytes_per_second, the table takes about check_read_ms for about check_read_bytes, so the log would hold expected_bytes, more than limit_bytes (ledger_observer.scrub_whole_file_check_wal_limit_bytes). No read snapshot was taken and nothing was found. The other tables are read, and this one is estimated again at the end of the next pass. Only with ledger_observer.scrub_table_check_estimate_window_ms set.",
+      "description": "The ledger's background check did not begin check_table, because the write-ahead log was expected to pass the check's limit before the table was read: the log holds actual_bytes now and grows by wal_bytes_per_second, the table takes about check_read_ms for about check_read_bytes, so the log would hold expected_bytes, more than limit_bytes (ledger_observer.scrub_whole_file_check_wal_limit_bytes). No read snapshot was taken and nothing was found. The other tables are read, and this one is estimated again at the end of the next pass. check_not_begun counts how often in a row that kept each table from its check; once that is ledger_observer.scrub_table_check_deferrals_warn, the table is begun in its next turn whatever is estimated, and counted anew. Only with ledger_observer.scrub_table_check_estimate_window_ms set.",
       "common_causes": "The table is large for the check's pace and the Runtime wrote much lately.",
       "handling": "No action is needed once. Repeated ones are ledger_check_table_deferred, and a round missing for too long is ledger_check_overdue. The line at=table of a table that was read says how long it really took, to compare with the estimate."
     },
@@ -3223,6 +3243,7 @@
         "check_tail_only": "optional",
         "check_tables_left": "optional",
         "check_deferrals": "optional",
+        "check_not_begun": "optional",
         "overdue_said_unix_ms": "optional",
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional",

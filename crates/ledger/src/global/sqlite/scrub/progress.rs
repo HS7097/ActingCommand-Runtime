@@ -91,54 +91,101 @@ impl LedgerScrubProgressPolicy {
     }
 }
 
+/// How far a table that is put off had come in its turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Turn {
+    /// It was not begun for its estimate.
+    NotBegun,
+    /// The log or a resource kept it from being begun.
+    Kept,
+    /// It was begun, and did not come to its end.
+    Begun,
+}
+
+/// A table that was put off since it was last found sound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Deferred {
+    table: String,
+    /// How often in a row, for whatever cause.
+    times: u64,
+    /// How often in a row for its estimate, since it was last begun.
+    not_begun: u64,
+}
+
 /// Since 0.12.205: how often in a row each table was put off or not begun since it was last found
 /// sound; one that is not named was not. It is kept beside the tables the round has left, in their
-/// order (`check_deferrals`), so a restart goes on counting.
+/// order (`check_deferrals`, `check_not_begun`), so a restart goes on counting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Deferrals(Vec<(String, u64)>);
+pub(super) struct Deferrals(Vec<Deferred>);
 
 impl Deferrals {
-    fn times(&self, table: &str) -> u64 {
-        self.0
-            .iter()
-            .find(|(deferred, _)| deferred == table)
-            .map_or(0, |(_, times)| *times)
+    fn find(&self, table: &str) -> Option<&Deferred> {
+        self.0.iter().find(|deferred| deferred.table == table)
     }
 
-    /// Once more for `table`: how often it is now.
-    pub(super) fn put_off(&mut self, table: &str) -> u64 {
-        if let Some((_, times)) = self.0.iter_mut().find(|(deferred, _)| deferred == table) {
-            *times = times.saturating_add(1);
-            return *times;
+    /// How often in a row `table` was not begun for its estimate, since it was last begun.
+    pub(super) fn not_begun(&self, table: &str) -> u64 {
+        self.find(table).map_or(0, |deferred| deferred.not_begun)
+    }
+
+    /// Once more for `table`, whose `turn` came so far: how often it is now, for whatever cause.
+    pub(super) fn put_off(&mut self, table: &str, turn: Turn) -> u64 {
+        let known = self.0.iter().position(|deferred| deferred.table == table);
+        let at = known.unwrap_or_else(|| {
+            self.0.push(Deferred {
+                table: table.to_owned(),
+                times: 0,
+                not_begun: 0,
+            });
+            self.0.len() - 1
+        });
+        let deferred = &mut self.0[at];
+        deferred.times = deferred.times.saturating_add(1);
+        match turn {
+            Turn::NotBegun => deferred.not_begun = deferred.not_begun.saturating_add(1),
+            Turn::Kept => {}
+            Turn::Begun => deferred.not_begun = 0,
         }
-        self.0.push((table.to_owned(), 1));
-        1
+        deferred.times
     }
 
     pub(super) fn found_sound(&mut self, table: &str) {
-        self.0.retain(|(deferred, _)| deferred != table);
+        self.0.retain(|deferred| deferred.table != table);
     }
 
     /// Without the tables that are none of `tables`.
     pub(super) fn keep(&mut self, tables: &[String]) {
-        self.0.retain(|(deferred, _)| tables.contains(deferred));
+        self.0.retain(|deferred| tables.contains(&deferred.table));
     }
 
-    /// For each of `tables`, in their order; `None` while none of them was put off.
-    fn of(&self, tables: &[String]) -> Option<Vec<u64>> {
-        let times: Vec<u64> = tables.iter().map(|table| self.times(table)).collect();
-        times.iter().any(|times| *times > 0).then_some(times)
+    /// One of the two counts for each of `tables`, in their order; `None` while all of them are 0.
+    fn of(&self, tables: &[String], count: fn(&Deferred) -> u64) -> Option<Vec<u64>> {
+        let counts: Vec<u64> = tables
+            .iter()
+            .map(|table| self.find(table).map_or(0, count))
+            .collect();
+        counts.iter().any(|count| *count > 0).then_some(counts)
     }
 
-    /// What [`Self::of`] gave for `tables`; `None` when it is not as long as they are.
-    fn read(tables: &[String], times: Vec<u64>) -> Option<Self> {
-        (tables.len() == times.len()).then(|| {
+    /// What [`Self::of`] gave for `tables`, both counts; `None` when one is not as long as they are.
+    fn read(
+        tables: &[String],
+        times: Option<Vec<u64>>,
+        not_begun: Option<Vec<u64>>,
+    ) -> Option<Self> {
+        let times = times.unwrap_or_else(|| vec![0; tables.len()]);
+        let not_begun = not_begun.unwrap_or_else(|| vec![0; tables.len()]);
+        (times.len() == tables.len() && not_begun.len() == tables.len()).then(|| {
             Self(
                 tables
                     .iter()
-                    .cloned()
-                    .zip(times)
-                    .filter(|(_, times)| *times > 0)
+                    .zip(times.into_iter().zip(not_begun))
+                    .filter(|(_, counts)| *counts != (0, 0))
+                    .map(|(table, (times, not_begun))| Deferred {
+                        table: table.clone(),
+                        times,
+                        not_begun,
+                    })
                     .collect(),
             )
         })
@@ -180,7 +227,7 @@ struct Kept {
     /// read first and those the log stopped last. Empty before the first of a round and after the
     /// last: a check that begins then reads them all.
     tables_left: Vec<String>,
-    /// Since 0.12.205: how often in a row each of them was put off.
+    /// Since 0.12.205: how often in a row each of them was put off, and how often for its estimate.
     deferrals: Deferrals,
     /// When the round that is missing was last said.
     overdue_said_at: Option<u64>,
@@ -233,8 +280,12 @@ impl Kept {
         if !self.tables_left.is_empty() {
             outcome = outcome.check_tables_left(self.tables_left.iter().map(String::as_str));
         }
-        if let Some(times) = self.deferrals.of(&self.tables_left) {
+        let (left, deferrals) = (&self.tables_left, &self.deferrals);
+        if let Some(times) = deferrals.of(left, |deferred| deferred.times) {
             outcome = outcome.check_deferrals(times);
+        }
+        if let Some(times) = deferrals.of(left, |deferred| deferred.not_begun) {
+            outcome = outcome.check_not_begun(times);
         }
         if let Some(at) = self.overdue_said_at {
             outcome = outcome.overdue_said_unix_ms(at);
@@ -283,13 +334,12 @@ impl Kept {
             Some(tables) => serde_json::from_value(tables.clone()).ok()?,
             None => Vec::new(),
         };
-        let deferrals = match outcome.value("check_deferrals") {
+        let deferrals = if outcome.value("check_tables_left_total").is_some() {
             // Without the list of the tables their counts say nothing.
-            Some(_) if outcome.value("check_tables_left_total").is_some() => Deferrals::default(),
-            Some(times) => {
-                Deferrals::read(&tables_left, serde_json::from_value(times.clone()).ok()?)?
-            }
-            None => Deferrals::default(),
+            Deferrals::default()
+        } else {
+            let times = counts(outcome, "check_deferrals")?;
+            Deferrals::read(&tables_left, times, counts(outcome, "check_not_begun")?)?
         };
         // An open that still searches knows nothing to keep, so no record says it.
         (position < sequence && phase != LedgerCheckPhase::Searching).then_some(Self {
@@ -311,6 +361,14 @@ fn time(outcome: &Outcome, key: &str) -> Option<Option<u64>> {
     match outcome.value(key) {
         None => Some(None),
         Some(value) => value.as_u64().map(Some),
+    }
+}
+
+/// The counts under `key`, `Some(None)` when they are absent; `None` when they are no counts.
+fn counts(outcome: &Outcome, key: &str) -> Option<Option<Vec<u64>>> {
+    match outcome.value(key) {
+        None => Some(None),
+        Some(value) => serde_json::from_value(value.clone()).ok().map(Some),
     }
 }
 
@@ -620,7 +678,7 @@ impl Progress {
         self.kept.tables_left.clone()
     }
 
-    /// How often in a row each of them was put off, as it recorded that.
+    /// How often in a row each of them was put off, and for its estimate, as it recorded that.
     pub(super) fn deferrals(&self) -> Deferrals {
         self.kept.deferrals.clone()
     }

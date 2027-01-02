@@ -34,7 +34,10 @@
 //! - **The estimate** ([`forecast`], since 0.12.205, off by default): before a table is read, whether
 //!   the log stays within its limit (below) until the table is. One for which it does not is not
 //!   begun, which is said as `ledger_check_table_not_begun` (info) with what was estimated; the others
-//!   are read, and that one is estimated again at the end of the next pass.
+//!   are read, and that one is estimated again at the end of the next pass. Only a check corrects an
+//!   estimate, so a table that was not begun for it as often in a row as the warning below waits for is
+//!   begun in its next turn whatever is estimated, within the log's limit as ever. An estimate that
+//!   fails is `ledger_check_estimate_failed` (warning), and its table is begun as without one.
 //! - **A table put off again and again** (since 0.12.205), for the log, for a resource or not begun, is
 //!   `ledger_check_table_deferred` (warning) at each `ledger_observer.scrub_table_check_deferrals_warn`
 //!   times in a row, over restarts, until it is found sound.
@@ -101,7 +104,7 @@ pub use progress::LedgerScrubProgressPolicy;
 
 use budget::{Before, Budget, HookFailure, Pressure};
 use forecast::{Forecast, Forecasts, Judged};
-use progress::{Deferrals, Progress};
+use progress::{Deferrals, Progress, Turn};
 
 use super::run_facts::{self, DerivedFact, RunFactsShared};
 use super::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy, WalOverLimit, WalShared};
@@ -115,7 +118,7 @@ use crate::global::capture::{self, CaptureQueue};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{LedgerCheckPhase, LedgerCheckStatus};
-use actingcommand_runtime_database::RuntimeDatabase;
+use actingcommand_runtime_database::{RuntimeDatabase, RuntimeDatabaseError};
 use rusqlite::{Connection, InterruptHandle, TransactionBehavior, types::Value as SqlValue};
 use std::ffi::c_int;
 use std::fmt;
@@ -237,7 +240,8 @@ impl LedgerScrubPolicy {
 
     /// Since 0.12.205: a table put off or not begun this often in a row is said
     /// (`ledger_observer.scrub_table_check_deferrals_warn`), and again each time as often once more;
-    /// at least 2, for it is not said each time. Any less is `invalid_ledger_config`.
+    /// and one not begun this often in a row for its estimate is begun in its next turn. At least 2,
+    /// for it is not said each time. Any less is `invalid_ledger_config`.
     pub fn with_deferrals_warn(mut self, times: u64) -> GlobalLedgerResult<Self> {
         if times < 2 {
             return Err(invalid_config());
@@ -628,6 +632,7 @@ fn passes(
             .as_ref()
             .map_or_else(Deferrals::default, Progress::deferrals),
         long_log_said: Vec::new(),
+        failed_estimate_said: Vec::new(),
         budget: Budget::new(shared.table_check),
         forecasts: Forecasts::default(),
     };
@@ -938,6 +943,8 @@ struct WholeFileCheck {
     deferrals: Deferrals,
     /// Those of them of which a log past its ordinary limit was said in this round.
     long_log_said: Vec<String>,
+    /// Since 0.12.205: those of them of which a failed estimate was said in this round.
+    failed_estimate_said: Vec<String>,
     /// Owned by this scrub alone. Neither a new table nor its fresh connection mints a burst.
     budget: Budget,
     /// Since 0.12.205: what is known of how long the tables take to read.
@@ -945,10 +952,10 @@ struct WholeFileCheck {
 }
 
 impl WholeFileCheck {
-    /// `table` is put off or not begun once more: how often in a row it is now, which the next record
-    /// of the scrub's progress carries.
-    fn put_off(&mut self, table: &str, progress: Option<&mut Progress>) -> u64 {
-        let times = self.deferrals.put_off(table);
+    /// `table`, whose `turn` came so far, is put off or not begun once more: how often in a row it is
+    /// now, which the next record of the scrub's progress carries.
+    fn put_off(&mut self, table: &str, turn: Turn, progress: Option<&mut Progress>) -> u64 {
+        let times = self.deferrals.put_off(table, turn);
         if let Some(progress) = progress {
             progress.keep_deferrals(&self.deferrals);
         }
@@ -972,7 +979,9 @@ impl WholeFileCheck {
 /// pass's end; a log that is not copied back leaves all that remain to it, in the order they have.
 /// So only a table whose statement began goes behind the others, and each comes to be the first,
 /// whichever of them the log stops at every pass. Since 0.12.205 one that is not begun for what the log
-/// would become goes behind them too, and keeps none from its turn ([`forecast`]). The round has ended
+/// would become goes behind them too, and keeps none from its turn ([`forecast`]); once it was not as
+/// often in a row as `ledger_observer.scrub_table_check_deferrals_warn` says, it is begun all the same,
+/// for only its check corrects its estimate. The round has ended
 /// once no table is left, and the next is due an interval after this part of it began. A table dropped
 /// since the round began is left out, and one created since is read from the next round on. Since
 /// 0.12.196 `progress` records how far it is.
@@ -1008,7 +1017,7 @@ fn whole_file_check(
         let table = check.left[0].clone();
         if let Some(log) = not_copied_back {
             // The first of them did not begin, so it stays the first.
-            let times = check.put_off(&table, progress.as_deref_mut());
+            let times = check.put_off(&table, Turn::Kept, progress.as_deref_mut());
             let why = put_off(
                 shared,
                 &check.left,
@@ -1022,29 +1031,50 @@ fn whole_file_check(
             return Ok(());
         }
         // Since 0.12.205: a table the log does not hold out for is not begun, and so holds no
-        // snapshot; the others have their turn.
+        // snapshot; the others have their turn. An estimate only spares a read, so one that fails is
+        // no finding: the table is begun, and its own check says what is wrong with it.
         let judged = match check.forecasts.of(shared, connection, &table) {
             Ok(judged) => judged,
             Err(error) if error.is_sqlite_interrupt() && shared.stop.is_raised() => return Ok(()),
-            Err(error) => return Err(in_scrub(error.into())),
+            Err(error) => {
+                if !check.failed_estimate_said.contains(&table) {
+                    check.failed_estimate_said.push(table.clone());
+                    say_failed_estimate(shared, &check.left, &table, &error);
+                }
+                Judged::Unknown {
+                    developer: format!("error={error}"),
+                }
+            }
         };
+        let mut all_the_same_after = None;
         if let Judged::Known(forecast) = &judged
             && !forecast.holds_out()
         {
-            check.left.rotate_left(1);
-            let times = check.put_off(&table, progress.as_deref_mut());
-            let why = not_begun(
-                shared,
-                &check.left,
-                &table,
-                forecast,
-                others > 0,
-                progress.as_deref_mut(),
-            );
-            say_deferrals(shared, &check.left, &table, times, why);
-            continue;
+            let turns = check.deferrals.not_begun(&table);
+            if turns < shared.deferrals_warn {
+                check.left.rotate_left(1);
+                let times = check.put_off(&table, Turn::NotBegun, progress.as_deref_mut());
+                let why = not_begun(
+                    shared,
+                    &check.left,
+                    &table,
+                    forecast,
+                    others > 0,
+                    progress.as_deref_mut(),
+                );
+                say_deferrals(shared, &check.left, &table, times, why);
+                continue;
+            }
+            all_the_same_after = Some(turns);
         }
-        say_forecast(shared, &check.left, &table, &judged, progress.as_deref());
+        say_forecast(
+            shared,
+            &check.left,
+            &table,
+            &judged,
+            all_the_same_after,
+            progress.as_deref(),
+        );
         if let Some(progress) = progress.as_deref_mut() {
             progress.table_begins(shared, &check.left);
         }
@@ -1074,7 +1104,8 @@ fn whole_file_check(
                 if *started {
                     check.left.rotate_left(1);
                 }
-                times = Some(check.put_off(&table, progress.as_deref_mut()));
+                let turn = if *started { Turn::Begun } else { Turn::Kept };
+                times = Some(check.put_off(&table, turn, progress.as_deref_mut()));
                 why = Some(put_off(
                     shared,
                     &check.left,
@@ -1085,8 +1116,9 @@ fn whole_file_check(
                     progress.as_deref_mut(),
                 ));
             }
-            Ok(TableRead::Pressure) => {
-                times = Some(check.put_off(&table, progress.as_deref_mut()));
+            Ok(TableRead::Pressure { started }) => {
+                let turn = if *started { Turn::Begun } else { Turn::Kept };
+                times = Some(check.put_off(&table, turn, progress.as_deref_mut()));
             }
             Ok(TableRead::Closing) | Err(_) => {}
         }
@@ -1094,7 +1126,7 @@ fn whole_file_check(
         // from the result: preserve a verified table as well as any actual SQL failure.
         if yield_now {
             check.due = clock.now_ms().saturating_add(RESOURCE_RETRY_MS);
-            if matches!(read, Ok(TableRead::Pressure | TableRead::Log { .. }))
+            if matches!(read, Ok(TableRead::Pressure { .. } | TableRead::Log { .. }))
                 && let Some(progress) = progress.as_deref_mut()
             {
                 progress.tables_waiting(shared);
@@ -1119,6 +1151,7 @@ fn whole_file_check(
     }
     if check.left.is_empty() {
         check.long_log_said.clear();
+        check.failed_estimate_said.clear();
         check.due = check
             .due
             .max(started.saturating_add(shared.whole_file_check_interval_ms));
@@ -1151,10 +1184,11 @@ fn wait_for_log(shared: &ScrubShared) -> Option<WalOverLimit> {
     }
 }
 
+/// How the turn of a table ended that was to be read; `started`: its statement ran.
 enum TableRead {
     Sound,
     Log { log: WalOverLimit, started: bool },
-    Pressure,
+    Pressure { started: bool },
     Closing,
 }
 
@@ -1260,7 +1294,10 @@ fn check_table(
             };
             (read, [None, after])
         }
-        Err(Before::Pressure(why)) => (Ok(TableRead::Pressure), [Some(why), None]),
+        Err(Before::Pressure(why)) => (
+            Ok(TableRead::Pressure { started: false }),
+            [Some(why), None],
+        ),
         Ok((checked, pressure, after, hook)) => {
             let read = match (checked, hook) {
                 (Err(error), hook) if !error.is_sqlite_interrupt() => {
@@ -1274,7 +1311,7 @@ fn check_table(
                 (Ok(()), None) => Ok(TableRead::Sound),
                 (Err(error), None) => match over {
                     Some(log) => Ok(TableRead::Log { log, started: true }),
-                    None if pressure.is_some() => Ok(TableRead::Pressure),
+                    None if pressure.is_some() => Ok(TableRead::Pressure { started: true }),
                     None if shared.stop.is_raised() => Ok(TableRead::Closing),
                     None => failed(error.into()),
                 },
@@ -1402,21 +1439,47 @@ fn not_begun(
     outcome
 }
 
+/// `ledger_check_estimate_failed`: a statement of the estimate before `table` failed, with its
+/// `error`, which is said once in a round of the table. The estimate is no part of the check and says
+/// nothing about the file, so this is no finding of the scrub: the table is begun as without an
+/// estimate. It carries no progress of the scrub, as no warning about a resource does.
+fn say_failed_estimate(
+    shared: &ScrubShared,
+    left: &[String],
+    table: &str,
+    error: &RuntimeDatabaseError,
+) {
+    let developer = format!("table={table} error={error} tables_left={}", left.join(","));
+    let outcome = Outcome::new(LedgerCode::LedgerCheckEstimateFailed)
+        .operation(LedgerLocation::LedgerScrub)
+        .check_table(table)
+        .caused_by(Outcome::new(error.code()).operation(error.operation()));
+    if shared.progress.is_some() {
+        shared.queue.capture_finding(outcome.clone());
+    }
+    lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
+}
+
 /// A line for the daemon's log about a table that is begun: what was estimated of it, to be held
 /// against the time it then takes (`at=table`), or what of that is not known. None without an
-/// estimate.
+/// estimate. `all_the_same_after`: the log is not expected to hold out, and the table is begun because
+/// it was not for so many turns in a row.
 fn say_forecast(
     shared: &ScrubShared,
     left: &[String],
     table: &str,
     judged: &Judged,
+    all_the_same_after: Option<u64>,
     progress: Option<&Progress>,
 ) {
-    let estimate = match judged {
+    let mut estimate = match judged {
         Judged::Off => return,
         Judged::Unknown { developer } => format!("estimate=unknown {developer}"),
         Judged::Known(forecast) => forecast.text(),
     };
+    if let Some(turns) = all_the_same_after {
+        estimate.push_str(&format!(" not_begun={turns}"));
+    }
     let outcome = progress_outcome(left, progress);
     let developer = format!("at=estimate table={table} {estimate}");
     lock(&shared.reports).push(LedgerStorageReport { outcome, developer });

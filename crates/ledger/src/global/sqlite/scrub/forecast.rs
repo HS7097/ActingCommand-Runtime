@@ -14,8 +14,10 @@
 //!   that time at the rate of `ledger_observer.scrub_table_check_estimate_window_ms`
 //!   (`WalShared::growth`).
 //!
-//! It says nothing about the file. Where a part of it is not known the table is read, as without an
-//! estimate. Without a window, the default, nothing is estimated and nothing read for it.
+//! It says nothing about the file. Where a part of it is not known, or a statement of it fails, the
+//! table is read, as without an estimate. One that is too large stays so until a check of the table
+//! says better, so the scrub does not go by it for ever (`whole_file_check`). Without a window, the
+//! default, nothing is estimated and nothing read for it.
 
 use super::ScrubShared;
 use crate::codes::LedgerLocation;
@@ -158,6 +160,7 @@ impl Forecasts {
         }
     }
 
+    /// What is estimated of `table`. After a statement that failed the next table asks anew.
     pub(super) fn of(
         &mut self,
         shared: &ScrubShared,

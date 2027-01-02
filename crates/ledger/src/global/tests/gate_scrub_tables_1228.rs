@@ -23,6 +23,10 @@
 //!   more and not in between; found sound, it is counted anew.
 //! - t7: each limit of a table's check is in effect: the pace and the burst, and the line at which low
 //!   memory makes it yield, by its share and within its bounds, and the one at which it goes on.
+//! - t8: an estimate whose statement fails is one warning for each table in a round and no finding: the
+//!   tables are begun as without one, the round ends, and damage is still found by the table's own check.
+//! - t9: a table not begun for its estimate three times in a row, over a restart, is begun in its next
+//!   turn whatever is estimated; ended by the log it is counted anew, and found sound it is no more.
 //!
 //! Every root is a real formal root on disk, written through the Runtime's writer and its shared
 //! connection. The scrub and the background copy of the write-ahead log each run on a stepping clock
@@ -301,6 +305,14 @@ impl Run<'_> {
         self.root.write("DELETE FROM fixture_ballast");
     }
 
+    /// Commits 4 MiB within a few rounds and copies them back. The copy's clock stands still from then
+    /// on, so that stays what is known of the log's growth.
+    fn grow(&mut self) {
+        self.copy_back();
+        self.churn(4);
+        self.copy_back();
+    }
+
     /// `rounds` more rounds of the copy.
     fn rounds(&mut self, rounds: u64) {
         self.round += rounds;
@@ -451,12 +463,22 @@ fn tables_left(outcome: &Outcome) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// How often in a row each of `check_tables_left` was put off, in their order.
-fn deferrals(outcome: &Outcome) -> Option<Vec<u64>> {
+/// The counts under `key`, one for each of `check_tables_left`, in their order.
+fn table_counts(outcome: &Outcome, key: &str) -> Option<Vec<u64>> {
     outcome
-        .value("check_deferrals")
+        .value(key)
         .and_then(serde_json::Value::as_array)
         .map(|times| times.iter().filter_map(serde_json::Value::as_u64).collect())
+}
+
+/// How often in a row each of them was put off.
+fn deferrals(outcome: &Outcome) -> Option<Vec<u64>> {
+    table_counts(outcome, "check_deferrals")
+}
+
+/// How often in a row its estimate kept each of them from being begun, since it last was.
+fn not_begun(outcome: &Outcome) -> Option<Vec<u64>> {
+    table_counts(outcome, "check_not_begun")
 }
 
 /// Whether the last tables read are the two of the tests, each once, in their order.
@@ -1050,6 +1072,14 @@ fn scrub_t5_a_table_the_log_would_not_outlast_is_not_begun_until_it_would() {
     };
     assert_eq!(deferrals(round), None);
     assert_eq!(run.recorded(LedgerCode::LedgerCheckTableDeferred).len(), 1);
+    let lines = run.ledger.take_storage_reports();
+    assert!(
+        lines.iter().any(|line| line
+            .developer
+            .starts_with("at=estimate table=fixture_wide read_bytes=")
+            && !line.developer.contains(" not_begun=")),
+        "for its estimate, not for the turns it has waited: {lines:?}"
+    );
     run.ledger.close().expect("close the writer");
 
     // Without an estimate the same table is begun in its turn, whatever the log does.
@@ -1272,4 +1302,198 @@ fn scrub_t7_each_limit_of_a_tables_check_is_in_effect_and_the_defaults_are_the_f
         .with_deferrals_warn(1)
         .expect_err("a warning each time");
     assert_eq!(refused.code(), LedgerCode::InvalidLedgerConfig.as_str());
+}
+
+#[test]
+fn scrub_t8_a_failed_estimate_is_a_warning_and_its_table_is_begun_all_the_same() {
+    let warned = |run: &Run<'_>| -> Vec<String> {
+        run.recorded(LedgerCode::LedgerCheckEstimateFailed)
+            .iter()
+            .filter_map(|warning| word(warning, "check_table").map(str::to_owned))
+            .collect()
+    };
+    let root = Root::new();
+    let mut run = root.start_set(
+        AT_MS,
+        Set {
+            growth_window_ms: 60 * ROUND_MS,
+            ..Set::default()
+        },
+    );
+    run.furnish();
+    // The name of a table as a BLOB: SQLite reads the same schema and finds nothing wrong with it, and
+    // the estimate, which takes names as text, fails for every table.
+    root.write(
+        "PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET tbl_name = CAST(tbl_name AS BLOB)
+             WHERE type = 'table' AND name = 'fixture_ballast';
+         PRAGMA writable_schema = OFF;",
+    );
+    run.copy_back();
+
+    // The log stops one of them, which so has a second turn in the round.
+    run.hold_at(FIRST);
+    run.ballast(12);
+    run.rounds(1);
+    run.let_go();
+    run.copy_back();
+    run.run_until(2 * PASS_INTERVAL_MS - 1);
+    let checked = run.checked();
+    assert!(
+        checked.ends_with(&[FIRST, SECOND, FIRST].map(str::to_owned)),
+        "{checked:?}"
+    );
+    assert_eq!(run.recorded(LedgerCode::LedgerCheckRoundEnded).len(), 1);
+    assert!(
+        run.recorded(LedgerCode::LedgerCheckTableNotBegun)
+            .is_empty()
+    );
+
+    // One warning for each table, none for the second turn.
+    let in_a_round = &checked[..checked.len() - 1];
+    assert_eq!(warned(&run), in_a_round);
+    let said = run.recorded(LedgerCode::LedgerCheckEstimateFailed);
+    for warning in &said {
+        assert_eq!(warning.category(), Category::Warning);
+        assert_eq!(
+            word(warning, "operation"),
+            Some(LedgerLocation::LedgerScrub.as_str())
+        );
+        let [cause] = warning.causes() else {
+            panic!("what failed: {warning:?}");
+        };
+        assert!(
+            cause
+                .outcome()
+                .is(DatabaseCode::DatabaseMaintenanceSqlFailed),
+            "{warning:?}"
+        );
+    }
+    let lines = run.ledger.take_storage_reports();
+    let begins = |text: &str| {
+        lines
+            .iter()
+            .filter(|line| line.developer.starts_with(text))
+            .count()
+    };
+    assert_eq!(
+        (
+            begins("table=fixture_first error=database_maintenance_sql_failed "),
+            begins("at=estimate table=fixture_first estimate=unknown error="),
+        ),
+        (1, 2),
+        "the warning once, and what is known of the estimate at each turn: {lines:?}"
+    );
+
+    // The next round says it again, and damage is the finding of the table's own check, which names it.
+    root.write(
+        "CREATE TABLE fixture_checked (v INTEGER);
+         INSERT INTO fixture_checked (v) VALUES (NULL);
+         PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = 'CREATE TABLE fixture_checked (v INTEGER NOT NULL)'
+             WHERE type = 'table' AND name = 'fixture_checked';
+         PRAGMA writable_schema = OFF;",
+    );
+    run.copy_back();
+    run.scrub.run_until(3 * PASS_INTERVAL_MS - 1);
+    assert!(run.scrub.wait_idle(GATE_WAIT));
+    assert!(run.scrub.has_ended());
+    assert_eq!(warned(&run).len(), 2 * in_a_round.len() + 1);
+    let finding = run.ledger.scrub_finding().expect("the table's own damage");
+    assert_eq!(finding.code(), DatabaseCode::StateDatabaseCorrupt.as_str());
+    assert_eq!(finding.detail(), Some("table=fixture_checked; phase=scrub"));
+    run.ledger.close().expect("close after the finding");
+}
+
+#[test]
+fn scrub_t9_a_table_not_begun_three_times_in_a_row_is_begun_the_fourth_and_counted_anew() {
+    let estimated = Set {
+        limits: Some(LedgerTableCheckLimits {
+            bytes_per_second: ESTIMATED_PACE,
+            ..LedgerTableCheckLimits::default()
+        }),
+        growth_window_ms: 60 * ROUND_MS,
+        ..Set::default()
+    };
+    let root = Root::new();
+    let mut run = root.start_set(AT_MS, estimated);
+    run.widen();
+    run.furnish();
+    run.grow();
+    run.run_until(2 * PASS_INTERVAL_MS - 1);
+    assert!(!run.checked().iter().any(|table| table == WIDE));
+    run.ledger.close().expect("close the writer");
+
+    // The next open counts on: not begun at its first pass's end either, which is the third time. At
+    // the second the log is expected to grow as much as before, and the table is begun.
+    let mut run = root.start_set(AT_MS + 2 * PASS_INTERVAL_MS, estimated);
+    run.grow();
+    run.run_until(PASS_INTERVAL_MS - 1);
+    assert!(run.checked().is_empty(), "{:?}", run.checked());
+    run.hold_until(WIDE, 2 * PASS_INTERVAL_MS - 1);
+
+    // The log does pass its limit, which ends the table as ever. It is a deferral like the others, and
+    // the turns in which the table is not begun are counted from there.
+    run.churn(12);
+    run.rounds(1);
+    run.let_go();
+    let stops = run.recorded(LedgerCode::LedgerWholeFileCheckStopped);
+    let [stopped] = stops.as_slice() else {
+        panic!("one record for the table: {stops:?}");
+    };
+    assert_eq!(word(stopped, "interrupted_by"), Some("log_over_limit"));
+    assert_eq!(tables_left(stopped), [WIDE]);
+    assert_eq!(
+        (deferrals(stopped), not_begun(stopped)),
+        (Some(vec![4]), None)
+    );
+    run.copy_back();
+    run.run_until(5 * PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked(), [WIDE], "three more turns without it");
+    assert!(run.recorded(LedgerCode::LedgerCheckRoundEnded).is_empty());
+
+    // Begun again after them, it is read to its end: the round ends and nothing is counted any more.
+    run.run_until(6 * PASS_INTERVAL_MS - 1);
+    assert_eq!(run.checked(), [WIDE, WIDE]);
+    let rounds = run.recorded(LedgerCode::LedgerCheckRoundEnded);
+    let [round] = rounds.as_slice() else {
+        panic!("one round: {rounds:?}");
+    };
+    assert_eq!((deferrals(round), not_begun(round)), (None, None));
+    let lines = run.ledger.take_storage_reports();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line
+                .developer
+                .starts_with("at=estimate table=fixture_wide ")
+                && line.developer.ends_with(" not_begun=3"))
+            .count(),
+        2,
+        "begun in spite of the estimate, each time after three turns: {lines:?}"
+    );
+
+    // In the next round it is not begun once more, which is the first time again.
+    run.run_until(7 * PASS_INTERVAL_MS - 1);
+    let last = |counts: Option<Vec<u64>>| counts.and_then(|counts| counts.last().copied());
+    let counted: Vec<(Option<u64>, Option<u64>)> = run
+        .recorded(LedgerCode::LedgerCheckTableNotBegun)
+        .iter()
+        .filter(|record| word(record, "check_table") == Some(WIDE))
+        .map(|record| (last(deferrals(record)), last(not_begun(record))))
+        .collect();
+    assert_eq!(
+        counted,
+        [(1, 1), (2, 2), (3, 3), (5, 1), (6, 2), (7, 3), (1, 1)]
+            .map(|(times, turns)| (Some(times), Some(turns))),
+        "how often put off, and how often not begun since it last was"
+    );
+    let warned: Vec<Option<u64>> = run
+        .recorded(LedgerCode::LedgerCheckTableDeferred)
+        .iter()
+        .filter(|warning| word(warning, "check_table") == Some(WIDE))
+        .map(|warning| integer(warning, "count"))
+        .collect();
+    assert_eq!(warned, [Some(3), Some(6)]);
+    run.ledger.close().expect("close the writer");
 }

@@ -1561,7 +1561,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `scrub_table_check_memory_yield_max_bytes` | 8 GiB | integer | the greatest that line may be, never below the least (fixed until 0.12.205); `67108864..=68719476736` | SCRUB-0102, 0.12.205 |
 | `scrub_table_check_memory_resume_milli` | 1 250 | integer | the share of that line, in thousandths, which available memory must reach before a check that yielded begins again (fixed until 0.12.205); `1000..=2000` | SCRUB-0102, 0.12.205 |
 | `scrub_table_check_estimate_window_ms` | 0 | ms | over how long the write-ahead log's growth is measured, for the estimate before each table (0.12.205 below); `0`, no measure and no estimate, or `60000..=86400000` | SCRUB-0102, 0.12.205 |
-| `scrub_table_check_deferrals_warn` | 3 | integer | after how many deferrals of one table in a row `ledger_check_table_deferred` says so, and then after each as many more (0.12.205 below); `2..=100` | SCRUB-0102, 0.12.205 |
+| `scrub_table_check_deferrals_warn` | 3 | integer | after how many deferrals of one table in a row `ledger_check_table_deferred` says so, and then after each as many more; also after how many turns in a row in which its estimate kept a table from being begun it is begun all the same (0.12.205 below); `2..=100` | SCRUB-0102, 0.12.205 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -1970,7 +1970,11 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
       scaled to the pages the file has in use, which it knows exactly. A check reads the pages of a
       table and its indexes once, and the table's own without its overflow pages a second time, for
       its rows. It is an estimate: a table whose first rows are unlike the others is off, in
-      proportion, and so are the others then.
+      proportion, and so are the others then. An index over a column that may be null is taken for too
+      large: its entries with null come first and are the shortest, so the pages on that way have more
+      children than the others. Worked out by hand, not measured: a table with several such indexes
+      comes to about twice its bytes, and then, the whole being scaled to the file, the largest table
+      to about a tenth too few.
     - *The time.* Those bytes at `scrub_table_check_bytes_per_second`. The latest check of the same
       table in this open says better: one that read it to its end, what it took; one that the log
       ended, the pace it read at, when that was slower than the target, for those bytes or a quarter
@@ -1983,8 +1987,20 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
       process before left in the log does not count. An hour suits a large database: about as long as
       its largest table takes.
     - Where a part of it is not known (the copy does not run, a page on the way down is damaged) the
-      table is read, as without an estimate: damage is never what keeps a table from its check. A
-      statement of the estimate that fails is the scrub's finding, as any of its statements is.
+      table is read, as without an estimate: damage is never what keeps a table from its check. So it
+      is when a statement of the estimate fails. That is no finding of the scrub, unlike a failure of
+      any other of its statements, for the table's own check says what is wrong and names the table:
+      it is `ledger_check_estimate_failed` (warning), a record and a line with `check_table` and the
+      failure as its cause, once for a table in a round and again after a restart.
+    - *No table is left out for ever.* What is estimated too large stays so until a check of the table
+      says better. So a table that was not begun for its estimate
+      `scrub_table_check_deferrals_warn` times in a row is begun in its next turn whatever is
+      estimated, and its line `at=estimate` then ends with `not_begun=` and that number. The log's
+      limit holds as for any table: a check that it ends is put off, counted and said as ever. From
+      then on the turns are counted anew. `check_not_begun` in the scrub's records gives the count of
+      each table of `check_tables_left`, as `check_deferrals` below, over restarts too. A turn in
+      which the log or low memory kept the table from being begun neither adds to it nor ends it, and
+      nor does a check that the Runtime's end cut off.
   - **What it says.** A table that is not begun is `ledger_check_table_not_begun` (info), a record and a
     line: `check_table`, `check_read_bytes` and `check_read_ms`, the log's length now (`actual_bytes`),
     its growth (`wal_bytes_per_second`), what it would be (`expected_bytes`) and `limit_bytes`. It
@@ -2001,8 +2017,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     of a table reaches `scrub_table_check_deferrals_warn`, and then each multiple of it,
     `ledger_check_table_deferred` (warning) says so, a record and a line: `check_table`, `count`, that
     number (`limit_count`), the tables left, and as its cause the outcome of the latest deferral with
-    its own values. So a table that is never begun does not stay unsaid. `ledger_check_overdue` is as
-    before.
+    its own values. So a table that does not get its turn does not stay unsaid. `ledger_check_overdue`
+    is as before.
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -2207,6 +2223,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_budget_unavailable` | warning | no | `operation`, `elapsed_ms`, `check_tables_left` | Table check resource limits (§15) |
 | `ledger_check_table_not_begun` | info | no | `operation`, `check_table`, `check_read_bytes`, `check_read_ms`, `actual_bytes`, `wal_bytes_per_second`, `expected_bytes`, `limit_bytes`; the scrub's progress as in `ledger_check_progress` | The estimate before a table (§15), 0.12.205 |
 | `ledger_check_table_deferred` | warning | no | `operation`, `check_table`, `count`, `limit_count`, `check_tables_left` | A table put off in a row (§15), 0.12.205 |
+| `ledger_check_estimate_failed` | warning | no | `operation`, `check_table`, the cause linked | The estimate before a table (§15), 0.12.205 |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

@@ -172,7 +172,8 @@ pub const SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI: &str =
 pub const SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS: &str =
     "ledger_observer.scrub_table_check_estimate_window_ms";
 /// Since 0.12.205: after how many deferrals of one table in a row `ledger_check_table_deferred` says
-/// so, and then after each as many more.
+/// so, and then after each as many more; also after how many turns in a row in which its estimate kept
+/// a table from being begun it is begun all the same.
 pub const SCRUB_TABLE_CHECK_DEFERRALS_WARN: &str =
     "ledger_observer.scrub_table_check_deferrals_warn";
 /// #422 LN-WS (R1; the stop of 2026-10-26 19:12:43): the SQLite virtual-machine steps between
@@ -1022,7 +1023,8 @@ pub struct LedgerObserverConfig {
     /// Since 0.12.205: over how long the log's growth is measured for the estimate before each table;
     /// 0: nothing is estimated.
     pub scrub_table_check_estimate_window_ms: u64,
-    /// Since 0.12.205: after how many deferrals of one table in a row that is said.
+    /// Since 0.12.205: after how many deferrals of one table in a row that is said, and after how many
+    /// for its estimate it is begun all the same.
     pub scrub_table_check_deferrals_warn: u64,
 }
 

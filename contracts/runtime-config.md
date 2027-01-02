@@ -1170,7 +1170,9 @@ become; a table whose check the log would not outlast within `scrub_whole_file_c
 is not begun. An hour (`3600000`) suits a large database: about as long as its largest table takes, so
 that neither a lull nor a burst stands for what is usual. `0`, the default, measures and estimates
 nothing. `scrub_table_check_deferrals_warn` is after how many deferrals of the same table in a row, for
-whatever cause, the warning `ledger_check_table_deferred` is written, and then after each as many more.
+whatever cause, the warning `ledger_check_table_deferred` is written, and then after each as many more;
+and a table that was not begun for its estimate that many times in a row is begun the next time all the
+same, within the log's limit as ever.
 All are read when the ledger opens (not settable); a value outside its range is
 `config_value_invalid` (`out_of_range`), and so are a greatest yield line below the least and a window
 between 0 and a minute (`section_check`).

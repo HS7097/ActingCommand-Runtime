@@ -1216,10 +1216,11 @@ outcome_keys! {
     overdue_said_unix_ms: unix_ms,
     interrupted_at_unix_ms: unix_ms,
     interrupted_by: vocab(ledger_check_interruption),
-    // Since 0.12.205: how often in a row each table of `check_tables_left` was put off; the table a
-    // record is about; what its check is expected to read and how long; and how fast the write-ahead
-    // log grows.
+    // Since 0.12.205: how often in a row each table of `check_tables_left` was put off, and how often
+    // for its estimate since it was last begun; the table a record is about; what its check is
+    // expected to read and how long; and how fast the write-ahead log grows.
     check_deferrals: list(integer),
+    check_not_begun: list(integer),
     check_table: name,
     check_read_bytes: integer,
     check_read_ms: duration_ms,
