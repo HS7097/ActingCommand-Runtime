@@ -6605,3 +6605,26 @@ tests = [
     "actingcommand-device::lib::capture::acib::gate_531_capture_timing::ct_acib_4_a_real_childs_own_cpu_time_is_read_after_it_ended",
 ]
 incident = ["#531 capture timing"]
+
+# Since 0.12.206 (contracts/device-binding.md, "A press on a named screen"; new location input_screen; no interface revision, nothing calls it yet): a window's press with no frame, on the screen its caller names. Nemu, on HS-4's fake device: a tap, a long tap and a swipe press with no frame on display 0, with or without an application display, each the contact it is on a frame, and no other input does (nemu 1); another size, a quarter turn among them, and a rotation Nemu does not read press nothing, nothing held, and the same session then presses on the screen as it is (nemu 2); so does an application on a display of its own, told as the display whatever its size (nemu 3); the window's last word and an unresolved contact stop it as on a frame, the contact unconfirmed and never told as another screen (nemu 4); the read says which display and what size (nemu 5); the way on a frame presses on the application's own display, needs its frame and refuses a changed size in its own words, unmarked (nemu 6). ACIPB, over S1a's scripted adb on the kept session: a tap writes the capabilities, the down and the up, its window asked once with the plan's length, a screen named without a rotation held by its size (acipb 1); half a turn of the same size, and another size, write no down and answer the part that differs with the screen as read, its rotation too, and the next tap goes on the same session (acipb 2); the read writes the capabilities alone, opens a session again past the idle limit, and one that gives no screen closes its session with its cause (acipb 3); keys, text and the reset are refused unsent, and a frame turned by half a turn fails as before, without the new mark (acipb 4). The kernel, over a scripted input: the read opens the input alone, never a capture, tells the open once with the session's generation and asks anew each time (k1); a press needs no frame and the window is asked twice (k2); size, rotation and display each press nothing, and the session is there, not to be closed, its input never closed, and pressed through next (k3); only the exact session that read the screen is pressed through, none opened in its place, execution_session_closed (k4); a drag's plan and a backend that knows no named screen are refused unsent, the session kept (k5); a failed read leaves the session to its owner's close, a read before it refused execution_session_close_pending (k6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::nemu_input::gate_screen_press::screen_press_nemu_1_a_gesture_without_a_frame_presses_on_the_screen_it_names",
+    "actingcommand-device::lib::capture::nemu_input::gate_screen_press::screen_press_nemu_2_a_screen_of_another_size_presses_nothing_and_keeps_the_session",
+    "actingcommand-device::lib::capture::nemu_input::gate_screen_press::screen_press_nemu_3_an_application_on_another_display_presses_nothing",
+    "actingcommand-device::lib::capture::nemu_input::gate_screen_press::screen_press_nemu_4_the_windows_last_word_and_an_unresolved_contact_stop_it_as_on_a_frame",
+    "actingcommand-device::lib::capture::nemu_input::gate_screen_press::screen_press_nemu_5_the_read_says_which_display_and_what_size",
+    "actingcommand-device::lib::capture::nemu_input::gate_screen_press::screen_press_nemu_6_the_way_on_a_frame_is_as_it_was",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_screen_press::screen_press_acipb_1_a_tap_without_a_frame_goes_on_the_kept_session",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_screen_press::screen_press_acipb_2_half_a_turn_or_another_size_presses_nothing_and_keeps_the_session",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_screen_press::screen_press_acipb_3_the_read_answers_the_screen_and_presses_nothing",
+    "actingcommand-device::lib::capture::inputbridge::gate_437_ib_s1a::gate_screen_press::screen_press_acipb_4_no_other_input_goes_so_and_the_way_on_a_frame_is_as_it_was",
+    "actingcommand-execution-kernel::lib::session::gate_screen_press::screen_press_k1_the_screen_is_read_through_the_input_backend_alone",
+    "actingcommand-execution-kernel::lib::session::gate_screen_press::screen_press_k2_a_press_needs_no_frame",
+    "actingcommand-execution-kernel::lib::session::gate_screen_press::screen_press_k3_another_screen_presses_nothing_and_keeps_the_session",
+    "actingcommand-execution-kernel::lib::session::gate_screen_press::screen_press_k4_only_the_session_that_read_the_screen_is_pressed_through",
+    "actingcommand-execution-kernel::lib::session::gate_screen_press::screen_press_k5_what_no_backend_performs_so_is_refused_unsent",
+    "actingcommand-execution-kernel::lib::session::gate_screen_press::screen_press_k6_a_failed_read_leaves_the_session_to_its_owners_close",
+]
+incident = ["live view press by screen"]

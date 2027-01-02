@@ -23,7 +23,8 @@
 //!   with no such frame presses nothing (`frame_missing`). Which window is in front nothing asks
 //!   (since 0.12.185 the Runtime does not either). Its time to ask again within is the
 //!   input's own ([`input_time_limit`]). Whatever it did is the device layer's class; an outcome
-//!   not known is never asked again.
+//!   not known is never asked again. Since 0.12.206 a tap, a long tap and a swipe also go on a
+//!   screen their caller names, with no frame ([`InputBackend::press_on_screen`]).
 //! - **The kept session** (Workflow #515 ACIPB-KEEP; the coordinator's rulings of 12-20 on the kept
 //!   session, 1, 2, 3, 5, 11 and 12): the session of the open's handshake is not closed; it is the
 //!   touch's first kept session. A gesture asks its `capabilities` once on the kept session and
@@ -61,7 +62,7 @@ use super::frame::InputBridgeFrameFormat;
 use super::gesture::{
     AskEnd, INPUTBRIDGE_IDLE_MARGIN_MS, InputBridgeFrameSize, InputBridgeGesture, InputBridgePlan,
     InputBridgeStepFailed, inputbridge_asks, inputbridge_check_screen, inputbridge_close,
-    inputbridge_open, inputbridge_read_screen, inputbridge_screen, inputbridge_stroke,
+    inputbridge_open, inputbridge_read_screen, inputbridge_stroke,
 };
 use super::run::{InputBridgeChildProblem, InputBridgeProblem, InputBridgeSession};
 use super::stream::AcipbFrameStream;
@@ -70,11 +71,12 @@ use crate::{
     CaptureExtent, CaptureFrameTransform, CaptureGeometry, CaptureGeometrySource, CaptureRotation,
     CaptureRotationObservation, CaptureRotationSource, DeviceCloseAuthority, DeviceError,
     DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome, DeviceResult, InputBackend,
-    InputExecutionContext, InputFrameShape, PreparedSegmentedSwipePlan,
+    InputExecutionContext, InputFrameShape, InputScreen, InputScreenState,
+    PreparedSegmentedSwipePlan,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendInputGeometryObservation, BackendObservationStatus, BackendOpenEntry,
-    BackendOpenReport, BackendOpenSource, FencedWrite, LifecycleNativeDetail,
+    BackendOpenReport, BackendOpenSource, FencedWrite, InputAction, LifecycleNativeDetail,
 };
 use std::time::Duration;
 
@@ -473,6 +475,31 @@ const fn rotation_number(rotation: CaptureRotation) -> u8 {
     }
 }
 
+/// The rotation the module gives as the number `rotation`, 0 to 3.
+const fn numbered_rotation(rotation: u8) -> CaptureRotation {
+    match rotation {
+        0 => CaptureRotation::R0,
+        1 => CaptureRotation::R90,
+        2 => CaptureRotation::R180,
+        _ => CaptureRotation::R270,
+    }
+}
+
+/// Since 0.12.206: the screen a session's `capabilities` answered, as a press on a named screen
+/// holds it against the one it is for. The module touches the handset's own panel, the main
+/// display; its answer names no other.
+const fn screen_state(capabilities: &InputBridgeCapabilities) -> InputScreenState {
+    InputScreenState {
+        width: capabilities.width,
+        height: capabilities.height,
+        rotation: Some(numbered_rotation(capabilities.rotation)),
+        main_display: true,
+    }
+}
+
+/// A session and the screen its `capabilities` just answered.
+type SessionScreen = (InputBridgeSession, InputBridgeCapabilities);
+
 /// The ask that found the kept session not to be used again and could not confirm its child ended
 /// at its close (`closed`): no other session starts, the next one starting only after the last one
 /// ended; nothing was pressed, and what was not confirmed is named.
@@ -529,28 +556,11 @@ impl AcipbInputBackend {
             height: frame.height,
             rotation: frame.rotation.map(rotation_number),
         };
-        let plan = match InputBridgePlan::of(gesture, frame) {
-            Ok(plan) => plan,
-            Err(problem) => {
-                let failure =
-                    InputBridgeTouchFailure::at(InputBridgeStep::BeforeDown, problem, None);
-                return Err(acipb_error(
-                    "input",
-                    AcipbFailure::of(problem_of(&failure), self.label.as_str()),
-                    None,
-                ));
-            }
-        };
+        let plan = self.plan(gesture, frame)?;
         let (failure, unconfirmed) = if let Some(context) = context {
             // A control frame buys one ask. The open or screen read can outlive it.
             let (screened, started) = self.screen(frame);
-            if screened.is_ok()
-                && let Err(error) = context.check.before_press(Some(plan.duration()))
-            {
-                self.session = screened.ok();
-                return Err(error);
-            }
-            let end = self.stroke(screened, started, &plan);
+            let end = self.window_stroke(screened, started, &plan, context)?;
             (end.failure, end.unconfirmed)
         } else {
             let bounds = self.source.bounds;
@@ -561,6 +571,89 @@ impl AcipbInputBackend {
             });
             (end.result.err(), end.unconfirmed)
         };
+        self.ended(failure, unconfirmed, context)
+    }
+
+    /// Since 0.12.206: one gesture on the screen `screen` names, with no frame behind it, as a
+    /// window's on a frame: one ask alone, on the kept session or one opened again. The screen its
+    /// `capabilities` answer is held against `screen`, the rotation too when it has one: a screen
+    /// turned by half a turn has the same size. Another screen presses nothing, keeps the session
+    /// and says what was read.
+    fn gesture_on_screen(
+        &mut self,
+        gesture: &InputBridgeGesture,
+        screen: InputScreen,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        let plan = self.plan(
+            gesture,
+            InputBridgeFrameSize {
+                width: screen.width,
+                height: screen.height,
+                rotation: screen.rotation.map(rotation_number),
+            },
+        )?;
+        let (asked, started) = self.ask_screen();
+        let screened = match asked {
+            Ok((session, now)) => {
+                if let Some(change) = screen.changed(screen_state(&now)) {
+                    self.session = Some(session);
+                    let failure = AcipbFailure::of(AcipbProblem::FrameStale, self.label.as_str())
+                        .with_pressed_nothing();
+                    return Err(
+                        acipb_error("input", failure, None).with_input_screen_change(change)
+                    );
+                }
+                Ok(session)
+            }
+            Err(failed) => Err(failed),
+        };
+        let end = self.window_stroke(screened, started, &plan, context)?;
+        self.ended(end.failure, end.unconfirmed, Some(context))
+    }
+
+    /// The plan of `gesture` on `frame`, or its refusal before any session is used.
+    fn plan(
+        &self,
+        gesture: &InputBridgeGesture,
+        frame: InputBridgeFrameSize,
+    ) -> DeviceResult<InputBridgePlan> {
+        InputBridgePlan::of(gesture, frame).map_err(|problem| {
+            let failure = InputBridgeTouchFailure::at(InputBridgeStep::BeforeDown, problem, None);
+            acipb_error(
+                "input",
+                AcipbFailure::of(problem_of(&failure), self.label.as_str()),
+                None,
+            )
+        })
+    }
+
+    /// A window's one ask once its screen was checked (`screened`): its check's last word on the
+    /// plan, a refusal of which keeps the session, then the stroke.
+    fn window_stroke(
+        &mut self,
+        screened: Result<InputBridgeSession, InputBridgeStepFailed>,
+        started: Duration,
+        plan: &InputBridgePlan,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<AskEnd> {
+        if screened.is_ok()
+            && let Err(error) = context.check.before_press(Some(plan.duration()))
+        {
+            self.session = screened.ok();
+            return Err(error);
+        }
+        Ok(self.stroke(screened, started, plan))
+    }
+
+    /// How a gesture whose last ask gave `failure` and `unconfirmed` ends; with a window's
+    /// `context`, whether it is known to have pressed nothing.
+    fn ended(
+        &self,
+        failure: Option<InputBridgeTouchFailure>,
+        unconfirmed: Option<Box<DeviceError>>,
+        context: Option<&InputExecutionContext>,
+    ) -> DeviceResult<()> {
         let problem = match &failure {
             None if unconfirmed.is_none() => return Ok(()),
             // Done, but a child of it could not be confirmed ended: its resources are named.
@@ -596,6 +689,15 @@ impl AcipbInputBackend {
         &mut self,
         frame: InputBridgeFrameSize,
     ) -> (Result<InputBridgeSession, InputBridgeStepFailed>, Duration) {
+        let (asked, started) = self.ask_screen();
+        let screened =
+            asked.and_then(|(session, screen)| inputbridge_check_screen(session, screen, frame));
+        (screened, started)
+    }
+
+    /// The first half of [`Self::screen`]: the session to go on, kept or opened again, its
+    /// `capabilities` asked once, with the screen they answered and the ask's start.
+    fn ask_screen(&mut self) -> (Result<SessionScreen, InputBridgeStepFailed>, Duration) {
         let reusable = self
             .session
             .as_mut()
@@ -603,8 +705,7 @@ impl AcipbInputBackend {
         match self.session.take() {
             Some(kept) if reusable => {
                 let started = kept.elapsed();
-                let screened = inputbridge_screen(kept, frame).map(|(session, _)| session);
-                (screened, started)
+                (inputbridge_read_screen(kept), started)
             }
             stale => {
                 if let Some(stale) = stale {
@@ -616,7 +717,7 @@ impl AcipbInputBackend {
                         );
                     }
                 }
-                (self.reopen(frame), Duration::ZERO)
+                (self.reopen(), Duration::ZERO)
             }
         }
     }
@@ -662,12 +763,9 @@ impl AcipbInputBackend {
     /// session opened again for a gesture, by its handshake alone, as the open's: its hello, its
     /// `ping` and its `capabilities`, never the self-check. Its open is recorded in the open's shape
     /// (passed with the screen read, or failed with its connection). Its `capabilities` are the
-    /// gesture's one screen read, checked against `frame` (another screen keeps the session,
+    /// gesture's one screen read, its caller's to check (another screen keeps the session,
     /// nothing pressed); a handshake not done keeps no session.
-    fn reopen(
-        &mut self,
-        frame: InputBridgeFrameSize,
-    ) -> Result<InputBridgeSession, InputBridgeStepFailed> {
+    fn reopen(&mut self) -> Result<SessionScreen, InputBridgeStepFailed> {
         let mut report = touch_report();
         let (session, screen) =
             match inputbridge_open(&self.source).and_then(inputbridge_read_screen) {
@@ -681,7 +779,7 @@ impl AcipbInputBackend {
             };
         passed(&mut report, Screen::of(&screen));
         self.reopened.push(BackendOpenObservation::new(report));
-        inputbridge_check_screen(session, screen, frame)
+        Ok((session, screen))
     }
 
     /// A key or a text this backend does not send (`problem`, `key_unsupported` or
@@ -706,6 +804,62 @@ impl InputBackend for AcipbInputBackend {
 
     fn rest_on(&mut self, frame: Option<InputFrameShape>) {
         self.frame = frame;
+    }
+
+    /// Since 0.12.206: the screen the session's `capabilities` answer now: its size and its
+    /// rotation. The session, kept or opened again, is kept for the gestures after it; one that
+    /// gave no screen is closed.
+    fn read_screen(&mut self) -> DeviceResult<InputScreenState> {
+        let (asked, _) = self.ask_screen();
+        match asked {
+            Ok((session, screen)) => {
+                self.session = Some(session);
+                Ok(screen_state(&screen))
+            }
+            Err(failed) => {
+                let end = failed.end();
+                let problem = end
+                    .failure
+                    .as_ref()
+                    .map_or(AcipbProblem::CapabilitiesUnanswered, problem_of);
+                Err(acipb_error(
+                    "screen",
+                    AcipbFailure::of(problem, self.label.as_str()),
+                    end.unconfirmed,
+                ))
+            }
+        }
+    }
+
+    /// Since 0.12.206: a gesture on the screen `screen` names ([`Self::gesture_on_screen`]).
+    fn press_on_screen(
+        &mut self,
+        _witness: &FencedWrite,
+        action: &InputAction,
+        screen: InputScreen,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.frame = None;
+        let gesture = match action {
+            InputAction::Tap { x, y } => InputBridgeGesture::Tap { at: (*x, *y) },
+            InputAction::LongTap { x, y, duration_ms } => InputBridgeGesture::LongTap {
+                at: (*x, *y),
+                hold_ms: *duration_ms,
+            },
+            InputAction::Swipe {
+                x1,
+                y1,
+                x2,
+                y2,
+                duration_ms,
+            } => InputBridgeGesture::Swipe {
+                from: (*x1, *y1),
+                to: (*x2, *y2),
+                duration_ms: *duration_ms,
+            },
+            _ => return Err(crate::screen_press_unsupported()),
+        };
+        self.gesture_on_screen(&gesture, screen, context)
     }
 
     fn tap(&mut self, _witness: &FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
@@ -872,12 +1026,7 @@ pub fn acipb_frame_geometry(
     rotation: u8,
     sampled_at: std::time::SystemTime,
 ) -> CaptureGeometry {
-    let rotation = match rotation {
-        0 => CaptureRotation::R0,
-        1 => CaptureRotation::R90,
-        2 => CaptureRotation::R180,
-        _ => CaptureRotation::R270,
-    };
+    let rotation = numbered_rotation(rotation);
     CaptureGeometry {
         backend: CaptureBackendName::Acipb,
         source: CaptureGeometrySource::AcipbFrameHeader,

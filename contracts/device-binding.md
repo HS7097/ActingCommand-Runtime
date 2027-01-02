@@ -207,6 +207,19 @@ application runs is not an open's condition.
 No record, key, code or word is added; the switch's refusal no longer names `display_missing` or
 `application_not_running`, and a switch to Nemu touch no longer needs the application running.
 
+## A press on a named screen
+
+Since 0.12.206, beside the press on a frame, the touches `nemu_ipc` and `acipb` perform a tap, a
+long tap and a swipe on the screen their caller names, with no frame: its width, its height and,
+when the caller was told one, its rotation. Just before the press the touch reads the screen anew
+and presses only on the device's main display (Nemu's display 0), of that size and that rotation.
+Otherwise nothing is pressed, the session and its lease go on, and the refusal says which part
+differs (the display before the size, the size before the rotation) with the screen as it was read.
+A handset turned by half a turn keeps its size, so its rotation alone tells; Nemu reads none. The
+screen can be read alone too: that opens the touch and takes no frame, and only the session that
+read it is pressed through. Every other input and every other touch refuses before anything is
+sent. No request uses it yet, and the press on a frame is unchanged.
+
 ## The ACIPB backends (Workflow #515 ACIPB-WIRE)
 
 `acipb` (display name "ACIPB") is an Android handset's touch and capture through its InputBridge

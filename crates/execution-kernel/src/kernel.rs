@@ -7,8 +7,8 @@ use crate::session::{CaptureDelivery, InputChecks};
 use crate::{
     CaptureLinks, DisplayStreamFailure, ExecutionBackendProvider, ExecutionInputOutcome,
     ExecutionKernelError, ExecutionKernelResult, ExecutionResourceCloseOutcome, ExecutionSession,
-    FrameOwner, FrameTapPoint, InputFrameContext, PreparedInputAction, ResolvedAdbEndpoint,
-    ResolvedExecutionInstance,
+    FrameOwner, FrameTapPoint, InputFrameContext, InputScreenRead, PreparedInputAction,
+    ResolvedAdbEndpoint, ResolvedExecutionInstance,
 };
 use actingcommand_contract::{
     ApplicationLifecycleAction, CaptureGeometryObservation, EmulatorInstanceAction, FencedWrite,
@@ -16,7 +16,7 @@ use actingcommand_contract::{
 };
 use actingcommand_device::{
     DeviceCloseAuthority, DisplayStreamSettings, EmulatorControlOutcome, EmulatorControlResult,
-    Frame, InputOperationCheck, LiveStream,
+    Frame, InputOperationCheck, InputScreen, LiveStream,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
@@ -237,23 +237,81 @@ impl ExecutionKernel {
         step: Arc<FencedWrite>,
         registration_guard: G,
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
-        let session = {
-            let state = self.lock_state()?;
-            state
-                .sessions
-                .get(&producer.instance_id)
-                .filter(|session| {
-                    !state.closed
-                        && step.token().instance_id() == producer.instance_id
-                        && Weak::ptr_eq(&producer.session, &Arc::downgrade(session))
-                })
-                .cloned()
-        };
+        let session = self.exact_session(producer, &step)?;
         drop(registration_guard);
         session
             .ok_or_else(crate::session::missing_control_frame)?
             .input_prepared_in_frame(action, Some(frame), InputChecks::Window(check), step)
             .map_err(|error| error.with_instance_id(producer.instance_id))
+    }
+
+    /// Since 0.12.206: opens the input backend of `instance_alias` alone, when its session holds
+    /// none, and reads the screen its presses land on now: its size, its rotation when the backend
+    /// reads one, and whether it is the main display. Nothing is pressed and no frame is taken.
+    /// With it the exact session that answered, the only one [`Self::input_on_screen`] presses
+    /// through. A failure keeps the session for the Host's close, as a retained input's does.
+    pub fn read_input_screen<G>(
+        &self,
+        instance_alias: &str,
+        registration_guard: G,
+    ) -> ExecutionKernelResult<(InputScreenRead, CaptureGeometrySessionRef)> {
+        let session = self.session(instance_alias)?;
+        drop(registration_guard);
+        let instance_id = session.resolved().instance_id();
+        let read = session
+            .read_input_screen()
+            .map_err(|error| error.with_instance_id(instance_id))?;
+        Ok((
+            read,
+            CaptureGeometrySessionRef {
+                instance_id,
+                session: Arc::downgrade(&session),
+            },
+        ))
+    }
+
+    /// Since 0.12.206, beside [`Self::input_on_control_frame`]: a window's tap, long tap or swipe
+    /// on the screen `screen` names, with no frame behind it. The backend reads the screen once
+    /// more just before the press. Another one (its size, its rotation, another display) presses
+    /// nothing, and the session and its backends stay open
+    /// ([`ExecutionFailureContext::input_screen_change`](crate::ExecutionFailureContext)). Only
+    /// the session whose screen was read (`reader`) is pressed through: when it is gone nothing is
+    /// pressed and no other is opened, since the emulator under the instance may be another by
+    /// then; its caller confirms the target and reads the screen again.
+    pub fn input_on_screen<G>(
+        &self,
+        reader: &CaptureGeometrySessionRef,
+        action: PreparedInputAction,
+        screen: InputScreen,
+        check: Arc<dyn InputOperationCheck>,
+        step: Arc<FencedWrite>,
+        registration_guard: G,
+    ) -> ExecutionKernelResult<ExecutionInputOutcome> {
+        let session = self.exact_session(reader, &step)?;
+        drop(registration_guard);
+        session
+            .ok_or_else(crate::session::missing_screen_session)?
+            .input_prepared_in_frame(action, None, InputChecks::Screen(check, screen), step)
+            .map_err(|error| error.with_instance_id(reader.instance_id))
+    }
+
+    /// The session `reference` names, while it is the registered one of the instance `step` was
+    /// admitted for.
+    fn exact_session(
+        &self,
+        reference: &CaptureGeometrySessionRef,
+        step: &FencedWrite,
+    ) -> ExecutionKernelResult<Option<Arc<ExecutionSession>>> {
+        let state = self.lock_state()?;
+        Ok(state
+            .sessions
+            .get(&reference.instance_id)
+            .filter(|session| {
+                !state.closed
+                    && step.token().instance_id() == reference.instance_id
+                    && Weak::ptr_eq(&reference.session, &Arc::downgrade(session))
+            })
+            .cloned())
     }
 
     pub fn capture(&self, instance_alias: &str) -> ExecutionKernelResult<Frame> {

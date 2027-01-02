@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::{InputBackend, InputSelectionContext, PreparedSegmentedSwipePlan, SegmentedSwipeEvent};
+use crate::{
+    InputBackend, InputScreen, InputScreenState, InputSelectionContext, PreparedSegmentedSwipePlan,
+    SegmentedSwipeEvent,
+};
 use actingcommand_contract::{FencedWrite, InputAction};
 use std::ffi::{CString, c_char};
 
@@ -16,8 +19,16 @@ mod typing;
 // Workflow #463 KB-1, rewritten for 0.12.190: which keys and texts go out through adb, and how.
 #[cfg(test)]
 mod gate_463_kb1;
+// Since 0.12.206: a gesture on the screen its caller names, with no frame, on the fake device.
+#[cfg(test)]
+mod gate_screen_press;
 
 use typing::{NemuTyping, Typed};
+
+/// Since 0.12.206: Nemu's number of the display a window's video shows, which a press on a named
+/// screen must land on. The video's server is told no display and takes Android's default one, 0.
+/// That Nemu's number of a display is Android's is not proven (`adb_display_mapping` `unproven`).
+const VIDEO_DISPLAY: i32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NemuAppIndex(i32);
@@ -359,6 +370,16 @@ impl NemuIpcSession {
             .request(NemuIpcCommand::InvalidateDisplay)
     }
 
+    /// Since 0.12.206: the display the session addresses now and its size, within the worker's
+    /// own bound of a request, as its open's probe.
+    fn read_screen(&self) -> DeviceResult<InputScreenState> {
+        self.lock()?
+            .worker
+            .as_mut()
+            .ok_or_else(|| DeviceError::fatal("Nemu session is closed"))?
+            .request(NemuIpcCommand::ReadScreen)
+    }
+
     pub fn close_once(
         &self,
         authority: DeviceCloseAuthority,
@@ -530,6 +551,29 @@ fn long_tap_events(point: (i32, i32), duration_ms: u64) -> Vec<SegmentedSwipeEve
     ]
 }
 
+/// Since 0.12.206: `action` on a named screen as one contact, the one it is on a frame: the tap
+/// holds the pair's `tap_hold`. Every input but a tap, a long tap and a swipe is refused.
+fn screen_events(
+    action: &InputAction,
+    tap_hold: Duration,
+) -> DeviceResult<Vec<SegmentedSwipeEvent>> {
+    Ok(match action {
+        InputAction::Tap { x, y } => {
+            let hold = u64::try_from(tap_hold.as_millis()).map_err(|_| unsupported())?;
+            long_tap_events((*x, *y), hold)
+        }
+        InputAction::LongTap { x, y, duration_ms } => long_tap_events((*x, *y), *duration_ms),
+        InputAction::Swipe {
+            x1,
+            y1,
+            x2,
+            y2,
+            duration_ms,
+        } => crate::input::linear_swipe_events((*x1, *y1), (*x2, *y2), *duration_ms),
+        _ => return Err(crate::screen_press_unsupported()),
+    })
+}
+
 impl NemuInputView {
     fn require_attached(&self) -> DeviceResult<()> {
         if self.detached {
@@ -582,6 +626,31 @@ impl InputBackend for NemuInputView {
             backend: crate::TouchBackendName::NemuIpc,
             serial: self.serial.clone(),
         })
+    }
+    /// Since 0.12.206: the display the session addresses now: its size and whether it is the one
+    /// a window's video shows. Nemu answers no rotation.
+    fn read_screen(&mut self) -> DeviceResult<InputScreenState> {
+        self.require_attached()?;
+        self.owner.read_screen()
+    }
+    /// Since 0.12.206: a gesture on the screen `screen` names, with no frame: through the worker's
+    /// screen fence and the deadline, as every touch.
+    fn press_on_screen(
+        &mut self,
+        _witness: &FencedWrite,
+        action: &InputAction,
+        screen: InputScreen,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.require_attached()?;
+        let events = screen_events(action, self.owner.input_config.tap_hold)?;
+        self.owner
+            .input(context, |response| NemuIpcCommand::InputOnScreen {
+                events,
+                screen,
+                context: context.clone(),
+                response,
+            })
     }
     fn tap(&mut self, _: &FencedWrite, _: i32, _: i32) -> DeviceResult<()> {
         Err(unsupported())
@@ -902,6 +971,23 @@ impl NemuIpcWorkerState {
         perform_events(self, events, context, stopped)
     }
 
+    /// Since 0.12.206: a gesture on the screen `screen` names, the events its view planned.
+    pub(super) fn input_on_screen(
+        &mut self,
+        events: &[SegmentedSwipeEvent],
+        screen: InputScreen,
+        context: &InputExecutionContext,
+        stopped: &AtomicBool,
+    ) -> DeviceResult<()> {
+        perform_on_screen(self, events, screen, context, stopped)
+    }
+
+    /// Since 0.12.206: the display the connection addresses now and its size.
+    pub(super) fn input_screen(&mut self) -> DeviceResult<InputScreenState> {
+        let size = self.probe_resolution()?;
+        Ok(screen_state(self, size))
+    }
+
     /// HS-4 (#402): the reset.
     pub(super) fn input_reset(
         &mut self,
@@ -1139,7 +1225,32 @@ fn perform_events<P: NemuTouchPort>(
     context: &InputExecutionContext,
     stopped: &AtomicBool,
 ) -> DeviceResult<()> {
-    let (width, height) = frame_fence(port, context, stopped)?;
+    let size = frame_fence(port, context, stopped)?;
+    perform_within(port, events, size, context, stopped)
+}
+
+/// Since 0.12.206: one contact through `events` on the screen `screen` names: the screen fence in
+/// the place of the frame's, then everything as [`perform_events`].
+fn perform_on_screen<P: NemuTouchPort>(
+    port: &mut P,
+    events: &[SegmentedSwipeEvent],
+    screen: InputScreen,
+    context: &InputExecutionContext,
+    stopped: &AtomicBool,
+) -> DeviceResult<()> {
+    let size = screen_fence(port, screen, context, stopped)?;
+    perform_within(port, events, size, context, stopped)
+}
+
+/// What both fences let through: the events on a display of `width` x `height`, every point in
+/// it, under the deadline.
+fn perform_within<P: NemuTouchPort>(
+    port: &mut P,
+    events: &[SegmentedSwipeEvent],
+    (width, height): (u32, u32),
+    context: &InputExecutionContext,
+    stopped: &AtomicBool,
+) -> DeviceResult<()> {
     let mut delay = Duration::ZERO;
     for event in events {
         let milliseconds = match event {
@@ -1212,6 +1323,41 @@ fn frame_fence<P: NemuTouchPort>(
         return Err(contact_unconfirmed("Nemu input contact is unresolved"));
     }
     Ok((width, height))
+}
+
+/// Since 0.12.206: the screen `screen` names, as an input on it meets it: the input's check, no
+/// contact left unresolved, then the display the session addresses and its size, asked now as
+/// before every touch. Another screen presses nothing and leaves the session open, its frames as
+/// they were ([`DeviceError::with_input_screen_change`]). The screen's size.
+fn screen_fence<P: NemuTouchPort>(
+    port: &mut P,
+    screen: InputScreen,
+    context: &InputExecutionContext,
+    stopped: &AtomicBool,
+) -> DeviceResult<(u32, u32)> {
+    input_check(context.check.as_ref(), InputCheckPhase::Continue, stopped)?;
+    let contact = port.touch_input().ok_or_else(unsupported)?.contact;
+    if matches!(contact, Contact::MayBeDown | Contact::UpAttempted) {
+        return Err(contact_unconfirmed("Nemu input contact is unresolved"));
+    }
+    let size = port.touch_resolution(context, stopped)?;
+    match screen.changed(screen_state(port, size)) {
+        Some(change) => Err(DeviceError::transient(
+            "the Nemu display is not the screen the input is for",
+        )
+        .with_input_screen_change(change)),
+        None => Ok(size),
+    }
+}
+
+/// Since 0.12.206: the display `port` addresses, just resolved, of `size`.
+fn screen_state<P: NemuTouchPort>(port: &P, (width, height): (u32, u32)) -> InputScreenState {
+    InputScreenState {
+        width,
+        height,
+        rotation: None,
+        main_display: port.touch_display() == VIDEO_DISPLAY,
+    }
 }
 
 /// Since 0.12.190: the display a key or a text goes to: the one the session addresses now, looked up

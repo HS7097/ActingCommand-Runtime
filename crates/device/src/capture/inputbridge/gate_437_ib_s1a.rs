@@ -30,6 +30,9 @@ mod gate_515_free_touch;
 // Workflow #515 ACIPB-KEEP: the gate of the touch's kept session (exec gate map row "#515
 // ACIPB-KEEP"), on this gate's scripted adb.
 mod gate_515_acipb_keep;
+// Since 0.12.206: the gate of a gesture on a named screen, with no frame, and of the screen's read
+// (exec gate map row "live view press by screen"), on the kept session.
+mod gate_screen_press;
 // Workflow #515 S2b: the gate of the phone's clock (exec gate map row "#515 S2b"), on this gate's
 // scripted adb.
 mod gate_515_s2b;
