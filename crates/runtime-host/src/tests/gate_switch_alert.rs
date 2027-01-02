@@ -32,7 +32,9 @@
 //! fails at `startup_package` with `startup_package_missing` after its one read, and with its own
 //! application in front it succeeds and the run completes on its home. Each tick of the sweep's step
 //! is run by the test as well as by the lease sweep; the told series is told once whichever runs
-//! first. Neutral names only.
+//! first, and when the sweep does, its record may still be on its way to the ledger as the test's
+//! own tick returns, so a test that expects the warning waits for it (`the_warning`). Neutral names
+//! only.
 
 use super::gate_369_s6c::{instance_scope, pause, resume, send};
 use super::gate_373_nav6::{GameRoot, script};
@@ -40,6 +42,7 @@ use super::gate_398_rd1b::resolved_handset;
 use super::gate_479_f3a::bound_ios;
 use super::gate_479_ios_entry::{completed_run, ending_entry, home_package};
 use super::gate_mapp2b::{Bench, C, LAUNCHER, TASK_C};
+use super::instance_workers::wait_until;
 use super::*;
 use crate::codes::HostCode;
 use crate::failure_identity::identifier_text;
@@ -233,6 +236,24 @@ fn told(host: &RuntimeHost) -> Vec<(PersistedEvent, Outcome)> {
         .collect()
 }
 
+/// The one `instance_switch_failing_awaiting_person` record of `host`, with its outcome, once the
+/// ledger holds it. The sweep's step marks the series told and then records it, and the Runtime's
+/// own sweep thread (every 50 ms) may be the one that did, so that the test's own tick finds the
+/// series told already with the record still to come. The wait ends at the record; one more tick of
+/// the test's own then records whatever the step would still tell, and the ledger must hold that
+/// one warning and no second.
+#[track_caller]
+fn the_warning(host: &RuntimeHost) -> (PersistedEvent, Outcome) {
+    wait_until("the warning that a person is told", || {
+        !told(host).is_empty()
+    });
+    host.switch_failing_tick_for_test()
+        .expect("the sweep's tick");
+    let mut records = told(host);
+    assert_eq!(records.len(), 1, "one warning: {records:#?}");
+    records.remove(0)
+}
+
 fn value(outcome: &Outcome, key: &str) -> Value {
     outcome.value(key).cloned().unwrap_or(Value::Null)
 }
@@ -275,10 +296,7 @@ fn switch_alert_1_failures_in_a_row_past_the_threshold_tell_once_and_no_more() {
     assert!(handset.told().is_empty(), "a millisecond short of it");
     handset.clock.advance(1);
     handset.tick();
-    let told = handset.told();
-    let [(event, outcome)] = told.as_slice() else {
-        panic!("one warning: {told:#?}");
-    };
+    let (event, outcome) = &the_warning(&handset.host);
     assert_eq!(event.severity(), EventSeverity::Warning);
     assert_eq!(event.links().instance_id(), Some(&handset.instance));
     assert_eq!(
@@ -346,10 +364,7 @@ fn switch_alert_2_a_success_between_ends_the_series_and_the_next_one_counts_anew
     );
     handset.clock.advance(1);
     handset.tick();
-    let told = handset.told();
-    let [(_, outcome)] = told.as_slice() else {
-        panic!("one warning: {told:#?}");
-    };
+    let (_, outcome) = &the_warning(&handset.host);
     assert_eq!(
         (value(outcome, "elapsed_ms"), value(outcome, "count")),
         (json!(HOUR_MS), json!(2))
@@ -405,10 +420,7 @@ fn switch_alert_4_one_failure_tells_nobody_and_a_second_is_told_at_the_next_tick
 
     handset.failed_switch(5402, STARTUP_MISSING);
     handset.tick();
-    let told = handset.told();
-    let [(_, outcome)] = told.as_slice() else {
-        panic!("one warning: {told:#?}");
-    };
+    let (_, outcome) = &the_warning(&handset.host);
     let elapsed = outcome
         .value("elapsed_ms")
         .and_then(Value::as_u64)
@@ -580,10 +592,7 @@ fn switch_alert_8_an_emulator_alone_on_the_policy_path_is_told_once() {
         .host
         .switch_failing_tick_for_test()
         .expect("the sweep's tick");
-    let told = told(&bench.host);
-    let [(event, outcome)] = told.as_slice() else {
-        panic!("one warning: {told:#?}");
-    };
+    let (event, outcome) = &the_warning(&bench.host);
     assert_eq!(event.links().instance_id(), Some(&bench.id(C)));
     assert_eq!(
         (
