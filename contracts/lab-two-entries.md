@@ -1866,20 +1866,39 @@ window, takes control, refreshes, taps once and hands the device back.
   them. The row looks at no picture and chooses no point; it answers the picture's pixel it sent and
   the device's pixel the Runtime presses for it. A point outside the device is the Runtime's to refuse
   (`live_view_control_point_outside`).
+- **The tap lands on what is in front.** No application is checked or brought forward: `instance`
+  names the device, and the tap goes to whatever is in front on it at that moment, as `tap`'s does.
+- **The video comes first.** The device is asked for only once the window shows `live`, for 20 seconds
+  at most: until then the Runtime may still be checking a discovered emulator's name and port, and
+  would refuse the first refresh (`live_view_control_unavailable`). A window that ended, or was not
+  live in time, is `lab_live_view_tap_not_sent` (`live_view_tap_stop` `window_not_live`), the device
+  not asked for; `video` has what it showed last.
 - **The device is asked for, never taken.** The takeover waits in the Runtime's own queue, for
-  `wait_seconds` at most (0 to 60, default 10; 0 asks once). Work that has the device runs on. A
-  refusal keeps the Runtime's code; a wait that ends first is `lab_live_view_tap_not_sent`
-  (`live_view_tap_stop` `control_waiting`). Nothing is refreshed or tapped then.
-- **At most one tap**, sent once (`taps_sent`). One whose receipt did not come is never sent again:
-  `press.state` is `unknown`, and `press.request_id` finds its records (`events --request`).
+  `wait_seconds` at most (0 to 60; 0, the default, asks once and does not wait). Work that has the
+  device runs on. A refusal keeps the Runtime's code; a wait that ends first is
+  `lab_live_view_tap_not_sent` (`control_waiting`). Nothing is refreshed or tapped then. **Whoever
+  gives `wait_seconds` taps the screen that work left**, which nobody has looked at: give it only
+  where the point is safe on that screen too.
+- **Which pauses hold it back.** One with a deadline does (`live_view_control_unavailable`), a
+  takeover's among them, so do not run `takeover` first; so does a hold still handing the device
+  back. A released pause without a deadline, a person's, and the global pause do not, as they do not
+  hold back `tap` ([scheduling-pause.md](scheduling-pause.md)); the row leaves them as they are.
+- **At most one tap**, sent once (`taps_sent`), on a frame taken just before. A refresh the Runtime
+  refuses for the age of its frame (`live_view_control_frame_stale`, as where the capture starts
+  cold) is sent once more under the same takeover, before any tap; `refreshes` counts them.
+- **`failed` and `unknown` may both have been pressed**: the Runtime took the tap and it failed, or no
+  receipt came. Neither is sent again. Whenever `taps_sent` is 1 and `press.state` is not `denied`,
+  whatever the row's own outcome, read the records of `press.request_id` (`events --request`) before
+  calling the row again: a second call is a second tap. Through MCP a cancelled call goes on, and its
+  tap is still sent.
 - **The hand-back is the close.** Whatever came, the window is closed once; `handed_back` says whether
   the Runtime confirmed it. After a lost receipt the connection sends nothing more (`close_failed`),
   and the Runtime returns the device when it ends with the row. A `close_failed` of
   `live_view_unknown` is a window that had ended by itself, which holds nothing either.
-- **Answered**, numbers, ids and end states only, never an image: `takeover`, `frame`, `press`,
-  `taps_sent`, `handed_back` and the close's counts (the operation table's `output`). Success,
-  `lab_operation_completed`, is a tap the Runtime committed and a window it closed. Only a Runtime
-  whose install root's manifest declares `runtime-client` 48 is asked.
+- **Answered**, numbers, ids and end states only, never an image: `video`, `takeover`, `refreshes`,
+  `frame`, `press`, `taps_sent`, `handed_back` and the close's counts (the operation table's
+  `output`). Success, `lab_operation_completed`, is a tap the Runtime committed and a window it
+  closed. Only a Runtime whose install root's manifest declares `runtime-client` 48 is asked.
 
 #### Comparing handset bindings
 

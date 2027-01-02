@@ -84,8 +84,11 @@ The Runtime keeps the scheduler's separate queue id, holder and lease token priv
 
 **Taking and returning control.** The Runtime admits at most one window takeover per device
 group through the normal lease queue. Work in progress can finish. Even after the scheduler
-grants the lease, the previous run must finish settling. A `waiting` window stays in video
-mode with input and refresh disabled. Its deadline is the current queue or lease deadline.
+grants the lease, the previous run must finish settling. Take over only once the window's surface
+shows `live`: a first refresh that meets the check a window's video opens with (above, "Discovered
+emulators") is refused `live_view_control_unavailable`, and the takeover ends with it. A `waiting`
+window stays in video mode with input and refresh disabled. Its deadline is the current queue or
+lease deadline.
 Poll its id; do not submit another takeover. Only `held` confirms exclusive control of the
 group. Renew the view separately: its heartbeat and `RenewLiveView` extend neither deadline.
 Control never changes existing scheduling pauses, including `instance.added`. A hold awaiting

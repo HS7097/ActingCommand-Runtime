@@ -486,11 +486,19 @@ naming this file.
 - `ac_live_view_control` (since 0.12.205) does once what a person does in such a window: it takes
   control of the device, refreshes the picture, taps the one point you give (`x` and `y`, the
   device's pixels, as `ac_frame` shows them) and hands the device back. **It presses the device**:
-  look first, and give a point where a tap does nothing. It never takes the device from work that
-  has it: it waits `wait_seconds` at most (0 to 60, default 10) and then fails with nothing tapped.
-  Read `taps_sent`, `press.state` and `handed_back`. `press.state` `unknown` means the tap may have
-  been pressed: never call again before you have read its records (`ac_events` with `request` the
-  `press.request_id`).
+  look first, and give a point where a tap does nothing. The tap comes some seconds after the call,
+  once the device's video has started (20 at most, else `lab_live_view_tap_not_sent`), and lands on
+  whatever application is in front then, whether or not it is the one you name. It never takes the
+  device from work that has it: by default it does not wait, and fails with nothing tapped.
+  `wait_seconds` (0 to 60, default 0) has it wait, and **then it taps the screen that work left,
+  which you have not seen**: give it only where the point is safe on that screen too.
+- A released pause without a deadline and the global pause do not stop `ac_live_view_control`, as they
+  do not stop `ac_tap`; a pause with a deadline does, `ac_takeover`'s among them. Cancelling the call
+  does not stop it either: the tap is still sent, and `ac_events` shows it.
+- Read `taps_sent`, `press.state` and `handed_back` of its answer. `press.state` `failed` and
+  `unknown` both mean that the tap may have been pressed. Whenever `taps_sent` is 1 and `press.state`
+  is not `denied`, whatever the call's own outcome, never call again before you have read its records
+  (`ac_events` with `request` the `press.request_id`): a second call is a second tap.
 
 ## 7 What is listed and what is refused
 

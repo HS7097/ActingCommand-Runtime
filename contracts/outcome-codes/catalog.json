@@ -13612,6 +13612,9 @@
         "enum": "LiveViewTapStop"
       },
       "tokens": {
+        "window_not_live": {
+          "description": "The window the row opened ended, or its surface did not show live video within the 20 seconds the row waits for it. The row asks for the device only after that, so it asked for nothing. The answer's video says what the window showed last, with its pause or end word."
+        },
         "control_waiting": {
           "description": "The Runtime accepted the takeover, but the device was still with somebody else when the row's wait_seconds were over. The row neither shortens the other's work nor waits on."
         },

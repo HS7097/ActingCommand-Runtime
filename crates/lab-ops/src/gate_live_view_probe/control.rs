@@ -6,7 +6,8 @@
 // device as often is `gate_live_view_s6::lab_control` of the host. No device, no clock read, no sleep.
 // - c1: without `x` or `y`, and with a point or a wait out of its range or of the wrong form, the row is
 //   refused before the Runtime is reached, as is a window of `live-view probe` with the original edge;
-//   both are refused from no install root and from one whose manifest declares too little.
+//   both are refused from no install root and from one whose manifest declares too little. A wait is
+//   the caller's to ask for: 0 in the table and in the code.
 // - c2: a takeover that waits longer than the row: one takeover, one poll of it a second, the window
 //   renewed meanwhile, no refresh and no tap, one close; the row fails `lab_live_view_tap_not_sent`.
 // - c3: a takeover the Runtime refuses: asked once, its code kept, no poll, no refresh, no tap.
@@ -15,6 +16,12 @@
 //   other connection either; the answer says `unknown` and names the request.
 // - c6: the point on the picture is the pixel whose place on the device is nearest; a picture of the
 //   device's own size changes nothing, and a point outside stays outside.
+// - c7: a window that shows no live video yet: the device is asked for only once it does, the window
+//   renewed meanwhile, and then, with the default wait, once; one not live in time, or ended, leaves
+//   the device unasked (`window_not_live`), the answer's `video` what it showed last.
+// - c8: a refresh refused for the age of its frame is sent once more under the same takeover and the
+//   tap then once: one that failed is `failed`, never sent again, its request named. A second such
+//   refusal ends the row with the Runtime's code, no third refresh and no tap.
 
 use super::*;
 use crate::live_view_probe::control::{
@@ -154,6 +161,47 @@ fn refreshed(
     }
 }
 
+/// The Runtime's refusal of a refresh for the age of its frame, which leaves the takeover held.
+fn stale(request: &RuntimeRequest) -> ScriptedAnswer {
+    let (action, _) = instruction(request);
+    assert!(matches!(action, Action::Refresh { .. }), "{action:?}");
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Denied,
+        RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false)
+            .with_receipt_values(Outcome::relayed("live_view_control_frame_stale")),
+    )
+}
+
+/// The Runtime's answer to a tap it took and its device failed.
+fn failed_tap(request: &RuntimeRequest) -> ScriptedAnswer {
+    let (action, _) = instruction(request);
+    assert!(matches!(action, Action::Input { .. }), "{action:?}");
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Failed,
+        RuntimeErrorProjection::new(RuntimeErrorCode::BackendOperationFailed, false)
+            .with_receipt_values(Outcome::relayed("input_backend_operation_failed")),
+    )
+}
+
+/// The Runtime's answer to the close of a view that ended by itself.
+fn gone(request: &RuntimeRequest) -> ScriptedAnswer {
+    assert_eq!(request.operation().kind(), Kind::CloseLiveView);
+    ScriptedAnswer::failed(
+        request,
+        RuntimeReceiptState::Denied,
+        RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false)
+            .with_receipt_values(Outcome::relayed("live_view_unknown")),
+    )
+}
+
+/// What a window's surface shows until its video is there.
+const NO_VIDEO_YET: ViewState = ViewState::Paused {
+    pause: PauseWord::BackendNotStreaming,
+    until_unix_ms: None,
+};
+
 fn frame_id() -> FrameId {
     *IdentifierIssuer::new()
         .expect("identifier issuer")
@@ -243,6 +291,16 @@ fn probe_c1_no_point_is_made_up_and_a_runtime_too_old_is_not_asked() {
             .expect("the point is the caller's");
         assert!(param.required && param.default.is_none(), "{point}");
     }
+    let wait = control
+        .params
+        .iter()
+        .find(|param| param.name == "wait_seconds")
+        .expect("the wait is the caller's");
+    assert_eq!(
+        (wait.default.as_deref(), row::DEFAULT_WAIT_SECONDS),
+        (Some("0"), 0),
+        "nobody waits unasked"
+    );
 
     let temp = state_root();
     let runtime = ScriptedRuntime::start(temp.path(), |_| Vec::new());
@@ -429,12 +487,14 @@ fn probe_c2_a_takeover_that_waits_out_the_rows_time_refreshes_and_taps_nothing()
             "instance": A,
             "view_id": VIEW,
             "point": {"x": POINT.0, "y": POINT.1},
+            "video": {"state": "live", "waited_ms": 0},
             "takeover": {
                 "state": "waiting",
                 "control_id": takeover,
                 "waited_ms": 12_000,
                 "polls": 12,
             },
+            "refreshes": 0,
             "taps_sent": 0,
             "handed_back": true,
             "closed": {"frames_delivered": 0, "frames_dropped": 0},
@@ -609,4 +669,221 @@ fn probe_c6_the_pixel_sent_is_the_one_nearest_the_point_given() {
             );
         }
     }
+}
+
+#[test]
+fn probe_c7_the_device_is_not_asked_for_before_the_window_is_live() {
+    // Live after eleven seconds, its device somebody else's by then: one takeover, and no poll.
+    let temp = state_root();
+    let surface = writer(NO_VIDEO_YET);
+    let answer_open = window_of(&surface);
+    let live = Step::Status(status(ViewState::Live));
+    let script = Script::new(Some(surface), vec![(11_000, live)]);
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(renewed)
+                .request(waiting)
+                .request(closed(0, 0)),
+        ]
+    });
+    let failure = tapped(temp.path(), &script, row::DEFAULT_WAIT_SECONDS)
+        .expect_err("somebody else has the device");
+    let record = runtime.finish();
+    assert_eq!(
+        kinds(one(&record)),
+        wire(&[
+            Kind::Status,
+            Kind::OpenLiveView,
+            Kind::RenewLiveView,
+            Kind::LiveViewControl,
+            Kind::CloseLiveView,
+        ]),
+        "the takeover comes after the renewal of the tenth second"
+    );
+    let outcome = envelope(&failure.outcome);
+    assert_eq!(
+        outcome["values"]["live_view_tap_stop"], "control_waiting",
+        "{outcome}"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        answer["video"],
+        json!({"state": "live", "waited_ms": 11_000})
+    );
+    assert_eq!(
+        (&answer["takeover"]["polls"], &answer["taps_sent"]),
+        (&json!(0), &json!(0))
+    );
+
+    // Never live: the row's time runs out, and nothing was asked of the device.
+    let temp = state_root();
+    let surface = writer(NO_VIDEO_YET);
+    let answer_open = window_of(&surface);
+    let script = Script::new(Some(surface), Vec::new());
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(renewed)
+                .request(closed(0, 0)),
+        ]
+    });
+    let failure = tapped(temp.path(), &script, 60).expect_err("no video came");
+    let record = runtime.finish();
+    assert_eq!(
+        kinds(one(&record)),
+        wire(&[
+            Kind::Status,
+            Kind::OpenLiveView,
+            Kind::RenewLiveView,
+            Kind::CloseLiveView,
+        ])
+    );
+    let outcome = envelope(&failure.outcome);
+    assert_eq!(outcome["code"], "lab_live_view_tap_not_sent", "{outcome}");
+    assert_eq!(
+        outcome["values"]["live_view_tap_stop"], "window_not_live",
+        "{outcome}"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        answer["video"],
+        json!({
+            "state": "paused",
+            "pause": "backend_not_streaming",
+            "waited_ms": row::LIVE_WITHIN_MS,
+        })
+    );
+    assert_eq!(answer["takeover"]["state"], "not_asked");
+    assert_eq!(
+        (&answer["taps_sent"], &answer["handed_back"]),
+        (&json!(0), &json!(true))
+    );
+
+    // Ended before it was live: stopped at once, and the close finds the window gone.
+    let temp = state_root();
+    let surface = writer(NO_VIDEO_YET);
+    let answer_open = window_of(&surface);
+    let ends = Step::End(EndWord::StreamFailed);
+    let script = Script::new(Some(surface), vec![(100, ends)]);
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(gone),
+        ]
+    });
+    let failure = tapped(temp.path(), &script, 60).expect_err("the window ended");
+    let record = runtime.finish();
+    assert_eq!(
+        kinds(one(&record)),
+        wire(&[Kind::Status, Kind::OpenLiveView, Kind::CloseLiveView])
+    );
+    let outcome = envelope(&failure.outcome);
+    assert_eq!(
+        outcome["values"]["live_view_tap_stop"], "window_not_live",
+        "{outcome}"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        answer["video"],
+        json!({"state": "ended", "end": "stream_failed", "waited_ms": 100})
+    );
+    assert_eq!(answer["takeover"]["state"], "not_asked");
+    assert_eq!(answer["close_failed"]["code"], "live_view_unknown");
+}
+
+#[test]
+fn probe_c8_a_stale_refresh_is_sent_once_more_and_a_failed_tap_never() {
+    let temp = state_root();
+    let surface = writer(ViewState::Live);
+    let answer_open = window_of(&surface);
+    let frame = frame_id();
+    let refresh = refreshed(surface, frame, frame);
+    let script = Script::new(None, Vec::new());
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(held)
+                .request(renewed)
+                .request(stale)
+                .request(renewed)
+                .request(refresh)
+                .request(failed_tap)
+                .request(closed(1, 0)),
+        ]
+    });
+    let failure = tapped(temp.path(), &script, 0).expect_err("the tap failed");
+    let record = runtime.finish();
+
+    let connection = one(&record);
+    assert_eq!(taps_and_refreshes(connection), (1, 2));
+    assert_eq!(kinds(connection).last(), Some(&Kind::CloseLiveView));
+    let taken = connection.requests[4].request_id();
+    let sent = instructions(connection);
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                Action::TakeOver {},
+                Action::Refresh { control_id: first },
+                Action::Refresh { control_id: second },
+                Action::Input { frame_id, .. },
+            ] if (*first, *second) == (taken, taken) && *frame_id == frame
+        ),
+        "one takeover, and the tap on the frame of its second refresh: {sent:?}"
+    );
+    assert_eq!(
+        envelope(&failure.outcome)["code"],
+        "input_backend_operation_failed"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(answer["refreshes"], 2);
+    assert_eq!(answer["press"]["state"], "failed");
+    let tap = &connection.requests[connection.requests.len() - 2];
+    assert_eq!(answer["press"]["request_id"], json!(tap.request_id()));
+    assert_eq!(
+        (&answer["taps_sent"], &answer["handed_back"]),
+        (&json!(1), &json!(true))
+    );
+
+    // Stale again: that is the end of it.
+    let temp = state_root();
+    let surface = writer(ViewState::Live);
+    let answer_open = window_of(&surface);
+    let script = Script::new(None, Vec::new());
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(held)
+                .request(renewed)
+                .request(stale)
+                .request(renewed)
+                .request(stale)
+                .request(closed(0, 0)),
+        ]
+    });
+    let failure = tapped(temp.path(), &script, 0).expect_err("no frame was fresh");
+    let record = runtime.finish();
+    drop(surface);
+    assert_eq!(taps_and_refreshes(one(&record)), (0, 2));
+    assert_eq!(
+        envelope(&failure.outcome)["code"],
+        "live_view_control_frame_stale"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        (&answer["refreshes"], &answer["taps_sent"]),
+        (&json!(2), &json!(0))
+    );
+    assert!(answer.get("press").is_none(), "{answer:?}");
 }

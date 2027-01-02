@@ -12,13 +12,24 @@
 //!   converts the point to the picture of the window ([`image_pixel`]), since a window's tap names a
 //!   pixel of its picture, and answers both. A point outside the device goes on as one outside the
 //!   picture, for the Runtime to refuse (`live_view_control_point_outside`).
+//! - **The video comes first.** The device is asked for only once the window's surface shows `live`,
+//!   waited for [`LIVE_WITHIN_MS`] at most. On a discovered emulator the Runtime checks the emulator's
+//!   name and port as it opens the video, one check of a device at a time, and the first refresh of a
+//!   takeover needs a check of its own: while the first one runs that refresh is refused
+//!   (`live_view_control_unavailable`). A window that ended, or was not live in time, is
+//!   `lab_live_view_tap_not_sent` and nothing was asked of the device; `video` says what it showed.
 //! - **The device is asked for, never taken.** One takeover enters the Runtime's own queue at the
 //!   ordinary priority. While it waits, the row polls that same takeover each [`POLL_EVERY_MS`], for
-//!   `wait_seconds` at most. Work that runs is left to run. Whatever the Runtime refuses ends the row
-//!   with the Runtime's code; a wait that ends first is `lab_live_view_tap_not_sent`. Nothing is
-//!   refreshed or tapped then, and no other way to the device is tried.
-//! - **At most one tap.** One refresh and one `input` at most, each sent once. A tap whose receipt did
-//!   not come is never sent again: its `state` is `unknown`, and its `request_id` finds its records.
+//!   `wait_seconds` at most, which is 0 unless the caller gives more: after another's work the screen
+//!   is one the caller has not seen. Work that runs is left to run. Whatever the Runtime refuses ends
+//!   the row with the Runtime's code; a wait that ends first is `lab_live_view_tap_not_sent`. Nothing
+//!   is refreshed or tapped then, and no other way to the device is tried.
+//! - **At most one tap.** One `input` at most, sent once. Of one that is not `completed` or `denied`
+//!   nobody knows here whether it was pressed, `failed` and `unknown` (no receipt came) alike: neither
+//!   is sent again, and `request_id` finds its records.
+//! - **At most two refreshes**, both before the tap. One the Runtime refuses for the age of its frame
+//!   (`live_view_control_frame_stale`), as where the capture starts cold, leaves the takeover as it
+//!   was and is sent once more; `refreshes` counts them.
 //! - **The hand-back is the close.** Every end after the open closes the window with one
 //!   `CloseLiveView`, which cancels a takeover that waits and returns a device that is held;
 //!   `handed_back` says whether the Runtime confirmed it. A connection that lost a receipt sends
@@ -26,12 +37,13 @@
 //!   by itself (`contracts/live-view.md`, "Taking and returning control").
 //! - **What it sends**, on one connection of its own: one `Status`, one `OpenLiveView` with
 //!   `window_for` and the longest lease, `RenewLiveView` each third of that lease while it waits and
-//!   once before the refresh, which may open a backend, the `LiveViewControl`s and the
+//!   once before each refresh, which may open a backend, the `LiveViewControl`s and the
 //!   `CloseLiveView`. Each control instruction and the tap are recorded as a console's are.
 
 use super::surface::Surface;
 use super::{
-    Failure, FrameBeat, MS_PER_SECOND, ProbeClock, encoded, resolved, served_from, unreadable,
+    Failure, FrameBeat, HeaderBeat, MAX_BEAT_MS, MS_PER_SECOND, ProbeClock, Shown, encoded,
+    resolved, served_from, unreadable,
 };
 use crate::cli_line;
 use crate::codes::{ActingctlCode, LiveViewTapStop};
@@ -39,8 +51,8 @@ use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     ActionId, FrameId, LiveViewControlAction as Action, LiveViewControlAnswer as Answer,
-    LiveViewGesture, LiveViewRequest, MAX_LIVE_VIEW_TTL_MS, RequestId, RuntimeReceipt,
-    RuntimeReceiptState, RuntimeResult,
+    LiveViewEnd, LiveViewGesture, LiveViewPause, LiveViewRequest, LiveViewState,
+    MAX_LIVE_VIEW_TTL_MS, RequestId, RuntimeReceipt, RuntimeReceiptState, RuntimeResult,
 };
 use actingcommand_runtime_client::{ClientCode, RuntimeClient, RuntimeClientError};
 use serde::Serialize;
@@ -53,13 +65,18 @@ pub const ROW: &str = "live-view control";
 pub const CONTROL_REVISION: u64 = 48;
 /// The largest coordinate a window's gesture takes.
 pub const MAX_COORDINATE: u32 = i32::MAX.unsigned_abs();
+/// How long the row waits for its window to show `live`: twice what the Runtime gives a stream's
+/// server to start and show its first frame (`contracts/live-view.md`, "The managed stream"), so that
+/// the emulator's check before it fits too.
+pub const LIVE_WITHIN_MS: u64 = 20_000;
 /// `wait_seconds`: the most and the default. 0 asks once. The most is the longest the Runtime's queue
-/// keeps the takeover.
+/// keeps the takeover. Only the caller asks for a wait: the point was chosen on the screen before it.
 pub const MAX_WAIT_SECONDS: u64 = 60;
-pub const DEFAULT_WAIT_SECONDS: u64 = 10;
+pub const DEFAULT_WAIT_SECONDS: u64 = 0;
 /// How often the row polls a takeover that waits; each poll is a recorded instruction.
 pub const POLL_EVERY_MS: u64 = 1_000;
-/// How often the row renews the window while its takeover waits: a third of the lease it asks for.
+/// How often the row renews the window while it waits for its video or for the device: a third of the
+/// lease it asks for.
 pub const RENEW_EVERY_MS: u64 = MAX_LIVE_VIEW_TTL_MS / 3;
 /// How often the surface is read for the refreshed frame, and the pause between two reads. The
 /// Runtime writes the frame before it answers, so one read is enough but where the read is torn.
@@ -88,8 +105,8 @@ pub fn served(root: Option<&Path>) -> Result<(), Failure> {
 
 /// `live-view control` on `client`, a connection of its own (the module's description): the
 /// application `selector` names, `asked` the point and the wait, by `clock`. The answer: `{instance,
-/// view_id, point, takeover, frame?, press?, taps_sent, handed_back, closed? or close_failed?}`; a
-/// failure after the open carries what there is of it beside its outcome.
+/// view_id, point, video?, takeover, refreshes, frame?, press?, taps_sent, handed_back, closed? or
+/// close_failed?}`; a failure after the open carries what there is of it beside its outcome.
 pub fn control(
     client: &RuntimeClient,
     selector: &str,
@@ -160,10 +177,45 @@ impl Window<'_> {
     fn tap_once(&self, asked: Asked, report: &mut Report) -> Result<(), Failure> {
         let surface =
             Surface::open(self.surface).map_err(|failed| unreadable(self.alias, failed))?;
+        self.wait_live(&surface, &mut report.video)?;
         let control_id = self.take_over(asked.wait_seconds, &mut report.takeover)?;
-        let frame = self.refresh(control_id, &surface)?;
+        let frame = self.refresh(control_id, &surface, &mut report.refreshes)?;
         report.frame = Some(frame);
         self.tap(control_id, asked, frame, report)
+    }
+
+    /// Reads the surface's header until it shows the window `live`, for [`LIVE_WITHIN_MS`] at most,
+    /// the window renewed meanwhile; what it showed last in `seen`. By then the Runtime is done with
+    /// the check of the emulator it opens a window's video with (the module's description). Nothing is
+    /// asked of the device here.
+    fn wait_live(&self, surface: &Surface, seen: &mut Option<Video>) -> Result<(), Failure> {
+        let began = self.clock.now_ms();
+        let deadline = began.saturating_add(LIVE_WITHIN_MS);
+        let mut renew_at = began.saturating_add(RENEW_EVERY_MS);
+        loop {
+            let read = surface
+                .header()
+                .map_err(|failed| unreadable(self.alias, failed))?;
+            let now = self.clock.now_ms();
+            if let HeaderBeat::Read(header) = read {
+                let shown = header.shown;
+                *seen = Some(Video::of(shown, now.saturating_sub(began)));
+                if shown.state == LiveViewState::Live {
+                    return Ok(());
+                }
+                if shown.end.is_some() {
+                    return Err(self.not_sent(LiveViewTapStop::WindowNotLive));
+                }
+            }
+            if now >= deadline {
+                return Err(self.not_sent(LiveViewTapStop::WindowNotLive));
+            }
+            if now >= renew_at {
+                self.renew()?;
+                renew_at = now.saturating_add(RENEW_EVERY_MS);
+            }
+            self.clock.pause(MAX_BEAT_MS.min(deadline - now));
+        }
     }
 
     /// Asks for the device once and polls that takeover until it is held, the Runtime refuses it or
@@ -221,14 +273,20 @@ impl Window<'_> {
         }
     }
 
-    /// One refresh under the takeover `control_id`, and the frame it answered as the surface shows it.
-    /// The window is renewed first: the capture may open a backend, and nothing else goes on this
-    /// connection meanwhile.
-    fn refresh(&self, control_id: RequestId, surface: &Surface) -> Result<FrameTaken, Failure> {
-        self.renew()?;
-        let answered = self
-            .command(Action::Refresh { control_id })
-            .map_err(|error| Failure::runtime(&error))?;
+    /// The frame a refresh under the takeover `control_id` answered, as the surface shows it. A refresh
+    /// refused for the age of its frame is sent once more: the capture that was slow to start is open
+    /// by then, the takeover stands, and no tap was sent yet. The refreshes sent are counted in `sent`.
+    fn refresh(
+        &self,
+        control_id: RequestId,
+        surface: &Surface,
+        sent: &mut u64,
+    ) -> Result<FrameTaken, Failure> {
+        let answered = match self.refreshed(control_id, sent) {
+            Err(error) if frame_stale(&error) => self.refreshed(control_id, sent),
+            first => first,
+        }
+        .map_err(|error| Failure::runtime(&error))?;
         let Some(Answer::Refreshed {
             frame_id,
             frame_seq,
@@ -260,6 +318,18 @@ impl Window<'_> {
             self.clock.pause(FRAME_BEAT_MS);
         }
         Err(self.not_sent(LiveViewTapStop::FrameNotShown))
+    }
+
+    /// One refresh, counted in `sent`. The window is renewed first: the capture may open a backend, and
+    /// nothing else goes on this connection meanwhile.
+    fn refreshed(
+        &self,
+        control_id: RequestId,
+        sent: &mut u64,
+    ) -> Result<Option<Answer>, RuntimeClientError> {
+        self.client.renew_live_view(self.view_id)?;
+        *sent += 1;
+        self.command(Action::Refresh { control_id })
     }
 
     /// The one tap, at the point asked, on `frame`: sent once, whatever comes of it.
@@ -320,6 +390,10 @@ impl Window<'_> {
     /// The Runtime refused nothing and was sent no tap: why.
     fn not_sent(&self, stop: LiveViewTapStop) -> Failure {
         let text = match stop {
+            LiveViewTapStop::WindowNotLive => {
+                "the window ended, or showed no live video in the time the row waits for it; the \
+                 device was not asked for, and nothing was tapped"
+            }
             LiveViewTapStop::ControlWaiting => {
                 "the takeover still waited for the device when the row's wait ended; nothing was \
                  taken from who has it, and nothing was tapped"
@@ -349,6 +423,18 @@ fn unexpected() -> Failure {
         text: Some("the Runtime answered another instruction than the one sent".to_owned()),
         answer: None,
     }
+}
+
+/// Whether `error` is the Runtime's refusal of a refresh whose frame had no right to be used any more,
+/// its age above all (`live_view_control_frame_stale`, a code of the Runtime host, which lab-ops does
+/// not depend on: this one function spells it). Denied: the takeover stands.
+fn frame_stale(error: &RuntimeClientError) -> bool {
+    error
+        .received_receipt()
+        .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied)
+        && error
+            .receipt_outcome()
+            .is_some_and(|outcome| outcome.code().as_str() == "live_view_control_frame_stale")
 }
 
 /// The pixel of a picture `image` pixels long whose place on a device `device` pixels long is nearest
@@ -391,7 +477,12 @@ struct Report {
     view_id: u64,
     /// The point the caller gave, in the device's pixels.
     point: Point,
+    /// What the window showed last before the device was asked for, once its surface was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video: Option<Video>,
     takeover: Takeover,
+    /// The refreshes sent to the Runtime: 0, 1 or 2.
+    refreshes: u64,
     /// The frame the refresh took, once it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     frame: Option<FrameTaken>,
@@ -417,18 +508,43 @@ impl Report {
                 x: asked.x,
                 y: asked.y,
             },
+            video: None,
             takeover: Takeover {
                 state: TakeoverState::NotAsked,
                 control_id: None,
                 waited_ms: 0,
                 polls: 0,
             },
+            refreshes: 0,
             frame: None,
             press: None,
             taps_sent: 0,
             handed_back: false,
             closed: None,
             close_failed: None,
+        }
+    }
+}
+
+/// What the window's surface showed when the row last read it before it asked for the device.
+#[derive(Debug, Serialize)]
+struct Video {
+    state: LiveViewState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pause: Option<LiveViewPause>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    end: Option<LiveViewEnd>,
+    /// From the row's first look at the surface to that read, by the row's clock.
+    waited_ms: u64,
+}
+
+impl Video {
+    fn of(shown: Shown, waited_ms: u64) -> Self {
+        Self {
+            state: shown.state,
+            pause: shown.pause,
+            end: shown.end,
+            waited_ms,
         }
     }
 }
@@ -447,7 +563,7 @@ struct Takeover {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum TakeoverState {
-    /// Nothing was asked of the device: the surface could not be mapped.
+    /// Nothing was asked of the device: the surface could not be mapped, or the window was not live.
     NotAsked,
     /// The window held the device.
     Held,
@@ -535,7 +651,7 @@ enum PressState {
     Completed,
     /// The Runtime refused it: nothing was pressed.
     Denied,
-    /// It failed at the device; the input's own record says whether it may have been pressed.
+    /// The Runtime took it and it failed: it may have been pressed, as the input's own record says.
     Failed,
     /// No receipt came: it may have been pressed.
     Unknown,
