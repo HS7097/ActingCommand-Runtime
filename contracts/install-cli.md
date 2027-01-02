@@ -1402,11 +1402,14 @@ restore` ([lab-operations.json](lab-operations.json)).
     After an interruption use `op status <id>` and `op resume <id>`. Recovery never
     sends a pause or apply. With no apply sent, or a confirmed rejection, it can put
     back only the operation's own file and return only its own pause by the answering
-    epoch and revision, once. `undo` cannot bypass a possibly sent apply. A lost reply,
-    another owner's state, a changed file or missing proof keeps the operation
-    interrupted with its original error. Neither a matching reason nor the old or
-    new selection alone settles a request. An answered success can be checked again
-    without sending it again. If the pause was returned but the reconnect self-check
+    epoch and revision, once. While the owner it was sent to answers, `undo` cannot bypass
+    a possibly sent apply, and an apply whose reply was lost is settled by its terminal
+    alone, looked up in the ledger by its two ids (since 0.12.205). Without one, and with a
+    changed file, the operation stays interrupted with its original error. Neither a matching
+    reason nor the old or new selection alone settles a request. Once that owner is gone,
+    "Settling a change whose Runtime is gone" below applies; no pause is then set or
+    handed back: `next.resume` names the resume of the application when the operation's own pause
+    may still hold it. An answered success can be checked again without sending it again. If the pause was returned but the reconnect self-check
     failed, the answer reports failure and keeps the return revision, the original
     failure and the self-check cause. Recovery does not return the pause again.
     No recovery suggestion drops the restriction.
@@ -2064,15 +2067,17 @@ no binding row, device key, serial, salt or request body. It contains the privat
 `swap_file` and a distinct `apply_binding` step from the start. There is no configuration
 swap or `apply_change`: both versions have the same configuration hash. A Lab that cannot
 read the new step refuses to resume or undo this operation before running any step.
-The unfinished marker continues to hold off a start as for any other `config_replace`.
+The unfinished marker continues to hold off a start as for any other `config_replace`, but for the
+watchdog's start of a change that owes only its answer ("Settling a change whose Runtime is gone").
 
 **Recovery.** Read `op status <operation_id>`. Use `op resume <operation_id>` to reconcile
 the original request; it never submits an apply. A still `planned` apply proves it was not
 sent. Once the owner, registration and files are verified, recovery restores the original
 file state, including absence, and reports `binding_not_submitted`. Once submission is
-possible, a read of the old state alone cannot rule out a late apply. Require a unique
-`command.received` and its `command.validated` or `command.rejected` with the original owner,
-request and correlation. Check the effect, terminal identity, registration and file versions.
+possible, a read of the old state alone cannot rule out a late apply while the owner it was sent
+to answers. Require a unique `command.received` and its `command.validated` or `command.rejected`
+with the original request and correlation. Check the effect, terminal identity, registration and
+file versions.
 
 - A validated apply with the intended registration and file completes the change. To
   reverse it, review a new comparison and issue a separate conditional change.
@@ -2081,6 +2086,34 @@ request and correlation. Check the effect, terminal identity, registration and f
 - Missing or conflicting evidence, an unconfirmed owner or a file replaced by another
   writer leaves the change unresolved. Keep the original error and identifiers. Neither
   `op resume` nor `undo` may overwrite another writer's change or replay an uncertain apply.
+
+### Settling a change whose Runtime is gone
+
+Since 0.12.205, of a conditional binding (one instance or a group) and of an addition or removal
+with `--hot-only`. Another owner, or none, proves the one the request went to gone: nothing can
+take the request any more, so `op resume` and `undo` always have an end to reach. Nothing is sent.
+
+- **Another owner answers.** The terminal of the original request is looked up by its ids on the
+  current connection and kept in the journal when there is one. Whatever it says, and when there
+  is none, the operation ends only where what this owner uses (the configuration, and the
+  registration of every handset or of the instance) and the file are the same version. Both the
+  candidate: the change is in effect, `applied: true`, also when the original request had been
+  refused, since a start takes the files. Both the version before: it is not. Any other pair stays
+  interrupted and nothing is moved. `undo` of a change in effect is `change_applied`.
+- **No Runtime runs** (no owner lock, no daemon under the root). The file from before goes back,
+  from whichever step, by `op resume` and by `undo`, whatever had been answered: a file in place
+  is no proof that the change took effect. `op resume` ends refused, `binding_not_submitted` or
+  the Runtime's refusal where either is certain, else `runtime_not_running`. Another writer's
+  version is never overwritten, and the operation then stays interrupted.
+
+Both answers say `settled_by`, `in_use` or `returned`. A return says in `note` what nobody could
+compare any more. An operation that had ended and was not retired yet keeps its recorded end.
+
+**The watchdog** starts a Runtime beside exactly one state of these changes, its files all in place
+and only the answer owed, and names the operation (`unsettled_operation`,
+[runtime-watchdog.md](runtime-watchdog.md)); `op resume` then settles it as above. The Lab's `restart`
+and every installer command refuse as for any unfinished operation: with no Runtime, `op resume`
+first, then `up`.
 
 ## Conditional handset group binding
 
@@ -2114,13 +2147,15 @@ body. Use `op status <operation_id>` and
 - To restore the old file, verify the original registration of **every** member and the
   operation's file versions. Require proof either that the apply never started or that the
   original request ended in a confirmed rejection.
-- After submission, require the original owner's unique received command and validated terminal,
-  the corresponding selection and file versions and the complete adopted registry for success.
-  Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a committed
-  group to its former phone requires a new reviewed group move.
-- A missing answer, conflicting evidence, partial registration, changed owner or outside edit
-  cannot justify replay or overwriting another writer's file. Keep the original cause and both
-  request identifiers. While unresolved, `next.resume` names only the original operation.
+- After submission, and while the original owner answers, require its unique received command and
+  validated terminal, the corresponding selection and file versions and the complete adopted registry
+  for success. Per-member `runtime.instance_bound` records are evidence of progress only. Restoring a
+  committed group to its former phone requires a new reviewed group move.
+- A missing answer, conflicting evidence, partial registration or outside edit cannot justify
+  replay or overwriting another writer's file. Keep the original cause and both request
+  identifiers. While unresolved, `next.resume` names only the original operation.
+- Once the original owner is gone, settle it as
+  [a single binding](#settling-a-change-whose-runtime-is-gone), by the whole registry.
 
 ## The Lab's rescue module (Workflow #434 LAB-3, since 0.12.48)
 
@@ -3543,7 +3578,9 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
   every other kind stands aside, but (C3 fix round 1) a `pack_place` whose journal says it owes
   only the release of its hold: every `pack_item` and its `post_check` `done`, its
   `release_hold` `started` with `unreleased` in its evidence ("A placement's release owed"); a
-  journal that cannot be read, or of any other shape, stands aside. Workflow #453 S4's kind `new`
+  journal that cannot be read, or of any other shape, stands aside. Since 0.12.205 the tick, and no
+  other reader, also starts beside a change that owes only its Runtime's answer ("Settling a change
+  whose Runtime is gone"). Workflow #453 S4's kind `new`
   is off it too: a root `new` is building is not started (a watchdog before the kind reads the
   file as unreadable and stands aside as well).
 - `owner.lock` is only read, never locked. The ledger verification and check-config take their

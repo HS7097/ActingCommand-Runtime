@@ -91,7 +91,7 @@ whole replacement (creating the file when it is missing), or disables the task f
 While the lock is held the launcher runs nothing and a tick answers
 `watchdog_installer_busy` (row 7a). While `install\current.json` names an unfinished
 installer update or rollback (or its undo), a tick that would consider a start answers
-`watchdog_installer_unfinished` (row 7a″). The manual start (`start::start`), which the Lab's
+`watchdog_installer_unfinished` (row 7a″; the kinds and the one exception: "Observation", U). The manual start (`start::start`), which the Lab's
 `restart` runs, takes the root's configuration and refuses a root of the A/B layout as above.
 
 ## Observation
@@ -163,6 +163,14 @@ installer update or rollback (or its undo), a tick that would consider a start a
      (`install\operations\<id>.json`) says it placed and checked every item and owes only the
      release of its hold is no U either; a journal that cannot be read or is of any other shape
      keeps it a U ([install-cli.md](install-cli.md), "A placement's release owed").
+     **One U is started beside** (since 0.12.205): a conditional handset binding, of one instance or
+     of a group, or an addition or removal with `--hot-only`, whose journal says that its swap is
+     `done` and its apply `started`, with no answer received or found and no return, hand-back or
+     undo begun. Its files are all in place, and the Runtime that owed the answer is gone. It stays a U
+     for the Lab's `restart` and every other reader, and the tick names it ("Exit codes",
+     `unsettled_operation`): `op resume` settles it
+     ([install-cli.md](install-cli.md), "Settling a change whose Runtime is gone"). Every other state
+     of these operations stands aside.
    - **P**, processes named `actingcommand-actingd.exe` whose executable path is under
      `<root>\` (case-insensitive), or whose path cannot be read, through a CIM query
      in a hidden Windows PowerShell. The same query reads the last boot time
@@ -195,7 +203,7 @@ Each decision is one registered code; its category sets the exit (Workflow #378 
 | 6 | J inactive otherwise | `watchdog_formal_close` | 0 | INFO, once per epoch |
 | 7a | W held | `watchdog_installer_busy` | 0 | INFO |
 | 7a′ | selection changed | `watchdog_selection_changed` | 0 | INFO |
-| 7a″ | U present: an unfinished installer update or rollback (Workflow #421 INST-1), or any unfinished kind off the pass list (U above) | `watchdog_installer_unfinished` (warning; `install_operation_id` when U names one) | 0 | WARN |
+| 7a″ | U present: an unfinished installer update or rollback (Workflow #421 INST-1), or any unfinished kind off the pass list, but one that owes only its answer (U above) | `watchdog_installer_unfinished` (warning; `install_operation_id` when U names one) | 0 | WARN |
 | 7b | P present, under 10 minutes: a process that may be this root's daemon, seen by either way of P | `watchdog_runtime_process_present` | 0 | INFO |
 | 7b′ | P present for 10 minutes or more | `watchdog_runtime_process_without_owner` | 1 | ERROR |
 | 7c | exhaustion recorded | `watchdog_budget_exhausted` or `panic_unrecovered` (see "Budget") | 1 or 2 | ERROR |
@@ -407,6 +415,10 @@ leaves no record). The line on success:
 
 `WARN watchdog_started_runtime method=<breakaway|wmi> owner_epoch=<e> pid=<actingd pid> log=<path> previous_epoch=<J epoch> previous_pid=<J pid> ready_ms=<n>`
 
+Since 0.12.205 the line a tick writes of its own start beside an installer's operation that owes only
+its answer (U), started, failed or still going on, has `unsettled_operation=<operation id>` after
+`previous_pid`.
+
 A single-location root has no generation: its lines and its start records carry no
 `generation`. A start record an A/B installation's watchdog left in `state.json` still reads, and the
 line that settles it names its `generation`.
@@ -609,6 +621,9 @@ terminal outcome a decision read). A tick's report names the installation: `root
 `layout` and `config` (the plain path of the config the fixed
 entry gets; both Workflow #390 WD-1), `generation`, `slot`
 and `state_root`; since 0.12.200 `layout` (`single`), `generation` and `slot` (null) are fixed.
+Since 0.12.205 a tick, and `status`, that considered a start beside an installer's operation that owes
+only its answer (U) names it: `unsettled_operation {operation_id, next}`, `next.resume` the Lab's
+`op resume` that settles it; absent otherwise.
 A warning, error or fatal top also prints the developer line
 `<LEVEL> actingctl: <code> …` on stderr; a task tick, whose stderr is `watchdog.log`, prints it only for a misconfiguration it could not write there.
 

@@ -177,10 +177,7 @@ pub fn awaits_only_its_answer(root: &Path, operation_id: &str) -> bool {
     };
     let shape = steps
         .iter()
-        .map(|step| {
-            let text = |member: &str| step.get(member).and_then(Value::as_str);
-            (text("kind"), text("state"))
-        })
+        .map(|step| (step["kind"].as_str(), step["state"].as_str()))
         .collect::<Vec<_>>();
     let input = |name: &str| &journal["inputs"][name];
     match shape.as_slice() {
