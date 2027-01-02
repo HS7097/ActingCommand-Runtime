@@ -25,6 +25,11 @@ use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::FileOptions};
 
+// Since 0.12.206: how many anchor matches a layout's second suppression left out, in the answer of
+// offline `observe`, over this module's context.
+#[path = "gate_instance_suppress_observe.rs"]
+mod gate_instance_suppress_observe;
+
 /// The first pixel of a frame tells its page, the second shows the button or not, and the third
 /// only tells the frames of a set apart.
 const ENTRY: [u8; 3] = [40, 90, 160];
