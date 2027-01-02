@@ -1287,14 +1287,17 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 // declaration says [3, 20], which the row of revision 20 states; the rows of revisions 11 to 19
 // still state theirs. The record of the ledger's background check (renamed again, the declared range
 // moving to [3, 21], one retirement in ci/retired-gates.toml): the declaration says [3, 21], which the
-// row of revision 21 states; the rows of revisions 11 to 20 still state theirs.
+// row of revision 21 states; the rows of revisions 11 to 20 still state theirs. A ledger without its
+// reclaimed records in use (Workflow #285 R5; renamed again, the declared range moving to [3, 22],
+// one retirement in ci/retired-gates.toml): the declaration says [3, 22], which the row of revision
+// 22 states; the rows of revisions 11 to 21 still state theirs.
 #[test]
-fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_21() {
+fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_22() {
     let declaration: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../distribution/windows/component-interfaces.json"
     ))
     .expect("the declaration is JSON");
-    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 21]));
+    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 22]));
     let rows = include_str!("../../../../contracts/component-interfaces.md")
         .lines()
         .skip_while(|line| !line.starts_with("| `ledger` |"))
@@ -1317,6 +1320,7 @@ fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_
     assert!(row("19").contains("declares [3, 19]"), "{}", row("19"));
     assert!(row("20").contains("declares [3, 20]"), "{}", row("20"));
     assert!(row("21").contains("declares [3, 21]"), "{}", row("21"));
+    assert!(row("22").contains("declares [3, 22]"), "{}", row("22"));
 }
 
 // Test 12 (fix round 1, review F3): a plan that holds at the publication's time and not at its
