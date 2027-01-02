@@ -1219,6 +1219,10 @@ actingcommand_contract::outcome_codes! {
         /// running Runtime's, and cannot be read as such a mark or does not match the root beside it
         /// (key `field`, the member; empty: the file itself).
         LedgerCopyRecordInvalid => "ledger_copy_record_invalid": error / none,
+        /// Error (Workflow #285 R4). The file `ledger_observer.start_read_log_path` names, which says
+        /// which ledger records this Runtime read, could not be written (its cause says why): at the
+        /// end of a start it fails the start, at the end of a close it is that close's failure.
+        LedgerStartReadsWriteFailed => "ledger_start_reads_write_failed": error / none,
         /// Info. The start released the previous owner, whose process had exited (keys
         /// `owner_pid`, `at_unix_ms`: when that owner started).
         OwnerReleased => "owner_released": info / none,

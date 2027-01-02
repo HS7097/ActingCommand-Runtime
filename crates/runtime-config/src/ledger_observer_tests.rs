@@ -19,9 +19,10 @@ use crate::ledger_observer::{
     SCRUB_TABLE_CHECK_ESTIMATE_WINDOW_MS, SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI,
     SCRUB_TABLE_CHECK_MEMORY_YIELD_MAX_BYTES, SCRUB_TABLE_CHECK_MEMORY_YIELD_MILLI,
     SCRUB_TABLE_CHECK_MEMORY_YIELD_MIN_BYTES, SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
-    SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES, SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS,
-    TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS, WAL_CHECKPOINT_INTERVAL_MS, WAL_LIMIT_BYTES,
-    WAL_OVER_LIMIT_MS, WRITE_ATTEMPTS, WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
+    SCRUB_WHOLE_FILE_CHECK_WAL_LIMIT_BYTES, SPILL_BATCH_BYTES, START_READ_LOG_PATH,
+    STATUS_GAP_WINDOW_MS, TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS,
+    WAL_CHECKPOINT_INTERVAL_MS, WAL_LIMIT_BYTES, WAL_OVER_LIMIT_MS, WRITE_ATTEMPTS,
+    WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
 };
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, RuntimeConfigManifest,
@@ -675,6 +676,55 @@ fn ln9_the_scrub_keys_default_take_explicit_values_and_refuse_out_of_range_value
             "{case}"
         );
     }
+}
+
+// Workflow #285 R4 (`actingd-config` revision 87): where the Runtime says which ledger records it read
+// has no default and then no row; an absolute path is taken as it is, and a relative one or no text is
+// refused; it is read before the ledger opens, so an instruction never sets it.
+#[test]
+fn r4_the_start_read_log_has_no_default_and_takes_an_absolute_path_alone() {
+    let without = from_file(json!({}));
+    let section = without.ledger_observer().expect("the section in effect");
+    assert_eq!(section.start_read_log_path, None);
+    assert!(
+        render(json!({}))
+            .expect("the defaults resolve")
+            .iter()
+            .all(|parameter| parameter.key != START_READ_LOG_PATH)
+    );
+
+    let path = std::env::temp_dir().join("start-reads.bits");
+    let with = from_file(json!({ "start_read_log_path": path }));
+    with.check(&context()).expect("an absolute path");
+    let section = with.ledger_observer().expect("the section in effect");
+    assert_eq!(section.start_read_log_path, Some(path));
+    for configured in [&without, &with] {
+        let refused = configured
+            .apply(
+                &[ConfigSettingChange {
+                    key: START_READ_LOG_PATH.to_owned(),
+                    value: Some(json!(std::env::temp_dir())),
+                }],
+                &InstructionStamp {
+                    set_unix_ms: 1,
+                    set_in_owner_epoch: "epoch".to_owned(),
+                    request_id: "request".to_owned(),
+                    channel: None,
+                },
+                &context(),
+            )
+            .expect_err("the key is read before the ledger opens");
+        assert_eq!(refused.failure_code(), ConfigCode::ConfigKeyNotSettable);
+    }
+
+    let refused = from_file(json!({ "start_read_log_path": "start-reads.bits" }))
+        .check(&context())
+        .expect_err("a relative path");
+    assert_eq!(refused.failure_code(), ConfigCode::ConfigValueInvalid);
+    assert_eq!(refused.config_key(), START_READ_LOG_PATH);
+    assert_eq!(refused.problem(), Some(ConfigValueProblem::SectionCheck));
+    let refused = render(json!({ "start_read_log_path": 1 })).expect_err("no text");
+    assert_eq!(refused.problem(), Some(ConfigValueProblem::WrongType));
 }
 
 // Since 0.12.193 (`actingd-config` revision 69; the production stop of 2026-12-27): the interval of

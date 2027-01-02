@@ -265,6 +265,7 @@ fn verify_transaction_row(
             return Err(failure(LedgerCode::LedgerRecordMismatch.code(), OPERATION));
         }
     }
+    database.note_read_row(event.sequence());
     Ok(projected.hash)
 }
 
@@ -4453,6 +4454,9 @@ struct RowReader<'a> {
     last: Option<(u64, String)>,
     /// Workflow #285 R2: what tells a reclaimed record from a lost one.
     reclaimed: Reclaimed<'a>,
+    /// Workflow #285 R4: whether what it reads is something a Runtime needs, which the log of the
+    /// rows read counts; the background check's readers read every row there is and say no.
+    noted: bool,
 }
 
 impl<'a> RowReader<'a> {
@@ -4465,6 +4469,7 @@ impl<'a> RowReader<'a> {
             ids: BTreeSet::new(),
             last: None,
             reclaimed: Reclaimed::of(database, connection),
+            noted: true,
         }
     }
 
@@ -4560,6 +4565,9 @@ impl<'a> RowReader<'a> {
             ));
         }
         check_read_budget(self.budget, self.bytes, count)?;
+        if self.noted {
+            self.database.note_read_row(sequence);
+        }
         self.last = Some((sequence, projected.hash));
         Ok((event, projected.links, projected.artifacts))
     }

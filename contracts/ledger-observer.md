@@ -1411,7 +1411,10 @@ the tables' names, as in §11.9.
 
 A record whose look-back is over may one day be taken out of the ledger. Its sequence stays, and the
 ledger says that the record was reclaimed, so what is missing by plan is never taken for damage nor
-damage for it. **No code makes such a ledger yet**: this section is how one is read.
+damage for it. One command makes such a ledger, offline and beside the one it is made from:
+`ledger-maintenance reclaim-build` ([ledger-maintenance.md](ledger-maintenance.md), "A database without
+the reclaimed records"). Nothing puts one in the place of a Runtime's own yet; this section is how one
+is read.
 
 - **The format.** Such a ledger is SQLite format 3 (`user_version` 3): format 2 with four more tables.
   A ledger has the number and all four, or neither; anything else, and any later format, is
@@ -1427,10 +1430,13 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
   - `ledger_reclaimed_counts`: by segment, event type and whether the severity is warning or above,
     the records and bytes reclaimed.
   - `ledger_reclaimed_runs`: by run and class of its records, whether their reclaiming is `marked`,
-    `done` or `partial`, with how many records and when.
+    `done` or `partial`, with how many records and when. The records are all of that class the run has
+    lost until then, whatever the state and their severity, and a run that lost none has no row.
+    `reclaim-build` writes `done` alone, at the moment it began.
   - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
     to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
-    one was made from.
+    one was made from. `facts_before_sequence` is the plan's watermark itself, the last sequence below
+    which, and at which, facts went: no one is added to it or taken from it.
 - **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
   set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
   were never recorded. No row and no bit: damage.
@@ -1663,6 +1669,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `scrub_table_check_memory_resume_milli` | 1 250 | integer | the share of that line, in thousandths, which available memory must reach before a check that yielded begins again (fixed until 0.12.205); `1000..=2000` | SCRUB-0102, 0.12.205 |
 | `scrub_table_check_estimate_window_ms` | 0 | ms | over how long the write-ahead log's growth is measured, for the estimate before each table (0.12.205 below); `0`, no measure and no estimate, or `60000..=86400000` | SCRUB-0102, 0.12.205 |
 | `scrub_table_check_deferrals_warn` | 3 | integer | after how many deferrals of one table in a row `ledger_check_table_deferred` says so, and then after each as many more; also after how many turns in a row in which its estimate kept a table from being begun it is begun all the same (0.12.205 below); `2..=100` | SCRUB-0102, 0.12.205 |
+| `start_read_log_path` | none | path | for the rehearsal of a reclaim alone: an absolute path of the file in which the Runtime says which records it read (0.12.206 below); without it nothing is kept and nothing written | #285 R4, 0.12.206 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds`, `host.storage`, `host.ledger_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -2121,6 +2128,16 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     number (`limit_count`), the tables left, and as its cause the outcome of the latest deferral with
     its own values. So a table that does not get its turn does not stay unsaid. `ledger_check_overdue`
     is as before.
+- 0.12.206 (Workflow #285 R4, `actingd-config` revision 87): `start_read_log_path` is how the rehearsal of
+  a reclaim shows that no start needs a record which is to go. From before the ledger opens the Runtime
+  keeps one bit for each sequence whose record a reader authenticated because something asked for it, and
+  writes them, in the layout of `plan.bits` ([ledger-maintenance.md](ledger-maintenance.md), "What a
+  reclaim would let go") without a word around it, at the end of its start, before a client can find it,
+  and again at the end of its close, whole beside its name and then in its place. The scrub reads every
+  record there is and counts for none; nor does a record of which a check of the next one looked at the
+  hash alone. A file that cannot be written is `ledger_start_reads_write_failed`: it fails the start, and
+  at a close it is that close's failure. `ledger-maintenance reclaim-build` holds the file against the
+  records that are gone (`start_read_log` of its request).
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence

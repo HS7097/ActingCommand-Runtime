@@ -16,6 +16,11 @@
 //!   of among it, and a running Runtime refuses it.
 //! - r4_h5: a record the plan let go stays when a person marked it after the plan, and so does everything
 //!   the ledger came to have since; a mark from an exported list does the same.
+//! - r4_h6: with `ledger_observer.start_read_log_path` a Runtime on a copy of the root writes which
+//!   records it read, at the end of its start and with the same and more at the end of its close, without
+//!   it nothing, and a start that cannot write it fails; what it read, the background check's reads
+//!   aside, is none of what the plan lets go, and a log that names a record that is gone fails the
+//!   comparison.
 
 use super::super::gate_285_r6::{change, changed, lab};
 use super::*;
@@ -24,9 +29,13 @@ use crate::{
     LedgerReclaimBuildRequest, LedgerReclaimPass,
 };
 use actingcommand_contract::{
-    LedgerHeld, LedgerHold, LedgerHoldAction, LedgerHoldReason, LedgerHoldsFile,
+    ConfigParameter, ConfigParameterSource, FactScalar, LedgerHeld, LedgerHold, LedgerHoldAction,
+    LedgerHoldReason, LedgerHoldsFile, RuntimeConfigManifest,
 };
 use actingcommand_ledger::LedgerReclaimCheck;
+use actingcommand_runtime_config::ledger_observer::{
+    OPEN_VERIFY_TAIL_RECORDS, START_READ_LOG_PATH,
+};
 use actingcommand_runtime_database::INTEGRITY_KEY_FILE;
 
 const BUILD_SCHEMA: &str = "actingcommand.ledger-reclaim-build-request.v1";
@@ -462,4 +471,103 @@ fn r4_h5_what_was_marked_or_recorded_after_the_plan_stays() {
             "{sequence} stays"
         );
     }
+}
+
+#[test]
+fn r4_h6_what_a_start_reads_is_told_when_asked_and_is_none_of_what_goes() {
+    let instance = instance_id();
+    let root = root_of_five_starts_with(instance);
+    let out = TempDir::new().expect("an empty folder");
+    let (folder, mut members) = planned(&root, out.path());
+    let desk = TempDir::new().expect("a folder for the log");
+    // A Runtime on a copy of the root, whose start authenticates the newest record alone: the whole of
+    // so short a ledger would be its tail otherwise.
+    let rehearsed = |log: Option<&Path>| {
+        let copy = TempDir::new().expect("a copy of the root");
+        write_files(copy.path(), files(root.path()));
+        let explicit = |key: &str, value| ConfigParameter {
+            key: key.to_owned(),
+            value,
+            source: ConfigParameterSource::Explicit,
+            settable: false,
+        };
+        let mut parameters = vec![explicit(OPEN_VERIFY_TAIL_RECORDS, FactScalar::Integer(1))];
+        parameters.extend(log.map(|log| {
+            let path = FactScalar::String(log.display().to_string());
+            explicit(START_READ_LOG_PATH, path)
+        }));
+        actingcommand_runtime_config::annotate_settable(&mut parameters)
+            .expect("every key is in the key table");
+        let host = RuntimeHost::start(
+            config(&copy).with_config_manifest(RuntimeConfigManifest {
+                subsystems: Vec::new(),
+                parameters,
+            }),
+            Arc::new(FakeProvider::one(
+                "node.a",
+                instance,
+                Arc::new(FakeState::default()),
+            )),
+        );
+        (host, copy)
+    };
+    let (host, _copy) = rehearsed(None);
+    host.expect("a start without the key")
+        .close()
+        .expect("and its close");
+    assert!(empty(desk.path()), "without the key nothing is written");
+
+    let missing = desk.path().join("missing").join("start-reads.bits");
+    let (refused_start, _copy) = rehearsed(Some(&missing));
+    let refusal = refused_start
+        .err()
+        .expect("a rehearsal without its log has shown nothing");
+    assert_eq!(refusal.code(), "ledger_start_reads_write_failed");
+
+    let path = desk.path().join("start-reads.bits");
+    let (host, _copy) = rehearsed(Some(&path));
+    let host = host.expect("a start that says what it read");
+    let at_start = fs::read(&path).expect("written before the start returned");
+    assert!(at_start.iter().any(|byte| *byte != 0));
+    host.close().expect("the close");
+    let mut read = fs::read(&path).expect("written again at the close");
+    assert!(
+        read.len() >= at_start.len()
+            && at_start
+                .iter()
+                .zip(&read)
+                .all(|(start, close)| start & close == *start),
+        "the close only adds to it"
+    );
+    assert_eq!(files(desk.path()).len(), 1, "nothing half written is left");
+
+    members["start_read_log"] = serde_json::json!(path);
+    let receipt = build(&root, &members).expect("the start reads none of what goes");
+    assert!(
+        receipt
+            .checks
+            .contains(&LedgerReclaimCheck::StartReadsPresent)
+    );
+    // The same log with one record more, which is gone.
+    let at = usize::try_from(goes(folder.path())[0] - 1).expect("a small ledger");
+    read[at / 8] |= 1 << (at % 8);
+    fs::write(&path, &read).expect("another log");
+    members["compare"] = true.into();
+    let refusal = build(&root, &members).expect_err("the start needs what is gone");
+    let (code, operation, _) = shape(&refusal);
+    assert_eq!(
+        (code.as_str(), operation.as_deref()),
+        (
+            "ledger_reclaim_build_mismatch",
+            Some("ledger_reclaim_compare")
+        ),
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal
+            .outcome()
+            .value("name")
+            .and_then(serde_json::Value::as_str),
+        Some("start_reads_present")
+    );
 }
