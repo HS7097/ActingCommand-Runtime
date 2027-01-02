@@ -29,10 +29,12 @@ pub const CATEGORIZED_VOCABULARY: &str = "event_type";
 pub const NAMING_SINCE: (u64, u64, u64) = (0, 12, 0);
 /// The vocabulary of every code's `ladder_class` (Workflow #387 model v1.2 §3.2).
 pub const LADDER_CLASS_VOCABULARY: &str = "ladder_class";
-/// The first release that no pending entry may reach: v0.13.0. The 0.12 series releases plain
+/// The first final release that no pending entry may reach: v0.13.0. The 0.12 series releases plain
 /// `0.12.Z` finals (Alice, 2026-10-19), and the coordinator's decision of that day moves
 /// model-378 §5.3's "Settlement timing" from v0.12.1 to v0.13.0: a final of the 0.12 series may
 /// carry pending entries, and from v0.13.0 on the release gate fails while any entry is pending.
+/// Since 0.12.205 (the coordinator's ruling of 2027-01-02) a release candidate of any version is
+/// asked the same, and a vocabulary counts as an entry ([`check_release`]).
 pub const SETTLED_FROM: (u64, u64, u64) = (0, 13, 0);
 /// What a pending entry may hold in place of a text it has not written yet (§5.2).
 pub const UNWRITTEN: &str = "TBD";
@@ -529,8 +531,11 @@ pub fn released_versions(root: &Path) -> Result<BTreeSet<String>, String> {
 /// G10, the release half: what releasing `release` asks of the catalog at the release's commit
 /// (model-378 §9 G10, review L14). The catalog half holds for every release. A release `X.Y.Z`
 /// needs its release file `released/X.Y.Z.json` among `released` (written by the release PR
-/// with `ci/outcome_release.py`), and from v0.13.0 on ([`SETTLED_FROM`]) no code or location
-/// may still be pending. A release candidate is not the release: it needs neither.
+/// with `ci/outcome_release.py`), and from v0.13.0 on ([`SETTLED_FROM`]) no code, location or
+/// vocabulary may still be pending. A release candidate is not the release, so it needs no file;
+/// it is what somebody tries before the release, so nothing in it may be pending, whatever its
+/// version. A vocabulary that carries no `review` at all is not pending: `review` is optional
+/// there, and the vocabularies from before it have none.
 pub fn check_release(catalog: &Catalog, release: &str, released: &BTreeSet<String>) -> Vec<String> {
     let mut violations = check_review(catalog);
     let Some((version, candidate)) = parse_release(release) else {
@@ -539,16 +544,13 @@ pub fn check_release(catalog: &Catalog, release: &str, released: &BTreeSet<Strin
         ));
         return violations;
     };
-    if candidate {
-        return violations;
-    }
-    if !released.contains(release) {
+    if !candidate && !released.contains(release) {
         violations.push(format!(
             "G10 release {release}: {RELEASED_DIR}/{release}.json is missing; the release PR \
              writes it with ci/outcome_release.py"
         ));
     }
-    if version >= SETTLED_FROM {
+    if candidate || version >= SETTLED_FROM {
         for (label, table) in [("code", &catalog.codes), ("location", &catalog.locations)] {
             for (name, entry) in table {
                 if text(entry, "review") != Some("settled") {
@@ -556,6 +558,13 @@ pub fn check_release(catalog: &Catalog, release: &str, released: &BTreeSet<Strin
                         "G10 release {release}: {label} {name} is still pending"
                     ));
                 }
+            }
+        }
+        for (name, entry) in &catalog.vocabularies {
+            if entry.get("review").and_then(Value::as_str) == Some("pending") {
+                violations.push(format!(
+                    "G10 release {release}: vocabulary {name} is still pending"
+                ));
             }
         }
     }
