@@ -311,7 +311,7 @@ fn r5_a_what_is_named_is_written_back_as_it_was_and_told_as_there() {
         &format!("ledger_links WHERE run_id='{failed_run}'"),
     ));
     wanted.extend(
-        stored_sequences(&old, "ledger_events WHERE event_type='performance.summary'")
+        stored_sequences(&old, "ledger_events WHERE event_type='perf.summary'")
             .into_iter()
             .filter(|sequence| *sequence <= 64),
     );
@@ -808,7 +808,7 @@ fn r5_g_what_was_written_since_is_judged_record_by_record() {
     assert_eq!((own.records, own.not_to_be_lost), (5, 0), "{own:?}");
     assert!(own.refusal().is_none());
     let types = [
-        ("performance.summary", 1),
+        ("perf.summary", 1),
         ("runtime.fact_recorded", 2),
         ("runtime.lifecycle_observed", 1),
         ("runtime.started", 1),
