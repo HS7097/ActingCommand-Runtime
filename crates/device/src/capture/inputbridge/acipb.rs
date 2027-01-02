@@ -446,8 +446,13 @@ pub fn acipb_gesture_refusal(
         Err(InputBridgeTouchProblem::PointOutside) => return Some(AcipbProblem::PointOutside),
         Err(_) => return Some(AcipbProblem::PlanUnusable),
     };
-    let limit = idle_timeout?.saturating_sub(Duration::from_millis(INPUTBRIDGE_IDLE_MARGIN_MS));
-    (plan.longest_gap() >= limit).then_some(AcipbProblem::PlanUnusable)
+    (plan.longest_gap() >= acipb_hold_limit(idle_timeout?)).then_some(AcipbProblem::PlanUnusable)
+}
+
+/// What the longest gap between two frames of a gesture stays under ([`acipb_gesture_refusal`]), a
+/// hold's whole length: the touch's `idle_timeout` less [`INPUTBRIDGE_IDLE_MARGIN_MS`].
+pub const fn acipb_hold_limit(idle_timeout: Duration) -> Duration {
+    idle_timeout.saturating_sub(Duration::from_millis(INPUTBRIDGE_IDLE_MARGIN_MS))
 }
 
 /// The input's own time limit for a gesture on `source`: the longest one ask of it takes by its

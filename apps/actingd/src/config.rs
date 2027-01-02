@@ -430,7 +430,8 @@ pub(super) struct ActingdConfigFile {
     // Interface anchor `actingd-config` revision 61 (contracts/component-interfaces.md): a Runtime
     // before it refuses a file that names the section, because the file denies unknown members; a
     // file that does not name it keeps its revision. Revision 63: the same for its member
-    // `display_stream`, which the section denies before S6; revision 84: for its member `control`.
+    // `display_stream`, which the section denies before S6; revision 84: for its member `control`, and
+    // revision 86: for twelve more members of that one.
     #[serde(default)]
     live_view: Option<Box<actingcommand_runtime_config::LiveViewFile>>,
     /// Workflow #432 AGT-1a: the Runtime's messages to registered channels (`agent_wake.*`), whole

@@ -30,7 +30,8 @@ impl HostShared {
         if matches!(
             request.operation(),
             RuntimeOperation::LiveViewControl {
-                action: actingcommand_contract::LiveViewControlAction::TakeOver {},
+                action: actingcommand_contract::LiveViewControlAction::TakeOver {}
+                    | actingcommand_contract::LiveViewControlAction::TakeOverVideo {},
                 ..
             }
         ) && receipt.state() == RuntimeReceiptState::Completed

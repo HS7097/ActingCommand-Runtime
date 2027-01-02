@@ -188,7 +188,8 @@
 // An iPhone's window for a console that can show one: the same floor, from [18, 52] to [18, 54].
 // A start's timings in the start report: the same floor, from [18, 52] to [18, 55].
 // The ledger holds: the same floor, from [18, 55] to [18, 56].
-// What was reclaimed of a run's records: the same floor, from [18, 56] to [18, 58].
+// Control on a window's live video: the same floor, from [18, 55] to [18, 57].
+// What was reclaimed of a run's records: the same floor, from [18, 57] to [18, 58].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -274,7 +275,7 @@ fn pg2e_the_build_declares_runtime_client_18_to_58_and_its_rows_say_so() {
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
     // The build that says nothing of a run's reclaimed records.
-    let previous = with_client([18, 56]);
+    let previous = with_client([18, 57]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),

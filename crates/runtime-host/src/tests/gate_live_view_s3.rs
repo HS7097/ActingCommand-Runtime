@@ -123,6 +123,28 @@ impl FakeStream {
         });
     }
 
+    /// A picture of the whole `display`, all `value`, the newest from now on: the display may be
+    /// another one than that of the picture before, and no reader meets the one without the other.
+    pub(super) fn shows(&self, display: (u32, u32), value: u8) {
+        let mut state = self.state.lock().expect("fake stream");
+        let sequence = state.newest.map_or(1, |(sequence, ..)| sequence + 1);
+        state.newest = Some((sequence, display, value));
+        state.video = Some(display);
+        // As [`Self::crops`] says it of a display no larger than its pictures.
+        state.geometry = Some(LiveStreamGeometry {
+            logical_display: CaptureExtent::new(display.0, display.1).expect("a display"),
+            transform: CaptureFrameTransform::Crop(CaptureFrameCrop {
+                x: 0,
+                y: 0,
+                width: display.0,
+                height: display.1,
+            }),
+        });
+        state.waited = Duration::ZERO;
+        drop(state);
+        self.changed.notify_all();
+    }
+
     /// Its pictures come `lag` later than its fastest from now on.
     pub(super) fn late_by(&self, lag: Duration) {
         self.state.lock().expect("fake stream").lag = lag;

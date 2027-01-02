@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a press on a window's video goes by (since 0.12.206): the frames the window showed, whether
-//! the one a person pressed on is too old to press on, and where its pixels are on the device. No
-//! request reaches it yet.
+//! the one a person pressed on is too old to press on, and where its pixels are on the device. The
+//! press itself is `live_video.rs`'s.
 //!
 //! - **The frames.** Each device window remembers the frame it wrote last, sharing the picture the
 //!   stream's own slot holds: a screen that stands still sends no other, so it is the one a press
@@ -22,6 +22,13 @@
 //!   more frames than its cap lets in. While there is none, what is known is how far behind the video
 //!   is: the frame's own lag. A gesture is played on the device once it is over, so one during which
 //!   the screen changed plays on the changed screen: it may only be short.
+//! - **Another stream.** All this is one stream's word. Where the window follows another one by now,
+//!   the video was gone in between for as long as it took, and nobody saw when the screen changed: a
+//!   frame of before counts from when it came itself, as it does where its own stream no longer knows
+//!   what came next. So one the screen had stood on is too old at once, and one that had only just come
+//!   is good for as long as any other.
+//! - **Another geometry.** A frame is none to press on once the newest picture, written or not, has
+//!   another size or shows another part of the display: the screen was turned since.
 //! - **A queue that is over.** A picture that came late came through a queue, whose next one follows
 //!   at once. The last of it, which the screen stood still on, has no other after it to say that the
 //!   video caught up, and would be too old for as long as the screen stands. So once the stream
@@ -38,10 +45,14 @@
 //! stream, or of anything else that locks, while it is held. A press reads it on the device's thread
 //! without the window's locks.
 
+use super::live_picture::PressFrame;
 use actingcommand_contract::{CaptureFrameTransform, MAX_INPUT_DURATION_MS};
 use actingcommand_device::{
     LiveStream, LiveStreamGeometry, LiveStreamIntake, LiveStreamPicture, LiveStreamWait,
+    MAX_LIVE_STREAM_LAG_WINDOW,
 };
+use actingcommand_runtime_config::LiveViewControlSettings;
+use actingcommand_runtime_config::live_view::MAX_CONTROL_VIDEO_LAG_WINDOW_MS;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -49,8 +60,14 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 mod gate_live_press;
 
-/// What a person at a window can feel of the above, each a length of time in milliseconds. Every
-/// default is written here and nowhere else.
+// A longer one would count as the longest the stream keeps, in silence.
+const _: () = assert!(
+    MAX_CONTROL_VIDEO_LAG_WINDOW_MS as u128 <= MAX_LIVE_STREAM_LAG_WINDOW.as_millis(),
+    "the configuration takes a lag window the stream does not keep"
+);
+
+/// What a person at a window can feel of the above, each a length of time in milliseconds:
+/// `live_view.control.*` as the window read it when it opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PressSettings {
     /// The fastest picture a lag is counted from is looked for this far back, at most
@@ -75,23 +92,30 @@ pub(crate) struct PressSettings {
     pub(crate) picture_coarse_step_ms: u64,
 }
 
-impl Default for PressSettings {
-    fn default() -> Self {
+impl PressSettings {
+    pub(crate) const fn of(control: &LiveViewControlSettings) -> Self {
         Self {
-            lag_window_ms: 600_000,
-            video_max_lag_ms: 3_000,
-            video_quiet_ms: 3_000,
-            changed_gesture_max_ms: 3_000,
-            picture_keep_ms: 3_000,
-            picture_fine_ms: 600,
-            picture_fine_step_ms: 50,
-            picture_coarse_step_ms: 200,
+            lag_window_ms: control.video_lag_window_ms,
+            video_max_lag_ms: control.video_max_lag_ms,
+            video_quiet_ms: control.video_quiet_ms,
+            changed_gesture_max_ms: control.changed_gesture_max_ms,
+            picture_keep_ms: control.picture_keep_ms,
+            picture_fine_ms: control.picture_fine_ms,
+            picture_fine_step_ms: control.picture_fine_step_ms,
+            picture_coarse_step_ms: control.picture_coarse_step_ms,
         }
     }
 }
 
+/// Tests: what the shipped defaults file says.
+#[cfg(test)]
+impl Default for PressSettings {
+    fn default() -> Self {
+        Self::of(&super::live_video::shipped_control_settings())
+    }
+}
+
 /// A frame a window wrote of its stream.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShownFrame {
     /// Its number and its geometry's on the window's surface.
@@ -110,7 +134,6 @@ pub(crate) struct ShownFrame {
 }
 
 /// Why a point of a frame has no place on the device.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PointRefusal {
     /// It is not on the frame.
@@ -119,28 +142,42 @@ pub(crate) enum PointRefusal {
     NotPlaced,
 }
 
+/// Where a frame's video picture lies on the device's display, as the stream says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Placed {
+    /// The display's width and height, the way it was turned then.
+    pub(crate) display: (u32, u32),
+    /// The display's column and row the picture's first ones show.
+    pub(crate) from: (u32, u32),
+}
+
 impl ShownFrame {
+    /// Where the frame's picture lies on the display it shows; `None` when the stream does not know,
+    /// or says what is not true of a picture of this size.
+    pub(crate) fn placed_on(&self) -> Option<Placed> {
+        let placed = self.placed?;
+        let display = (
+            placed.logical_display.width(),
+            placed.logical_display.height(),
+        );
+        let from = match placed.transform {
+            CaptureFrameTransform::Identity if display == self.video => (0, 0),
+            CaptureFrameTransform::Crop(region) if (region.width, region.height) == self.video => {
+                (region.x, region.y)
+            }
+            _ => return None,
+        };
+        Some(Placed { display, from })
+    }
+
     /// The device pixel the frame's pixel (`x`, `y`) was sampled from: on each axis by the rule the
     /// surface's frames are written by, rounded down, then moved by the crop the stream encodes. The
     /// display is the one the frame shows, the way it was turned then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn device_point(&self, x: u32, y: u32) -> Result<(i32, i32), PointRefusal> {
         if x >= self.image.0 || y >= self.image.1 {
             return Err(PointRefusal::Outside);
         }
-        let placed = self.placed.ok_or(PointRefusal::NotPlaced)?;
-        let display = placed.logical_display;
-        let (left, top) = match placed.transform {
-            CaptureFrameTransform::Identity
-                if (display.width(), display.height()) == self.video =>
-            {
-                (0, 0)
-            }
-            CaptureFrameTransform::Crop(region) if (region.width, region.height) == self.video => {
-                (region.x, region.y)
-            }
-            _ => return Err(PointRefusal::NotPlaced),
-        };
+        let (left, top) = self.placed_on().ok_or(PointRefusal::NotPlaced)?.from;
         let axis = |pixel: u32, image: u32, video: u32, from: u32| {
             let sampled = u64::from(pixel) * u64::from(video) / u64::from(image);
             i32::try_from(sampled + u64::from(from)).map_err(|_| PointRefusal::Outside)
@@ -177,8 +214,7 @@ struct Change {
 
 impl Change {
     /// The screen changed from `frame` to `newer`, the first picture past it: not before `frame` was
-    /// on it itself, which is also the longest ago it can have been where the stream no longer knows
-    /// of that picture.
+    /// on it itself, which is also the longest ago it can have been where nothing says when it did.
     fn after(frame: &ShownFrame, newer: Option<Arrival>) -> Self {
         let own = Arrival {
             at_ms: frame.arrived_at_ms,
@@ -197,12 +233,12 @@ impl Change {
 pub(crate) struct Came {
     now_ms: u64,
     own: Arrival,
-    /// The first picture past the frame the window shows; `None` when the stream no longer knows.
+    /// The first picture past the frame the window shows; `None` when the stream no longer knows, or
+    /// is another one than that frame's and never did.
     newer: Option<Arrival>,
 }
 
 /// Which part of what makes a press too old is the larger, or that the gesture is too long.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LateCause {
     /// The video is behind the device: the picture, or the one that replaced it, came late, or the
@@ -215,7 +251,6 @@ pub(crate) enum LateCause {
 }
 
 /// A press that is too old.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TooLate {
     pub(crate) cause: LateCause,
@@ -227,16 +262,16 @@ pub(crate) struct TooLate {
 }
 
 /// Why a press on a frame is not for the device.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VideoRefusal {
     TooLate(TooLate),
+    /// The stream's newest picture has another size, or shows another part of the display.
+    GeometryChanged,
     /// The stream of the window's newest frame ended: nothing says whether the screen changed.
     StreamEnded,
 }
 
 /// A frame that may be pressed on.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Fresh {
     pub(crate) frame: ShownFrame,
@@ -255,8 +290,8 @@ struct KeptFrame {
     change: Option<Change>,
     /// When the window wrote the next frame.
     left_at_ms: Option<u64>,
-    /// The picture, until it is thinned out.
-    picture: Option<Arc<LiveStreamPicture>>,
+    /// The picture, with its stream, until it is thinned out.
+    picture: Option<PressFrame>,
 }
 
 #[derive(Default)]
@@ -310,7 +345,8 @@ impl PressFrames {
     }
 
     /// How the picture `sequence` of `stream`, just read by a serve that began at `now_ms`, came,
-    /// and how the first one past the window's newest frame did: of another stream, its first.
+    /// and how the first one past the window's newest frame did, which only that frame's own stream
+    /// can tell.
     pub(crate) fn came(&self, stream: &LiveStream, sequence: u64, now_ms: u64) -> Came {
         let shows = {
             let shown = self.shown();
@@ -319,7 +355,7 @@ impl PressFrames {
                 .as_ref()
                 .is_some_and(|last| last.same_stream(stream));
             let newest = shown.frames.back().filter(|_| same);
-            newest.map_or(0, |kept| kept.frame.stream_seq)
+            newest.map(|kept| kept.frame.stream_seq)
         };
         let at = Instant::now();
         let unknown = Arrival {
@@ -331,7 +367,8 @@ impl PressFrames {
             own: self
                 .arrival(stream, sequence, at, now_ms)
                 .unwrap_or(unknown),
-            newer: self.arrival(stream, shows.saturating_add(1), at, now_ms),
+            newer: shows
+                .and_then(|shows| self.arrival(stream, shows.saturating_add(1), at, now_ms)),
         }
     }
 
@@ -388,7 +425,12 @@ impl PressFrames {
             frame,
             change: None,
             left_at_ms: None,
-            picture: Some(Arc::new(picture)),
+            picture: Some(PressFrame {
+                stream: stream.clone(),
+                picture: Arc::new(picture),
+                frame_seq: frame.frame_seq,
+                geometry_seq: frame.geometry_seq,
+            }),
         });
         if shown.keeping {
             shown.thin(&self.settings, came.now_ms);
@@ -401,7 +443,6 @@ impl PressFrames {
 
     /// A control has the window: from its newest frame on, its frames are kept, until
     /// [`Self::hand_back`] or [`Self::clear`]. Said again, it changes nothing.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn keep(&self) {
         self.shown().keeping = true;
     }
@@ -425,7 +466,6 @@ impl PressFrames {
     }
 
     /// The window's newest frame.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn newest(&self) -> Option<ShownFrame> {
         self.shown().frames.back().map(|kept| kept.frame)
     }
@@ -434,16 +474,13 @@ impl PressFrames {
     /// kept, else of the nearest after it, with the number of the frame it is of. Of a frame of its
     /// own geometry in any case; `None` when there is none, or when the window does not know the
     /// frame.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn picture(&self, frame_seq: u64) -> Option<(u64, Arc<LiveStreamPicture>)> {
+    pub(crate) fn picture(&self, frame_seq: u64) -> Option<PressFrame> {
         let shown = self.shown();
         let asked = shown.known(frame_seq)?.frame;
         let pictured = |kept: &KeptFrame| {
-            if kept.frame.geometry_seq != asked.geometry_seq {
-                return None;
-            }
-            let picture = Arc::clone(kept.picture.as_ref()?);
-            Some((kept.frame.frame_seq, picture))
+            kept.picture
+                .clone()
+                .filter(|picture| picture.geometry_seq == asked.geometry_seq)
         };
         let upto = |kept: &&KeptFrame| kept.frame.frame_seq <= frame_seq;
         let before = shown.frames.iter().rev().filter(upto).find_map(pictured);
@@ -452,13 +489,23 @@ impl PressFrames {
 
     /// Whether a gesture of `gesture_ms` (0 for a tap) made on the frame `frame_seq` may be played on
     /// the device at `now_ms`, as it is over. Never waits.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn judge(
         &self,
         frame_seq: u64,
         gesture_ms: u64,
         now_ms: u64,
     ) -> Result<Fresh, VideoRefusal> {
+        self.judge_on_stream(frame_seq, gesture_ms, now_ms)
+            .map(|(fresh, _)| fresh)
+    }
+
+    /// [`Self::judge`], with the stream whose newest picture it names.
+    pub(crate) fn judge_on_stream(
+        &self,
+        frame_seq: u64,
+        gesture_ms: u64,
+        now_ms: u64,
+    ) -> Result<(Fresh, LiveStream), VideoRefusal> {
         let gone = VideoRefusal::TooLate(TooLate {
             cause: LateCause::Superseded,
             late_ms: None,
@@ -466,20 +513,26 @@ impl PressFrames {
         });
         let (frame, change, newest, stream) = {
             let shown = self.shown();
-            let newest = shown.frames.back().ok_or(gone)?.frame.stream_seq;
+            let newest = shown.frames.back().ok_or(gone)?.frame;
             let stream = shown.stream.clone().ok_or(gone)?;
             let kept = shown.known(frame_seq).ok_or(gone)?;
             (kept.frame, kept.change, newest, stream)
         };
-        let (stream_seq, unwritten) = match stream.wait_newer(newest, Duration::ZERO) {
+        let waited = stream.wait_newer(newest.stream_seq, Duration::ZERO);
+        let (stream_seq, shows, unwritten) = match waited {
             LiveStreamWait::Ended => return Err(VideoRefusal::StreamEnded),
-            LiveStreamWait::Unchanged => (newest, None),
+            LiveStreamWait::Unchanged => (newest.stream_seq, (newest.video, newest.placed), None),
             LiveStreamWait::Picture(picture) => {
-                let first = newest.saturating_add(1);
+                let first = newest.stream_seq.saturating_add(1);
                 let newer = self.arrival(&stream, first, Instant::now(), now_ms);
-                (picture.sequence(), Some(Change::after(&frame, newer)))
+                let shows = (picture.size(), picture.geometry());
+                let change = Change::after(&frame, newer);
+                (picture.sequence(), shows, Some(change))
             }
         };
+        if shows != (frame.video, frame.placed) {
+            return Err(VideoRefusal::GeometryChanged);
+        }
         // Asked after it was seen that there is no newer picture: one that comes in between ends the
         // wait this tells of.
         let screen = match change.or(unwritten) {
@@ -488,16 +541,16 @@ impl PressFrames {
         };
         let superseded_ms = in_time(&self.settings, &frame, screen, gesture_ms, now_ms)
             .map_err(VideoRefusal::TooLate)?;
-        Ok(Fresh {
+        let fresh = Fresh {
             frame,
             superseded_ms,
             stream_seq,
-        })
+        };
+        Ok((fresh, stream))
     }
 }
 
 /// What is known of the device's screen since a frame.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy)]
 enum Screen {
     /// It changed.
@@ -508,7 +561,6 @@ enum Screen {
 
 /// The rule of [`PressFrames::judge`] for `frame`, the screen being `screen` by now: for how long it
 /// had been another one as the gesture began, if it is.
-#[cfg_attr(not(test), allow(dead_code))]
 fn in_time(
     settings: &PressSettings,
     frame: &ShownFrame,
@@ -560,7 +612,6 @@ fn in_time(
 
 impl Shown {
     /// The frame `frame_seq`, if its number is still known.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn known(&self, frame_seq: u64) -> Option<&KeptFrame> {
         let named = |kept: &&KeptFrame| kept.frame.frame_seq == frame_seq;
         self.frames.iter().rev().find(named)

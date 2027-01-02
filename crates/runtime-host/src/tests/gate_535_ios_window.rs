@@ -796,6 +796,11 @@ fn ios_window_h5_no_finger_lands_on_a_picture_over_ten_seconds_old_and_the_contr
     for (left_ms, sent) in [(TAP_LASTS_MS + 1, true), (TAP_LASTS_MS, false)] {
         let phone = Phone::start();
         let window = phone.window();
+        // It has no video to act on (since 0.12.206).
+        assert_refused(
+            &phone.call(&window, Control::TakeOverVideo {}),
+            "live_view_control_unsupported",
+        );
         let taken = phone.call(&window, Control::TakeOver {});
         let control_id = held(&taken);
         let Answer::Held {

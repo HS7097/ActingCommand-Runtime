@@ -246,6 +246,19 @@ pub(super) struct FakeState {
     // The console's live view, S6: while set, what answers an open of a stream of the instance's
     // device for the live views alone; unset, the provider opens none.
     display_streams: std::sync::Mutex<Option<Arc<dyn FakeDisplayStreams>>>,
+    // Since 0.12.206: the screen the instance's touch says its presses land on; unset, the main one of
+    // `physical_task_extent`, upright on a phone and without a rotation on an emulator.
+    input_screen: std::sync::Mutex<Option<actingcommand_device::InputScreenState>>,
+    // Since 0.12.206: how often the touch was asked for its screen and for nothing else, and the error
+    // every such read returns while it is set.
+    screen_reads: AtomicUsize,
+    screen_read_error: std::sync::Mutex<Option<DeviceError>>,
+    // Since 0.12.206: runs inside the next press on a named screen (taken once), before the touch looks
+    // at the screen for it and asks the window's check for the last time.
+    screen_press_hook: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // Since 0.12.206: what the instance's Nemu input keeps of its command's time for the final lift, in
+    // milliseconds; none while 0.
+    lift_reserve_ms: AtomicU64,
 }
 
 /// The console's live view, S6: the streams a fake device opens for the live views alone, as a
@@ -348,6 +361,28 @@ impl FakeState {
             .is_some_and(|selection| {
                 selection.requested == actingcommand_device::CaptureBackendChoice::Acipb
             })
+    }
+
+    /// Since 0.12.206: whether the instance's touch is a phone's, which has an idle time of its own.
+    fn acipb_touch(&self) -> bool {
+        self.acipb_idle_ms.load(Ordering::Acquire) > 0
+    }
+
+    /// Since 0.12.206: the screen the instance's touch lands on now (`input_screen`).
+    fn touch_screen(&self) -> actingcommand_device::InputScreenState {
+        if let Some(screen) = *self.input_screen.lock().expect("fake input screen") {
+            return screen;
+        }
+        let (width, height) = self.physical_task_extent();
+        actingcommand_device::InputScreenState {
+            width,
+            height,
+            rotation: self
+                .acipb_touch()
+                .then_some(actingcommand_contract::CaptureRotation::R0),
+            display_id: Some(0),
+            main_display: true,
+        }
     }
 
     /// The frame and display extent of `physical_task_geometry` (Workflow #392 DA-A); after an
@@ -494,6 +529,57 @@ impl InputBackend for FakeBackend {
             .lock()
             .expect("input selection")
             .clone()
+    }
+
+    fn read_screen(&mut self) -> DeviceResult<actingcommand_device::InputScreenState> {
+        self.state.screen_reads.fetch_add(1, Ordering::AcqRel);
+        let error = self
+            .state
+            .screen_read_error
+            .lock()
+            .expect("fake screen read error")
+            .clone();
+        match error {
+            Some(error) => Err(error),
+            None => Ok(self.state.touch_screen()),
+        }
+    }
+
+    // As the two touches that read a screen press on one: the screen looked at once more, then the
+    // window's check with the gesture's length, then the finger.
+    fn press_on_screen(
+        &mut self,
+        _witness: &actingcommand_contract::FencedWrite,
+        action: &InputAction,
+        screen: actingcommand_device::InputScreen,
+        context: &actingcommand_device::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        let hook = self
+            .state
+            .screen_press_hook
+            .lock()
+            .expect("fake screen press hook")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        if let Some(change) = screen.changed(self.state.touch_screen()) {
+            return Err(DeviceError::transient("the fake's screen is another one")
+                .with_input_screen_change(change));
+        }
+        let planned = match action {
+            InputAction::Tap { x, y } if self.state.acipb_touch() => {
+                let tap = actingcommand_device::InputBridgeGesture::Tap { at: (*x, *y) };
+                tap.planned().0
+            }
+            InputAction::Tap { .. } => Duration::from_millis(100),
+            InputAction::LongTap { duration_ms, .. } | InputAction::Swipe { duration_ms, .. } => {
+                Duration::from_millis(*duration_ms)
+            }
+            _ => return Err(actingcommand_device::screen_press_unsupported()),
+        };
+        context.check.before_press(Some(planned))?;
+        self.input(action.clone())
     }
 
     fn tap(&mut self, _witness: &actingcommand_contract::FencedWrite, x: i32, y: i32) -> DeviceResult<()> {
@@ -2062,6 +2148,17 @@ impl ExecutionBackendProvider for FakeProvider {
             .get(instance_alias)?
             .state
             .acipb_idle_ms
+            .load(Ordering::Acquire);
+        (millis > 0).then_some(std::time::Duration::from_millis(millis))
+    }
+
+    // Since 0.12.206: what was set for the instance's Nemu input (`lift_reserve_ms`).
+    fn nemu_lift_reserve(&self, instance_alias: &str) -> Option<std::time::Duration> {
+        let millis = self
+            .entries
+            .get(instance_alias)?
+            .state
+            .lift_reserve_ms
             .load(Ordering::Acquire);
         (millis > 0).then_some(std::time::Duration::from_millis(millis))
     }

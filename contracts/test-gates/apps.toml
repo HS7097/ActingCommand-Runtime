@@ -734,7 +734,8 @@ incident = ["#429 R-15a"]
 # An iPhone's window: revision 54 joins them; the refused row gives R* [18, 54].
 # A start's timings: revision 55 joins them (53 and 54 are other slices'); the refused row gives R* [18, 55].
 # The ledger holds: revision 56 joins them; the refused row gives R* [18, 56].
-# What was reclaimed of a run's records: revision 58 joins them (57 is another slice's); the refused row gives R* [18, 58].
+# Control on a window's live video: revision 57 joins them; the refused row gives R* [18, 57].
+# What was reclaimed of a run's records: revision 58 joins them; the refused row gives R* [18, 58].
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2635,7 +2636,8 @@ incident = ["#479 F-2"]
 # An iPhone's window: the update from [18, 52] and rollback pass; the refused row gives I [18, 54].
 # A start's timings: the update from [18, 52] and rollback pass; the refused row gives I [18, 55].
 # The ledger holds: the update from [18, 55] and rollback pass; the refused row gives I [18, 56].
-# What was reclaimed of a run's records: the update from [18, 56] and rollback pass; the refused row gives I [18, 58].
+# Control on a window's live video: the update from [18, 55] and rollback pass; the refused row gives I [18, 57].
+# What was reclaimed of a run's records: the update from [18, 57] and rollback pass; the refused row gives I [18, 58].
 [[gate]]
 coverage = "Y"
 tests = [
