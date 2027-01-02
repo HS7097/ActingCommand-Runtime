@@ -415,14 +415,18 @@ pub struct InputScreenState {
     pub height: u32,
     /// `None` from a backend that reads none (the Nemu input).
     pub rotation: Option<actingcommand_contract::CaptureRotation>,
-    /// Whether it is the device's main display, the one its video shows.
+    /// The display the presses land on, by the number the backend gives it (Nemu's own, or
+    /// Android's from a handset's InputBridge); `None` when it named none.
+    pub display_id: Option<u32>,
+    /// Whether it is the device's main display, the one its video shows. A display the backend did
+    /// not name is not taken for it.
     pub main_display: bool,
 }
 
 /// Since 0.12.206: in what the screen read just before a press is not the one the press is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputScreenPart {
-    /// The presses land on another display than the main one.
+    /// The presses land on another display than the main one, or on one the backend did not name.
     Display,
     Size,
     Rotation,
@@ -506,8 +510,10 @@ pub trait InputBackend {
     /// Since 0.12.206: the tap, long tap or swipe `action` on the screen `screen` names, with no
     /// frame behind it (`context` carries none), under the Runtime's check. The screen is read
     /// once more just before the press. Another one presses nothing and leaves the backend open,
-    /// holding nothing ([`DeviceError::with_input_screen_change`]). A backend that presses on no
-    /// named screen, and every other input, is refused before anything is sent
+    /// holding nothing ([`DeviceError::with_input_screen_change`]); so does one the device itself
+    /// says changed between that read and the press, with no screen read to tell
+    /// ([`DeviceError::with_input_unsupported`] alone, the backend's own cause beside). A backend
+    /// that presses on no named screen, and every other input, is refused before anything is sent
     /// ([`screen_press_unsupported`]).
     fn press_on_screen(
         &mut self,

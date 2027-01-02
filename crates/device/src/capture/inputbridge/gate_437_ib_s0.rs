@@ -883,6 +883,7 @@ fn ib_s0_6_a_session_reads_its_hello_then_its_handshake_then_one_answer_per_requ
             height: 1080,
             rotation: 1,
             max_pointers: 10,
+            display_id: Some(0),
         })
     );
     let gesture = session.next_gesture();
@@ -1243,6 +1244,7 @@ fn ib_s0_9_the_samples_requests_are_encoded_with_their_keys_alone() {
             height: 1080,
             rotation: 1,
             max_pointers: 10,
+            display_id: Some(0),
         }))
     );
 

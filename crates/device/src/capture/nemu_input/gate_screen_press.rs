@@ -25,13 +25,14 @@ fn on_the_main_display() -> FakeDevice {
     device
 }
 
-/// What the device answers while it is `width` x `height` on its main display, or another.
-fn answered(width: u32, height: u32, main_display: bool) -> InputScreenState {
+/// What the device answers while it is `width` x `height` on its display `display`.
+fn answered(width: u32, height: u32, display: i32) -> InputScreenState {
     InputScreenState {
         width,
         height,
         rotation: None,
-        main_display,
+        display_id: u32::try_from(display).ok(),
+        main_display: display == MAIN_DISPLAY,
     }
 }
 
@@ -137,7 +138,7 @@ fn screen_press_nemu_2_a_screen_of_another_size_presses_nothing_and_keeps_the_se
             SCREEN,
             InputScreenChange {
                 part: InputScreenPart::Size,
-                now: answered(width, height, true),
+                now: answered(width, height, MAIN_DISPLAY),
             },
         );
         let now = InputScreen {
@@ -156,7 +157,7 @@ fn screen_press_nemu_2_a_screen_of_another_size_presses_nothing_and_keeps_the_se
         },
         InputScreenChange {
             part: InputScreenPart::Rotation,
-            now: answered(WIDTH, HEIGHT, true),
+            now: answered(WIDTH, HEIGHT, MAIN_DISPLAY),
         },
     );
 }
@@ -173,7 +174,7 @@ fn screen_press_nemu_3_an_application_on_another_display_presses_nothing() {
             SCREEN,
             InputScreenChange {
                 part: InputScreenPart::Display,
-                now: answered(size.0, size.1, false),
+                now: answered(size.0, size.1, DISPLAY),
             },
         );
     }
@@ -240,13 +241,17 @@ fn screen_press_nemu_4_the_windows_last_word_and_an_unresolved_contact_stop_it_a
 // video shows it.
 #[test]
 fn screen_press_nemu_5_the_read_says_which_display_and_what_size() {
-    for (package_display, main_display) in [(DISPLAY, false), (MAIN_DISPLAY, true), (-1, true)] {
+    for (package_display, display) in [
+        (DISPLAY, DISPLAY),
+        (MAIN_DISPLAY, MAIN_DISPLAY),
+        (-1, MAIN_DISPLAY),
+    ] {
         let mut device = FakeDevice::new();
         device.package_display = package_display;
         resolve_display(&mut device, None).expect("the display");
         assert_eq!(
             screen_state(&device, device.size),
-            answered(WIDTH, HEIGHT, main_display)
+            answered(WIDTH, HEIGHT, display)
         );
         assert!(device.calls.is_empty());
     }

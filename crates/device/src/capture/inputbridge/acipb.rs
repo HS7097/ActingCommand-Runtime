@@ -67,12 +67,12 @@ use super::gesture::{
 use super::run::{InputBridgeChildProblem, InputBridgeProblem, InputBridgeSession};
 use super::stream::AcipbFrameStream;
 use crate::{
-    AcipbFailure, AcipbProblem, Adb, AdbConfig, BackendOpenObservation, CaptureBackendName,
-    CaptureExtent, CaptureFrameTransform, CaptureGeometry, CaptureGeometrySource, CaptureRotation,
-    CaptureRotationObservation, CaptureRotationSource, DeviceCloseAuthority, DeviceError,
-    DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome, DeviceResult, InputBackend,
-    InputExecutionContext, InputFrameShape, InputScreen, InputScreenState,
-    PreparedSegmentedSwipePlan,
+    ANDROID_DEFAULT_DISPLAY, AcipbFailure, AcipbProblem, Adb, AdbConfig, BackendOpenObservation,
+    CaptureBackendName, CaptureExtent, CaptureFrameTransform, CaptureGeometry,
+    CaptureGeometrySource, CaptureRotation, CaptureRotationObservation, CaptureRotationSource,
+    DeviceCloseAuthority, DeviceError, DeviceErrorCategory, DeviceKey, DeviceResourceCloseOutcome,
+    DeviceResult, InputBackend, InputExecutionContext, InputFrameShape, InputScreen,
+    InputScreenState, PreparedSegmentedSwipePlan,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendInputGeometryObservation, BackendObservationStatus, BackendOpenEntry,
@@ -486,14 +486,16 @@ const fn numbered_rotation(rotation: u8) -> CaptureRotation {
 }
 
 /// Since 0.12.206: the screen a session's `capabilities` answered, as a press on a named screen
-/// holds it against the one it is for. The module touches the handset's own panel, the main
-/// display; its answer names no other.
+/// holds it against the one it is for. The answer names the display the module's touches land on
+/// (`display_id`): the main one is Android's default display, and an answer that names none the
+/// Runtime reads is not taken for it.
 const fn screen_state(capabilities: &InputBridgeCapabilities) -> InputScreenState {
     InputScreenState {
         width: capabilities.width,
         height: capabilities.height,
         rotation: Some(numbered_rotation(capabilities.rotation)),
-        main_display: true,
+        display_id: capabilities.display_id,
+        main_display: matches!(capabilities.display_id, Some(ANDROID_DEFAULT_DISPLAY)),
     }
 }
 
@@ -578,7 +580,9 @@ impl AcipbInputBackend {
     /// window's on a frame: one ask alone, on the kept session or one opened again. The screen its
     /// `capabilities` answer is held against `screen`, the rotation too when it has one: a screen
     /// turned by half a turn has the same size. Another screen presses nothing, keeps the session
-    /// and says what was read.
+    /// and says what was read. A screen that changed after it was read is the module's to refuse,
+    /// at the `down` and with nothing pressed (`layout_changed`): refused the same way, the touch
+    /// left open and holding nothing, with no screen read to tell.
     fn gesture_on_screen(
         &mut self,
         gesture: &InputBridgeGesture,
@@ -609,7 +613,19 @@ impl AcipbInputBackend {
             Err(failed) => Err(failed),
         };
         let end = self.window_stroke(screened, started, &plan, context)?;
+        let changed_at_the_down = end.unconfirmed.is_none()
+            && end.failure.is_some_and(|failure| {
+                failure.class == InputBridgeTouchClass::PressedNothing
+                    && failure.problem == InputBridgeTouchProblem::LayoutChanged
+            });
         self.ended(end.failure, end.unconfirmed, Some(context))
+            .map_err(|error| {
+                if changed_at_the_down {
+                    error.with_input_unsupported()
+                } else {
+                    error
+                }
+            })
     }
 
     /// The plan of `gesture` on `frame`, or its refusal before any session is used.
@@ -806,9 +822,9 @@ impl InputBackend for AcipbInputBackend {
         self.frame = frame;
     }
 
-    /// Since 0.12.206: the screen the session's `capabilities` answer now: its size and its
-    /// rotation. The session, kept or opened again, is kept for the gestures after it; one that
-    /// gave no screen is closed.
+    /// Since 0.12.206: the screen the session's `capabilities` answer now: its size, its rotation
+    /// and its display. The session, kept or opened again, is kept for the gestures after it; one
+    /// that gave no screen is closed.
     fn read_screen(&mut self) -> DeviceResult<InputScreenState> {
         let (asked, _) = self.ask_screen();
         match asked {

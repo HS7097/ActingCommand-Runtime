@@ -214,8 +214,13 @@ long tap and a swipe on the screen their caller names, with no frame: its width,
 when the caller was told one, its rotation. Just before the press the touch reads the screen anew
 and presses only on the device's main display (Nemu's display 0), of that size and that rotation.
 Otherwise nothing is pressed, the session and its lease go on, and the refusal says which part
-differs (the display before the size, the size before the rotation) with the screen as it was read.
-A handset turned by half a turn keeps its size, so its rotation alone tells; Nemu reads none. The
+differs (the display before the size, the size before the rotation) with the screen as it was read,
+its display's number too. A handset's display is the one its InputBridge's `capabilities` name
+(`display_id`, Android's number of it, 0 the main one); an answer that names none, or none that can
+be read, is not taken for the main display, and nothing else of that answer changes.
+A handset turned by half a turn keeps its size, so its rotation alone tells; Nemu reads none. A
+handset whose screen changed after it was read refuses the press itself (`layout_changed`): that
+presses nothing and keeps the session too, with no screen read to tell. The
 screen can be read alone too: that opens the touch and takes no frame, and only the session that
 read it is pressed through. Every other input and every other touch refuses before anything is
 sent. No request uses it yet, and the press on a frame is unchanged.

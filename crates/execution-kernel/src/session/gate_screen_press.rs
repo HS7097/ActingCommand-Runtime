@@ -27,6 +27,7 @@ const ON: InputScreenState = InputScreenState {
     width: 400,
     height: 300,
     rotation: Some(CaptureRotation::R90),
+    display_id: Some(0),
     main_display: true,
 };
 
@@ -428,6 +429,7 @@ fn screen_press_k3_another_screen_presses_nothing_and_keeps_the_session() {
         ),
         (
             InputScreenState {
+                display_id: Some(2),
                 main_display: false,
                 ..ON
             },

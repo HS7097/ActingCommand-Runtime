@@ -34,6 +34,7 @@ const ANSWERED: InputScreenState = InputScreenState {
     width: 400,
     height: 300,
     rotation: Some(CaptureRotation::R90),
+    display_id: Some(0),
     main_display: true,
 };
 

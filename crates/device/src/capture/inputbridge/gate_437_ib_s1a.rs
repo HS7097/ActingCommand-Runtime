@@ -1850,6 +1850,7 @@ fn ib_s1a_9_the_sessions_screen_is_the_frames_and_every_point_lies_in_it() {
         height: 1080,
         rotation: 1,
         max_pointers: 10,
+        display_id: Some(0),
     };
     assert_eq!(
         read_inputbridge_capabilities_answer(screen.as_bytes(), &id),

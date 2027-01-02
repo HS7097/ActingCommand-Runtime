@@ -1356,6 +1356,7 @@ fn screen_state<P: NemuTouchPort>(port: &P, (width, height): (u32, u32)) -> Inpu
         width,
         height,
         rotation: None,
+        display_id: u32::try_from(port.touch_display()).ok(),
         main_display: port.touch_display() == VIDEO_DISPLAY,
     }
 }
