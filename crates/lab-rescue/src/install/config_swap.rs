@@ -982,26 +982,29 @@ pub(crate) fn is_cold(operation: &Operation<'_>) -> bool {
 
 /// Workflow #453 S3 fix 1: the state root and the writer lock's wait (`install.lock_wait_ms`) the
 /// undo of a cold `config_replace` `operation` judges by: from the live configuration, or, when
-/// there is none (a swap of a build before 0.12.205, or an undo, stopped between its two renames),
-/// from the file the swap kept it as (the input `backup`), so that the undo still puts that file
-/// back; `super::recover::settle` reads it so too. A file that cannot be read refuses
-/// `config_unreadable` of `command`, an `install` section that does not read
-/// `install_section_invalid`.
+/// there is none (a swap or an undo of a build before 0.12.205, stopped between its two renames),
+/// from the copy the swap kept of it, so that the undo still puts that file back;
+/// `super::recover::settle` reads it so too. Since 0.12.205 that copy is the one the swap's intent
+/// names below the root as it lies now: the input `backup` names it where the root lay when the
+/// operation began. A file that cannot be read refuses `config_unreadable` of `command`, an `install`
+/// section that does not read `install_section_invalid`.
 pub(crate) fn stopped_target(
     paths: &Paths,
     operation: &Operation<'_>,
     command: InstallLocation,
 ) -> Result<(PathBuf, u64), Outcome> {
     let live = paths.config();
-    let path = if live.exists() {
-        live
-    } else {
-        operation
-            .journal()
-            .inputs
-            .get(BACKUP_INPUT)
-            .and_then(Value::as_str)
-            .map_or(live, PathBuf::from)
+    let swap = operation
+        .journal()
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::SwapFile && step.target == CONFIG_FILE);
+    let path = match swap {
+        Some(swap) if !live.exists() => operation
+            .intent::<SwapIntent>(swap.n)?
+            .old
+            .map_or(live, |old| paths.step(&old)),
+        _ => live,
     };
     let unreadable = || super::refusal(command, InstallRefusal::ConfigUnreadable).path(&path);
     let config = files::read_json::<Value>(&path).map_err(|cause| unreadable().caused_by(cause))?;

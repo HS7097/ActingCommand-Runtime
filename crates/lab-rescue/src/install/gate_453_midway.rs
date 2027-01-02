@@ -11,23 +11,43 @@
 //   new one; `op status` names the swap it stopped in and both commands; `op resume` ends with the new
 //   build, `undo` with the one of before, and the next plan is not refused for what was left.
 // - t2: a configuration replaced while no Runtime runs, every point, the same.
-// - t3: an undo, every point, of both: where the file is away the root is found by the operation;
-//   `op status` names `undo` alone, `op resume` is refused and moves nothing, `undo` ends it.
+// - t3: an undo, every point, of both: the file is at its path, whole, so every row finds the root;
+//   `op status` names `undo` alone, `op resume` is refused and moves nothing, `undo` ends it with one
+//   copy kept of what it took back.
 // - t4: the stop a build before 0.12.205 leaves between its two renames (the live file is the kept
 //   one): only the three rows find the root; with an actingd under it nothing is moved; then both
 //   commands end it.
 // - t5: a file no unfinished operation accounts for is not guessed: the answer of before, naming the
-//   operation when there is one.
-// - t6: while a command holds the writer lock `op status` says so and names nothing to run.
-// - t7: an automatic rollback, every point of its reversal: `op resume` ends it rolled back, `undo`
-//   with the build of before.
+//   operation when there is one. Nor is a copy its journal names somewhere else read. A manifest
+//   another hand took after its swap was done is not put back: neither command moves anything, and
+//   `op status` names neither, until it is there again.
+// - t6: while a command holds the writer lock `op status` says so and names nothing to run; nor does it
+//   for a stop, which holds no lock: it says that it cannot be told.
+// - t7: an automatic rollback, every point of its reversal: the manifests are at their path, each
+//   whole; `op resume` ends it rolled back, `undo` with the build of before.
 // - t8: a root started once, its update stopped in the middle and undone, starts again: the seeding
 //   its second start does by design passes `no_seeding`, since the undo keeps what the close read.
+// - t9: a configuration replaced while the Runtime runs (held, closed, started again), every point: the
+//   file is at its path, and `op resume` ends with the new file and a Runtime on it, `undo` with the
+//   one of before.
+// - t10: the undo of that one once its new start is up and the Runtime runs on the new file, every
+//   point: the file is at its path, every row finds the root, and `undo` ends it with the Runtime
+//   running (before, a stop between its two renames was refused by the stopped rule for good).
+// - t11: the stop an undo of a build before 0.12.205 leaves between its two renames, of an update, of a
+//   configuration replaced while stopped, and of one replaced with a restart while its Runtime runs:
+//   `undo` ends each.
+// - t12: a file another process holds open without sharing its deletion: the rename over it is refused,
+//   the old file stays, the copy and the part beside it, and both commands go on once it is let go; the
+//   same for the rename that puts it back.
+// - t13: an update stopped while the Runtime runs: `op status` names `op resume` alone, since `undo` is
+//   refused `runtime_running`; once it is stopped, both.
+// - t14: a root moved to another folder after such a stop: the copy is read beside the file, where the
+//   root lies now.
 // The machine is the fake host of `fixture.rs`: no device, no sleep; every root is a temporary folder
 // with neutral files.
 
 use super::files::{self, stops};
-use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word};
+use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word, write_json};
 use super::host::{Host, RunningImage};
 use super::lock::WriterLock;
 use super::recover;
@@ -40,8 +60,10 @@ use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_lab_ops::locate;
 use serde_json::{Value, json};
 use std::fs;
+use std::os::windows::fs::OpenOptionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
+use std::slice;
 use tempfile::TempDir;
 
 const CONFIG: &str = "actingd.config.json";
@@ -53,6 +75,8 @@ const ROWS: [&str; 3] = ["op status", "op resume", "undo"];
 const ENDINGS: [&str; 2] = ["op resume", "undo"];
 /// The hold of the updates made while the Runtime runs.
 const HOLD: &str = "neutral-update";
+/// `FILE_SHARE_READ`: a handle that lets others read the file, not rename another over it.
+const SHARE_READ: u32 = 1;
 
 /// Runs `doing` in a process that ends at the point `point` of its renames; whether it got there.
 fn dies_at<T>(point: usize, doing: impl FnOnce() -> T) -> bool {
@@ -232,6 +256,121 @@ fn assert_in_the_swap(status: &Value, id: &str, file: &str, away: bool, label: &
     );
 }
 
+/// `op status` of an operation whose command may still run for all that can be told: it says that, and
+/// names nothing to run.
+fn assert_untold(status: &Value, label: &str) {
+    let stopped_at = &status["stopped_at"];
+    assert_eq!(
+        stopped_at.get("running"),
+        Some(&Value::Null),
+        "{label}: {status}"
+    );
+    assert!(stopped_at["note"].is_string(), "{label}: {status}");
+    assert!(status.get("next").is_none(), "{label}: {status}");
+}
+
+/// A root with one change an undo takes back, the bytes of its configuration before, and those of
+/// [`candidate`]'s file.
+struct Changed {
+    host: FakeHost,
+    root: PathBuf,
+    id: String,
+    old: Vec<u8>,
+    new: Vec<u8>,
+}
+
+/// The change `case` made: an `update` to `C2` or a `config` replaced, while no Runtime runs, each
+/// ended; or a `restart`, a configuration replaced while the Runtime runs, whose command ended once its
+/// new start was up: the operation is unfinished and the Runtime runs on the new file.
+fn changed(base: &Path, case: &str, name: &str) -> Changed {
+    let (host, root) = if case == "restart" {
+        running(base, name)
+    } else {
+        prepared(base, name)
+    };
+    let (file, old, new) = candidate(base, &root);
+    let id = if case == "update" {
+        let applied = apply(&host, &update_words(&host, &root, false));
+        assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+        applied.outcome.value("install_operation_id").cloned()
+    } else {
+        // The pause, the close, the part, the swap, the start.
+        host.crash_after.set((case == "restart").then_some(5));
+        let (line, exit) = ask(&host, &root, "config replace", json!({"file": word(&file)}));
+        assert_eq!(exit == 0, case == "config", "{name}: {line}");
+        line["outcome"]["values"]
+            .get("install_operation_id")
+            .cloned()
+    };
+    let id = id.as_ref().and_then(Value::as_str).expect("the operation");
+    if case == "restart" {
+        let journal = journal_of(&root, id);
+        assert_eq!(journal["steps"][4]["kind"], "start", "{name}: {journal}");
+        assert_eq!(journal["steps"][4]["state"], "done", "{name}: {journal}");
+        assert!(journal["finished_at_unix_ms"].is_null(), "{name}");
+        assert!(host.runtime.running.get(), "{name}");
+    }
+    if case != "update" {
+        let now = fs::read(root.join(CONFIG)).expect("the configuration");
+        assert_eq!(now, new, "{name}");
+    }
+    Changed {
+        id: id.to_owned(),
+        host,
+        root,
+        old,
+        new,
+    }
+}
+
+/// The copies kept of `file` as `<file>.rolledback-<ms>`, whole.
+fn rolled_back(root: &Path, file: &str) -> Vec<Vec<u8>> {
+    let marker = format!("{file}.rolledback-");
+    tree(root)
+        .into_iter()
+        .filter(|(name, _)| {
+            name.strip_prefix(&marker)
+                .is_some_and(|ms| ms.parse::<u64>().is_ok())
+        })
+        .map(|(_, bytes)| bytes)
+        .collect()
+}
+
+/// The intent of the swap of `file` in the journal of `id`.
+fn swap_intent(root: &Path, id: &str, file: &str) -> Value {
+    let journal = journal_of(root, id);
+    journal["steps"]
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["kind"] == "swap_file" && step["target"] == file)
+        })
+        .map(|step| step["intent"].clone())
+        .unwrap_or_else(|| panic!("the swap of {file}: {journal}"))
+}
+
+/// `op resume` of an operation whose undo began is refused, and moves nothing.
+fn assert_resume_refused(host: &FakeHost, root: &Path, op: &Value, label: &str) {
+    let before = tree(root);
+    let (line, exit) = ask(host, root, "op resume", op.clone());
+    assert_eq!(exit, 1, "{label}: {line}");
+    assert_eq!(
+        line["outcome"]["code"], "actingctl_usage_invalid",
+        "{label}: {line}"
+    );
+    assert_eq!(tree(root), before, "{label}: nothing moved");
+}
+
+/// `file` held open as a process does that shares it for reading alone.
+fn held(root: &Path, file: &str) -> fs::File {
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(root.join(file))
+        .expect("hold the file open")
+}
+
 /// Whether the root's program files are those of the build `commit`, whole.
 fn holds_build(root: &Path, commit: &str) -> bool {
     let spec = BuildSpec::new(commit);
@@ -384,58 +523,46 @@ fn midway_t3_an_undo_stopped_at_any_rename_is_finished_by_undo() {
         let mut point = 0;
         loop {
             let label = format!("{case}, point {point}");
-            let (host, root) = prepared(temp.path(), &format!("undo-{case}-{point}"));
-            let (file, old, _) = candidate(temp.path(), &root);
-            let id = if case == "update" {
-                let applied = apply(&host, &update_words(&host, &root, false));
-                assert_eq!(code(&applied), "install_command_done", "{applied:?}");
-                let id = applied.outcome.value("install_operation_id").cloned();
-                id.expect("the operation")
-            } else {
-                let (line, exit) =
-                    ask(&host, &root, "config replace", json!({"file": word(&file)}));
-                assert_eq!(exit, 0, "{label}: {line}");
-                line["outcome"]["values"]["install_operation_id"].clone()
-            };
+            let made = changed(temp.path(), case, &format!("undo-{case}-{point}"));
+            let (host, root, id) = (&made.host, &made.root, &made.id);
             let undo = json!({"op": id});
-            if !dies_at(point, || ask(&host, &root, "undo", undo.clone())) {
+            if !dies_at(point, || ask(host, root, "undo", undo.clone())) {
                 break;
             }
-            // Away from the rename that sets the new file aside to the one that puts the old one back.
-            let away = matches!(point % 4, 1 | 2);
             let moved = files[point / 4];
-            let [program, _] = programs(&root);
+            let [program, _] = programs(root);
+            assert!(locate::locate_from(&program).is_ok(), "{label}: every row");
+            assert_manifests_in_place(root, &label);
+            // A copy of the new file is kept, then the old one is renamed over it.
+            let now = fs::read(root.join(CONFIG)).expect("the configuration");
+            let new = case == "config" && point < 3;
             assert_eq!(
-                locate::locate_from(&program).is_err(),
-                away && moved != TOOLS,
+                now,
+                if new { &made.new[..] } else { &made.old[..] },
                 "{label}"
             );
-            let (unfinished, status) = stopped(&host, &root, &label);
-            assert_eq!(json!(unfinished), id, "{label}");
+            let (unfinished, status) = stopped(host, root, &label);
+            assert_eq!(&unfinished, id, "{label}");
             let stopped_at = &status["stopped_at"];
             assert_eq!(stopped_at["undo"], json!(true), "{label}: {status}");
             assert_eq!(stopped_at["step"]["target"], moved, "{label}: {status}");
-            let missing = if away { json!([moved]) } else { json!([]) };
-            assert_eq!(stopped_at["missing"], missing, "{label}: {status}");
+            assert_eq!(stopped_at["missing"], json!([]), "{label}: {status}");
             assert_eq!(status["next"], json!({"undo": ["undo", id]}), "{label}");
 
-            let before = tree(&root);
-            let (line, exit) = ask(&host, &root, "op resume", undo.clone());
-            assert_eq!(exit, 1, "{label}: {line}");
-            assert_eq!(
-                line["outcome"]["code"], "actingctl_usage_invalid",
-                "{label}: {line}"
-            );
-            assert_eq!(tree(&root), before, "{label}: nothing moved");
+            assert_resume_refused(host, root, &undo, &label);
 
-            let (line, exit) = ask(&host, &root, "undo", undo);
+            let (line, exit) = ask(host, root, "undo", undo);
             assert_eq!(exit, 0, "{label}: {line}");
-            assert!(holds_build(&root, C1), "{label}: {line}");
+            assert!(holds_build(root, C1), "{label}: {line}");
             let now = fs::read(root.join(CONFIG)).expect("the configuration");
-            assert_eq!(now, old, "{label}");
-            assert_over(&host, &root, &label);
+            assert_eq!(now, made.old, "{label}");
+            for file in files {
+                assert_eq!(rolled_back(root, file).len(), 1, "{label}: {file}");
+            }
+            assert_over(host, root, &label);
             point += 1;
         }
+        // Each file's copy and its return, before and after.
         assert_eq!(point, points, "{case}");
     }
 }
@@ -463,16 +590,8 @@ fn midway_t4_the_stop_of_a_build_before_is_finished_or_taken_back() {
                 serde_json::from_slice(&current.expect("current.json")).expect("JSON");
             let id = current["operation_id"].as_str().expect("the operation");
             // ... then the first rename of a build before 0.12.205: the live file is the kept one.
-            let journal = journal_of(&root, id);
-            let kept = journal["steps"]
-                .as_array()
-                .and_then(|steps| {
-                    steps
-                        .iter()
-                        .find(|step| step["kind"] == "swap_file" && step["target"] == file)
-                })
-                .and_then(|step| step["intent"]["old"].as_str())
-                .unwrap_or_else(|| panic!("{label}: the kept name: {journal}"));
+            let intent = swap_intent(&root, id, file);
+            let kept = intent["old"].as_str().expect("the kept name");
             fs::rename(root.join(file), root.join(kept)).expect("the first rename");
 
             let [program, _] = programs(&root);
@@ -566,6 +685,72 @@ fn midway_t5_a_file_no_operation_accounts_for_is_not_guessed() {
         assert_eq!(unlocated.code().as_str(), "install_root_unresolved");
         assert!(names_operation(&unlocated, &id), "{row}: {unlocated:?}");
     }
+
+    // A journal whose swap names its copy somewhere else: that file is there, and is not read.
+    let (host, root) = prepared(temp.path(), "elsewhere");
+    let (file, _, _) = candidate(temp.path(), &root);
+    let replace = json!({"file": word(&file)});
+    assert!(dies_at(0, || ask(&host, &root, "config replace", replace)));
+    let (id, _) = stopped(&host, &root, "elsewhere");
+    let elsewhere = temp.path().join("elsewhere.json");
+    fs::rename(root.join(CONFIG), &elsewhere).expect("take the file away");
+    let mut journal = journal_of(&root, &id);
+    for step in journal["steps"].as_array_mut().expect("the steps") {
+        if step["kind"] == "swap_file" {
+            step["intent"]["old"] = json!(word(&elsewhere));
+        }
+    }
+    let record = root.join("install").join("operations");
+    write_json(&record.join(format!("{id}.json")), &journal);
+    let [program, _] = programs(&root);
+    for row in ROWS {
+        let unlocated = recover::location(&host, row, &program).expect_err("no state root");
+        assert_eq!(unlocated.code().as_str(), "install_state_root_unresolved");
+        assert!(
+            unlocated.causes().iter().any(|link| {
+                link.outcome().value("install_refusal") == Some(&json!("state_invalid"))
+            }),
+            "{row}: {unlocated:?}"
+        );
+    }
+
+    // A manifest taken after its swap was done, the operation unfinished: the root is found, and the
+    // old manifest is not put back beside the new files.
+    let whole = changed(temp.path(), "update", "whole");
+    let steps = journal_of(&whole.root, &whole.id)["steps"].clone();
+    let verify = steps
+        .as_array()
+        .and_then(|steps| steps.iter().position(|step| step["kind"] == "verify_tree"))
+        .expect("the verification after the swaps");
+    let (host, root) = prepared(temp.path(), "taken");
+    let words = update_words(&host, &root, false);
+    // Steps count from 1, so this is the last swap.
+    host.crash_after.set(Some(verify));
+    let applied = apply(&host, &words);
+    assert_eq!(
+        code(&applied),
+        "install_operation_interrupted",
+        "{applied:?}"
+    );
+    aside(&root, RUNTIME);
+    let (id, status) = stopped(&host, &root, "taken");
+    assert_eq!(
+        status["stopped_at"]["missing"],
+        json!([RUNTIME]),
+        "{status}"
+    );
+    assert!(status.get("next").is_none(), "{status}");
+    let op = json!({"op": id});
+    for ending in ENDINGS {
+        let before = tree(&root);
+        let (line, exit) = ask(&host, &root, ending, op.clone());
+        assert_ne!(exit, 0, "{ending}: {line}");
+        assert_eq!(tree(&root), before, "{ending}: nothing moved");
+    }
+    fs::rename(root.join("taken-by-hand"), root.join(RUNTIME)).expect("give the file back");
+    let (line, exit) = ask(&host, &root, "undo", op);
+    assert_eq!(exit, 0, "{line}");
+    assert!(holds_build(&root, C1), "{line}");
 }
 
 #[test]
@@ -583,6 +768,15 @@ fn midway_t6_a_status_names_nothing_to_run_while_a_command_runs() {
     drop(held);
     let (id, status) = stopped(&host, &root, "held");
     assert_in_the_swap(&status, &id, TOOLS, false, "the lock free again");
+
+    // A stop runs without the lock, so a free one does not say that none waits for its drains.
+    let (host, root) = running(temp.path(), "draining");
+    host.crash_after.set(Some(1));
+    let (line, exit) = ask(&host, &root, "down", json!({}));
+    assert_ne!(exit, 0, "{line}");
+    let (_, status) = stopped(&host, &root, "draining");
+    assert_eq!(status["unfinished"]["kind"], "stop", "{status}");
+    assert_untold(&status, "a stop");
 }
 
 #[test]
@@ -602,19 +796,16 @@ fn midway_t7_an_automatic_rollback_stopped_at_any_rename_is_finished() {
             if !dies_at(point, || apply(&host, &words)) {
                 break;
             }
+            let [program, _] = programs(&root);
+            assert!(locate::locate_from(&program).is_ok(), "{label}: every row");
+            assert_manifests_in_place(&root, &label);
             let (id, status) = stopped(&host, &root, &label);
             let stopped_at = &status["stopped_at"];
             assert_eq!(
                 stopped_at["step"]["kind"], "reverse_files",
                 "{label}: {status}"
             );
-            let moved = if point < 12 { RUNTIME } else { TOOLS };
-            let missing = if matches!(point % 4, 1 | 2) {
-                json!([moved])
-            } else {
-                json!([])
-            };
-            assert_eq!(stopped_at["missing"], missing, "{label}: {status}");
+            assert_eq!(stopped_at["missing"], json!([]), "{label}: {status}");
             assert_eq!(
                 status["next"]["resume"],
                 json!(["op", "resume", id]),
@@ -689,4 +880,256 @@ fn midway_t8_a_root_started_once_starts_again_after_the_undo() {
         json!({"tagged_state": "seed", "first_epoch": true}),
         "{line}"
     );
+}
+
+#[test]
+fn midway_t9_a_replacement_with_a_restart_stopped_at_any_rename_is_finished_or_taken_back() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        let mut point = 0;
+        loop {
+            let label = format!("{ending}, point {point}");
+            let (host, root) = running(temp.path(), &format!("restart-{way}-{point}"));
+            let (file, old, new) = candidate(temp.path(), &root);
+            let replace = json!({"file": word(&file)});
+            if !dies_at(point, || ask(&host, &root, "config replace", replace)) {
+                break;
+            }
+            assert!(!host.runtime.running.get(), "{label}: closed for the swap");
+            let config = root.join(CONFIG);
+            let now = fs::read(&config).unwrap_or_else(|error| panic!("{label}: {error}"));
+            assert_eq!(now, if point < 3 { &old[..] } else { &new[..] }, "{label}");
+            let (id, status) = stopped(&host, &root, &label);
+            assert_in_the_swap(&status, &id, CONFIG, false, &label);
+
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            assert_eq!(exit, 0, "{label}: {line}");
+            let forward = ending != "undo";
+            let now = fs::read(&config).expect("the configuration");
+            assert_eq!(now, if forward { new } else { old }, "{label}");
+            assert_eq!(host.runtime.running.get(), forward, "{label}: {line}");
+            assert_over(&host, &root, &label);
+            point += 1;
+        }
+        // The copy and the swap, before and after.
+        assert_eq!(point, 4, "{ending}");
+    }
+}
+
+#[test]
+fn midway_t10_an_undo_under_a_running_runtime_stopped_at_any_rename_is_finished() {
+    let temp = TempDir::new().expect("tempdir");
+    let mut point = 0;
+    loop {
+        let label = format!("point {point}");
+        let made = changed(temp.path(), "restart", &format!("under-{point}"));
+        let (host, root, id) = (&made.host, &made.root, &made.id);
+        let undo = json!({"op": id});
+        if !dies_at(point, || ask(host, root, "undo", undo.clone())) {
+            break;
+        }
+        assert!(host.runtime.running.get(), "{label}");
+        let config = root.join(CONFIG);
+        let now = fs::read(&config).unwrap_or_else(|error| panic!("{label}: {error}"));
+        let new = point < 3;
+        assert_eq!(
+            now,
+            if new { &made.new[..] } else { &made.old[..] },
+            "{label}"
+        );
+        let [program, _] = programs(root);
+        assert!(locate::locate_from(&program).is_ok(), "{label}: every row");
+        let (unfinished, status) = stopped(host, root, &label);
+        assert_eq!(&unfinished, id, "{label}");
+        let stopped_at = &status["stopped_at"];
+        assert_eq!(stopped_at["undo"], json!(true), "{label}: {status}");
+        assert_eq!(stopped_at["step"]["target"], CONFIG, "{label}: {status}");
+        assert_eq!(stopped_at["missing"], json!([]), "{label}: {status}");
+        // This undo holds no lock while it runs.
+        assert_untold(&status, &label);
+
+        assert_resume_refused(host, root, &undo, &label);
+
+        let (line, exit) = ask(host, root, "undo", undo);
+        assert_eq!(exit, 0, "{label}: {line}");
+        let now = fs::read(&config).expect("the configuration");
+        assert_eq!(now, made.old, "{label}");
+        let kept = rolled_back(root, CONFIG);
+        assert_eq!(kept, slice::from_ref(&made.new), "{label}");
+        assert!(host.runtime.running.get(), "{label}");
+        assert_over(host, root, &label);
+        point += 1;
+    }
+    assert_eq!(point, 4);
+}
+
+#[test]
+fn midway_t11_the_stop_of_an_undo_of_a_build_before_is_finished_by_undo() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, file) in [("update", RUNTIME), ("config", CONFIG), ("restart", CONFIG)] {
+        let made = changed(temp.path(), case, &format!("before-undo-{case}"));
+        let (host, root, id) = (&made.host, &made.root, &made.id);
+        let undo = json!({"op": id});
+        // Stopped as it puts the file back, which is not moved yet ...
+        assert!(
+            dies_at(0, || ask(host, root, "undo", undo.clone())),
+            "{case}"
+        );
+        // ... then the first rename of a build before 0.12.205: the new file is set aside.
+        let ms = journal_of(root, id)["undo"]["started_at_unix_ms"].clone();
+        let aside = root.join(format!("{file}.rolledback-{ms}"));
+        fs::rename(root.join(file), aside).expect("the first rename");
+
+        let [program, _] = programs(root);
+        assert!(locate::locate_from(&program).is_err(), "{case}");
+        let (unfinished, status) = stopped(host, root, case);
+        assert_eq!(&unfinished, id, "{case}");
+        let stopped_at = &status["stopped_at"];
+        assert_eq!(stopped_at["undo"], json!(true), "{case}: {status}");
+        assert_eq!(stopped_at["missing"], json!([file]), "{case}: {status}");
+        assert_resume_refused(host, root, &undo, case);
+
+        let (line, exit) = ask(host, root, "undo", undo);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert!(holds_build(root, C1), "{case}: {line}");
+        let now = fs::read(root.join(CONFIG)).expect("the configuration");
+        assert_eq!(now, made.old, "{case}");
+        assert_eq!(rolled_back(root, file).len(), 1, "{case}");
+        let runs = host.runtime.running.get();
+        assert_eq!(runs, case == "restart", "{case}: {line}");
+        assert_over(host, root, case);
+    }
+}
+
+#[test]
+fn midway_t12_a_file_another_process_holds_open_stays_until_it_is_let_go() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        for file in [CONFIG, RUNTIME] {
+            let label = format!("{ending}, {file}");
+            let case = if file == CONFIG { "config" } else { "update" };
+            let (host, root) = prepared(temp.path(), &format!("open-{case}-{way}"));
+            let (candidate, old, new) = candidate(temp.path(), &root);
+            let before = fs::read(root.join(file)).expect("the file");
+            let words = update_words(&host, &root, false);
+            let handle = held(&root, file);
+            let refused = if file == CONFIG {
+                let replace = json!({"file": word(&candidate)});
+                let (line, _) = ask(&host, &root, "config replace", replace);
+                line["outcome"]["code"].clone()
+            } else {
+                json!(code(&apply(&host, &words)))
+            };
+            assert_eq!(refused, "install_operation_interrupted", "{label}");
+
+            // The old file at its path, its copy and the part beside it.
+            let (id, status) = stopped(&host, &root, &label);
+            assert_in_the_swap(&status, &id, file, false, &label);
+            let intent = swap_intent(&root, &id, file);
+            let named = |member: &str| root.join(intent[member].as_str().expect("a name"));
+            assert_eq!(fs::read(root.join(file)).expect("the file"), before);
+            assert_eq!(fs::read(named("old")).expect("the copy"), before);
+            assert!(named("part").is_file(), "{label}");
+            if ending == "op resume" {
+                let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+                assert_ne!(exit, 0, "{label}: {line}");
+                assert_eq!(fs::read(root.join(file)).expect("the file"), before);
+            }
+
+            drop(handle);
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            assert_eq!(exit, 0, "{label}: {line}");
+            let forward = ending != "undo";
+            let build = if forward && file == RUNTIME { C2 } else { C1 };
+            assert!(holds_build(&root, build), "{label}: {line}");
+            let now = fs::read(root.join(CONFIG)).expect("the configuration");
+            let config = if forward && file == CONFIG { new } else { old };
+            assert_eq!(now, config, "{label}");
+            assert_over(&host, &root, &label);
+        }
+    }
+
+    // The rename that puts a file back is refused alike, and leaves the new one.
+    for (case, file) in [("config", CONFIG), ("update", RUNTIME)] {
+        let made = changed(temp.path(), case, &format!("open-undo-{case}"));
+        let (host, root) = (&made.host, &made.root);
+        let undo = json!({"op": made.id});
+        let before = fs::read(root.join(file)).expect("the file");
+        let handle = held(root, file);
+        let (line, exit) = ask(host, root, "undo", undo.clone());
+        assert_ne!(exit, 0, "{case}: {line}");
+        assert_eq!(
+            line["outcome"]["code"], "install_operation_interrupted",
+            "{case}: {line}"
+        );
+        assert_eq!(fs::read(root.join(file)).expect("the file"), before);
+        drop(handle);
+
+        let (line, exit) = ask(host, root, "undo", undo);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert!(holds_build(root, C1), "{case}: {line}");
+        let now = fs::read(root.join(CONFIG)).expect("the configuration");
+        assert_eq!(now, made.old, "{case}");
+        let kept = rolled_back(root, file);
+        assert_eq!(kept, slice::from_ref(&before), "{case}");
+        assert_over(host, root, case);
+    }
+}
+
+#[test]
+fn midway_t13_an_update_stopped_under_a_running_runtime_names_no_undo() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root) = running(temp.path(), "upgrade");
+    let words = update_words(&host, &root, true);
+    // Stopped once its first step is done, before the close.
+    host.crash_after.set(Some(1));
+    let applied = apply(&host, &words);
+    assert_eq!(
+        code(&applied),
+        "install_operation_interrupted",
+        "{applied:?}"
+    );
+    assert!(host.runtime.running.get());
+    let (id, status) = stopped(&host, &root, "under a Runtime");
+    let resume = json!(["op", "resume", id]);
+    assert_eq!(status["next"], json!({"resume": resume}), "{status}");
+
+    let before = tree(&root);
+    let (line, exit) = ask(&host, &root, "undo", json!({"op": id}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        line["outcome"]["values"]["install_refusal"], "runtime_running",
+        "{line}"
+    );
+    assert_eq!(tree(&root), before, "nothing moved");
+
+    // Nor while the processes cannot be read, which an undo refuses too.
+    host.runtime.running.set(false);
+    host.probe_fails.set(true);
+    let (_, status) = stopped(&host, &root, "processes unread");
+    assert_eq!(status["next"], json!({"resume": resume}), "{status}");
+    host.probe_fails.set(false);
+    let (_, status) = stopped(&host, &root, "no Runtime");
+    let both = json!({"resume": resume, "undo": ["undo", id]});
+    assert_eq!(status["next"], both, "{status}");
+}
+
+#[test]
+fn midway_t14_a_root_moved_since_the_stop_reads_the_copy_where_it_lies_now() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root) = prepared(temp.path(), "here");
+    let (file, old, _) = candidate(temp.path(), &root);
+    let replace = json!({"file": word(&file)});
+    assert!(dies_at(0, || ask(&host, &root, "config replace", replace)));
+    let (id, _) = stopped(&host, &root, "here");
+    let intent = swap_intent(&root, &id, CONFIG);
+    let kept = intent["old"].as_str().expect("the kept name");
+    fs::rename(root.join(CONFIG), root.join(kept)).expect("the first rename of a build before");
+    let moved = temp.path().join("there");
+    fs::rename(&root, &moved).expect("move the root");
+
+    let (line, exit) = ask(&host, &moved, "undo", json!({"op": id}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(fs::read(moved.join(CONFIG)).expect("the file"), old);
+    assert!(!moved.join("install").join("current.json").exists());
 }

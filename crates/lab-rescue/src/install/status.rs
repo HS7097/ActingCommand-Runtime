@@ -259,12 +259,11 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
             return Err(journal::state_invalid(STATUS, paths.state(), Some(cause)));
         }
     };
-    // Since 0.12.205: of an unfinished operation, where it stands and what goes on from there.
-    let mut stands = None;
+    let mut stopped = None;
     let unfinished = match state::read_current(&paths) {
         CurrentState::None => Value::Null,
         CurrentState::Unfinished(current) => {
-            stands = Some(super::recover::stand(host, &paths, &current.operation_id));
+            stopped = Some(current.operation_id.clone());
             serde_json::to_value(current).map_err(|error| files::json_failure(&error))?
         }
         CurrentState::Unreadable(cause) => {
@@ -339,7 +338,12 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
     // (`<file>.old-<ms>`): their clients reconnect to use the live build. LAB-DECOUPLE fix 1: and the
     // Lab's programs and ledger readers (`plan::LAB_IMAGES`) still running on one, a resident
     // `actinglab serve --stdio` among them, which goes on with the build before until it ends.
-    let (on_old_images, lab_on_old_images) = match host.processes_under(&paths.root) {
+    let images = host.processes_under(&paths.root);
+    // Since 0.12.205: of an unfinished operation, where it stands and what goes on from there.
+    let stands = stopped.map(|operation_id| {
+        super::recover::stand(host, &paths, &operation_id, images.as_deref().ok())
+    });
+    let (on_old_images, lab_on_old_images) = match images {
         Ok(images) => {
             let mcp = images
                 .iter()
