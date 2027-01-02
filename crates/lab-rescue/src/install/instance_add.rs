@@ -90,8 +90,16 @@
 //!   names, in that order, after the emulator's three members and before `start_paused`, and
 //!   nothing else of it ([`like_members`]); any other alias is `instance_invalid` with `aliases` and
 //!   `game`, before anything is written. The record and the answer name `like` and `copied`, the
-//!   members taken, by name. Without `--like` an emulator's candidate, record and answer are the
-//!   bytes and members of before; a handset's `--like` is as before.
+//!   members taken, by name. A handset's `--like` is as before.
+//! - **The packages its server declares** (Workflow #453 P3, since 0.12.205; `contracts/install-cli.md`,
+//!   "The packages its server declares"): of an emulator or a handset added without `--like`. Its entry
+//!   names, where a `--like` entry's members go, the `startup_package` and the `recognition_package` the
+//!   game's `bundle.json` declares for the asked server by its maintenance uses, and no other server's
+//!   ([`DefaultPackages`]); the record and the answer name both by package id (`default_packages`). One
+//!   the server does not declare is `null` there and not written: the instance is added all the same, and
+//!   the answer notes it ([`Added::notes`]). With `--like` the candidate, the record and the answer are
+//!   those of before. Fix round 1: when the declared recognition package is why the addition needs a
+//!   restart, or why check-config refused it, the answer says so and what to do ([`DEFAULT_PACKAGE`]).
 //! - **Beside another application of its phone** (Workflow #513 hot slice 5, since 0.12.198;
 //!   `contracts/install-cli.md`, "The applications of one phone"): of a handset added with
 //!   `--device-group`. Its id is larger than every other one of the group ([`mint`]), since the
@@ -106,12 +114,12 @@ use super::journal::{self, Operation};
 use super::plan::Loaded;
 use super::state::{CONFIG_FILE, Paths};
 use crate::cli_line;
-use crate::codes::{ArgumentProblem, InstallLocation, InstallRefusal};
+use crate::codes::{ArgumentProblem, InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     BundleIndex, DeviceSystem, INSTANCE_ADDED_PAUSE_REASON, IdentifierIssuer,
-    MAX_INSTANCE_ALIAS_BYTES, STANDARD_PACK_BUNDLE_FILE, SchedulingPauseReason, device_key_valid,
-    validate_instance_alias,
+    MAX_INSTANCE_ALIAS_BYTES, MaintenanceUse, STANDARD_PACK_BUNDLE_FILE, SchedulingPauseReason,
+    device_key_valid, validate_instance_alias,
 };
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::devices::{self, KeySalt};
@@ -383,6 +391,31 @@ const MAX_DEVICE_GROUP_BYTES: usize = 64;
 const HANDSET_KIND: &str = "handset";
 /// Workflow #479 INST-H: the members of an entry a handset takes from the `--like` entry.
 const LIKE_MEMBERS: [&str; 2] = ["startup_package", "recognition_package"];
+/// Workflow #453 P3 fix round 1 (`contracts/install-cli.md`, "The packages its server declares"): the
+/// member of an answer (of its step `dry_run` where the command goes on with a restart) that says what the
+/// recognition package the command took by itself has to do with it: `{member, package_id, declared_in,
+/// note}`, the entry's member, the package, the `bundle.json` that declares it, and one of the three notes.
+pub(crate) const DEFAULT_PACKAGE: &str = "default_package";
+/// The Runtime takes the addition only with a restart, which the command goes on with.
+const FIRST_PACKAGE_NOTE: &str = "this is the first recognition package this Runtime would use, and it takes \
+                                  its first one only at a start: this addition needs one restart, and the \
+                                  command goes on with it. The next instance with a recognition package \
+                                  needs none for that";
+/// The same under `--hot-only`, which ends the command there.
+const FIRST_PACKAGE_HOT_ONLY_NOTE: &str = "this is the first recognition package this Runtime would use, and \
+                                           it takes its first one only at a start: this addition needs one \
+                                           restart, which --hot-only forbids, so nothing in use was changed. \
+                                           Run the command again without --hot-only, which restarts the \
+                                           Runtime once, or stop the Runtime first (down, the command \
+                                           without --hot-only, up). The next instance with a recognition \
+                                           package needs no restart for that";
+/// check-config refused the package.
+const REFUSED_PACKAGE_NOTE: &str = "nobody named this package: without --like the command takes the one the \
+                                    game's bundle.json declares for the server. check-config refused it, so \
+                                    nothing in use was changed. Mend it first (the cause says what is wrong \
+                                    with it; place puts a good bundle of the game in place), then run the \
+                                    command again, or take the packages of another instance's entry with \
+                                    --like <alias>";
 /// Workflow #513 B0: the members of an entry an emulator takes from the `--like` entry, in the
 /// order it writes them.
 const EMULATOR_LIKE_MEMBERS: [&str; 4] = [
@@ -653,7 +686,8 @@ impl Asked {
 /// for a first row, Workflow #453 S1), the reason the instance is paused with ([`pause_reason`]),
 /// and (Workflow #453 S3) whether its entry starts paused. Workflow #513 B0: and, for an emulator
 /// added `--like` another, the members its entry took from that entry, by name. Hot slice 5: and the
-/// entries of its phone the candidate gives its group ([`group_on_phone`]).
+/// entries of its phone the candidate gives its group ([`group_on_phone`]). Workflow #453 P3: and,
+/// without `--like`, the packages its server declares ([`DefaultPackages`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Added {
     pub(crate) asked: Asked,
@@ -664,7 +698,136 @@ pub(crate) struct Added {
     pub(crate) pause_reason: SchedulingPauseReason,
     pub(crate) start_paused: bool,
     pub(crate) copied: Option<Vec<String>>,
+    pub(crate) default_packages: Option<DefaultPackages>,
     pub(crate) grouped: Vec<Grouped>,
+}
+
+/// Workflow #453 P3 (since 0.12.205; the coordinator's ruling: taken by default, an undeclared one never a
+/// refusal): the packages an entry added without `--like` names, by package id: those the game's
+/// `bundle.json` declares for the asked server by its maintenance uses `startup` and `recognition`, none
+/// for a use that server's declarations do not have. The bundle index, validated before this is read,
+/// has at most one package of each use per server, each one of its packs of that very server. In the
+/// record both members are always there, `null` for none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DefaultPackages {
+    startup_package: Option<String>,
+    recognition_package: Option<String>,
+    /// The `bundle.json` read.
+    #[serde(skip)]
+    bundle: PathBuf,
+}
+
+impl DefaultPackages {
+    /// What the bundle of `bound` declares for `server`, and for no other server.
+    fn declared(bound: &Bound, server: &str) -> Self {
+        let of = |purpose: MaintenanceUse| {
+            bound
+                .index
+                .maintenance()
+                .iter()
+                .find(|entry| entry.server == server && entry.uses.contains(&purpose))
+                .map(|entry| entry.package_id.clone())
+        };
+        Self {
+            startup_package: of(MaintenanceUse::Startup),
+            recognition_package: of(MaintenanceUse::Recognition),
+            bundle: bound.game_root.join(STANDARD_PACK_BUNDLE_FILE),
+        }
+    }
+
+    /// Each package by the entry's member that names it, in the order a `--like` entry's are written.
+    fn by_member(&self) -> [(&'static str, Option<&str>); 2] {
+        let [startup, recognition] = LIKE_MEMBERS;
+        [
+            (startup, self.startup_package.as_deref()),
+            (recognition, self.recognition_package.as_deref()),
+        ]
+    }
+
+    /// The entry's members, those declared: `{package: <game root>/<package id>}`, where an installed
+    /// standard package keeps each of its packages (`contracts/package-reference.md`, "Standard package
+    /// root"); `written` is the game root as the configuration writes its standard-pack root, so the
+    /// entry's path is relative where that root is, and the assembly resolves both the same way. Whether
+    /// the package there is usable is not asked here: check-config prepares a recognition package, and a
+    /// startup package is admitted when it runs, as for a `--like` entry's.
+    fn members(&self, written: &Path) -> Vec<(String, Value)> {
+        self.by_member()
+            .into_iter()
+            .filter_map(|(member, package_id)| {
+                let package = written.join(package_id?);
+                Some((
+                    member.to_owned(),
+                    json!({"package": package.to_string_lossy()}),
+                ))
+            })
+            .collect()
+    }
+
+    /// The caveat `default_packages_undeclared` of `instance add`, with the game, its `bundle.json` and
+    /// the entry's members left unwritten as `names`; none when both packages are declared.
+    fn undeclared(&self, game: &str) -> Option<Outcome> {
+        let left = self
+            .by_member()
+            .into_iter()
+            .filter(|(_, package_id)| package_id.is_none())
+            .map(|(member, _)| member)
+            .collect::<Vec<_>>();
+        (!left.is_empty()).then(|| {
+            super::caveat(ADD, InstallCaveat::DefaultPackagesUndeclared)
+                .game(game.to_owned())
+                .path(&self.bundle)
+                .names(left)
+        })
+    }
+
+    /// Fix round 1: what an answer says of the declared recognition package, as its member
+    /// [`DEFAULT_PACKAGE`], with `note`; nothing when the server declares none.
+    fn recognition_said(&self, note: &str) -> Option<Value> {
+        let [_, member] = LIKE_MEMBERS;
+        let package_id = self.recognition_package.as_deref()?;
+        Some(json!({
+            "member": member,
+            "package_id": package_id,
+            "declared_in": files::plain(&self.bundle),
+            "note": note,
+        }))
+    }
+
+    /// Fix round 1: [`DEFAULT_PACKAGE`] of an addition whose dry run the Runtime refused with `refused`
+    /// because the declared recognition package is the first it would use; `hot_only` when the command
+    /// may not restart it. Nothing for a refusal of any other cause.
+    pub(crate) fn first_in_use(&self, refused: &Outcome, hot_only: bool) -> Option<Value> {
+        if !super::instance_change::brings_first_recognition_package(refused) {
+            return None;
+        }
+        self.recognition_said(if hot_only {
+            FIRST_PACKAGE_HOT_ONLY_NOTE
+        } else {
+            FIRST_PACKAGE_NOTE
+        })
+    }
+
+    /// Fix round 1: [`DEFAULT_PACKAGE`] of the addition of `alias` whose candidate was refused with
+    /// `refusal` because of the declared recognition package ([`reader_refused`]). Nothing for a refusal
+    /// of any other cause, another instance's package among them.
+    pub(crate) fn refused_by_check(&self, alias: &str, refusal: &Outcome) -> Option<Value> {
+        if !reader_refused(alias, refusal) {
+            return None;
+        }
+        self.recognition_said(REFUSED_PACKAGE_NOTE)
+    }
+}
+
+/// Workflow #453 P3 fix round 1: whether `outcome`, or a cause below it, is check-config's refusal of the
+/// recognition package the entry of `alias` names (`fact_reader_binding_invalid`), found by the problem it
+/// carries beside the instance.
+fn reader_refused(alias: &str, outcome: &Outcome) -> bool {
+    (outcome.value("reader_problem").is_some()
+        && outcome.value("instance_id").and_then(Value::as_str) == Some(alias))
+        || outcome
+            .causes()
+            .iter()
+            .any(|link| reader_refused(alias, link.outcome()))
 }
 
 /// Workflow #513 hot slice 5: an entry of the configuration the candidate gives the device group of the
@@ -686,6 +849,8 @@ pub(crate) struct Grouped {
 /// `--like` another has `like` and `copied` (the members taken from that entry, by name, in the
 /// order written) after its three members; without it, and a handset's, the one of before. Hot slice 5:
 /// `grouped`, last, when the candidate gives other entries the handset's group; absent otherwise.
+/// Workflow #453 P3: without `--like`, `default_packages` in the place of `like` and `copied`; absent with
+/// it, so that record is the one of before.
 #[derive(Serialize)]
 struct AddedRecord<'a> {
     alias: &'a str,
@@ -712,6 +877,8 @@ struct AddedRecord<'a> {
     like: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     copied: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_packages: Option<&'a DefaultPackages>,
     capabilities_from: Option<&'a str>,
     pause_reason: &'a SchedulingPauseReason,
     application_id: &'a str,
@@ -749,6 +916,7 @@ impl Added {
             launch_component: self.asked.android.launch_component.as_deref(),
             like: self.asked.like.as_deref(),
             copied: self.copied.as_deref(),
+            default_packages: self.default_packages.as_ref(),
             capabilities_from: self.capabilities_from.as_deref(),
             pause_reason: &self.pause_reason,
             application_id: &self.application_id,
@@ -756,6 +924,15 @@ impl Added {
             start_paused: self.start_paused,
             grouped: (!self.grouped.is_empty()).then_some(self.grouped.as_slice()),
         })
+    }
+
+    /// Workflow #453 P3: what every answer that names the instance as added notes beside its outcome: the
+    /// packages its server does not declare ([`DefaultPackages::undeclared`]); nothing with `--like`.
+    pub(crate) fn notes(&self) -> Vec<Outcome> {
+        self.default_packages
+            .iter()
+            .filter_map(|packages| packages.undeclared(&self.asked.game))
+            .collect()
     }
 }
 
@@ -1090,7 +1267,16 @@ fn composed(
         None => Vec::new(),
     };
     // The game and the server: the installation's packages must bind them.
-    let game_root = bound(paths, config, &asked.game, &asked.server, ADD)?;
+    let bound = bound_bundle(paths, config, &asked.game, &asked.server, ADD)?;
+    // Workflow #453 P3: without `--like`, the packages that bundle declares for the server.
+    let default_packages = asked
+        .like
+        .is_none()
+        .then(|| DefaultPackages::declared(&bound, &asked.server));
+    let declared = default_packages
+        .as_ref()
+        .map(|packages| packages.members(&bound.written))
+        .unwrap_or_default();
     // Workflow #452: the application id, the one given, else the one the game's root declares for
     // the server (Workflow #479 INST-H: on the device's system); with neither the command refuses
     // here, before anything is written.
@@ -1098,7 +1284,7 @@ fn composed(
         Some(given) => (given.clone(), ApplicationIdFrom::Given),
         None => (
             declared_application_id(
-                &game_root,
+                &bound.game_root,
                 &asked.game,
                 &asked.server,
                 asked.device.system(),
@@ -1149,6 +1335,7 @@ fn composed(
         // handset's record is the one of before.
         copied: (asked.like.is_some() && matches!(asked.device, DeviceAsked::Emulator(_)))
             .then(|| copied.iter().map(|(name, _)| name.clone()).collect()),
+        default_packages,
         grouped: written
             .iter()
             .map(|written| written.grouped.clone())
@@ -1168,6 +1355,8 @@ fn composed(
     // Workflow #515 T3: an Android handset's user and launch component, those given.
     members.extend(asked.android.members());
     members.extend(copied);
+    // Workflow #453 P3: or, without `--like`, the packages its server declares.
+    members.extend(declared);
     // Workflow #453 S3: the entry of a candidate committed while no Runtime answers starts paused;
     // the member comes last, after the six members of before.
     if start_paused {
@@ -1226,16 +1415,12 @@ pub(crate) fn encoded(document: &Value, crlf: bool) -> Result<Vec<u8>, Outcome> 
     Ok(converted)
 }
 
-/// The standard-pack root the configuration names, a relative one against the root.
-fn packs_root(paths: &Paths, config: &Value) -> Option<PathBuf> {
-    let root = actingcommand_runtime_config::member(config, ROOT_KEY)
+/// The standard-pack root as the configuration writes it: absolute, or relative to the root.
+fn packs_root(config: &Value) -> Option<&Path> {
+    actingcommand_runtime_config::member(config, ROOT_KEY)
         .and_then(Value::as_str)
-        .filter(|root| !root.is_empty())?;
-    Some(if Path::new(root).is_absolute() {
-        PathBuf::from(root)
-    } else {
-        paths.root.join(root)
-    })
+        .filter(|root| !root.is_empty())
+        .map(Path::new)
 }
 
 /// Workflow #479 INST-H: an emulator's three members, in the entry's order.
@@ -1300,10 +1485,33 @@ pub(crate) fn bound(
     server: &str,
     location: InstallLocation,
 ) -> Result<PathBuf, Outcome> {
+    bound_bundle(paths, config, game, server, location).map(|bound| bound.game_root)
+}
+
+/// Workflow #453 P3: what [`bound`] found: the game root, the same directory as the configuration writes
+/// its standard-pack root (absolute, or relative to the root), and its bundle index, valid.
+struct Bound {
+    game_root: PathBuf,
+    written: PathBuf,
+    index: BundleIndex,
+}
+
+/// [`bound`], with the bundle index it read. Workflow #453 P3: `instance add` reads the maintenance
+/// declarations of the asked server from it.
+fn bound_bundle(
+    paths: &Paths,
+    config: &Value,
+    game: &str,
+    server: &str,
+    location: InstallLocation,
+) -> Result<Bound, Outcome> {
     let refused =
         || super::refusal(location, InstallRefusal::InstanceInvalid).game(game.to_owned());
-    let root = packs_root(paths, config).ok_or_else(|| refused().config_key(ROOT_KEY))?;
-    let game_root = root.join(game);
+    let written = packs_root(config)
+        .ok_or_else(|| refused().config_key(ROOT_KEY))?
+        .join(game);
+    // An absolute root stands as it is; a relative one is against the root.
+    let game_root = paths.root.join(&written);
     let bundle = game_root.join(STANDARD_PACK_BUNDLE_FILE);
     let unbound = || refused().path(&bundle);
     let bytes = files::read_all(&bundle).map_err(|cause| unbound().caused_by(cause))?;
@@ -1318,7 +1526,11 @@ pub(crate) fn bound(
     if !index.packs.iter().any(|pack| pack.server == server) {
         return Err(unbound().server(server.to_owned()));
     }
-    Ok(game_root)
+    Ok(Bound {
+        game_root,
+        written,
+        index,
+    })
 }
 
 /// Workflow #452: the application id the game root `game_root` declares for the asked server, read

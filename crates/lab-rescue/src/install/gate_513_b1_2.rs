@@ -7,7 +7,8 @@
 // - `b12_t1_the_hot_path_applies_without_a_hold_or_a_restart`: the dry run, then the apply of the
 //   new file's hash, and nothing else asked (no pause, no shutdown, no start); the new entry starts
 //   paused; the steps `check_config`, `dry_run`, `apply`; one journal with no hold, S0 or guards,
-//   its steps `stage_file`, `swap_file`, `apply_change` done; the replaced file kept;
+//   its steps `stage_file`, `swap_file`, `apply_change` done; the replaced file kept; (Workflow #453
+//   P3) the answer, with `hot_only` too, names the packages the bundle does not declare;
 // - `b12_t2_below_21_or_a_restart_problem_takes_the_restart_path`: a Runtime that declares 20 is
 //   asked no dry run and the candidate is the one of before; a dry run refused
 //   `not_single_instance`, `subsystems_changed` or `unsupported_change`, or one the Runtime does
@@ -78,7 +79,8 @@ const ID_B: &str = "instance_0000000000000000000000000000000b";
 /// The application id the game root declares for [`SERVER`] (`applications.json`).
 const DECLARED: &str = "neutral.application";
 /// The `runtime-client` range of a Runtime that applies an added instance, and of one before it.
-const APPLIES: [u64; 2] = [12, 21];
+/// Workflow #453 P3 fix round 1: `gate_453_p3` adds to this file's roots too ([`running`], [`guarded`]).
+pub(super) const APPLIES: [u64; 2] = [12, 21];
 const BEFORE: [u64; 2] = [12, 20];
 
 fn entry(alias: &str, instance_id: &str, index: u16) -> Value {
@@ -115,7 +117,7 @@ fn file_hash(root: &Path) -> String {
 /// application [`DECLARED`] for it, as `gate_453_s3` makes it. The Runtime runs `neutral.a` and
 /// `neutral.b`, its next start registers [`ADDED`], it reads the root's files for
 /// `ApplyInstanceChange` and it uses the live file (`config.selection`).
-fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
+pub(super) fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]) -> PathBuf {
     let mut build = BuildSpec::new(C1);
     for half in [&mut build.runtime, &mut build.tools] {
         half.speaks["runtime-client"] = json!(client);
@@ -416,7 +418,7 @@ fn without_added_pause(restart: &[String]) -> Vec<String> {
 
 /// The next start that comes ready holds the new instance with `instance.added`, as a Runtime
 /// holds an entry that declares `start_paused` at its first start.
-fn holds_added_at_start(host: &FakeHost) {
+pub(super) fn holds_added_at_start(host: &FakeHost) {
     host.runtime
         .pauses_at_start
         .borrow_mut()
@@ -508,7 +510,7 @@ fn request_words(host: &FakeHost) -> Vec<String> {
         .collect()
 }
 
-fn guarded(base: &Path, name: &str, client: [u64; 2]) -> (FakeHost, PathBuf) {
+pub(super) fn guarded(base: &Path, name: &str, client: [u64; 2]) -> (FakeHost, PathBuf) {
     let host = FakeHost::new(&base.join(format!("work-{name}")));
     let root = running(base, name, &host, client);
     for (alias, id) in [("neutral.a", ID_A), ("neutral.b", ID_B)] {
@@ -532,6 +534,15 @@ fn add_only(host: &FakeHost, root: &Path) -> (Value, u8) {
     )
 }
 
+/// Workflow #453 P3: whether `outcome` or a link below it is the caveat of a package the game's bundle
+/// does not declare for the server (this fixture's bundle declares none).
+fn undeclared_in(outcome: &Value) -> bool {
+    outcome["values"]["install_caveat"] == "default_packages_undeclared"
+        || outcome["causes"]
+            .as_array()
+            .is_some_and(|links| links.iter().any(undeclared_in))
+}
+
 #[test]
 fn b12_t1_the_hot_path_applies_without_a_hold_or_a_restart() {
     let temp = TempDir::new().expect("tempdir");
@@ -544,6 +555,10 @@ fn b12_t1_the_hot_path_applies_without_a_hold_or_a_restart() {
     assert_eq!(exit, 0, "{line}");
     assert_eq!(line["runtime_restarted"], false);
     assert_eq!(line["added"]["start_paused"], true);
+    // Workflow #453 P3: on this path too the answer says which packages the entry was given.
+    let neither = json!({"startup_package": null, "recognition_package": null});
+    assert_eq!(line["added"]["default_packages"], neither, "{line}");
+    assert!(undeclared_in(&line["outcome"]), "{line}");
     assert_eq!(
         host.runtime.pause_of(ADDED).as_deref(),
         Some("instance.added")
@@ -621,6 +636,8 @@ fn b12_t1_the_hot_path_applies_without_a_hold_or_a_restart() {
     assert_eq!(added["start_paused"], json!(true), "{added}");
     assert_eq!(starting_paused(&config), [ADDED]);
     assert_eq!(line["added"]["start_paused"], json!(true), "{line}");
+    assert_eq!(line["added"]["default_packages"], neither, "{line}");
+    assert!(undeclared_in(&line["outcome"]), "{line}");
 
     // The replaced file kept byte for byte, no part left.
     let backup = line["backup"].as_str().expect("the kept file's path");

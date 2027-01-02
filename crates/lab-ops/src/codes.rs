@@ -983,6 +983,12 @@ actingcommand_contract::outcome_vocabulary! {
         // no device to (`count`, `names` their aliases), on which the Runtime schedules nothing. A note
         // of the operation's outcome.
         HandsetsUnbound => "handsets_unbound",
+        // Workflow #453 P3 (since 0.12.205; contracts/install-cli.md, "The packages its server
+        // declares"): `instance add` without `--like` took no startup package, no recognition
+        // package, or neither, because the game's bundle declares none for the server (`game`,
+        // `path` its `bundle.json`, `names` the entry's members left unwritten). A note of every
+        // answer that names the instance as added.
+        DefaultPackagesUndeclared => "default_packages_undeclared",
     }
 }
 

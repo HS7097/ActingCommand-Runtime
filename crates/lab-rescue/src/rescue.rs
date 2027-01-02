@@ -1698,6 +1698,13 @@ struct Adding {
     registered: bool,
     binding: Option<BindingChange>,
     moved: Option<Moved>,
+    /// Workflow #453 P3: what the answers that carry `record` note beside their outcome
+    /// (`instance_add::Added::notes`); none for `instance device`.
+    notes: Vec<Outcome>,
+    /// Workflow #453 P3 fix round 1: the packages the command took by itself, of which the answer speaks
+    /// when one of them is why the Runtime restarts or the candidate is refused
+    /// (`instance_add::DEFAULT_PACKAGE`); none with `--like` and for `instance device`.
+    default_packages: Option<instance_add::DefaultPackages>,
 }
 
 /// Since 0.12.201: what an `instance device` has beyond the [`Adding`] of its restart path: the record its
@@ -1750,6 +1757,8 @@ impl Adding {
             registered: false,
             binding,
             moved: None,
+            notes: added.notes(),
+            default_packages: added.default_packages.clone(),
         }
     }
 
@@ -1783,6 +1792,8 @@ impl Adding {
                 kept: (!changed.screen_kept.is_empty())
                     .then(|| instance_device::kept_answer(&json!(changed.screen_kept))),
             }),
+            notes: Vec::new(),
+            default_packages: None,
         }
     }
 
@@ -1980,7 +1991,7 @@ fn commit(
         .is_none_or(|adding| matches!(adding.binding, Some(BindingChange::Unbind)));
     let bindings = binding.and_then(|read| bindings_swap(read, unbinding));
     let part = bindings.as_ref().map(|swap| swap.part.as_path());
-    let candidate = config_swap::candidate(
+    let judged = config_swap::candidate(
         context.host,
         paths,
         loaded,
@@ -1988,7 +1999,24 @@ fn commit(
         commit.file,
         commit.sha,
         part,
-    )?;
+    );
+    let candidate = match judged {
+        Ok(candidate) => candidate,
+        // Workflow #453 P3 fix round 1: refused for the recognition package the command took by itself,
+        // the answer says that nobody named it and what to do.
+        Err(refusal) => {
+            let said = commit.adding.and_then(|adding| {
+                let packages = adding.default_packages.as_ref()?;
+                packages.refused_by_check(&adding.alias, &refusal)
+            });
+            let Some(said) = said else {
+                return Err(refusal);
+            };
+            let mut members = Map::new();
+            members.insert(instance_add::DEFAULT_PACKAGE.to_owned(), said);
+            return Ok(composite_exit(context, Vec::new(), refusal, members));
+        }
+    };
     let mut checked = json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256});
     // Since 0.12.205: check-config passes a file with a handset bound to nothing and notes it; the
     // step says so. As above, a file this cannot read has none: check-config has just read both.
@@ -2059,8 +2087,16 @@ fn commit(
                 }
             }
             instance_change::DryRun::Restart(refused) => {
-                let keys = instance_change::restart_result(&refused);
-                steps.push(step("dry_run", &refused, keys));
+                let mut result = instance_change::restart_result(&refused);
+                // Workflow #453 P3 fix round 1: the restart is for the recognition package the command
+                // took by itself, the first this Runtime would use: said beside the keys.
+                let packages = adding.default_packages.as_ref();
+                if let Some(said) =
+                    packages.and_then(|packages| packages.first_in_use(&refused, false))
+                {
+                    result[instance_add::DEFAULT_PACKAGE] = said;
+                }
+                steps.push(step("dry_run", &refused, result));
             }
         }
     }
@@ -2380,6 +2416,7 @@ fn commit(
             swapped
                 .members
                 .insert(adding.member.to_owned(), adding.record.clone());
+            swapped.outcome = plan::with_notes(swapped.outcome, &adding.notes);
         }
         return Ok(stopped(context, steps, swapped));
     }
@@ -2405,6 +2442,7 @@ fn commit(
                 add_next(&mut members, adding.pause_step(), pause_form(adding));
             }
             members.insert(adding.member.to_owned(), adding.record.clone());
+            let refusal = plan::with_notes(refusal, &adding.notes);
             return Ok(composite_exit(context, steps, refusal, members));
         }
     }
@@ -2421,7 +2459,10 @@ fn commit(
         done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
     let done = done.link(CauseRelation::Related, swapped.outcome.clone());
-    let done = noting_unbound(done, command, &noted);
+    let mut done = noting_unbound(done, command, &noted);
+    if let Some(adding) = commit.adding {
+        done = plan::with_notes(done, &adding.notes);
+    }
     let mut members = noted;
     members.insert(
         "backup".to_owned(),
@@ -2568,6 +2609,7 @@ fn hot(
         .alias(adding.alias.clone())
         .game(adding.game.clone())
         .link(CauseRelation::Related, applied.outcome.clone());
+    let done = plan::with_notes(done, &adding.notes);
     let mut members = Map::new();
     members.insert(
         "backup".to_owned(),
