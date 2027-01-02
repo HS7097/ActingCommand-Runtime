@@ -17102,6 +17102,7 @@
     "vision-ffi": "crates/vision-ffi",
     "ppocr-onnx-json-provider": "providers/ppocr-onnx-json",
     "actinglab-architecture": "tools/actinglab-architecture",
+    "ledger-stress": "tools/ledger-stress",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
     "live-view-surface": "crates/live-view-surface",

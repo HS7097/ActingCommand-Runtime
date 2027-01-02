@@ -187,11 +187,12 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 | --- | --- | --- | --- |
 | providers/ppocr-onnx-json | actingcommand-ppocr-onnx-json-provider | rlib | 由 actingd 链接的进程内 ONNX Runtime 视觉引擎：PP-OCR（`ppocr-ctc`）与 ONNX 分类（`onnx-classify`）模型，首次使用时从模型文件夹加载；不打包模型与运行时 DLL |
 
-### tools（2）
+### tools（3）
 
 | 路径 | 包 | 产物 | 职责 |
 | --- | --- | --- | --- |
 | tools/actinglab-architecture | actingcommand-actinglab-architecture | lib | 从源码推导的架构守卫；仅限开发，不链接进运行时二进制 |
+| tools/ledger-stress | actingcommand-ledger-stress | lib + bin `ledger-stress` | 在一份做了标记的隔离状态根副本上，一边让账本的后台检查照常跑，一边按固定速率写入合成记录，每秒记一行内存、读写、日志长度和延迟；别的目录一律拒绝；仅限开发，不进发布也不进安装 |
 | tools/outcome-guard | actingcommand-outcome-guard | lib + bin `outcome-guard` | `outcome-guard merge` 输出 `contracts/outcome-codes/` 下结果码分片合并后的码表（构建时嵌入的就是同一份内容，不提交进仓库）；`outcome-guard release` 是发版闸门 G10；仅限开发 |
 
 ## 设备与识别

@@ -187,11 +187,12 @@ The workspace declares 40 members, resolver `3`, a workspace-level edition of 20
 | --- | --- | --- | --- |
 | providers/ppocr-onnx-json | actingcommand-ppocr-onnx-json-provider | rlib | In-process ONNX Runtime vision engine linked by actingd: PP-OCR (`ppocr-ctc`) and ONNX classification (`onnx-classify`) models loaded from model folders on first use; ships no models or runtime DLLs |
 
-### tools (2)
+### tools (3)
 
 | Path | Package | Output | Responsibility |
 | --- | --- | --- | --- |
 | tools/actinglab-architecture | actingcommand-actinglab-architecture | lib | Source-derived architecture guards; development only, linked into no runtime binary |
+| tools/ledger-stress | actingcommand-ledger-stress | lib + bin `ledger-stress` | Writes synthetic records at a fixed rate into a marked, isolated copy of a state root while the ledger's background check runs, with a line a second of memory, reads and writes, log length and latency; refuses any other directory; development only, in no release and no installation |
 | tools/outcome-guard | actingcommand-outcome-guard | lib + bin `outcome-guard` | `outcome-guard merge` prints the merged result-code catalog of the fragments under `contracts/outcome-codes/` (the build embeds the same text; nothing commits it); `outcome-guard release` is the release gate G10; development only |
 
 ## Device and recognition

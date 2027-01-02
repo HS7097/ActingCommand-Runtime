@@ -399,12 +399,14 @@ jobs:
       # Workflow #479 ACIB-0: acib is left out of this cargo run, so its dependencies take no part
       # in the feature resolution of the Runtime and Tools executables; they are built exactly as
       # they were before acib joined the workspace. acib is built in a run of its own below.
+      # Workflow #285: the ledger stress tool is left out for the same reason, and because nothing of
+      # it is ever shipped; .github/workflows/ledger-stress-tool.yml builds it on demand.
       - name: Build Windows executables
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           & cargo build --locked --release --target x86_64-pc-windows-msvc `
-            --workspace --exclude actingcommand-ios-bridge `
+            --workspace --exclude actingcommand-ios-bridge --exclude actingcommand-ledger-stress `
             --bin actingcommand-actingd `
             --bin actingwatch `
             --bin actingcommand-mcp-entry-g2 `
