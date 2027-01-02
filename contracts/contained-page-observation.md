@@ -204,6 +204,18 @@ is then `rejected`. (DA-5ab's fix round 1 judged both against the package's base
   input; observe's `standby` is always `false`, so read `matched` and `state`
   there.
 
+## How many matches a layout left out
+
+Since 0.12.206, for each projected `repeated_anchor` layout that declares
+`instance_suppress_iou_milli` ([candidate-projection.md](candidate-projection.md), "Generation"),
+`observe` says how many anchor matches that left out of the candidates, 0 among them. Offline it is
+`candidate_suppression`, one `{layout_id, suppressed_instances}` a layout in declaration order, which
+Min keeps; with `--capture` it is the member `suppressed_instances` of the layout's
+`candidate_projection` row in `facts` (Min may leave the rows out, `--verbose` gives them), which the
+observation's diagnostic artifact holds too. Without such a layout neither answer has the member. An
+author who writes the value looks here whether it left a real object out: nothing else on a single
+screen says so.
+
 ## The brief
 
 #517 BRIEF: `observe --capture --brief` (MCP `ac_lab_observe` with `brief: true`) answers one short

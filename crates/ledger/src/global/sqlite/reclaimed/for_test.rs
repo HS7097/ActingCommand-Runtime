@@ -76,6 +76,25 @@ pub fn reclaim_for_test(
     transaction.commit().map_err(sql)
 }
 
+/// Names `sequence` as the last one whose fact records may have been reclaimed, in a ledger that is of
+/// format 3 already; which ones are gone is left to [`reclaim_for_test`].
+pub fn reclaim_facts_through_for_test(
+    database: &RuntimeDatabase,
+    sequence: u64,
+) -> GlobalLedgerResult<()> {
+    let changed = database
+        .connection(OPERATION)?
+        .execute(
+            "UPDATE ledger_reclaim_state SET facts_before_sequence=?1 WHERE singleton=1",
+            [encode(sequence)],
+        )
+        .map_err(sql)?;
+    if changed != 1 {
+        return Err(failure(LedgerCode::LedgerRecordMissing.code(), OPERATION));
+    }
+    Ok(())
+}
+
 fn remove(connection: &Connection, sequence: u64) -> GlobalLedgerResult<()> {
     for table in ["ledger_artifacts", "ledger_links", "ledger_frame_refs"] {
         connection

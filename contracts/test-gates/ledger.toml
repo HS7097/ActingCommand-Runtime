@@ -1326,6 +1326,17 @@ tests = [
 ]
 incident = ["#285 R2"]
 
+# Workflow #285 R9a, what was reclaimed of a run's records (0.12.206; contracts/ledger-observer.md section 11.12), on real formal roots, read by the run and beside the rows of a QueryRuns page that asks: each of the three states with its class, time and the count of what is gone, 0 of a class only marked and an earlier round's of one marked again, steps first, and the runs of the same page without a row say nothing; a page that does not ask is the same page without the member (a); a row no build writes is ledger_reclaimed_run_unreadable of its run alone, beside the class that reads, a table that cannot be read its failure's code in every run asked about, and every page is answered whole (b); on a ledger of format 2, which has no such table, nothing is said and a page that asks is byte for byte the one that does not (c); the statement seeks the table's key (d)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_a_a_run_is_answered_with_what_was_reclaimed_of_it_and_the_others_without",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_b_a_row_that_does_not_read_is_said_of_its_run_and_fails_no_read",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_c_a_ledger_of_format_2_is_not_read_for_what_it_does_not_have",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_d_the_statement_seeks_the_tables_key",
+]
+incident = ["#285 R9a"]
+
 # Workflow #468 S2a (contracts/ledger-observer.md section 11.9; no interface range moves, no configuration key): the run index's background fill on the Runtime's writer, at the scrub's rate, on a stepping clock of its own. An older root with many records and no run index is created after the head at the open, reading no record and saying nothing, and filled down to 1 with exactly each record's rows, one building and one complete line; the writer appends while the fill backfills and every batch commits and writes its rows; a fill closed half way goes on from its kept extent at the next start with no row twice; a gap an older build left is kept at the open without a line and filled up to the head; a batch whose index statement fails commits and is one stalled line with its code and operation for the stop, the fill's page fails too with one finding and is tried again after a wait that doubles, and once the fault is gone the gap is filled and the batches extend the extent; an untrusted extent is reset at the open with its line and filled back from the head; a record that fails its authentication stops the fill right before it with one non-fatal finding while the writer goes on; the close stops the fill inside its page, which is not written; the records looked at are exactly one page each page's pace and a new rate takes effect at the next page; every statement the fill adds passes the plan rule; a stall wakes the idle fill, whose gap page held while the writer appends moves the extent only to the head its snapshot saw, the lines being stalled, building, complete and the batches then extending the extent; a close whose writer is held in a commit while the fill waits for the shared connection ends at one bound and leaves the fill behind, which writes nothing; a stall is handed out only once its batch committed, not for an attempt whose commit failed; a read that fails in a record's authentication is tried again and stops no direction; a finding is said once per cause in each direction, again after that direction wrote a page
 [[gate]]
 coverage = "Y"
@@ -1541,6 +1552,15 @@ tests = [
     "actingcommand-ledger-stress::gate::summary::a_line_its_process_did_not_end_is_counted_and_any_other_is_refused",
 ]
 incident = []
+
+# Workflow #285 R3, the ledger's half (0.12.206; contracts/ledger-observer.md section 11.12): beside its writer a ledger says from which position on its facts can be told, nothing of one of format 2, the position its state names of one of format 3, 0 while it names none, and a state without its row is a failed read that is not fatal (a); and on which side of a position a record lies, a stored one by its sequence in both formats, a reclaimed one where only one side has reclaimed records, across segments too, unknown where both have some or where a row that cannot be trusted reaches to both, and a failed read, sequence_discontinuity and not fatal, where neither has any, for the record was lost (b)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r3::r3_a_a_ledger_says_from_which_position_on_its_facts_can_be_told",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r3::r3_b_a_record_lies_on_the_side_its_sequence_or_the_reclaimed_ones_tell",
+]
+incident = ["#285 R3"]
 
 # Workflow #285, ledger holds, the ledger's half (0.12.206; contracts/ledger-store.md, "Ledger holds", "A time's sequences"): the sequence a time stands at is found by halving, in a number of single reads that grows with the digits of the ledger's length only, and a span found so, widened, holds every record of its time although neighbouring times step back (a); the same on a formal root through the ledger's own call, before its first record and after its last (b); a run's first and last record and the application its records name are found by the run alone, and a run without records is none (c); each statement of these reads passes the plan rule: no scan, no time index (d)
 [[gate]]

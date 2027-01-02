@@ -67,6 +67,9 @@ pub(super) mod reclaimed;
 // Workflow #285 (ledger-store.md, "Ledger holds"): where a time stands among the records and where a
 // run's lie, by point reads.
 pub(super) mod point_read;
+// Workflow #285 R9a (ledger-observer.md §11.12): what was reclaimed of a run's records, for the readers
+// that show a run.
+pub(super) mod reclaimed_runs;
 // Workflow #468 S4a (global-ledger-query.md): a `QueryRuns` page chosen by the run index.
 mod query_runs;
 // #422 LN-7c Q (final-query.md §1): the frame cleaner's ledger query.
@@ -6562,8 +6565,21 @@ mod gate_285_m1;
 #[path = "sqlite/gate_285_r2.rs"]
 mod gate_285_r2;
 
+// Workflow #285 R3: from which position on the facts can be told in a ledger without some of its
+// records, and on which side of a position a record lies that may be gone.
+#[cfg(test)]
+#[path = "sqlite/gate_285_r3.rs"]
+mod gate_285_r3;
+
 // Workflow #285, ledger holds: where a time stands among the records (found by halving, times that
 // step back included) and where a run's records lie, and the plans of their statements.
 #[cfg(test)]
 #[path = "sqlite/gate_285_r6.rs"]
 mod gate_285_r6;
+
+// Workflow #285 R9a: what was reclaimed of a run's records, read by the run and beside a `QueryRuns`
+// row: the three states, a run without one, a row that does not read, a ledger of format 2, and the
+// statement's plan.
+#[cfg(test)]
+#[path = "sqlite/gate_285_r9a.rs"]
+mod gate_285_r9a;

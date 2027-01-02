@@ -2009,7 +2009,11 @@ vn, vn. The dispatched frame must be the step's page
 function, which the step of either mode calls), within the scan's `max_ms` and with no wait between
 captures; nothing is recorded, published or pressed. The answer, `ListReadingDryRun`, holds the
 list's declaration (the step, `fact_key`, `valid_for_ms`), the coverage viewports in order (each
-with its motion, frame, content offset, counts and the end check it read) and the list whole
+with its motion, frame, content offset, counts and the end check it read; since 0.12.206, over a
+layout that declares `instance_suppress_iou_milli`, also `suppressed_instances`, how many anchor
+matches of the viewport's frame that left out, 0 among them, which `package list-check` also prints
+without `--json`, one line a step; [candidate-projection.md](candidate-projection.md), "Generation")
+and the list whole
 (its rows and confidence) or its miss (`reading_problem` and `count`), whose warning
 (`contained_task_resource_reading_unresolved` with `reading_id`, `fact_key`, `reading_problem` and
 `count`) it gives as a run writes it; the list's byte bound (`list_bytes_exceeded`) is the host's

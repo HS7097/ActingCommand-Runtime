@@ -1431,13 +1431,17 @@ is read.
     the records and bytes reclaimed. The usage tally (§11.10) counts them too, so of a segment it has
     whole, what is still there is the tally less these; `reclaim-build` counts every segment whole.
   - `ledger_reclaimed_runs`: by run and class of its records, whether their reclaiming is `marked`,
-    `done` or `partial`, with how many records and when. The records are all of that class the run has
-    lost until then, whatever the state and their severity, and a run that lost none has no row.
-    `reclaim-build` writes `done` alone, at the moment it began.
+    `done` or `partial`, how many of them were taken out up to now whichever it is, and when the row was
+    last written. The records are all of that class the run has lost until then, whatever their
+    severity, and a run that lost none has no row. `reclaim-build` writes `done` alone, at the moment it
+    began.
   - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
     to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
-    one was made from. `facts_before_sequence` is the plan's watermark itself, the last sequence below
-    which, and at which, facts went: no one is added to it or taken from it.
+    one was made from. `facts_before_sequence` is the last sequence whose fact records
+    (`fact.published`, `fact.invalidated`) may have been reclaimed: of those through it the last
+    publication of each key and its last invalidation are sure to be there, every one after it is. NULL
+    when none was reclaimed. A reclaiming writes it in the transaction that takes the first of them out;
+    `reclaim-build` writes the plan's watermark itself, no one added to it or taken from it.
 - **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
   set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
   were never recorded. No row and no bit: damage.
@@ -1476,6 +1480,30 @@ is read.
   about how the retention records fit together.
 - Each of these members is left out of a receipt when there is nothing to say, so the receipts of a
   ledger with every record are what they were.
+- **What is said of a run** (R9a). The Lab's `runs`, `run show` and `run evidence` put `reclaimed` beside
+  what they read of a run that `ledger_reclaimed_runs` has a row of, and `QueryRuns` does in a row it is
+  asked it of ([runtime-interface.md](runtime-interface.md), "What was reclaimed of some runs"): each
+  class with its state, how many of its records were taken out up to now and when the row was last
+  written. A class is taken out in rounds, its warnings long after the rest: a new round makes it `marked`
+  again and keeps the count, and after `done` or `partial` records of the class may still be there.
+  Without it nothing of the run was reclaimed, and what it lacks was never recorded. A row that does not
+  read is said there, `ledger_reclaimed_run_unreadable`, and a table that cannot be read by its failure's
+  code; neither fails the answer. A ledger of format 2 is asked its format's number alone.
+- **The Lab asks it with a request of its own** (`ReclaimedRuns`), once the run is read, whatever format
+  the ledger has. Where that request itself fails, the answer has one member more: each run asked about
+  gets a `reclaimed` with the failure's code as its `unread_code` and no class. This can happen on a
+  ledger of format 2 too, as while the Runtime stops; the rest of the answer is whole. A connection that
+  ends at the request is such a failure (`runtime_operation_unsupported`) where the manifest declares
+  `runtime-client` 58 or later; where it cannot be learnt what the Runtime declares, it is a Runtime that
+  does not know the request and has nothing to say.
+- **The facts at an earlier position** (Workflow #285 R3) are told from the position
+  `facts_before_sequence` names on, and refused before it; how is in
+  [instance-fact-store.md](instance-fact-store.md), "History without some records".
+- **What no reclaiming may take for them**, however old it is: the `fact.invalidated` that a tombstone
+  of the State names (`projection_entries`, namespace `fact.tombstone.v1`), which the fact store reads
+  wherever it meets the tombstone, at a start and at a publication too, and stops the Runtime without;
+  and an input's result (`input.committed`, `input.failed`), for the input boundaries are made of all
+  of them.
 - **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
   their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 
@@ -2347,6 +2375,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_table_deferred` | warning | no | `operation`, `check_table`, `count`, `limit_count`, `check_tables_left` | A table put off in a row (§15), 0.12.205 |
 | `ledger_check_estimate_failed` | warning | no | `operation`, `check_table`, the cause linked | The estimate before a table (§15), 0.12.205 |
 | `ledger_reclaimed_unreadable` | warning | no | `operation`, `ledger_sequence`, `count` | Reclaimed records (§11.12), 0.12.206 |
+| `ledger_reclaimed_run_unreadable` | warning (never a record: the `unread_code` of a run's `reclaimed`) | no | | Reclaimed records (§11.12), 0.12.206 |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

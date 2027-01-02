@@ -16,6 +16,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+// Since 0.12.206: the suppression of a layout's instance rectangles, over this module's tasks.
+#[path = "gate_instance_suppress.rs"]
+mod gate_instance_suppress;
+
 // The pointer of the member in the task's one layout.
 const MEMBER_POINTER: &str = "/candidate_layouts/0/provider_evaluations";
 

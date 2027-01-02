@@ -48,11 +48,11 @@ use std::collections::BTreeMap;
 /// - `ledger_reclaimed_counts`: what those records were and how many bytes they took, as the usage
 ///   tally counts them.
 /// - `ledger_reclaimed_runs`: by run and class of its records, how far their reclaiming is.
-/// - `ledger_reclaim_state`: what the reclaiming goes by; `generation` counts the changes.
-///   `facts_before_sequence` is the plan's fact watermark itself, the last position whose facts can
-///   still be restored, that position included, as `contracts/ledger-observer.md` §11.12 says it: of
-///   the facts through it the last publication of each key and its last invalidation stay, and none
-///   after it goes.
+/// - `ledger_reclaim_state`: what the reclaiming goes by; `generation` counts the changes, and
+///   `facts_before_sequence` is the last sequence whose fact records may have been reclaimed
+///   (Workflow #285 R3, `point_read::facts_kept_from`; NULL when none was): the plan's fact watermark
+///   itself, as `contracts/ledger-observer.md` §11.12 says it. Of the facts through it the last
+///   publication of each key and its last invalidation stay, and none after it goes.
 const SCHEMA: &str = "CREATE TABLE ledger_reclaimed (
     segment INTEGER PRIMARY KEY CHECK (segment >= 0),
     bits BLOB NOT NULL,
@@ -274,6 +274,19 @@ fn all_set(bits: &[u8], low: u64, high: u64) -> bool {
         && bits[first + 1..last].iter().all(|byte| *byte == 0xff)
 }
 
+/// Whether any bit from `low` through `high` of a segment's is set.
+fn any_set(bits: &[u8], low: u64, high: u64) -> bool {
+    let (first, last) = ((low / 8) as usize, (high / 8) as usize);
+    let from = 0xff_u8 << (low % 8);
+    let to = 0xff_u8 >> (7 - high % 8);
+    if first == last {
+        return bits[first] & from & to != 0;
+    }
+    bits[first] & from != 0
+        || bits[last] & to != 0
+        || bits[first + 1..last].iter().any(|byte| *byte != 0)
+}
+
 /// The segment of a row of `READ_SEGMENTS`.
 fn segment_number(row: &[SqlValue]) -> GlobalLedgerResult<u64> {
     let segment = match row.first() {
@@ -426,6 +439,30 @@ impl<'a> Reclaimed<'a> {
             }
         }
         Ok(true)
+    }
+
+    /// Workflow #285 R3: whether a sequence of `from..=through` is recorded as reclaimed or lies in a
+    /// segment nothing is known of, whatever rows the range has: in a ledger of format 2 none is.
+    pub(super) fn any(&mut self, (from, through): (u64, u64)) -> GlobalLedgerResult<bool> {
+        if from > through || !self.kept()? {
+            return Ok(false);
+        }
+        for segment in segment_of(from)..=segment_of(through) {
+            let first = first_of(segment);
+            let (low, high) = (
+                from.max(first) - first,
+                through.min(last_of(segment)) - first,
+            );
+            let found = match self.row(segment)? {
+                Some(Stored::Bits { bits, .. }) => any_set(bits, low, high),
+                Some(Stored::Unreadable(_)) => true,
+                Some(Stored::Nothing) | None => false,
+            };
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Every sequence of `range`, none of which has its row, is [`Self::recorded`]; otherwise

@@ -193,6 +193,11 @@ actingcommand_contract::outcome_codes! {
         /// records, and `limit_count` at least have to. `ledger_sequence` is the start line, from which
         /// on everything stays. Nothing was written.
         LedgerReclaimShortfall => "ledger_reclaim_shortfall": error / none,
+        /// Warning (since 0.12.206, Workflow #285 R9a, `contracts/ledger-observer.md` §11.12). A row
+        /// that says what was reclaimed of one run's records does not read, so the run's answer cannot
+        /// say whether a step it lacks, or what one recognized, was reclaimed or never recorded. Only
+        /// ever the `unread_code` of that answer, never a record.
+        LedgerReclaimedRunUnreadable => "ledger_reclaimed_run_unreadable": warning / none,
         LedgerRecordMismatch => "ledger_record_mismatch": error / none,
         LedgerRecordMissing => "ledger_record_missing": error / none,
         LedgerRecordRejected => "ledger_record_rejected": error / none,
@@ -577,8 +582,8 @@ actingcommand_contract::outcome_locations! {
         LedgerReclaimBuild => "ledger_reclaim_build",
         /// Workflow #285 R4: comparing a database written anew with the one it was made from.
         LedgerReclaimCompare => "ledger_reclaim_compare",
-        /// Workflow #285 (since 0.12.206): where a time stands among the ledger's records, or where a
-        /// run's records lie, by point reads on a read-only connection.
+        /// Workflow #285 (since 0.12.206): where a time stands among the ledger's records, where a
+        /// run's records lie, or what was reclaimed of them, by point reads on a read-only connection.
         LedgerPointRead => "ledger_point_read",
         ListSegments => "list_segments",
         LocateReadOnlyCorruptTail => "locate_read_only_corrupt_tail",

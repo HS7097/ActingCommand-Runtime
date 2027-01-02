@@ -404,6 +404,10 @@ bound it is given, `query_runs_window_too_wide` (`rows=`, `limit=` in its
 detail), before any row is read into memory; the Runtime gives
 `MAX_QUERY_RUNS_WINDOW_INDEX_ROWS` (245 760). A page the index cannot answer
 counts none.
+Workflow #285 R9a (since 0.12.206; `runtime-client` 58): with `with_reclaimed` a
+row also has `reclaimed`, what was taken out of the ledger of its run's records
+([runtime-interface.md](runtime-interface.md), "What was reclaimed of some runs"),
+and no such member when nothing was; a request without it is answered as before.
 Workflow #468 S4c (the coordinator's ruling of 12-20; no interface revision
 moves): a page with `task_prefix` or `package_prefix` on an index whose extent
 starts at 1 chooses how it finds its runs by what it reads. In the same

@@ -20,6 +20,9 @@
 //! reads on until it holds `limit` rows (the coordinator's ruling of 12-20 on the review, the
 //! first): one with fewer has read the window through or is `incomplete`, and only a caller's
 //! budget cuts it further (`truncated`).
+//!
+//! Workflow #285 R9a (since 0.12.206): a row of a run some of whose records were reclaimed says so, in
+//! `reclaimed` (the module `reclaimed`); every other row is as before, byte for byte.
 
 use crate::budget::{self, Budget};
 use crate::cli_line;
@@ -28,6 +31,7 @@ use crate::diagnose::{Clock, SystemClock};
 use crate::front::Connection;
 use crate::instance_selector::{self, SelectorMiss};
 use crate::run_index::{self, First, Later};
+use crate::{reclaimed, run_show};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     InstanceId, MAX_QUERY_RUNS_PACKAGE_PREFIX_BYTES, MAX_QUERY_RUNS_ROWS,
@@ -608,6 +612,8 @@ pub fn read_with_clock(
         dispatch: request.dispatch,
         task_prefix: request.task_prefix.clone(),
         package_prefix: request.package_prefix.clone(),
+        // Workflow #285 R9a: asked once the page is whole, of either way's rows alike.
+        with_reclaimed: false,
     };
     let reading = match &resumed {
         None => match run_index::first_page(client, asked.clone()).map_err(Failure::Runtime)? {
@@ -668,10 +674,21 @@ pub fn read_with_clock(
     if status.is_none() && !page.runs.is_empty() {
         status = Some(client.status().map_err(Failure::Runtime)?);
     }
+    // Workflow #285 R9a: what was reclaimed of the runs that ended, beside their rows.
+    let ended = page
+        .runs
+        .iter()
+        .filter(|run| !run_show::may_change(&run.status))
+        .filter_map(|run| run.status.run_id);
+    let reclaimed = reclaimed::read(client, ended);
     let rows = page
         .runs
         .iter()
-        .map(|run| (row(run, status.as_ref()), run.order_sequence))
+        .map(|run| {
+            let mut row = row(run, status.as_ref());
+            reclaimed.insert(&mut row, run.status.run_id);
+            (row, run.order_sequence)
+        })
         .collect();
     // Where this page started. Workflow #468 S5: the index's first page from just above its newest
     // row, the place a cursor of the index can name that lists that row first.
