@@ -306,7 +306,8 @@ nothing**: it writes a plan for the owner to decide by. It has no time limit, sa
 stderr as `--structure` does, and the first Ctrl+C stops it (`maintenance_check_interrupted`, none of its
 files written).
 
-**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`.
+**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`, but an
+`out_dir` that is the state root, lies in it or holds it is `maintenance_paths_overlap`.
 
 | Member | |
 |---|---|
@@ -393,7 +394,8 @@ a stopped root, or a marked copy, as `reclaim-plan` does, and a running Runtime'
 no time limit, says at every `progress_interval_ms` how far it is, and the first Ctrl+C stops it
 (`maintenance_check_interrupted`).
 
-**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`.
+**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`, but an
+`out_dir` or `temp_dir` that is the state root, lies in it or holds it is `maintenance_paths_overlap`.
 
 | Member | |
 |---|---|

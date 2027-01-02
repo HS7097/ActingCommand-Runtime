@@ -19338,7 +19338,7 @@
       "since": "0.12.206",
       "description": "The Runtime answered what was reclaimed of the records of the runs asked about, that is taken out of the ledger because their look-back is over, recording nothing.",
       "common_causes": "A client that shows runs asked whether what they lack was taken out or never recorded.",
-      "handling": "No action is needed. A run that is not in the answer lost nothing so. Where a run has an unread_code, whether a class it does not name was taken out is not known."
+      "handling": "No action is needed. Nothing was reclaimed of a run that is not in the answer: what it lacks was never recorded. Where a run has an unread_code, whether a class it does not name was taken out is not known."
     }
   },
   "locations": {

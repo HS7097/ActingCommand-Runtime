@@ -1480,8 +1480,8 @@ is read.
 - **An unreadable row** of `ledger_reclaimed` (its form, its length, its tag or its count is wrong)
   leaves its segment unknown: a record missing there is not reported, for nothing tells the two kinds
   apart. It stops no start and no reader. Each pass of the scrub says it once, as
-  `ledger_reclaimed_unreadable` (warning), a record and the line `actingd:
-  ledger_reclaimed_unreadable table=ledger_reclaimed segment=<n> check=<…> first_sequence=<…>
+  `ledger_reclaimed_segment_unreadable` (warning), a record and the line `actingd:
+  ledger_reclaimed_segment_unreadable table=ledger_reclaimed segment=<n> check=<…> first_sequence=<…>
   last_sequence=<…>`. An offline read that passes over such a segment says how many there are:
   `"reclaimed_unreadable_segments": <n>` in the `ledger` of `verify`'s receipt, with and without
   `--full`, and in `actingledger`'s `open` report and export. A read of a page, a range or one event
@@ -2405,7 +2405,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_table_not_begun` | info | no | `operation`, `check_table`, `check_read_bytes`, `check_read_ms`, `actual_bytes`, `wal_bytes_per_second`, `expected_bytes`, `limit_bytes`; the scrub's progress as in `ledger_check_progress` | The estimate before a table (§15), 0.12.205 |
 | `ledger_check_table_deferred` | warning | no | `operation`, `check_table`, `count`, `limit_count`, `check_tables_left` | A table put off in a row (§15), 0.12.205 |
 | `ledger_check_estimate_failed` | warning | no | `operation`, `check_table`, the cause linked | The estimate before a table (§15), 0.12.205 |
-| `ledger_reclaimed_unreadable` | warning | no | `operation`, `ledger_sequence`, `count` | Reclaimed records (§11.12), 0.12.206 |
+| `ledger_reclaimed_segment_unreadable` | warning | no | `operation`, `ledger_sequence`, `count` | Reclaimed records (§11.12), 0.12.206 |
 | `ledger_reclaimed_run_unreadable` | warning (never a record: the `unread_code` of a run's `reclaimed`) | no | | Reclaimed records (§11.12), 0.12.206 |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
