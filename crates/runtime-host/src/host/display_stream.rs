@@ -761,6 +761,10 @@ impl HostShared {
         } else {
             first
         };
+        // Since 0.12.205 (`emulator_status.rs`): a status that denies Android for an old launch error is
+        // as ADB last answered for it.
+        let running = state.running()
+            || (state.started_despite_launch_error() && self.contradicted_status_runs(alias)?);
         // An absent or unsettled name cannot prove identity. It does not erase a definite
         // stop or a conflicting port in the effective (possibly second) status.
         Ok(match state.adb_port {
@@ -768,7 +772,7 @@ impl HostShared {
             _ if !state.process_started => TargetReading::Stopped,
             Some(port)
                 if port != 0
-                    && state.running()
+                    && running
                     && state.instance_name.as_deref() == Some(binding.instance_name()) =>
             {
                 TargetReading::Same

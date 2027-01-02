@@ -238,7 +238,9 @@ held, for `emulator_name_mismatch` (the `alias`, the number, the name of its own
   the instance only when the immediate second read agrees. A second read of the expected name ends
   the doubt. Otherwise a different name followed by a failed, unnamed or third answer refuses this
   attempt alone: no new hold, and no task failure streak. With no name at all, a run may proceed
-  unless already held; a watch start needs a name. One `emulator_state_read_failed` per streak
+  unless already held; a watch start needs a name, and so does (since 0.12.205) a start that came up
+  after the tool had given its launch up ([emulator-control.md](emulator-control.md), "A status that
+  contradicts itself"): refused, it binds and asks no port. One `emulator_state_read_failed` per streak
   records the read problem. A confirmation of a state read replaces the entire first state: a
   port, running indication or readiness from an answer naming another emulator is never reused.
   The startup package, application-restart rung and idle close check before any foreground or ADB

@@ -1615,6 +1615,41 @@ impl ExecutionBackendEntry {
             .map(|_| ())
     }
 
+    /// Since 0.12.205: the same probe of a discovery-bound entry at `adb_port`, the port the vendor's
+    /// tool reports for its emulator, on the entry's own host and adb, whether the entry is bound to
+    /// that port, to another or to none. The entry is not changed.
+    fn probe_reported_adb_until(
+        &self,
+        adb_port: u16,
+        deadline: std::time::Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        let application_target = {
+            let endpoint = self.endpoint();
+            if endpoint.state.discovered_binding().is_none() {
+                return Err(DeviceError::fatal(
+                    "reported ADB port probe unavailable: the instance was registered explicitly, without MuMuManager discovery",
+                )
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    HostLocation::EmulatorControlBinding,
+                )
+                .with_diagnostic_context(
+                    "execution_backend_registry",
+                    HostLocation::ProbeAdbBaseline,
+                    DeviceErrorSensitivity::Sensitive,
+                ));
+            }
+            DeviceTarget {
+                port: adb_port,
+                ..endpoint.application_target.clone()
+            }
+        };
+        Adb::new(self.application_adb.clone())
+            .ensure_device_until(&application_target.adb_arg(), true, deadline, stopped)
+            .map(|_| ())
+    }
+
     /// The ADB baseline query of the application in front (the switch before a run, the idle
     /// check, an external step, `ForegroundView`; no input since 0.12.185): same bound-endpoint
     /// guard as `control_application`, then one read-only `dumpsys` query; only a failed query
@@ -2921,6 +2956,24 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         }
     }
 
+    fn probe_reported_adb_until(
+        &self,
+        instance_alias: &str,
+        adb_port: u16,
+        deadline: std::time::Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => {
+                entry.probe_reported_adb_until(adb_port, deadline, stopped)
+            }
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::fatal(
+                "a fixture simulation instance has no emulator whose ADB port could be probed",
+            )),
+        }
+    }
+
     fn observe_ios_orientation(
         &self,
         instance_alias: &str,
@@ -3192,6 +3245,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
                 .instances
                 .into_iter()
                 .map(|instance| ProviderDiscoveredInstance {
+                    denied_although_started: instance.denied_although_started(),
                     instance_index: instance.instance_index,
                     instance_name: instance.instance_name,
                     adb_host: instance.adb_host,

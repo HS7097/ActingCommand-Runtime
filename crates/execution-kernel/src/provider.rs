@@ -2083,6 +2083,10 @@ pub struct ProviderDiscoveredInstance {
     /// Present while `running`; otherwise only when reported.
     pub adb_port: Option<u16>,
     pub running: bool,
+    /// Since 0.12.205: the vendor's tool denies that Android started although its own state says that
+    /// the start finished and gives an ADB port
+    /// (`actingcommand_device::DiscoveredMumuInstance::denied_although_started`); `running` is false.
+    pub denied_although_started: bool,
     pub android_version: Option<String>,
 }
 
@@ -2367,12 +2371,37 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
-    /// Since 0.12.200: the name the emulator under the instance's number has now, from one
-    /// [`Self::read_instance_state`], for a caller that needs nothing else of it; `None` when the
-    /// answer names none.
-    fn read_instance_name(&self, instance_alias: &str) -> DeviceResult<Option<String>> {
+    /// Since 0.12.200: which emulator is under the instance's number now, by the name in the answer
+    /// (`None` when it names none), from one [`Self::read_instance_state`] made for that alone;
+    /// since 0.12.205 the whole answer, which a start also asks whether that emulator is up.
+    fn read_instance_identity(&self, instance_alias: &str) -> DeviceResult<InstanceState> {
         self.read_instance_state(instance_alias)
-            .map(|state| state.instance_name)
+    }
+
+    /// Since 0.12.205 (`contracts/emulator-control.md`, "A status that contradicts itself"): one ADB
+    /// probe of a discovery-bound instance at `adb_port`, the port its vendor's tool reports, whether
+    /// or not the instance is bound to it: [`Self::probe_adb_baseline_until`]'s `ensure_device`, by
+    /// the same deadline and stop. `Ok` means adbd answered there. Binds nothing and opens no device
+    /// session. Providers without an instance-control surface keep this typed refusal.
+    fn probe_reported_adb_until(
+        &self,
+        _instance_alias: &str,
+        _adb_port: u16,
+        _deadline: std::time::Instant,
+        _stopped: &dyn Fn() -> bool,
+    ) -> DeviceResult<()> {
+        Err(
+            DeviceError::fatal("reported ADB port probe unsupported by this provider")
+                .with_diagnostic(
+                    DeviceErrorCategory::Protocol,
+                    ExecutionKernelLocation::EmulatorControlSupport,
+                )
+                .with_diagnostic_context(
+                    "execution_backend_provider",
+                    ContractLocation::ReadInstanceState,
+                    DeviceErrorSensitivity::Sensitive,
+                ),
+        )
     }
 
     /// Completes or reverts the discovery binding of an instance after emulator control:

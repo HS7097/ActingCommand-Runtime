@@ -1729,6 +1729,10 @@
       "type": "vocab:device_process_presence",
       "description": "Whether a vendor device process of the emulator instance was still running when the Stop's process listing last looked."
     },
+    "launch_error_code": {
+      "type": "integer",
+      "description": "The launch error the vendor's emulator tool carries for the instance, by the tool's own code (contracts/emulator-control.md \"Tool dispatch, timeouts and wait criteria\" and \"A status that contradicts itself\", since 0.12.205). Left out when it carries none."
+    },
     "capture_open_cause": {
       "type": "vocab:capture_open_cause",
       "description": "Why opening an instance's capture backend failed, as far as the backend can tell (#411 A50)."

@@ -91,6 +91,10 @@
 //!   no recognition: the instance is held, its session closed and its endpoint returned to pending once
 //!   it is free. The poll that reads the name again ends the hold, and restarts or recognizes as for
 //!   any instance.
+//! - **A status that contradicts itself** (since 0.12.205; `emulator_status.rs`). Of the instance's own
+//!   emulator, a poll's answer that denies Android for an old launch error while the tool's own state
+//!   says the start finished is settled by one ADB probe before it becomes the reading: answered, the
+//!   emulator is on, and a pending endpoint is recognized as above.
 //! - **Codes (#420 S4).** The watch's own codes are the state change and the used-up bound; the
 //!   read failure, the restart's enqueue, a skip for a pause and a failed thread spawn are
 //!   existing codes (`emulator_state_read_failed`, `emulator_autostart_queued`,
@@ -139,6 +143,9 @@ pub(super) struct EmulatorWatch {
     /// Since 0.12.200: the instances whose last answered read did not tell which emulator is under
     /// their number (`emulator_name.rs`; reported once per streak).
     unnamed: BTreeSet<InstanceId>,
+    /// Since 0.12.205: the instances whose status contradicts itself (`emulator_status.rs`; reported
+    /// once per stretch and answer), and whether ADB answered when last asked.
+    contradicted: BTreeMap<InstanceId, bool>,
     /// Test only: the polls finished so far.
     #[cfg(test)]
     polls: u64,
@@ -274,6 +281,32 @@ impl EmulatorWatch {
             .retain(|(instance, _), _| *instance != instance_id);
         self.unreadable.remove(&instance_id);
         self.unnamed.remove(&instance_id);
+        self.contradicted.remove(&instance_id);
+    }
+
+    /// Since 0.12.205: the status of `instance_id` contradicts itself and ADB answered (`running`) or
+    /// did not; whether that is new since the stretch began or since ADB's last answer.
+    pub(super) fn note_contradicted(&mut self, instance_id: InstanceId, running: bool) -> bool {
+        self.contradicted.insert(instance_id, running) != Some(running)
+    }
+
+    /// Since 0.12.205: the status of `instance_id` does not contradict itself.
+    pub(super) fn note_uncontradicted(&mut self, instance_id: InstanceId) {
+        self.contradicted.remove(&instance_id);
+    }
+
+    /// Since 0.12.205: whether the status of `instance_id` contradicts itself and ADB answered.
+    pub(super) fn contradicted_running(&self, instance_id: InstanceId) -> bool {
+        self.contradicted.get(&instance_id) == Some(&true)
+    }
+
+    /// Since 0.12.205: every instance [`Self::contradicted_running`] is true of.
+    pub(super) fn contradicted_instances_running(&self) -> BTreeSet<InstanceId> {
+        self.contradicted
+            .iter()
+            .filter(|(_, running)| **running)
+            .map(|(instance_id, _)| *instance_id)
+            .collect()
     }
 
     /// Since 0.12.200: a read of the number of `instance_id` failed, whoever made it; whether it is the
@@ -785,7 +818,11 @@ impl HostShared {
         // is under the number. Another one there gets no reading, no restart and no recognition; the
         // instance is held, and what it still has open is closed once it is free.
         match self.judge_emulator_state(instance_id, alias, &mut state)? {
-            EmulatorNameVerdict::Its => {}
+            // Since 0.12.205 (`emulator_status.rs`): only now, its own, is it asked whether it is on
+            // where the tool contradicts itself.
+            EmulatorNameVerdict::Its => {
+                self.settle_emulator_status(instance_id, alias, &mut state)?;
+            }
             EmulatorNameVerdict::Unread(_) | EmulatorNameVerdict::Unsettled(_) => {
                 // An uncertain name grants nothing, but a conflicting port still rules out
                 // continuing to serve video from the old endpoint.
@@ -1001,7 +1038,10 @@ impl HostShared {
     }
 
     /// The links of the watch's records: the instance under fresh system links.
-    fn emulator_watch_links(&self, instance_id: InstanceId) -> RuntimeHostResult<EventLinksDraft> {
+    pub(super) fn emulator_watch_links(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<EventLinksDraft> {
         Ok(self
             .events
             .system_links()?

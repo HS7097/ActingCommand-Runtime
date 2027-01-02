@@ -413,7 +413,7 @@ fn commands(state: &FakeState) -> Vec<EmulatorCall> {
 }
 
 /// Everything that can reach the endpoint, including probes before any backend opens.
-fn touched(state: &FakeState) -> [usize; 6] {
+pub(super) fn touched(state: &FakeState) -> [usize; 6] {
     [
         &state.open_count,
         &state.capture_open_count,

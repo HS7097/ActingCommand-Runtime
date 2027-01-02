@@ -208,6 +208,8 @@ mod emulator_name;
 // #503 MEM-R (register §1.561): below the start gate's reserve, the Runtime stops an emulator that
 // runs nothing, one at a time, and says so.
 mod emulator_relief;
+// Since 0.12.205: a status that denies Android for a launch error while the start finished: ADB decides.
+mod emulator_status;
 // emu-watch (Alice's ruling 35): the Runtime polls its emulators and starts a configured one it
 // finds stopped, within a bound.
 mod emulator_watch;

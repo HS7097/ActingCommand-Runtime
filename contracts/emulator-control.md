@@ -116,13 +116,19 @@ before). After `stop` nothing reopens it; it opens on its next use.
   = 10 s, through the lax reader `read_instance_state` (`InstanceState`): the flat and the map
   shape are both accepted, `adb_port` and `player_state` may be absent (a stopped instance
   has neither), the booleans and a consistent `index` are required, `launch_err_code` /
-  `launch_err_msg` default to `0` / empty when absent. A poll whose 10 s bound expires
+  `launch_err_msg` default to `0` / empty when absent. The answer has a second member for an error,
+  `error_code` (both 0 while nothing is wrong); which of the two carries the tool's launch time-out
+  (below) was not observed, so since 0.12.205 either one does, and it is the `launch_err_code` of this
+  contract; any other `error_code` is not read. A poll whose 10 s bound expires
   (`mumu_manager_timeout`, observed while stopping) is no observation yet: the loop keeps
   polling until the action deadline. Only an envelope with `errcode != 0`
   (`mumu_manager_errcode` / `_entry` / `_exit`), a shape or other typed reader failure
-  (`_shape`, `_decode`, `_json`, `_output_bound`, `_run`) or `launch_err_code != 0` ends the
-  wait early.
-- Success: `start` when `is_process_started && is_android_started && adb_port != 0`; `stop`
+  (`_shape`, `_decode`, `_json`, `_output_bound`, `_run`) or, during a `start`, a
+  `launch_err_code` other than 0 and the tool's own launch time-out (below) ends the wait early.
+- Success: `start` when `is_process_started && is_android_started && adb_port != 0`, or (since
+  0.12.205) when the answer contradicts itself as "A status that contradicts itself" says: the
+  outcome then carries the tool's `launch_err_code`, and the host confirms the emulator by its name
+  and then by ADB before the start counts as done; `stop`
   when `!is_process_started` and no vendor device process of the instance is left (below).
   Default waits `MUMU_MANAGER_STATE_WAIT_START` = 120 s and `MUMU_MANAGER_STATE_WAIT_STOP` =
   120 s (raised from 60 s: `info` may not answer for more than 30 s while the instance is
@@ -139,9 +145,19 @@ before). After `stop` nothing reopens it; it opens on its next use.
   `device_process_present` (`false`, or `unknown`); a failed stop carries `true` when its last
   listing still showed the device process, `unknown` otherwise. A stop's worst case is 60 s
   (`control`) + 120 s (wait) + 10 s (last poll) + 10 s (last listing) = 200 s.
-- Failure: `launch_err_code != 0` (`mumu_manager_launch_error`, carrying `launch_err_msg` in the
-  summary) at once, or the deadline (`mumu_manager_wait_timeout`, carrying the last observed
+- Failure: a `start`'s `launch_err_code != 0` (`mumu_manager_launch_error`, carrying
+  `launch_err_msg` in the summary) at once, or the deadline (`mumu_manager_wait_timeout`, carrying
+  the last observed
   state, or `no observation` when no poll answered, and the counts of expired and failed polls).
+  Since 0.12.205 the code the tool notes when a launch passes the tool's own bound of about 30 s
+  (-30105, in `launch_err_code` or `error_code`) does not end the wait, since the virtual machine goes
+  on coming up: the start waits on to
+  its one deadline, which leaves it about 90 s after that bound, and sends no second launch. An
+  instance that has not come up by then, its last answer still carrying the code, fails
+  `mumu_manager_launch_error` there, with the whole time waited. A `stop` reads no
+  `launch_err_code`: its answers still carry the one of the launch before it, and only the instance
+  being gone confirms it (before 0.12.205 such a stop failed `mumu_manager_launch_error` although the
+  tool had stopped the instance).
   EMU-BIND A (since 0.12.28): during a Start's wait a poll that `info` refuses (a non-zero exit,
   an errcode envelope, a shape error or another typed stage) is no observation yet, as an expired
   poll is, and the wait goes on to its deadline, which then carries the last refusal's text; the
@@ -152,8 +168,56 @@ before). After `stop` nothing reopens it; it opens on its next use.
   text (its exit status, stdout and stderr) after the control command's output in the summary,
   which the failure record links as `foreign_mumu_manager_error`; `exit_code` stays the control
   command's.
-- `player_state` is undocumented: it is recorded opaquely and never branched on.
+- `player_state` is undocumented: it is recorded opaquely and never branched on, but for its
+  `start_finished` in a status that contradicts itself (below), where ADB decides.
 - The hidden `api` subcommand is never dispatched.
+
+## A status that contradicts itself (since 0.12.205)
+
+Observed on a production host: a launch took longer than the vendor tool's own bound (opening the
+system disk the instances of one Android version share was slow). The tool noted its launch time-out
+and left the virtual machine alone, which came up half a minute later. From then on `info` carried
+that `launch_err_code` and answered `is_android_started: false`, while the same answer gave the ADB
+port and `player_state` `start_finished`, until the instance was next shut down. Taken at its word the
+instance was off: bound to nothing, given no work, and not restarted either, since its process ran.
+
+- **The answer.** `is_process_started`, not `is_android_started`, `launch_err_code != 0` (or the tool's
+  launch time-out in `error_code`), an `adb_port` and `player_state` `start_finished`, all five. The
+  answer for one index has each of these members, and `start_finished` is what an instance that runs as
+  it should carries. Every other answer is read as it stands and costs nothing more; one that says
+  Android started is taken so whatever else it carries.
+- **The name first.** Only an answer found to be of the instance's own emulator
+  ([provider-startup.md](provider-startup.md), "The emulator under a number") is settled. One without a
+  name, with an unsettled one or of another emulator is handled as that section says, and no port it
+  gives is bound or asked for anything; the answer a start ended with is no exception (below).
+- **ADB decides.** One probe (`ensure_device`, as the ADB baseline's, at most 5 s) at the reported port,
+  bound or not, through the instance's own adb. Answered, the emulator is running; silent, it is as the
+  tool says. An adb child the probe leaves unconfirmed fences the instance, as every ADB check's does.
+  No other device is connected to or asked.
+- **Where.** Every read that decides whether the emulator is on: the watch's polls, a self-check's first
+  read, the last read of a watch, recognition or idle wake claim, the read after a failed control, and the read
+  of the name just before a start. That last one, answered, sends no launch: the emulator is up, and the
+  start goes on as one that ended (binding, ADB baseline, preparation, startup package), its
+  `command.validated` with effect `not_performed`. So does the configured start at a daemon start, whose
+  discovery read the instance as stopped. A console's window and an on-demand discovery's reading ask
+  nothing of their own and go by ADB's last answer to one of these; both need the name too, and the
+  discovery reads the denial from `player_state` and the port alone, the launch error being known from
+  the read ADB was asked for.
+- **A start that came up late** needs its name: an answer without one, or of another emulator, binds and
+  asks nothing and ends the start as refused, `emulator_state_read_failed` or, the instance held,
+  `emulator_control_unavailable`, its effect `indeterminate`. The emulator is left running, and a later
+  poll that names it as the instance's own recognizes it. Named, its reported port is bound, and its ADB
+  baseline wait ("Cold start") lasts at least what the start's own wait had left. ADB silent to its end,
+  the start fails
+  `emulator_control_adb_not_ready` with the tool's code as `launch_error_code` and the whole time
+  waited as `elapsed_ms`. An `emulator_control_failed` for a launch error carries `launch_error_code` too.
+- **Recorded** as `emulator_status_contradictory` (warning; `alias`, `launch_error_code`, `adb_port`,
+  `running` whether ADB answered, and ADB's failure as the cause when it did not): a
+  `device_state_observed` record under the instance and a report line, once for as long as the tool goes
+  on so and ADB's answer stays the same. An answer that agrees with itself, or a confirmed stop, ends the
+  stretch. With answers that agree nothing of this section is asked or recorded.
+- **Cleared** only by the vendor tool, when the instance is shut down. The Runtime writes nothing of the
+  tool's and stops no emulator for it.
 
 ## Restart (Workflow #381 B)
 
@@ -523,9 +587,10 @@ Every request is recorded intent -> result, all linked to the instance:
    restart changed, its structure did not).
 2. When a device session was open, the existing resource-close events of that session
    (`runtime.lifecycle_observed` with `resource_quiescence`, or the session-close failure).
-3. On success `command.validated` with effect `performed` (the receipt terminal), then after a
-   Start one `runtime.instance_bound` carrying the resolved `adb_host` and `adb_port`, then
-   `runtime.fact_recorded` for `device.connected` (and after a Stop a
+3. On success `command.validated` with effect `performed` (the receipt terminal; since 0.12.205
+   `not_performed` for a Start that found its emulator up and sent no launch, "A status that
+   contradicts itself"), then after a Start one `runtime.instance_bound` carrying the resolved
+   `adb_host` and `adb_port`, then `runtime.fact_recorded` for `device.connected` (and after a Stop a
    `runtime.fact_invalidated` with reason `device_closed`). A Stop that `info` alone confirmed
    because its process listing failed first records one `runtime.failed` at Warning,
    `emulator_stop_process_unverified` (`instance_id`, `device_process_present=unknown`,
@@ -2074,7 +2139,8 @@ the configured starts; the watch ends with the host.
   discovery reads it, `off` otherwise). When it differs from the reading the Runtime held, a
   `runtime.lifecycle_observed` record (phase `device_state_observed`) under the instance carries
   `emulator_watch_state_changed` (info; `alias`, `process_started`, `android_started`,
-  `adb_port_present`). A read that fails is `emulator_state_read_failed` (warning; `alias`, the
+  `adb_port_present`). Since 0.12.205 a status that contradicts itself (the section above) is first
+  settled by ADB, and the reading is what ADB says. A read that fails is `emulator_state_read_failed` (warning; `alias`, the
   read's failure text its foreign cause), once per failing streak; the reading stays. Workflow
   #511 HOSTDESK-HELD (since 0.12.155): a poll reads every instance first and requests the restarts
   and recognitions below only after its last read, each under its conditions as they stand then,
@@ -2319,7 +2385,9 @@ record, no fact, no poll) and replaces it only where the Runtime already reads t
   control: stopped is `off`, running is `on` (whether or not its port changed), and no settled
   observation after the vendor command ran (effect `indeterminate`) is `unknown`;
 - an answered on-demand `DiscoverInstances`: each discovery-bound instance its answer lists is
-  `on` or `off` as reported, one it no longer lists is `unknown`.
+  `on` or `off` as reported, one it no longer lists is `unknown`. Since 0.12.205 one the tool denies
+  although its start finished is `on` when it has the instance's name and ADB answered when that was last
+  settled ("A status that contradicts itself"); `running` in the answer's list stays the tool's word.
 
 An instance that is not discovery-bound (an explicit HOST:PORT or serial entry, a handset, a
 fixture) is never read and stays `unknown`; nothing defaults to `off`. The Lab's `status` (each instance row,
