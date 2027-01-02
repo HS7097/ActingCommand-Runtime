@@ -619,9 +619,10 @@ fn package_reader(row: &str) -> Result<standby::PackageReader, Exit> {
     })
 }
 
-/// Workflow #526 standby: the line of `standby set` and `standby clear`: what is in effect
-/// afterwards and each key's change beside the request's success code; a refused request its receipt
-/// beside the receipt's outcome, which names the rule a package breaks (`standby_problem`).
+/// Workflow #526 standby: the line of `standby set` and `standby clear` (since 0.12.205 of `standby
+/// here set` and `standby here clear` too): what is in effect afterwards and each key's change beside
+/// the request's success code; a refused request its receipt beside the receipt's outcome, which names
+/// the rule a package breaks (`standby_problem`).
 fn standby_changed(changed: Result<Map<String, Value>, standby::Failure>) -> Result<Exit, Exit> {
     match changed {
         Ok(answer) => Ok(cli_line::success(
@@ -638,7 +639,8 @@ fn standby_failed(failure: standby::Failure) -> Exit {
     match failure {
         standby::Failure::Selector { miss, selector } => selector_missed(miss, &selector),
         standby::Failure::Runtime(error) => client_failed(&error),
-        standby::Failure::Missing | standby::Failure::Unreadable => {
+        standby::Failure::Alone => cli_line::failure(&failure.outcome(), Some(standby::ALONE_TEXT)),
+        standby::Failure::Missing | standby::Failure::Unreadable | standby::Failure::Members(_) => {
             cli_line::refused(&failure.outcome(), None)
         }
     }
@@ -1429,6 +1431,18 @@ fn served(
             unsigned(params, "expected_version")?,
         ))?,
         "standby clear" => standby_changed(standby::clear(
+            client,
+            required_text(params, "instance")?,
+            unsigned(params, "expected_version")?,
+        ))?,
+        // Workflow #526 rest here (since 0.12.205): the application a shared device rests on, named
+        // and cleared.
+        "standby here set" => standby_changed(standby::rest_here(
+            client,
+            required_text(params, "instance")?,
+            unsigned(params, "expected_version")?,
+        ))?,
+        "standby here clear" => standby_changed(standby::rest_nowhere(
             client,
             required_text(params, "instance")?,
             unsigned(params, "expected_version")?,

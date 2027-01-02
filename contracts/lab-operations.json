@@ -629,7 +629,7 @@
         {"name": "all", "form": "switch", "type": "boolean", "required": false, "note": "also the registered packages that may not be one, each with the rule it breaks"}
       ],
       "help": "Reads which package an idle application rests by and whether it ever rests, and lists the packages it may name.",
-      "output": "config_version (absent: the Runtime fills none) and instances[], each {instance_alias, instance_id, standby_package (null: none, it rests at home), idle_action, rests (whether it ever rests under that action), game_id and server_id (absent: the selected configuration binds it to none), packages[{package_id, title (as pack-catalog.json writes it, by language; absent: none), timeout_ms}], unfit_total, packages_problem (only when none could be listed: game_unknown or root_unreadable)}, with all also unfit[], the members of packages (timeout_ms absent for one that does not read) and standby_problem, page_id, pool_id and blocking_package_id where the rule names them; warnings: the files and packages that did not read",
+      "output": "config_version (absent: the Runtime fills none) and instances[], each {instance_alias, instance_id, standby_package (null: none, it rests at home), idle_action, rests (whether it ever rests under that action), device_rests_on (the alias of the application its device is told to rest on, null: none, it rests on the one in front; absent: the application is alone on its device), game_id and server_id (absent: the selected configuration binds it to none), packages[{package_id, title (as pack-catalog.json writes it, by language; absent: none), timeout_ms}], unfit_total, packages_problem (only when none could be listed: game_unknown or root_unreadable)}, with all also unfit[], the members of packages (timeout_ms absent for one that does not read) and standby_problem, page_id, pool_id and blocking_package_id where the rule names them; warnings: the files and packages that did not read",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
@@ -638,7 +638,7 @@
       "new": "#526 (the standby page a person can name)",
       "slice": "526-STANDBY",
       "status": "planned",
-      "notes": "0.12.193 (contracts/lab-two-entries.md section 9.3, The standby package; contracts/runtime-config.md, The standby package): the packages are those the application's game root registers with the maintenance use standby for its server, read from the disk below the standard-pack root of the selected configuration and judged by the function the Runtime refuses one by, without a request for it; whether a model a package needs is installed is not judged. It is answered by a program that reads packages, actinglab: the MCP server gives it to a serve child"
+      "notes": "0.12.193 (contracts/lab-two-entries.md section 9.3, The standby package; contracts/runtime-config.md, The standby package): the packages are those the application's game root registers with the maintenance use standby for its server, read from the disk below the standard-pack root of the selected configuration and judged by the function the Runtime refuses one by, without a request for it; whether a model a package needs is installed is not judged. It is answered by a program that reads packages, actinglab: the MCP server gives it to a serve child. 0.12.205: device_rests_on, from instance.<id>.idle.rest_device_here of the applications that share the device"
     },
     {
       "name": "standby set",
@@ -678,6 +678,44 @@
       "slice": "526-STANDBY",
       "status": "planned",
       "notes": "0.12.193: the key returns to the configuration file's value: a package the file names is in effect again, and the answer says so (standby_package, changes)"
+    },
+    {
+      "name": "standby here set",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "the application the device is to rest on; on the command line also --instance <x>, in place of the positional"},
+        {"name": "expected_version", "form": "option", "type": "integer", "required": false, "note": "the config_version standby answered; absent: the version the settings were read at just before the change"}
+      ],
+      "help": "Names the application that an idle device shared by several rests on, in place of the one named before; no other setting changes.",
+      "output": "the members of standby set, and device_rests_on (the application named); each of changes[] also names its instance_alias: the application named before gives the device up (to false), this one takes it (to true)",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["ConfigureSettings", "RuntimeFactSnapshot", "Status"],
+      "new": "#526 (the application an idle shared device rests on, which a person can name)",
+      "slice": "526-STANDBY",
+      "status": "planned",
+      "notes": "0.12.205 (contracts/lab-two-entries.md section 9.3, The standby package; contracts/device-group.md, The member the device rests on): one ConfigureSettings, all of it or none: instance.<id>.idle.rest_device_here false on the application named before and true on this one, so that a failure leaves the device as it was or as asked, never with two named, nor with none where one was. Idle long enough, the Runtime stops the application in front and starts this one, which then rests by its own idle.action (rests false: it is only put in front). An application alone on its device is refused (actingctl_usage_invalid, <instance> unusable), nothing sent; the Runtime refuses a name beside device_state.in_use_gate true (config_value_invalid, section_check)"
+    },
+    {
+      "name": "standby here clear",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "any application of the device; on the command line also --instance <x>, in place of the positional"},
+        {"name": "expected_version", "form": "option", "type": "integer", "required": false, "note": "the config_version standby answered; absent: the version the settings were read at just before the change"}
+      ],
+      "help": "Names no application for an idle shared device to rest on any more, whichever was named, so that it rests on the one in front.",
+      "output": "as standby here set, device_rests_on null",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["ConfigureSettings", "RuntimeFactSnapshot", "Status"],
+      "new": "#526 (the application an idle shared device rests on, which a person can name)",
+      "slice": "526-STANDBY",
+      "status": "planned",
+      "notes": "0.12.205: one ConfigureSettings: instance.<id>.idle.rest_device_here false on the application named, an application the configuration file names too, since a cleared key would return to the file's value. Where none was named nothing changes"
     },
     {
       "name": "standby packages",

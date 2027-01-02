@@ -4467,7 +4467,7 @@ tests = [
 ]
 incident = ["#526 standby"]
 
-# gate_526_standby_lab (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby, standby set and standby clear on the runtime client's scripted Runtime, with this program's package reader over a made-up game root on the disk. standby lists only the packages the root registers for the application's server and that qualify, with title and time, counts the registered ones that do not and with --all gives each its word; one that only walks and is not registered is in neither; an application bound to no game says so, and one on a handset under auto never rests (l1). standby set sends one ConfigureSettings with every key it takes, idle.action return_home over none, close_app and stop_emulator alone, at the version the settings were read at or the one given, and answers each key from and to; a refused package fails the row with the Runtime's reason (l2). standby clear sends the package's key alone, without a value, and says so when the file names a package (l3). Table, command line and MCP tools have the same names and parameters, standby served by a serve child of the MCP server (l4)
+# gate_526_standby_lab (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby, standby set and standby clear on the runtime client's scripted Runtime, with this program's package reader over a made-up game root on the disk. standby lists only the packages the root registers for the application's server and that qualify, with title and time, counts the registered ones that do not and with --all gives each its word; one that only walks and is not registered is in neither; an application bound to no game says so, and one on a handset under auto never rests (l1). standby set sends one ConfigureSettings with every key it takes, idle.action return_home over none, close_app and stop_emulator alone, at the version the settings were read at or the one given, and answers each key from and to; a refused package fails the row with the Runtime's reason (l2). standby clear sends the package's key alone, without a value, and says so when the file names a package (l3). Table, command line and MCP tools have the same names and parameters, standby served by a serve child of the MCP server; since 0.12.205 those of standby here set and standby here clear too (l4)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4486,6 +4486,18 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby_lab::sb_l6_standby_packages_lists_a_game_root_without_a_runtime",
 ]
 incident = ["#526 standby"]
+
+# gate_526_standby_here (Workflow #526 rest here, since 0.12.205; contracts/lab-two-entries.md section 9.3, "The standby package"), the core rows standby here set and standby here clear on the runtime client's scripted Runtime, whose answers come from real settings changed by their own check. Nobody is named by default; set names one application of a shared device by one ConfigureSettings at the version read, changes no other setting, and standby then shows it for every application of the device and nothing for one alone on its own (l1); set over another one named, by an instruction or by the file, sends the old one false and the new one true in one request (l2); a move that fails on its way (the settings changed since the read, another version given, the request never taken, its answer lost) fails the row, is asked for once and leaves exactly one named (l3); clear, of any application of the device, names none, the file's own included, and asked again changes nothing (l4); an application alone on its device is refused with no change sent, and a name the Runtime refuses names nobody (l5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l1_set_names_one_application_and_standby_shows_it",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l2_a_move_gives_up_the_old_one_and_names_the_new_one_in_one_request",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l3_a_move_that_fails_on_its_way_leaves_exactly_one_named",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l4_clear_names_none_whichever_was_named",
+    "actingcommand-lab-ops::lib::gate_526_standby_here::rest_here_l5_a_name_that_is_refused_names_nobody",
+]
+incident = ["#526 rest here"]
 
 # The server a package was made on, shown (contracts/package-reference.md, "Self-contained source layout"): the Lab's packs lists a startup package's directory with the server of its control file, whatever server its instance is bound to, without a comparison or a warning; one that names none, or no text, is listed without it, and a package file is not opened (the composed rows' server is in the rows of the ROUT-L RL-1c and #429 R-11 tests, package check's in the #411 A5 gate)
 [[gate]]

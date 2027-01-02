@@ -140,9 +140,10 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// The colors of a rectangle (`COLOR-PROBE`): its row `color probe` (`ac_color_probe`), through a
 /// `serve` child.
 /// Workflow #526 standby (`526-STANDBY`): its rows `standby set` and `standby clear`
-/// (`ac_standby_set`, `ac_standby_clear`), served in this process (`lab_ops::core_ops`), and
-/// `standby` (`ac_standby`) and `standby packages` (`ac_standby_packages`), which read packages,
-/// through a `serve` child.
+/// (`ac_standby_set`, `ac_standby_clear`) and, since 0.12.205, `standby here set` and `standby here
+/// clear` (`ac_standby_here_set`, `ac_standby_here_clear`), served in this process
+/// (`lab_ops::core_ops`), and `standby` (`ac_standby`) and `standby packages`
+/// (`ac_standby_packages`), which read packages, through a `serve` child.
 pub(crate) const ACTINGLAB_SLICES: [&str; 33] = [
     "392-DAL0",
     "463-RC1",

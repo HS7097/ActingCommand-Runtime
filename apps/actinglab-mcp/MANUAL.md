@@ -463,6 +463,21 @@ naming this file.
   `ac_standby_packages` (`root` required, a game root; 0.12.200) lists what a game root registers, by
   server and with no Runtime: per server the members `ac_standby` with `all` gives an application;
   `not_judged` names the two things only the Runtime tells.
+- Which application a shared device rests on (Workflow #526 rest here, 0.12.205). Where several
+  applications share one device, `ac_standby` shows `device_rests_on`: the alias of the one the device
+  is told to rest on, or null, and then it rests on the one in front. The member is absent for an
+  application alone on its device.
+  - `ac_standby_here_set` (`instance`) names that application, in place of the one named before: one
+    change takes the name from the old one and gives it to the new one, or nothing changes at all.
+    `changes` says which application lost it and which has it (`instance_alias`, `from`, `to`). If the
+    call fails, or its answer never comes, read `ac_standby`: it shows the old one or the new one.
+  - `ac_standby_here_clear` (`instance`, any application of the device) names none again.
+  - Nobody is named by default, and neither call changes another setting. Once the device has been idle
+    long enough, the Runtime stops the application in front and starts the named one, which then rests
+    by its own `idle_action`; with `rests` false it is only put in front. A person who plays on the
+    device by hand is not seen: pause the application, or take it over, first.
+  - Refused: an application alone on its device (`actingctl_usage_invalid`, nothing sent), and a name
+    while `device_state.in_use_gate` is `true` (`config_value_invalid`, nothing changed).
 
 ### 6.2 A live view probe: numbers, never an image (the console's live view)
 
