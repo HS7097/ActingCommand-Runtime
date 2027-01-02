@@ -8,7 +8,9 @@
 //! its run id, and never a window); none reads without one. No method writes, captures, pins or
 //! confirms anything: the trait has no such method. Fix round 1: a read that answers nothing says
 //! why ([`Missed`], vocabulary `report_part_reason`), and a listing or a search that stopped
-//! before its end says so ([`Listed::cut`], [`Errors::stopped`]).
+//! before its end says so ([`Listed::cut`], [`Errors::stopped`]). Workflow #285 (since 0.12.206): what
+//! the ledger no longer has of a run because its look-back is over is asked of it too
+//! ([`Source::reclaimed`]), so that the report does not say that it never was.
 
 use super::READ_STEP;
 use crate::cli_line;
@@ -16,14 +18,15 @@ use crate::codes::{ActingctlCode, ArgumentProblem, ReportPartReason, RunState};
 use crate::events::{self, Detail as RowDetail, EventPages, EventsError};
 use crate::instance_selector::{self, SelectorMiss};
 use crate::material;
+use crate::reclaimed;
 use crate::run_evidence::{self, Evidence, EvidenceRequest, StepDetail};
 use crate::run_index::{self, First, Later};
 use crate::run_show;
 use actingcommand_contract::outcome::{CodeStr, Detail, Outcome};
 use actingcommand_contract::{
     EventPayload, EventQuery, EventType, InstanceId, LedgerView, ProjectedEvent, ProjectionPayload,
-    ProjectionProfile, QueryRunsPage, QueryRunsRequest, RequestId, TaskGeometryConclusion,
-    TaskGeometryObservation, TaskPayload, TaskSemanticFact,
+    ProjectionProfile, QueryRunsPage, QueryRunsRequest, RequestId, RunId, RunReclaimed,
+    TaskGeometryConclusion, TaskGeometryObservation, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
     ClientCode, ContainedRunState, ContainedRunStatus, ListedContainedRun, RunKey, RunListFilter,
@@ -243,6 +246,10 @@ pub trait Source {
         from: u64,
         through: Option<u64>,
     ) -> Result<Vec<Recognition>, Missed>;
+    /// Workflow #285 (since 0.12.206): what was reclaimed of the records of the run `run_id`, as `run
+    /// show` says it, the code of why it is not known included; `None` when nothing was. Asked once the
+    /// run's records are read.
+    fn reclaimed(&self, run_id: RunId) -> Option<RunReclaimed>;
     /// The material `reference` names, whole and verified, when it is at most `limit` bytes.
     fn material(&self, reference: &str, limit: u64) -> Result<Vec<u8>, Missed>;
 }
@@ -809,6 +816,14 @@ impl Source for RuntimeSource<'_> {
             })
             .map_err(|error| self.failed(&error))?;
         Ok(found)
+    }
+
+    /// One short read, made however much of the report's time is left: without it the report could not
+    /// say of what it did not find whether it ever was.
+    fn reclaimed(&self, run_id: RunId) -> Option<RunReclaimed> {
+        reclaimed::read(self.client, [run_id])
+            .of(Some(run_id))
+            .cloned()
     }
 
     fn material(&self, reference: &str, limit: u64) -> Result<Vec<u8>, Missed> {

@@ -71,6 +71,7 @@ const KEPT_MEMBERS: &[&str] = &[
     // The codes and the words of closed vocabularies.
     "code",
     "failure_code",
+    "unread_code",
     "ended_with",
     "type",
     "event_type",

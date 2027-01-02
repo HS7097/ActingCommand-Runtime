@@ -285,7 +285,9 @@ impl RuntimeDatabase {
     /// (#285 D2a, authenticated head and sampled lengths only), `archive-plan` (#285 D2c,
     /// an authenticated bounded range), `reclaim-plan` (#285 R1, every record's columns once: an
     /// answer for a person, which changes nothing), `reclaim-build` (#285 R4, every record it copies
-    /// authenticated on its own), and `verify --structure`, which then
+    /// authenticated on its own), what was reclaimed of a run the Lab's `recognition-regression` read
+    /// (`GlobalLedger::reclaimed_runs_offline`, the format and the run's own rows, which change nothing
+    /// it compares), and `verify --structure`, which then
     /// runs that check itself (`check_structure`); `ledger-maintenance verify --full`
     /// opens through `open_existing`, which still runs the check, and the start through
     /// `open_existing_for_start` (LN-8). #285 S2: of a file too large to be read whole

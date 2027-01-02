@@ -18,8 +18,13 @@
 //! The command only reads: it opens the ledger read-only, never connects to a Runtime, touches
 //! no device and writes nothing. A frame whose material the retention rules removed (#375) is
 //! listed as `material_missing`; a frame without a recognition fact is listed as
-//! `no_original_record`; neither is compared. #285 S2: the ledger is read whole, so one whose
-//! database files are longer than 4 GiB together is refused before it is opened
+//! `no_original_record`; neither is compared. Workflow #285 (since 0.12.206;
+//! `contracts/ledger-observer.md` §11.12): a recognition fact may have been taken out of the ledger
+//! because its look-back is over, so before a frame is said to have none the ledger is asked what was
+//! reclaimed of the run: such a frame is then `original_record_reclaimed`, or
+//! `original_record_not_known` where that could not be read, and `reclaimed` says what, as `run show`
+//! has it. A run nothing was reclaimed of is answered as before. #285 S2: the ledger is read whole, so
+//! one whose database files are longer than 4 GiB together is refused before it is opened
 //! (`state_database_whole_read_too_large`). It reports and decides nothing: it exits 0
 //! whenever the comparison was made, whatever the error rate (whether it becomes a gate is an
 //! open policy question), and it is not wired into any CI.
@@ -28,11 +33,13 @@ use super::codes::ActinglabCode;
 use super::state_roots::admit_whole_ledger;
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
 use actingcommand_artifact_store::{read_projected_verified, verify_projected_read_only};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ArtifactKind, ArtifactMediaType, ArtifactProducer, EventPayload, EventQuery, EventType,
     FrameId, ProjectedArtifactReference, ProjectedEvent, ProjectionPayload, ProjectionProfile,
-    RecognizedTarget, RequestId, TaskPayload, TaskSemanticFact,
+    ReclaimedClass, RecognizedTarget, RequestId, RunReclaimed, TaskPayload, TaskSemanticFact,
 };
+use actingcommand_lab_ops::reclaimed::{self, Absent};
 use actingcommand_ledger::{
     GlobalLedger, GlobalLedgerError, GlobalLedgerEvidence, GlobalLedgerEvidenceConfig,
     WHOLE_READ_LIMIT_BYTES, project_subscription_event,
@@ -74,6 +81,7 @@ pub(super) fn run_within(
     let kept = read_kept_frames(&args.state_root, &evidence, limit_bytes)?;
     // Workflow #396 LAB-3: an OCR target of the comparison needs the Runtime's OCR provider.
     let compared_targets = kept
+        .frames
         .iter()
         .filter_map(|frame| match &frame.source {
             FrameSource::Kept { original, .. } => Some(original),
@@ -84,7 +92,10 @@ pub(super) fn run_within(
         .filter(|target| has_target(evaluator, target))
         .collect::<Vec<_>>();
     crate::offline_ocr::lab_ocr().require(evaluator.pack(), compared_targets)?;
-    let mut report = compare(evaluator, &kept);
+    let mut report = compare(evaluator, &kept.frames);
+    if let Some(said) = &kept.reclaimed {
+        report.insert(reclaimed::MEMBER.to_owned(), json!(said));
+    }
     report.insert("mode".to_owned(), json!("offline_recognition_regression"));
     report.insert("executed".to_owned(), json!(false));
     report.insert("request_id".to_owned(), json!(evidence.request_id));
@@ -270,6 +281,13 @@ fn evidence_invalid(path: &Path, problem: String) -> CliError {
     )
 }
 
+/// The referenced frames of the run. Workflow #285 (since 0.12.206): and what was reclaimed of its
+/// records, asked when one of them has no original record; `None` when nothing was, or nobody asked.
+struct KeptFrames {
+    frames: Vec<KeptFrame>,
+    reclaimed: Option<RunReclaimed>,
+}
+
 /// One referenced frame and what the replay compares on it.
 struct KeptFrame {
     reference: String,
@@ -286,8 +304,9 @@ enum FrameSource {
     },
     /// The retention rules removed the frame's material.
     MaterialMissing,
-    /// The run recorded no recognition on the frame.
-    NoOriginalRecord,
+    /// The ledger has no recognition fact of the run on the frame: none was recorded, or (Workflow
+    /// #285) the run's were reclaimed, or which of the two it is was not read.
+    NoOriginalRecord(Absent),
 }
 
 /// How a referenced frame was replayed (`frames[].status`).
@@ -297,6 +316,8 @@ enum FrameStatus {
     Compared,
     MaterialMissing,
     NoOriginalRecord,
+    OriginalRecordReclaimed,
+    OriginalRecordNotKnown,
 }
 
 /// How a target of a frame's original record was replayed (`frames[].targets[].status`).
@@ -313,12 +334,9 @@ enum TargetStatus {
 
 /// Every referenced frame of the run, read from the state root's ledger: the run's verified
 /// capture frames by their references, and the last recognition fact recorded on each frame.
+/// Workflow #285 (since 0.12.206): before one is said to have none, what was reclaimed of the run.
 /// #285 S2: a ledger longer than `limit_bytes` is refused before it is opened.
-fn read_kept_frames(
-    root: &Path,
-    evidence: &Evidence,
-    limit_bytes: u64,
-) -> CliOutcome<Vec<KeptFrame>> {
+fn read_kept_frames(root: &Path, evidence: &Evidence, limit_bytes: u64) -> CliOutcome<KeptFrames> {
     let ledger_failure = |problem: String| {
         CliError::new(
             ErrorKind::UsageValidation,
@@ -411,7 +429,7 @@ fn read_kept_frames(
                 .map(|(_, targets)| targets.to_vec())
         });
         let source = match original {
-            None => FrameSource::NoOriginalRecord,
+            None => FrameSource::NoOriginalRecord(Absent::NeverRecorded),
             Some(original) => match read_frame(root, reference, artifact)? {
                 Some(scene) => FrameSource::Kept {
                     scene: Box::new(scene),
@@ -427,7 +445,38 @@ fn read_kept_frames(
             source,
         });
     }
-    Ok(kept)
+    let mut without = kept
+        .iter_mut()
+        .filter_map(|frame| match &mut frame.source {
+            FrameSource::NoOriginalRecord(absent) => Some(absent),
+            FrameSource::Kept { .. } | FrameSource::MaterialMissing => None,
+        })
+        .peekable();
+    let reclaimed = if without.peek().is_some() {
+        reclaimed_of(root, &events)
+    } else {
+        None
+    };
+    for absent in without {
+        *absent = Absent::of(reclaimed.as_ref(), ReclaimedClass::Observations);
+    }
+    Ok(KeptFrames {
+        frames: kept,
+        reclaimed,
+    })
+}
+
+/// Workflow #285 (since 0.12.206): what the ledger of `root` says of the reclaiming of the records of the
+/// run whose records are `events`, asked once they are read. A read that fails is its code
+/// (`unread_code`), as in the Lab's rows; `None` when nothing was reclaimed, or the request has no run.
+fn reclaimed_of(root: &Path, events: &[ProjectedEvent]) -> Option<RunReclaimed> {
+    let run_id = *events.iter().find_map(|event| event.links.run_id())?;
+    match GlobalLedger::reclaimed_runs_offline(root, &[run_id]) {
+        Ok(found) => found.into_iter().next().map(|run| run.reclaimed),
+        Err(error) => Some(RunReclaimed::unread(
+            Outcome::relayed(error.code()).code().clone(),
+        )),
+    }
 }
 
 /// Every event of the run's request, oldest first, in its forensic projection.
@@ -514,6 +563,7 @@ fn compare(evaluator: &RecognitionEvaluator, kept: &[KeptFrame]) -> Map<String, 
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
     let mut summary = Tally::default();
     let (mut missing, mut unrecorded, mut replayed) = (0_u64, 0_u64, 0_u64);
+    let (mut reclaimed, mut not_known) = (0_u64, 0_u64);
     let mut frames = Vec::with_capacity(kept.len());
     for frame in kept {
         let mut row = Map::new();
@@ -528,9 +578,14 @@ fn compare(evaluator: &RecognitionEvaluator, kept: &[KeptFrame]) -> Map<String, 
                 frames.push(Value::Object(row));
                 continue;
             }
-            FrameSource::NoOriginalRecord => {
-                unrecorded += 1;
-                row.insert("status".to_owned(), json!(FrameStatus::NoOriginalRecord));
+            FrameSource::NoOriginalRecord(absent) => {
+                let (count, status) = match absent {
+                    Absent::NeverRecorded => (&mut unrecorded, FrameStatus::NoOriginalRecord),
+                    Absent::Reclaimed => (&mut reclaimed, FrameStatus::OriginalRecordReclaimed),
+                    Absent::NotKnown => (&mut not_known, FrameStatus::OriginalRecordNotKnown),
+                };
+                *count += 1;
+                row.insert("status".to_owned(), json!(status));
                 frames.push(Value::Object(row));
                 continue;
             }
@@ -587,6 +642,15 @@ fn compare(evaluator: &RecognitionEvaluator, kept: &[KeptFrame]) -> Map<String, 
         "frames_without_original_record".to_owned(),
         json!(unrecorded),
     );
+    // Workflow #285 (since 0.12.206): only where there is such a frame, as its status is.
+    for (member, count) in [
+        ("frames_original_record_reclaimed", reclaimed),
+        ("frames_original_record_not_known", not_known),
+    ] {
+        if count > 0 {
+            summary_value.insert(member.to_owned(), json!(count));
+        }
+    }
     let mut report = Map::new();
     report.insert("frames".to_owned(), Value::Array(frames));
     report.insert(
@@ -808,7 +872,11 @@ mod tests {
                 },
             ),
             frame("3:gone", 1, FrameSource::MaterialMissing),
-            frame("4:unrecorded", 1, FrameSource::NoOriginalRecord),
+            frame(
+                "4:unrecorded",
+                1,
+                FrameSource::NoOriginalRecord(Absent::NeverRecorded),
+            ),
         ];
         let report = compare(&new_version(), &kept);
 

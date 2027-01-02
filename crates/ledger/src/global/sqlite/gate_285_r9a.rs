@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #285 R9a (`contracts/ledger-observer.md` §11.12): what the ledger says of the reclaiming of a
-// run's records, read by the run (`GlobalLedger::reclaimed_runs`) and beside the rows of a `QueryRuns`
-// page that asks for it.
+// run's records, read by the run (`GlobalLedger::reclaimed_runs`, and the same of the state root without
+// its writer, `GlobalLedger::reclaimed_runs_offline`) and beside the rows of a `QueryRuns` page that asks
+// for it.
 // - (a) a run is answered with each class the ledger has a row of, `steps` first, in the three states,
 //   with its time and the count of what is gone of it: 0 of a class that was only marked, and what the
 //   earlier rounds took of one that is marked again; a run without a row is answered as nothing
@@ -10,8 +11,8 @@
 // - (b) a row no build writes (a word, a count below 0) is the code `ledger_reclaimed_run_unreadable` of
 //   its run alone, beside the class that reads; a table that cannot be read at all is its failure's code
 //   in every run asked about; the page is answered with all its rows every time;
-// - (c) a ledger of format 2, which has no such table, is not read for it: the two reads say nothing, and
-//   a page that asks is the page that does not;
+// - (c) a ledger of format 2, which has no such table, is not read for it: the reads say nothing, and a
+//   page that asks is the page that does not; nor is a folder without a database;
 // - (d) the one statement seeks the table's key.
 //
 // Real formal SQLite roots; fixed timestamps, no clock, no sleep. Reclaimed records are made with R2's
@@ -39,7 +40,7 @@ struct Root {
     ledger: GlobalLedger,
     /// The runs, the oldest first, each with the sequence of its start, the record a test takes out.
     runs: Vec<(RunId, u64)>,
-    _directory: TempDir,
+    directory: TempDir,
 }
 
 const RUNS: usize = 5;
@@ -66,7 +67,7 @@ impl Root {
             database,
             ledger,
             runs,
-            _directory: directory,
+            directory,
         }
     }
 
@@ -98,12 +99,13 @@ impl Root {
         );
     }
 
-    /// What is said of each run, in the order of [`Self::runs`], read by the run.
-    fn by_run(&self) -> Vec<Option<RunReclaimed>> {
+    /// What `read` says of each run, in the order of [`Self::runs`], read by the run.
+    fn by_run(
+        &self,
+        read: impl FnOnce(&[RunId]) -> GlobalLedgerResult<Vec<ReclaimedRun>>,
+    ) -> Vec<Option<RunReclaimed>> {
         let ids = self.runs.iter().map(|(run, _)| *run).collect::<Vec<_>>();
-        let mut said = self
-            .ledger
-            .reclaimed_runs(&ids)
+        let mut said = read(&ids)
             .expect("what was reclaimed of them")
             .into_iter()
             .peekable();
@@ -157,9 +159,13 @@ impl Root {
         found
     }
 
-    /// Both reads say `expected`, a run each.
+    /// Every read says `expected`, a run each.
     fn says(&self, expected: &[Option<RunReclaimed>], case: &str) {
-        assert_eq!(self.by_run(), expected, "{case}, by the run");
+        let online = self.by_run(|runs| self.ledger.reclaimed_runs(runs));
+        assert_eq!(online, expected, "{case}, by the run");
+        let root = self.directory.path();
+        let offline = self.by_run(|runs| GlobalLedger::reclaimed_runs_offline(root, runs));
+        assert_eq!(offline, expected, "{case}, by the run, without the writer");
         assert_eq!(self.by_row(), expected, "{case}, beside the rows");
     }
 
@@ -282,6 +288,12 @@ fn r9a_c_a_ledger_of_format_2_is_not_read_for_what_it_does_not_have() {
         serde_json::to_string(&root.page(true)).expect("the page that asks"),
         serde_json::to_string(&root.page(false)).expect("the page that does not"),
         "byte for byte"
+    );
+    let bare = tempfile::tempdir().expect("a folder without a database");
+    assert!(
+        GlobalLedger::reclaimed_runs_offline(bare.path(), &[root.runs[0].0])
+            .expect("a folder without a database")
+            .is_empty()
     );
     root.close();
 }

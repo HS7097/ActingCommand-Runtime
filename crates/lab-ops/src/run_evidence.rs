@@ -18,7 +18,10 @@
 //! - `targets` are the targets of the recognition the step decided on (the frame its input was
 //!   computed on, else the last frame recognised before it started), each `{target, matched,
 //!   box?}` as the recognition fact records it (the ledger's recognition fact keeps no score; a
-//!   template's score is in the overlay);
+//!   template's score is in the overlay). Workflow #285 (since 0.12.206): where some of the run's
+//!   recognitions were taken out of the ledger (`reclaimed`), a step that names no frame by its input
+//!   and has none left but one from before the step before it began has no targets and no such frame:
+//!   its own may be gone, and the earlier step's is not given for it ([`Evidence::told`]);
 //! - `action` is the step's first input, `{kind, point?, rect?}`: `point` where a tap or long tap
 //!   lands, `rect` the one box its point was drawn in;
 //! - `frames` are the material refs (`{ref}`, for `ac_material`) of the frame the step decided
@@ -58,7 +61,8 @@ use actingcommand_contract::{
     ArtifactKind, ArtifactProducer, ArtifactRedactionState, EventPayload, EventQuery, EventType,
     ExternalProbeSummary, ExternalRunnerTag, FrameId, InputAction, InputSamplingEvidence,
     ProjectedArtifactReference, ProjectedEvent, ProjectionPayload, ProjectionProfile,
-    RecognizedTarget, RequestId, RunId, RunReclaimed, TaskPayload, TaskSemanticFact,
+    ReclaimedClass, RecognizedTarget, RequestId, RunId, RunReclaimed, TaskPayload,
+    TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
     ContainedRunState, RunKey, RunStatusMode, RuntimeClient, RuntimeClientError,
@@ -229,6 +233,10 @@ pub struct Evidence {
     /// Workflow #285 R9a: what was reclaimed of the run's records, once [`Evidence::told_reclaimed`]
     /// asked; `None` when nothing was, or nobody asked.
     pub reclaimed: Option<RunReclaimed>,
+    /// Workflow #285 (since 0.12.206): the steps that have for their own a recognition from before the
+    /// step before them began, by their places in `steps`, each as it is without that one: what
+    /// [`Evidence::told`] puts there once recognitions of the run are known to be gone.
+    pub without_earlier: Vec<(usize, StepEvidence)>,
     pub from_step: usize,
     pub limit: usize,
     /// #411 A42: how each step of the page is answered.
@@ -246,13 +254,29 @@ pub enum Omit {
 impl Evidence {
     /// Workflow #285 R9a (`contracts/ledger-observer.md` §11.12): the evidence with what was reclaimed of
     /// the run's records, asked through `client` now that the run is read ([`reclaimed::read`]).
-    pub fn told_reclaimed(mut self, client: &RuntimeClient) -> Self {
+    pub fn told_reclaimed(self, client: &RuntimeClient) -> Self {
         let run_id = self
             .identity
             .get("run_id")
             .and_then(Value::as_str)
             .and_then(parse_run_id);
-        self.reclaimed = reclaimed::read(client, run_id).of(run_id).cloned();
+        let said = reclaimed::read(client, run_id).of(run_id).cloned();
+        self.told(said)
+    }
+
+    /// Workflow #285 (since 0.12.206): the evidence with what is `said` of the reclaiming of the run's
+    /// records. Where recognitions of it are gone, the last one left before a step may be an earlier
+    /// step's, and the step has then none ([`Self::without_earlier`]). Where that is not known, or none
+    /// is gone, every step keeps what the ledger has of it.
+    pub fn told(mut self, said: Option<RunReclaimed>) -> Self {
+        if reclaimed::taken_out(said.as_ref(), ReclaimedClass::Observations) {
+            for (place, without) in std::mem::take(&mut self.without_earlier) {
+                if let Some(step) = self.steps.get_mut(place) {
+                    *step = without;
+                }
+            }
+        }
+        self.reclaimed = said;
         self
     }
 
@@ -527,6 +551,7 @@ pub fn read(
         final_: assembled.final_,
         overlay: assembled.overlay,
         reclaimed: None,
+        without_earlier: assembled.without_earlier,
         from_step: usize::try_from(request.from_step).unwrap_or(usize::MAX),
         limit: usize::try_from(request.limit).unwrap_or(usize::MAX),
         detail: request.detail,
@@ -536,6 +561,8 @@ pub fn read(
 /// What a run's events show, before paging.
 pub struct Assembled {
     pub steps: Vec<StepEvidence>,
+    /// [`Evidence::without_earlier`].
+    pub without_earlier: Vec<(usize, StepEvidence)>,
     pub final_: Value,
     pub overlay: Option<Value>,
 }
@@ -704,29 +731,37 @@ impl Assembly {
             return Err(Failure::Output(error));
         }
         let last = self.steps.len().checked_sub(1);
+        let of_step = |position: usize, step: &Step, recognitions: &[Recognition]| {
+            // The step ends with its finish, else where the next step starts.
+            let end = step.finished.unwrap_or_else(|| {
+                self.steps
+                    .get(position + 1)
+                    .map_or(u64::MAX, |next| next.started.saturating_sub(1))
+            });
+            let mut evidence = step_evidence(step, end, recognitions, &self.frames);
+            // The run ended in the step it never finished: its terminal failure is there, and
+            // (ledger revision 14, Workflow #501 L-1) when an external runner performed it
+            // and its effect recorded no probe summary, the one its terminal recorded.
+            if Some(position) == last && step.finished.is_none() {
+                evidence.failure.clone_from(&self.failure);
+                if evidence.external.is_some() && evidence.probe.is_none() {
+                    evidence.probe = self.ended_probe;
+                }
+            }
+            evidence
+        };
         let steps = self
             .steps
             .iter()
             .enumerate()
-            .map(|(position, step)| {
-                // The step ends with its finish, else where the next step starts.
-                let end = step.finished.unwrap_or_else(|| {
-                    self.steps
-                        .get(position + 1)
-                        .map_or(u64::MAX, |next| next.started.saturating_sub(1))
-                });
-                let mut evidence = step_evidence(step, end, &self.recognitions, &self.frames);
-                // The run ended in the step it never finished: its terminal failure is there, and
-                // (ledger revision 14, Workflow #501 L-1) when an external runner performed it
-                // and its effect recorded no probe summary, the one its terminal recorded.
-                if Some(position) == last && step.finished.is_none() {
-                    evidence.failure.clone_from(&self.failure);
-                    if evidence.external.is_some() && evidence.probe.is_none() {
-                        evidence.probe = self.ended_probe;
-                    }
-                }
-                evidence
-            })
+            .map(|(position, step)| of_step(position, step, &self.recognitions))
+            .collect();
+        let without_earlier = self
+            .steps
+            .windows(2)
+            .enumerate()
+            .filter(|(_, pair)| has_an_earlier_one(&pair[0], &pair[1], &self.recognitions))
+            .map(|(before, pair)| (before + 1, of_step(before + 1, &pair[1], &[])))
             .collect();
         let mut final_ = Map::new();
         if let Some(page) = self.final_page {
@@ -737,6 +772,7 @@ impl Assembly {
         }
         Ok(Assembled {
             steps,
+            without_earlier,
             final_: Value::Object(final_),
             overlay: self.overlay.map(|reference| json!({"ref": reference})),
         })
@@ -765,6 +801,23 @@ pub fn is_task_stream(event: &ProjectedEvent, artifact: &ProjectedArtifactRefere
         && event.links.frame_id().is_none()
 }
 
+/// The last of `recognitions`, a run's oldest first, before the record at `sequence`.
+fn last_before(recognitions: &[Recognition], sequence: u64) -> Option<&Recognition> {
+    recognitions
+        .iter()
+        .rev()
+        .find(|recognition| recognition.sequence < sequence)
+}
+
+/// Workflow #285 (since 0.12.206): whether the recognition `step` has for its own ([`step_evidence`]) is
+/// one from before `previous`, the step before it, began. It is the one it decided on when the run made
+/// none since, and an earlier step's when those it made since are gone.
+fn has_an_earlier_one(previous: &Step, step: &Step, recognitions: &[Recognition]) -> bool {
+    !matches!(step.effect, Some((_, Some(_), _)))
+        && last_before(recognitions, step.started)
+            .is_some_and(|recognition| recognition.sequence < previous.started)
+}
+
 /// One step's evidence: the recognition it decided on, its input and its frames.
 fn step_evidence(
     step: &Step,
@@ -778,10 +831,7 @@ fn step_evidence(
         Some((sequence, Some(frame), _)) => recognitions.iter().rev().find(|recognition| {
             recognition.sequence < *sequence && recognition.frame == Some(*frame)
         }),
-        _ => recognitions
-            .iter()
-            .rev()
-            .find(|recognition| recognition.sequence < step.started),
+        _ => last_before(recognitions, step.started),
     };
     let decided_on = match &step.effect {
         Some((_, Some(frame), _)) => Some(*frame),

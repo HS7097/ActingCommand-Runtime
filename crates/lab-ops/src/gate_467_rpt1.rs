@@ -133,9 +133,9 @@ use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_contract::{
     AuditInput, DeviceBoundVia, EventAction, EventActor, EventDraft, EventLinksDraft, EventOrigin,
     EventPayloadDraft, EventQuery, EventSeverity, EventSource, IdentifierIssuer, InstanceId,
-    LedgerView, OriginModule, ProjectedEvent, ProjectionPayload, ProjectionProfile,
-    RuntimeEventQueryPage, RuntimeEventQueryPageRequest, RuntimeOperationKind, RuntimePayloadDraft,
-    SanitizationError, SecretField, SecretFingerprinter, Sha256Fingerprint,
+    LedgerView, OriginModule, ProjectedEvent, ProjectionPayload, ProjectionProfile, RunId,
+    RunReclaimed, RuntimeEventQueryPage, RuntimeEventQueryPageRequest, RuntimeOperationKind,
+    RuntimePayloadDraft, SanitizationError, SecretField, SecretFingerprinter, Sha256Fingerprint,
 };
 use actingcommand_runtime_client::RuntimeClientError;
 use serde_json::{Map, Value, json};
@@ -272,6 +272,7 @@ impl FakeRun {
             final_: json!({"page": self.last_page, "frame_ref": self.last_frame}),
             overlay: Some(json!({"ref": self.stream})),
             reclaimed: None,
+            without_earlier: Vec::new(),
             from_step: 0,
             limit: usize::MAX,
             detail: StepDetail::Full,
@@ -439,6 +440,12 @@ impl Source for Fake {
             })
             .cloned()
             .collect())
+    }
+
+    /// Nothing was reclaimed of any run.
+    fn reclaimed(&self, run_id: RunId) -> Option<RunReclaimed> {
+        self.note(format!("reclaimed {run_id:?}"));
+        None
     }
 
     fn material(&self, reference: &str, limit: u64) -> Result<Vec<u8>, Missed> {
@@ -1597,6 +1604,7 @@ fn rpt1_the_report_only_reads_and_confirms_no_evidence() {
                 "evidence",
                 "geometry",
                 "recognitions",
+                "reclaimed",
                 "material"
             ]
             .contains(&kind),
@@ -1657,6 +1665,8 @@ fn rpt1_the_report_only_reads_and_confirms_no_evidence() {
         "material::read_whole(self.client,",
         "run_index::first_page(self.client,",
         "run_index::later_page(self.client,",
+        // Workflow #285 (adapted): what was reclaimed of a run's records, which records nothing.
+        "reclaimed::read(self.client,",
     ]
     .iter()
     .map(|pattern| compact.matches(pattern).count())
@@ -1947,6 +1957,8 @@ fn rpt1_the_tables_row_report_export() {
             RuntimeOperationKind::ReadMaterial,
             // Workflow #468 S5 (adapted): each instance's run listing asks the run index.
             RuntimeOperationKind::QueryRuns,
+            // Workflow #285 (adapted): what was reclaimed of each run's records.
+            RuntimeOperationKind::ReclaimedRuns,
         ]
     );
     // Every kind it sends is on the UI list (the console will run the Lab's program for it).
@@ -2635,6 +2647,10 @@ impl Source for Searched<'_> {
         through: Option<u64>,
     ) -> Result<Vec<Recognition>, Missed> {
         self.fake.recognitions(request_id, from, through)
+    }
+
+    fn reclaimed(&self, run_id: RunId) -> Option<RunReclaimed> {
+        self.fake.reclaimed(run_id)
     }
 
     fn material(&self, reference: &str, limit: u64) -> Result<Vec<u8>, Missed> {
