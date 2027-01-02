@@ -1212,7 +1212,7 @@ hand. The [summary](README.md) says what each column means. 1342 codes.
 | `runtime_shutdown_denied` | error | none | 0.12.0 | active | settled | written | The Runtime recorded a shutdown refusal without opening a settling window for this request. |
 | `runtime_shutdown_settling` | error | none | 0.12.83 | active | settled | written | Shutdown was denied for now because other threads still have work. |
 | `runtime_socket_mode_failed` | error | none | 0.12.0 | active | settled | written | The host could not switch the client socket into polling mode or back to blocking mode. |
-| `runtime_started_after_crash` | warning | none | 0.12.205 | active | pending | written | The Runtime is up again after one that never closed: it crashed, was ended from outside, or the machine went down. |
+| `runtime_started_after_crash` | warning | none | 0.12.205 | active | pending | written | The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. |
 | `runtime_started_after_update` | info | none | 0.12.205 | active | pending | written | The Runtime is up with another build than the last start that looked, after one that had closed. |
 | `runtime_state_poisoned` | error | none | 0.12.0 | active | settled | written | The host could not use required shared state or complete a suspension lift check. |
 | `runtime_status_projection_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct valid instance or control-plane status and halted the Runtime. |

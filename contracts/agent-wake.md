@@ -169,10 +169,10 @@ recorded, written or sent for it. None needs `codes`, which stay `run_failed`'s 
 | `application_not_back` | 应用未回 | `instance_idle_rest_here_not_back`: the application such a move had stopped was not put back | from that stop until the application is stopped anew, which says that it had come back |
 | `takeover_unresumed` | 代打未续 | `realtime_hand_over_unresumed`: a realtime takeover ended and its battle was not seen running, by a request (its own record) or at the deadline (the cause of `realtime_hand_over_at_deadline`) | the takeover |
 | `switch_failing` | 切换失败 | `instance_switch_failing_awaiting_person` | the series, told once |
-| `runtime_started` | 重新启动 | `runtime_started_after_crash`: the Runtime before this one never closed; `runtime_started_after_update`: it had closed, and this one is another build | the start; its trigger is the start's own record, `runtime.takeover` or `runtime.started` |
+| `runtime_started` | 重新启动 | `runtime_started_after_crash`: the Runtime before this one never closed: it was killed or crashed, the power went, it gave a ledger write up, which ends the process, or its close was not clean. One that met a fatal error of its own and then closed counts as closed; `runtime_started_after_update`: it had closed, and this one is another build | the start; its trigger is the start's own record, `runtime.takeover` or `runtime.started` |
 | `disk_gate_closed` | 磁盘停派 | `capacity_gate_closed` | the closing, until the gate opens |
-| `emulator_withheld` | 缺模拟器 | the code the start refused the instance's entry with (`instance_discovery_no_match`, `_ambiguous`, `_conflict`), or `emulator_name_mismatch`, at a start and while the Runtime runs | the emulator: the applications of one device are one wake, the others in `related`, unless a rule covers one of them and not the first |
-| `awaiting_person` | 等人处理 | `instance_unavailable_awaiting_person`, `instance_entry_blocked_awaiting_person`, `instance_entry_task_failing_awaiting_person`, `policy_evaluation_awaiting_person`, and a run that ended on a page only a person can deal with (`contained_task_person_required`, a `run_failed` candidate besides) | each is told once; the page for as long as the instance's wait lasts. A fence and a failing switch have their own kinds |
+| `emulator_withheld` | 缺模拟器 | the code the start refused the instance's entry with (`instance_discovery_no_match`, `_ambiguous`, `_conflict`), or `emulator_name_mismatch`, at a start and while the Runtime runs | the emulator: the applications of one device recorded within `delivery.coalesce_ms` of the first are one wake, the others in `related`, unless a rule covers one of them and not the first; one recorded later is a wake of its own |
+| `awaiting_person` | 等人处理 | `instance_unavailable_awaiting_person`, `instance_entry_blocked_awaiting_person`, `instance_entry_task_failing_awaiting_person`, `policy_evaluation_awaiting_person`, and a run that ended on a page only a person can deal with (`contained_task_person_required`, a `run_failed` candidate besides) | each is told once; the page for as long as the instance's wait lasts; `instance_unavailable_awaiting_person` is the device's, one wake for its applications as `emulator_withheld` is. A fence and a failing switch have their own kinds |
 
 `runtime_started`, `disk_gate_closed` and `policy_evaluation_awaiting_person` are the Runtime's own and
 have no instance link, which the first triggers need: a rule that names the kind gets them whatever its
@@ -201,9 +201,11 @@ first one (0: those taken in the same pass). Then each channel receives at most 
 that send to it, the one whose matched candidate is the strongest (`ladder_exhausted`, then
 `instance_fenced`, then `run_failed`, then the kinds of what went wrong, one as strong as the other,
 then, the weakest (HELD, not built yet), `task_held`; the
-earlier one on a tie, then the rule written first). The Runtime's own matters are gathered together, as
-one instance's are. The
-burst's other candidates are listed in the body's `related` as `{kind, event_id, code}`. A ladder's
+earlier one on a tie, then the rule written first). Since 0.12.205 what a guard below holds is left out
+before that choice, so a held candidate takes no other one of its burst with it. The Runtime's own
+matters are gathered together, as one instance's are. The
+burst's other candidates, held ones among them, are listed in the body's `related` as
+`{kind, event_id, code}`. A ladder's
 end followed by its fence's wait for a person is therefore one wake; the burst is by instance, not by
 correlation, because the person-wait record has fresh links. A burst holds at most
 `delivery.queue_capacity` candidates; past that a stronger one takes the weakest one's place, and the
@@ -219,8 +221,8 @@ restart forgets none of them:
 3. **Budget:** at most `budget.daily_cap` wakes per local day over all rules.
 
 A day is the **host's local day**: the machine's zone at that instant, daylight saving time included.
-A held candidate is counted in `suppressed_today` and never recorded. A person's test skips the
-guards and counts toward no cap.
+Each held candidate is counted in `suppressed_today`, once for a channel unless another rule's wake
+there is of it, and never recorded. A person's test skips the guards and counts toward no cap.
 
 **A used-up cap is said once a day.** The wake that fills a rule's cap, or the budget, writes one
 `agent_budget_exhausted` (a warning with no instance link: `config_key` `agent_wake.rules` with

@@ -639,9 +639,11 @@ actingcommand_contract::outcome_codes! {
         /// names the cap, `label` the rule, `limit_count` the cap's value. No instance link.
         AgentBudgetExhausted => "agent_budget_exhausted": warning / none,
         /// Warning (since 0.12.205; `contracts/agent-wake.md`, "What went wrong, by kind"). The
-        /// Runtime started after one that never closed (this start's record is `runtime.takeover`).
-        /// The code of the wake `runtime_started` makes of such a start, in its body and its row; no
-        /// record of the ledger carries it as its outcome.
+        /// Runtime started after one that never closed (this start's record is `runtime.takeover`): it
+        /// was killed or crashed, the power went, the ledger gave a write up, or its close was not
+        /// clean. One that met a fatal error and then closed is none of these. The code of the wake
+        /// `runtime_started` makes of such a start, in its body and its row; no record of the ledger
+        /// carries it as its outcome.
         RuntimeStartedAfterCrash => "runtime_started_after_crash": warning / none,
         /// Info (since 0.12.205). The Runtime started with another build than the last start that
         /// looked (`host.agent_wake_build`), and the one before it had closed. Where it is carried is

@@ -11,13 +11,15 @@
 //!   succeeds, and an application left stopped until it is stopped anew, which says that it had come
 //!   back. A page only a person can deal with is one matter for as long as the instance's wait lasts.
 //!   Memory only: a start begins every stretch anew, as it begins the counts in the records themselves.
-//! - **One emulator, one wake.** An emulator withheld from several applications of one device is
-//!   recorded under each; while the first one's burst gathers, the others join it
+//! - **One device, one wake.** An emulator withheld from several applications of one device, and a
+//!   device that stayed unavailable until it waits for a person, are recorded under each application
+//!   ([`of_the_device`]); while the first one's burst gathers, the others join it
 //!   ([`HostShared::burst_joined_by`]), but for one a rule covers that does not cover the first.
 //! - **The start** writes its own record before any rule is known, past the tap, so it is offered by
 //!   the start itself ([`HostShared::offer_start_wake`]): after a crash (`runtime.takeover`, the Runtime
-//!   before it never closed), and with another build than the last start that looked. That build is the
-//!   runtime fact [`BUILD_FACT_KEY`], written only while a rule names `runtime_started`.
+//!   before it never closed; one that met a fatal error closes, so the start after it is none), and with
+//!   another build than the last start that looked. That build is the runtime fact [`BUILD_FACT_KEY`],
+//!   written only while a rule names `runtime_started`.
 
 use super::super::lifecycle::UNRESOLVED_EMULATOR_DETAIL;
 use super::*;
@@ -115,6 +117,18 @@ fn of_failure(record: &DiagnosticOutcomePayload) -> Option<(&'static str, &Outco
     Some((kind, outcome))
 }
 
+/// Whether `candidate` is a matter of its device, which every application of the device records under
+/// its own instance: no emulator, or a device unavailable for so long that it waits for a person.
+fn of_the_device(candidate: &TriggerCandidate) -> bool {
+    match candidate.kind {
+        KIND_EMULATOR_WITHHELD => true,
+        KIND_AWAITING_PERSON => candidate
+            .outcome
+            .is(HostCode::InstanceUnavailableAwaitingPerson),
+        _ => false,
+    }
+}
+
 /// The candidate of `event` of the kind `kind`, matched by the code of `outcome`.
 fn candidate(kind: &'static str, event: &PersistedEvent, outcome: &Outcome) -> TriggerCandidate {
     let links = event.links();
@@ -200,8 +214,8 @@ impl HostShared {
     }
 
     /// The burst `trigger`, of the instance `alias`, joins under the rules `configured`: its
-    /// instance's, or for an emulator withheld from several applications the first one's that still
-    /// gathers (module doc).
+    /// instance's, or for a matter of the device the one that gathers the same matter of the device's
+    /// first application (module doc).
     pub(super) fn burst_joined_by(
         &self,
         trigger: &TriggerCandidate,
@@ -209,7 +223,7 @@ impl HostShared {
         configured: &[WakeRule],
     ) -> Option<InstanceId> {
         let own = trigger.instance_id;
-        let Some(instance_id) = own.filter(|_| trigger.kind == KIND_EMULATOR_WITHHELD) else {
+        let Some(instance_id) = own.filter(|_| of_the_device(trigger)) else {
             return own;
         };
         let members = self.device_members(instance_id);
@@ -224,7 +238,7 @@ impl HostShared {
                     burst
                         .candidates
                         .iter()
-                        .any(|kept| kept.kind == KIND_EMULATOR_WITHHELD)
+                        .any(|kept| kept.kind == trigger.kind && of_the_device(kept))
                         && configured.iter().all(|rule| {
                             !covers(rule, alias) || covers(rule, burst.instance_alias.as_deref())
                         })

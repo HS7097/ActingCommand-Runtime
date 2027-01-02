@@ -4487,7 +4487,7 @@ tests = [
 ]
 incident = ["#432 AGT-2b"]
 
-# What went wrong, by kind (since 0.12.205; contracts/agent-wake.md; actingd-config 83): a rule may name each of the nine kinds, needs no code for it, and no default names one (config). Each matter makes one wake with its kind's word and its code and points at the records from its own on; its later records make none and hold none back; the next matter of the kind makes another, for a row of failures, an application left stopped and a series told once alike. With no section, and with one that names a kind of before, a start after a crash, one with another build and every one of those records make no fact, no file, no row and no message. A start wakes after an owner that never closed and with another build than the last start that looked, once, and not for the same build, a first look or a build it does not know. The real disk gate wakes as it closes and not while it stays closed; a page for a person once for as long as the instance waits; an emulator the real start withholds from two applications of one device once, and twice where they are two devices or no rule covers both
+# What went wrong, by kind (since 0.12.205; contracts/agent-wake.md; actingd-config 83): a rule may name each of the nine kinds, needs no code for it, and no default names one (config). Each matter makes one wake with its kind's word and its code and points at the records from its own on; its later records make none and hold none back; the next matter of the kind makes another, for a row of failures, an application left stopped and a series told once alike. With no section, and with one that names a kind of before, a start after a crash, one with another build and every one of those records make no fact, no file, no row and no message. A start wakes after an owner that never closed and with another build than the last start that looked, once, and not for the same build, a first look or a build it does not know. The real disk gate wakes as it closes and not while it stays closed; a page for a person once for as long as the instance waits; an emulator the real start withholds from two applications of one device once, and twice where they are two devices or no rule covers both; a device unavailable to both of its applications once, twice where they are two devices, and an entry blocked under each twice. A wake its cool-down or its rule's day cap holds takes no other matter of its burst with it: a standby package set aside goes out beside a held failed run, the real disk gate beside a held start of another build, each with the held one in related and counted once; where all are held none goes out and each is counted
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4497,6 +4497,9 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_agt_3::a_start_wakes_after_a_crash_and_with_another_build_and_not_otherwise",
     "actingcommand-runtime-host::lib::tests::gate_agt_3::the_disk_gate_wakes_as_it_closes_and_not_while_it_stays_closed",
     "actingcommand-runtime-host::lib::tests::gate_agt_3::a_page_for_a_person_wakes_once_for_as_long_as_the_instance_waits",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::a_held_wake_takes_no_other_matter_of_its_burst_with_it",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::a_start_held_back_takes_no_closed_disk_gate_with_it",
+    "actingcommand-runtime-host::lib::tests::gate_agt_3::a_device_unavailable_to_several_applications_is_one_wake",
     "actingcommand-runtime-host::lib::tests::gate_agt_3::an_emulator_withheld_from_several_applications_is_one_wake",
 ]
 incident = ["#517", "#526", "#374"]

@@ -4,10 +4,11 @@
 // and of the Runtime's own start, over a real ledger with a fake clock, a fixed local zone and a fake
 // transport. Each kind wakes once for one matter, with its word and its code, however often the matter
 // is recorded, and again for the next; with no section, and with one that names none of them, nothing
-// is recorded, written or sent. The records go through the append path the Runtime's own writers use,
-// in the shapes they commit; the start, the disk gate and the instances without an emulator are the
-// Runtime's own. No worker thread runs: each test runs the worker's iteration itself, so nothing here
-// sleeps or reads a wall clock. The names are made up.
+// is recorded, written or sent. A wake a guard holds takes no other matter of its burst with it, and a
+// matter of a device is one wake for its applications. The records go through the append path the
+// Runtime's own writers use, in the shapes they commit; the start, the disk gate and the instances
+// without an emulator are the Runtime's own. No worker thread runs: each test runs the worker's
+// iteration itself, so nothing here sleeps or reads a wall clock. The names are made up.
 
 use super::gate_513_hot2::{MIB, Volumes, pair};
 use super::gate_agt_2::{delivering, rows, section, step};
@@ -41,6 +42,8 @@ const BUILD: &str = "1111111111111111111111111111111111111111";
 const NEXT_BUILD: &str = "2222222222222222222222222222222222222222";
 /// The code an entry is refused with when no emulator has its number.
 const NO_EMULATOR: &str = "instance_discovery_no_match";
+/// The code of a failed run a rule lists.
+const RUN_CODE: &str = "capture_backend_operation_failed";
 
 // A rule of `kind` for the instances `instances`, with no cool-down.
 fn rule(id: &str, kind: &str, instances: Value) -> Value {
@@ -48,6 +51,13 @@ fn rule(id: &str, kind: &str, instances: Value) -> Value {
         "id": id, "on": {"kinds": [kind]}, "instances": instances, "to": CHANNEL,
         "cooldown_ms": 0, "daily_cap": 24,
     })
+}
+
+// `rule` with a cool-down and a day cap of its own.
+fn guarded(mut rule: Value, cooldown_ms: u64, daily_cap: u64) -> Value {
+    rule["cooldown_ms"] = json!(cooldown_ms);
+    rule["daily_cap"] = json!(daily_cap);
+    rule
 }
 
 // The configuration with the section, if any, and the recovery ladder off, so that no ladder of the
@@ -109,6 +119,18 @@ impl Bed {
             Some(build) => config.with_runtime_commit(build),
             None => config,
         }
+    }
+
+    /// `config` with A and B on one device.
+    fn on_one_device(&self, config: RuntimeHostConfig) -> RuntimeHostConfig {
+        let [a, b] = self.ids;
+        let device = a.min(b);
+        config
+            .with_device_keys(BTreeMap::from([(a, device), (b, device)]))
+            .with_device_group_names(BTreeMap::from([
+                (A.to_owned(), "device.one".to_owned()),
+                (B.to_owned(), "device.one".to_owned()),
+            ]))
     }
 
     fn provider(&self) -> FakeProvider {
@@ -236,6 +258,26 @@ fn named(code: HostCode, instance_id: InstanceId) -> Outcome {
     Outcome::new(code).instance_id(identifier_text(&instance_id))
 }
 
+// What waits for a person once it lasted its limit.
+fn lasted(outcome: Outcome) -> Outcome {
+    outcome.elapsed_ms(40 * MINUTE_MS).limit_ms(30 * MINUTE_MS)
+}
+
+fn unavailable(instance_id: InstanceId) -> Outcome {
+    lasted(named(
+        HostCode::InstanceUnavailableAwaitingPerson,
+        instance_id,
+    ))
+    .attempts(4_u32)
+}
+
+fn of_a_task(code: HostCode, instance_id: InstanceId) -> Outcome {
+    lasted(named(code, instance_id))
+        .task_id("neutral.task")
+        .decision_id("decision-neutral")
+        .observed_at_unix_ms(NOW)
+}
+
 fn gate_closed() -> Outcome {
     Outcome::new(HostCode::CapacityGateClosed).limit_bytes(4 * MIB)
 }
@@ -273,13 +315,6 @@ fn recorded_once(
 fn matters(instance_id: InstanceId) -> Vec<Matter> {
     use WakeRecordForTest::{FailedOfNoInstance, Observed, RunSucceeded, RuntimeFailed, StopAsked};
     let waits = ("awaiting_person", "等人处理");
-    let lasted = |outcome: Outcome| outcome.elapsed_ms(40 * MINUTE_MS).limit_ms(30 * MINUTE_MS);
-    let of_a_task = |code: HostCode| {
-        lasted(named(code, instance_id))
-            .task_id("neutral.task")
-            .decision_id("decision-neutral")
-            .observed_at_unix_ms(NOW)
-    };
     let not_back = || Observed(Outcome::new(IdleCode::RestHereNotBack).alias(A));
     vec![
         Matter {
@@ -345,25 +380,28 @@ fn matters(instance_id: InstanceId) -> Vec<Matter> {
             waits,
             HostCode::InstanceUnavailableAwaitingPerson.as_str(),
             true,
-            RuntimeFailed(
-                lasted(named(
-                    HostCode::InstanceUnavailableAwaitingPerson,
-                    instance_id,
-                ))
-                .attempts(4_u32),
-            ),
+            RuntimeFailed(unavailable(instance_id)),
         ),
         recorded_once(
             waits,
             HostCode::InstanceEntryBlockedAwaitingPerson.as_str(),
             true,
-            RuntimeFailed(of_a_task(HostCode::InstanceEntryBlockedAwaitingPerson)),
+            RuntimeFailed(of_a_task(
+                HostCode::InstanceEntryBlockedAwaitingPerson,
+                instance_id,
+            )),
         ),
         recorded_once(
             waits,
             HostCode::InstanceEntryTaskFailingAwaitingPerson.as_str(),
             true,
-            RuntimeFailed(of_a_task(HostCode::InstanceEntryTaskFailingAwaitingPerson).count(3_u32)),
+            RuntimeFailed(
+                of_a_task(
+                    HostCode::InstanceEntryTaskFailingAwaitingPerson,
+                    instance_id,
+                )
+                .count(3_u32),
+            ),
         ),
         recorded_once(
             waits,
@@ -658,6 +696,171 @@ fn a_page_for_a_person_wakes_once_for_as_long_as_the_instance_waits() {
 }
 
 #[test]
+fn a_held_wake_takes_no_other_matter_of_its_burst_with_it() {
+    let failed =
+        || WakeRecordForTest::RunFailed(Outcome::new(SharedCode::CaptureBackendOperationFailed));
+    let set_aside = || WakeRecordForTest::Observed(standby_set_aside(1));
+    let suppressed = |host: &RuntimeHost| status(host).expect("the member").suppressed_today;
+    // What holds the second wake of a rule: its cool-down, or its day cap.
+    for (cooldown_ms, daily_cap) in [(30 * MINUTE_MS, 24), (0, 1)] {
+        let case = (cooldown_ms, daily_cap);
+        let mut runs = guarded(
+            rule("runs", "run_failed", json!([A])),
+            cooldown_ms,
+            daily_cap,
+        );
+        runs["on"]["codes"] = json!([RUN_CODE]);
+        let idle = guarded(
+            rule("idle", "standby_set_aside", json!([A])),
+            cooldown_ms,
+            daily_cap,
+        );
+        let bed = Bed::new();
+        let forward = delivering(2);
+        let host = bed.start(Some(section(json!([runs, idle]))), forward.clone(), None);
+        append(&host, failed());
+        step(&host);
+        assert_eq!(rows(&host).len(), 1, "{case:?}");
+        assert_eq!(suppressed(&host), 0, "{case:?}");
+        // The standby package's run fails with the same code and the package is set aside: one burst,
+        // whose stronger wake is held. The weaker one, which has no second record, goes out.
+        bed.clock.advance(MINUTE_MS);
+        let held = append(&host, failed());
+        let begun = append(&host, set_aside());
+        step(&host);
+        let kept = rows(&host);
+        assert_eq!(kept.len(), 2, "{case:?}");
+        assert_eq!(kept[1].kind, "standby_set_aside", "{case:?}");
+        let body = bed.body(&kept[1]);
+        assert_eq!(
+            body["trigger"]["event_id"],
+            json!(identifier_text(begun.event_id())),
+            "{case:?}"
+        );
+        assert_eq!(
+            body["related"],
+            json!([{
+                "kind": "run_failed",
+                "event_id": identifier_text(held.event_id()),
+                "code": RUN_CODE,
+            }]),
+            "{case:?}"
+        );
+        assert_eq!(suppressed(&host), 1, "{case:?}");
+        // Both held: nothing goes out, and both are counted.
+        bed.clock.advance(MINUTE_MS);
+        append(&host, failed());
+        append(&host, set_aside());
+        step(&host);
+        assert_eq!(rows(&host).len(), 2, "{case:?}");
+        assert_eq!(forward.sends().len(), 2, "{case:?}");
+        assert_eq!(suppressed(&host), 3, "{case:?}");
+        assert!(host.fatal_error().expect("health").is_none());
+    }
+}
+
+#[test]
+fn a_start_held_back_takes_no_closed_disk_gate_with_it() {
+    let rules = json!([
+        guarded(
+            rule("up", "runtime_started", json!("*")),
+            30 * MINUTE_MS,
+            24
+        ),
+        guarded(
+            rule("disk", "disk_gate_closed", json!("*")),
+            30 * MINUTE_MS,
+            24
+        ),
+    ]);
+    let bed = Bed::new();
+    let forward = delivering(2);
+    // The first start notes its build; the next one, another build, wakes.
+    for (build, wakes) in [(BUILD, 0), (NEXT_BUILD, 1)] {
+        let host = bed.start(Some(section(rules.clone())), forward.clone(), Some(build));
+        step(&host);
+        assert_eq!(rows(&host).len(), wakes, "{build}");
+        host.close().expect("close");
+        bed.clock.advance(MINUTE_MS);
+    }
+    // Within its cool-down the build before is back, and the disk gate closes before the worker's first
+    // iteration: both are the Runtime's own and one burst.
+    let host = bed.start(Some(section(rules)), forward.clone(), Some(BUILD));
+    let free = Arc::new(AtomicU64::new(16 * MIB));
+    host.replace_capacity_sampler_for_test(Box::new(Volumes(Arc::clone(&free))))
+        .expect("the volumes' free space");
+    free.store(MIB, Ordering::Release);
+    bed.clock.advance(MINUTE_MS);
+    let now = bed.clock.sample().expect("the clock").unix_ms;
+    host.sample_performance_for_test(now)
+        .expect("the performance tick");
+    step(&host);
+    let kept = rows(&host);
+    assert_eq!(kept.len(), 2);
+    assert_eq!(kept[1].kind, "disk_gate_closed");
+    assert_eq!(forward.sends().len(), 2);
+    let body = bed.body(&kept[1]);
+    let related = body["related"].as_array().expect("the related ones");
+    assert_eq!(related.len(), 1, "{related:?}");
+    assert_eq!(related[0]["kind"], json!("runtime_started"));
+    assert_eq!(
+        related[0]["code"],
+        json!(HostCode::RuntimeStartedAfterUpdate.as_str())
+    );
+    assert_eq!(status(&host).expect("the member").suppressed_today, 1);
+}
+
+#[test]
+fn a_device_unavailable_to_several_applications_is_one_wake() {
+    let rules = json!([rule("person", "awaiting_person", json!("*"))]);
+    let device = HostCode::InstanceUnavailableAwaitingPerson;
+    let entry = HostCode::InstanceEntryBlockedAwaitingPerson;
+    // Whether A and B are one device, what waits for a person under each of them, and how many wakes
+    // that makes: a device is one matter, an application's blocked entry is its own.
+    for (one_device, code, wakes) in [(true, device, 1), (false, device, 2), (true, entry, 2)] {
+        let case = (one_device, code);
+        let bed = Bed::new();
+        let forward = delivering(2);
+        let config = bed.config(Some(section(rules.clone())), forward.clone(), None);
+        let config = if one_device {
+            bed.on_one_device(config)
+        } else {
+            config
+        };
+        let host = bed.started(config, bed.provider());
+        let [first, second] = [(A, bed.ids[0]), (B, bed.ids[1])].map(|(alias, id)| {
+            let outcome = if code == device {
+                unavailable(id)
+            } else {
+                of_a_task(code, id)
+            };
+            let recorded = host
+                .agent_wake_append_for_test(alias, WakeRecordForTest::RuntimeFailed(outcome))
+                .expect("the record is committed");
+            identifier_text(recorded.event_id())
+        });
+        // An iteration sends one message to a channel at most.
+        step(&host);
+        step(&host);
+        let kept = rows(&host);
+        assert_eq!(kept.len(), wakes, "{case:?}");
+        assert_eq!(forward.sends().len(), wakes, "{case:?}");
+        for row in &kept {
+            assert_eq!(row.kind, "awaiting_person", "{case:?}");
+            assert_eq!(row_code(row), Some(code.as_str()), "{case:?}");
+            let related = if wakes == 1 {
+                assert_eq!(row.instance_alias.as_deref(), Some(A), "{case:?}");
+                assert_eq!(row.trigger_event_id.as_ref(), Some(&first), "{case:?}");
+                json!([{"kind": "awaiting_person", "event_id": second, "code": code.as_str()}])
+            } else {
+                json!([])
+            };
+            assert_eq!(bed.body(row)["related"], related, "{case:?}");
+        }
+    }
+}
+
+#[test]
 fn an_emulator_withheld_from_several_applications_is_one_wake() {
     let every = json!([rule("gone", "emulator_withheld", json!("*"))]);
     let apart = json!([
@@ -673,13 +876,7 @@ fn an_emulator_withheld_from_several_applications_is_one_wake() {
         let forward = delivering(2);
         let config = bed.config(Some(section(rules.clone())), forward.clone(), None);
         let config = if one_device {
-            let device = a.min(b);
-            config
-                .with_device_keys(BTreeMap::from([(a, device), (b, device)]))
-                .with_device_group_names(BTreeMap::from([
-                    (A.to_owned(), "device.one".to_owned()),
-                    (B.to_owned(), "device.one".to_owned()),
-                ]))
+            bed.on_one_device(config)
         } else {
             config
         };

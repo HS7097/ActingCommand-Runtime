@@ -24645,8 +24645,8 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.205",
-      "description": "The Runtime is up again after one that never closed: it crashed, was ended from outside, or the machine went down. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.takeover. No record of the ledger has it as its outcome.",
-      "common_causes": "A fatal failure of the Runtime, a process ended by hand or by the watchdog's restart, a power loss, or a restart of the machine that did not wait for the Runtime to close.",
+      "description": "The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. A Runtime that met a fatal error of its own and then closed is none of these: the start after it does not have this code. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.takeover. No record of the ledger has it as its outcome.",
+      "common_causes": "A process ended by hand or by the watchdog's restart, a power loss, a restart of the machine that did not wait for the Runtime to close, a ledger write given up, which ends the process at once, or a close that could not confirm that its resources were released.",
       "handling": "The Runtime runs: read its status first. Then read the ledger's records just before the trigger and the daemon's log of the run before it for what ended it. Nothing has to be started again; work that was under way is settled by the start."
     },
     "runtime_started_after_update": {

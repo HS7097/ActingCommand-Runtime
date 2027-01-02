@@ -1038,8 +1038,10 @@ impl HostShared {
         Ok(())
     }
 
-    /// One instance's burst: each channel's strongest wake (`rules::choose`), unless its cool-down
-    /// or a day cap holds it (counted, never recorded); a wake that fills a cap says so once.
+    /// One instance's burst: each channel's strongest wake (`rules::choose`) of those its cool-down
+    /// and the day caps let through; a wake that fills a cap says so once. A candidate one of them
+    /// holds is counted once for the channel, never recorded, and takes no other one of the burst
+    /// with it: a matter told only once has no second record (since 0.12.205).
     fn wake_burst(
         &self,
         burst: &Burst,
@@ -1054,31 +1056,41 @@ impl HostShared {
             .map(|candidate| (candidate.kind, candidate.code.as_str()))
             .collect::<Vec<_>>();
         let day_of = |unix_ms: u64| self.agent_wake.local_day(unix_ms);
-        for choice in rules::choose(&config.rules, &kinds, alias) {
-            let (Some(rule), Some(trigger)) = (
-                config.rules.get(choice.rule),
-                burst.candidates.get(choice.candidate),
-            ) else {
-                continue;
-            };
+        for channel in rules::channels(&config.rules, &kinds, alias) {
+            // Read anew for each channel: the wake of the one before counts toward the budget.
             let rows = self.agent_wake.memory().rows.clone();
-            let prospect = Prospect {
-                rule,
-                instance_alias: alias,
-                spelling: trigger.code.as_str(),
-            };
-            let held = guards::hold(
-                &rows,
-                &prospect,
-                config.budget_daily_cap,
-                now_unix_ms,
-                today,
-                &day_of,
-            );
-            if held.is_some() {
-                self.count_suppressed(1, now_unix_ms);
-                continue;
+            let mut held = BTreeSet::new();
+            let choice = rules::choose(&config.rules, channel, &kinds, alias, |choice| {
+                let prospect = Prospect {
+                    rule: &config.rules[choice.rule],
+                    instance_alias: alias,
+                    spelling: kinds[choice.candidate].1,
+                };
+                let hold = guards::hold(
+                    &rows,
+                    &prospect,
+                    config.budget_daily_cap,
+                    now_unix_ms,
+                    today,
+                    &day_of,
+                );
+                if hold.is_some() {
+                    held.insert(choice.candidate);
+                }
+                hold.is_some()
+            });
+            if let Some(choice) = choice {
+                // Held for one rule of the channel, told by another: not suppressed.
+                held.remove(&choice.candidate);
             }
+            self.count_suppressed(u64::try_from(held.len()).unwrap_or(u64::MAX), now_unix_ms);
+            let Some(choice) = choice else {
+                continue;
+            };
+            let (rule, trigger) = (
+                &config.rules[choice.rule],
+                &burst.candidates[choice.candidate],
+            );
             let related = burst
                 .candidates
                 .iter()

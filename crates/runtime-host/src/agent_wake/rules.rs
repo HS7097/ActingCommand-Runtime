@@ -59,45 +59,57 @@ pub(crate) struct Choice {
     pub(crate) candidate: usize,
 }
 
-/// The wakes of one instance's burst, `candidates` being each candidate's kind and code in the
-/// order they were committed: at most one per channel (module doc).
-pub(crate) fn choose(
-    rules: &[WakeRule],
+/// The channels of the rules that match a candidate of one instance's burst, each once, in the order
+/// of those rules. `candidates` is each candidate's kind and code in the order they were committed.
+pub(crate) fn channels<'a>(
+    rules: &'a [WakeRule],
     candidates: &[(&str, &str)],
     alias: Option<&str>,
-) -> Vec<Choice> {
-    let mut chosen: Vec<Choice> = Vec::new();
-    for (rule_index, rule) in rules.iter().enumerate() {
-        // The strongest candidate the rule matches; the earlier one on a tie.
-        let best = candidates
+) -> Vec<&'a str> {
+    let mut channels: Vec<&'a str> = Vec::new();
+    for rule in rules {
+        let channel = rule.to.as_str();
+        let matched = candidates
             .iter()
-            .enumerate()
-            .filter(|(_, (kind, spelling))| matches(rule, kind, spelling, alias))
-            .max_by(|(left_index, (left, _)), (right_index, (right, _))| {
-                strength(left)
-                    .cmp(&strength(right))
-                    .then(right_index.cmp(left_index))
-            })
-            .map(|(index, _)| index);
-        let Some(candidate) = best else {
-            continue;
-        };
-        let choice = Choice {
-            rule: rule_index,
-            candidate,
-        };
-        let same_channel = chosen
-            .iter_mut()
-            .find(|earlier| rules[earlier.rule].to == rule.to);
-        match same_channel {
-            None => chosen.push(choice),
-            Some(earlier)
-                if strength(candidates[candidate].0)
-                    > strength(candidates[earlier.candidate].0) =>
-            {
-                *earlier = choice;
+            .any(|(kind, spelling)| matches(rule, kind, spelling, alias));
+        if matched && !channels.contains(&channel) {
+            channels.push(channel);
+        }
+    }
+    channels
+}
+
+/// The one wake of one instance's burst for `channel` (module doc), `candidates` being as
+/// [`channels`] takes them. `held` says whether a guard holds the wake a rule would make of a
+/// candidate it matches. Such a one is left out before the strongest is chosen (since 0.12.205), so it
+/// takes no other candidate of the burst with it.
+pub(crate) fn choose(
+    rules: &[WakeRule],
+    channel: &str,
+    candidates: &[(&str, &str)],
+    alias: Option<&str>,
+    mut held: impl FnMut(Choice) -> bool,
+) -> Option<Choice> {
+    let mut chosen: Option<Choice> = None;
+    let sending = rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| rule.to == channel);
+    for (rule_index, rule) in sending {
+        for (candidate_index, (kind, spelling)) in candidates.iter().enumerate() {
+            let choice = Choice {
+                rule: rule_index,
+                candidate: candidate_index,
+            };
+            if !matches(rule, kind, spelling, alias) || held(choice) {
+                continue;
             }
-            Some(_) => {}
+            // On a tie the rule written first stands, and of one rule the earlier candidate.
+            let stronger = chosen
+                .is_none_or(|earlier| strength(kind) > strength(candidates[earlier.candidate].0));
+            if stronger {
+                chosen = Some(choice);
+            }
         }
     }
     chosen
