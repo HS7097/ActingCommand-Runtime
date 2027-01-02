@@ -226,14 +226,18 @@ fn collect(reader: JoinHandle<io::Result<Vec<u8>>>) -> Result<Vec<u8>, ChildFail
         .map_err(ChildFailure::Io)
 }
 
+/// Starts `command` with no console window of its own. Pipes for its output do not do that: a parent
+/// without a console still gets one for the child. Since 0.12.205 every start of the Lab's that does
+/// not go through this module asks for it too.
 #[cfg(windows)]
-fn hide_window(command: &mut Command) {
+pub fn hide_window(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
+/// Outside Windows a child has no window to hide.
 #[cfg(not(windows))]
-fn hide_window(_command: &mut Command) {}
+pub fn hide_window(_command: &mut Command) {}
 
 #[cfg(test)]
 mod tests {

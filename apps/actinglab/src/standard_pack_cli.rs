@@ -1653,6 +1653,7 @@ impl AdoptWorktree for GitWorktree {
         for variable in REDIRECTING_VARIABLES {
             command.env_remove(variable);
         }
+        actingcommand_lab_ops::child::hide_window(&mut command);
         let output = command
             .output()
             .map_err(|error| Outcome::from_io_error(&error, IoOp::Spawn))?;

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 #[cfg(windows)]
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::{fs::MetadataExt, process::CommandExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -43,6 +43,9 @@ const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const RECORD_READ_TIMEOUT: Duration = Duration::from_secs(1);
 const RECORD_READ_DELAY: Duration = Duration::from_millis(5);
 const MAX_RECLAIM_CLAIM_DEPTH: usize = 2;
+/// The system's PowerShell runs without a console window of its own (since 0.12.205).
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static SYSTEM_PROCESS_IDENTITY: OnceLock<Result<ProcessIdentity, String>> = OnceLock::new();
 static SYSTEM_RANDOM_SEED: OnceLock<Result<[u8; 32], String>> = OnceLock::new();
 static IDENTIFIER_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -2867,6 +2870,7 @@ fn inspect_system_process(pid: u32) -> Result<ProcessStatus, String> {
     );
     let output = Command::new(system_powershell_path()?)
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|error| format!("failed to inspect process {pid}: {error}"))?;
     match output.status.code() {
@@ -2942,6 +2946,7 @@ fn system_random_seed() -> Result<[u8; 32], String> {
     let script = "$bytes=New-Object byte[] 32; $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }; [Console]::Out.Write((($bytes | ForEach-Object { $_.ToString('x2') }) -join ''))";
     let output = Command::new(system_powershell_path()?)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|error| format!("failed to start secure random provider: {error}"))?;
     if !output.status.success() {

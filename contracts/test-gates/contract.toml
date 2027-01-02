@@ -1577,6 +1577,14 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# No program the product starts opens a console window (Workflow #374, since 0.12.205): every start of a program in production code names CREATE_NO_WINDOW in its own function, or goes to one that does through named functions each of which calls the next; the emulator's host program, the test helpers and what is compiled for another Unix alone are listed with why. A start that is none of these, a way there that no longer holds and an entry that starts nothing any more are red. Red before: the Lab's runs of adb and of the iOS bridge, its two runs of git and the package publication's two of PowerShell
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab-architecture::workspace_guards::every_program_the_product_starts_is_given_no_console_window",
+]
+incident = ["#374"]
+
 # gate_color_evidence: the evidence of the two color judgements (`ledger` 19; the coordinator's rulings of 12-26, question 1; contracts/component-interfaces.md, the ledger row of revision 19; contracts/task-diagnostic-stream.md, the `target` row), shape and reader only, no writer: a target row without `color_share` and `color_compare` is byte for byte the literal a Runtime of revision 18 writes and reads back to itself (c1); a row with the share, with the comparison in luma and with the one per channel reads back typed and writes the same bytes (c2); in each a member too many, a member of the other measure and a missing one are refused, and an unknown measure (c3).
 [[gate]]
 coverage = "Y"
