@@ -272,10 +272,6 @@ pub struct GlobalLedgerSelection {
     events: Vec<PersistedEvent>,
     indexes: projection::EventIndexes,
     head_sequence: u64,
-    head_time_unix_ms: Option<u64>,
-    latest_time_unix_ms: Option<u64>,
-    newest: Vec<Option<PersistedEvent>>,
-    newest_complete: bool,
     complete: bool,
     writer: GlobalLedgerWriterMetadataObservation,
 }
@@ -283,35 +279,6 @@ impl GlobalLedgerSelection {
     /// The authenticated head when opened (not the last selected event).
     pub fn head_sequence(&self) -> u64 {
         self.head_sequence
-    }
-    /// ROUT-L RL-1c fix 2 (#411 M2): the time of the authenticated head row, the last record;
-    /// `None` for an empty ledger.
-    pub fn head_time_unix_ms(&self) -> Option<u64> {
-        self.head_time_unix_ms
-    }
-    /// ROUT-L RL-1c fix 2 (#411 M2, A24): the ledger's latest time, its maximum
-    /// `timestamp_unix_ms`, when [`GlobalLedgerSelectionExtras::latest_time`] asked for it;
-    /// `None` otherwise and for an empty ledger.
-    pub fn latest_time_unix_ms(&self) -> Option<u64> {
-        self.latest_time_unix_ms
-    }
-    /// ROUT-L RL-1c fix 2 (#411 M2): the newest matching event of each
-    /// [`GlobalLedgerSelectionExtras::newest`] query, in their order; `None` where none matches,
-    /// or where its walk ended before it found one ([`GlobalLedgerSelection::newest_complete`]).
-    pub fn newest(&self) -> &[Option<PersistedEvent>] {
-        &self.newest
-    }
-    /// RL-1c follow-up (#411 review 2 L1, W1-9): false when a
-    /// [`GlobalLedgerSelectionExtras::newest`] walk ended at its most rows
-    /// ([`GlobalLedgerSelectionExtras::newest_max_rows`]) or at the deadline before it found its
-    /// event or the type's oldest row; that query then answers `None` although an older row may
-    /// match. Every other row of the selection was read.
-    pub fn newest_complete(&self) -> bool {
-        self.newest_complete
-    }
-    /// ROUT-L RL-1c fix 1 (#411 H1): the selected events, in ledger order.
-    pub fn events(&self) -> &[PersistedEvent] {
-        &self.events
     }
     /// `query.event_type` must be one of the selected types and `query.view` must be absent;
     /// otherwise the request error `ledger_selection_query_unsupported` (never an empty or
@@ -336,39 +303,6 @@ impl GlobalLedgerSelection {
     pub fn writer_metadata(&self) -> &GlobalLedgerWriterMetadataObservation {
         &self.writer
     }
-}
-
-/// ROUT-L RL-1c fix 2 (#411 M2): what a selected opening (`GlobalLedger::open_selected_within`)
-/// reads besides the rows of its types, in the same read transaction and within the same budget.
-#[derive(Debug, Clone, Default)]
-pub struct GlobalLedgerSelectionExtras {
-    /// Queries each answered by its newest matching event alone
-    /// ([`GlobalLedgerSelection::newest`]): the rows of the query's `event_type` are read newest
-    /// first through the type index, each authenticated on its own, until one matches; only that
-    /// one is kept. Each query names an `event_type` and no `view`; otherwise the request error
-    /// `ledger_selection_query_unsupported`. RL-1c follow-up (#411 review 2 L1, W1-9): these
-    /// walks are read last; one that reaches the deadline ends there without a row and the
-    /// selection keeps every other row it read ([`GlobalLedgerSelection::newest_complete`]).
-    pub newest: Vec<EventQuery>,
-    /// RL-1c follow-up (#411 review 2 L1, W1-9): the most rows one `newest` walk reads; having
-    /// read them without a match it ends without a row ([`GlobalLedgerSelection::newest_complete`]
-    /// false). `None`: every row of the type. A segment root is read whole and has no such bound.
-    pub newest_max_rows: Option<usize>,
-    /// Whether the ledger's latest time is read ([`GlobalLedgerSelection::latest_time_unix_ms`],
-    /// #411 A24): the row of the maximum `timestamp_unix_ms`, through the time index, one row
-    /// authenticated on its own.
-    pub latest_time: bool,
-}
-
-/// A `newest` query must name its event type and no view.
-pub(super) fn check_newest_query(query: &EventQuery) -> GlobalLedgerResult<()> {
-    if query.event_type.is_none() || query.view.is_some() {
-        return Err(GlobalLedgerError::request(
-            LedgerCode::SelectionQueryUnsupported.code(),
-            LedgerLocation::QuerySelection.location(),
-        ));
-    }
-    Ok(())
 }
 
 /// What a range opening (`GlobalLedger::open_range`, Workflow #411 A4) reads.
@@ -978,32 +912,8 @@ impl GlobalLedger {
         event_types: &[EventType],
         deadline: Instant,
     ) -> GlobalLedgerResult<GlobalLedgerSelection> {
-        Self::open_selected_within(
-            root,
-            event_types,
-            &GlobalLedgerSelectionExtras::default(),
-            usize::MAX,
-            deadline,
-        )
-    }
-
-    /// ROUT-L RL-1c fix 1 (#411 H1): [`GlobalLedger::open_selected`] that also holds at most
-    /// `max_events` rows: the read stops at the row after them (counting the head row), as it
-    /// stops at `deadline`, with the request error `ledger_read_budget_exceeded`. A segment root
-    /// is read whole within the same budget. RL-1c fix 2 (#411 M2): it also reads `extras`, in
-    /// the same transaction and budget; a row it keeps counts among the rows held.
-    pub fn open_selected_within(
-        root: impl Into<PathBuf>,
-        event_types: &[EventType],
-        extras: &GlobalLedgerSelectionExtras,
-        max_events: usize,
-        deadline: Instant,
-    ) -> GlobalLedgerResult<GlobalLedgerSelection> {
-        for query in &extras.newest {
-            check_newest_query(query)?;
-        }
         let root = root.into();
-        let budget = Some((u64::MAX, max_events, deadline));
+        let budget = Some((u64::MAX, usize::MAX, deadline));
         let ledger_root = root.join("ledger");
         let database_exists = root
             .join(actingcommand_runtime_database::DATABASE_FILE)
@@ -1028,45 +938,28 @@ impl GlobalLedger {
         if database_exists || key_exists {
             let database = RuntimeDatabase::open_existing_unchecked(&root)?;
             if sqlite::has_schema(&database)? {
-                let read = sqlite::read_selected(&database, event_types, extras, budget)?;
-                let into_event = |event: LedgerEventMetadata| {
-                    event
-                        .into_event_with_artifact_availability(&mut |_| Ok(None))
-                        .map_err(|error| {
-                            GlobalLedgerError::fatal(
-                                error.code(),
-                                LedgerLocation::ValidatePersistedEvent.location(),
-                            )
-                        })
-                };
-                // RL-1c follow-up (#411 review 2 L1, W1-9): once a newest-first walk stopped at
-                // the deadline, the rows read before it are kept: they are converted without
-                // another look at the deadline (their count was checked as each was read).
-                let budget = if read.deadline_passed { None } else { budget };
+                let read = sqlite::read_selected(&database, event_types, budget)?;
                 let mut events = Vec::with_capacity(read.events.len());
                 for event in read.events {
                     read_only::check_read_budget(budget, 0, events.len() + 1)?;
-                    events.push(into_event(event)?);
+                    events.push(
+                        event
+                            .into_event_with_artifact_availability(&mut |_| Ok(None))
+                            .map_err(|error| {
+                                GlobalLedgerError::fatal(
+                                    error.code(),
+                                    LedgerLocation::ValidatePersistedEvent.location(),
+                                )
+                            })?,
+                    );
                 }
-                let mut newest = Vec::with_capacity(read.newest.len());
-                for event in read.newest {
-                    newest.push(event.map(into_event).transpose()?);
-                }
-                read_only::check_read_budget(
-                    budget,
-                    0,
-                    events.len() + newest.iter().flatten().count(),
-                )?;
+                read_only::check_read_budget(budget, 0, events.len())?;
                 let writer = read_only::read_writer_metadata(&ledger_root)?;
                 return Ok(GlobalLedgerSelection {
                     types: event_types.to_vec(),
                     indexes: projection::EventIndexes::from_events(&events),
                     events,
                     head_sequence: read.head_sequence,
-                    head_time_unix_ms: read.head_time_unix_ms,
-                    latest_time_unix_ms: read.latest_time_unix_ms,
-                    newest,
-                    newest_complete: read.newest_complete,
                     complete: true,
                     writer,
                 });
@@ -1075,39 +968,20 @@ impl GlobalLedger {
         let source = Self::open_evidence(
             GlobalLedgerEvidenceConfig::new(root)
                 .sqlite_material_not_read()
-                .with_budget(u64::MAX, max_events, deadline),
+                .with_budget(u64::MAX, usize::MAX, deadline),
             |_| None,
         )?;
-        let all = source.events();
-        let events = all
+        let events = source
+            .events()
             .iter()
             .filter(|event| event_types.contains(&event.event_type()))
             .cloned()
             .collect::<Vec<_>>();
-        let newest = extras
-            .newest
-            .iter()
-            .map(|query| {
-                all.iter()
-                    .rev()
-                    .find(|event| projection::query_matches(query, event))
-                    .cloned()
-            })
-            .collect();
         Ok(GlobalLedgerSelection {
             types: event_types.to_vec(),
             indexes: projection::EventIndexes::from_events(&events),
             events,
             head_sequence: source.latest_sequence(),
-            head_time_unix_ms: all.last().map(PersistedEvent::timestamp_unix_ms),
-            latest_time_unix_ms: if extras.latest_time {
-                all.iter().map(PersistedEvent::timestamp_unix_ms).max()
-            } else {
-                None
-            },
-            newest,
-            // A segment root is read whole: each walk reads every row it needs.
-            newest_complete: true,
             complete: source.is_complete(),
             writer: source.writer_metadata().clone(),
         })
@@ -1129,26 +1003,6 @@ impl GlobalLedger {
     pub fn open_range(
         root: impl Into<PathBuf>,
         request: &GlobalLedgerRangeRequest,
-    ) -> GlobalLedgerResult<Option<GlobalLedgerRangeRead>> {
-        Self::open_range_reading(root, request, None)
-    }
-
-    /// RL-1c follow-up (#411 L1, W1-9): [`GlobalLedger::open_range`] whose read stops at
-    /// `deadline`: the extent check, every row it reads and the head row are checked against it
-    /// as they are read, as `open_selected_within` checks its rows, and a read the deadline
-    /// passes in is the request error `ledger_read_budget_exceeded`; nothing it read is kept.
-    pub fn open_range_within(
-        root: impl Into<PathBuf>,
-        request: &GlobalLedgerRangeRequest,
-        deadline: Instant,
-    ) -> GlobalLedgerResult<Option<GlobalLedgerRangeRead>> {
-        Self::open_range_reading(root, request, Some((u64::MAX, usize::MAX, deadline)))
-    }
-
-    fn open_range_reading(
-        root: impl Into<PathBuf>,
-        request: &GlobalLedgerRangeRequest,
-        budget: Option<(u64, usize, Instant)>,
     ) -> GlobalLedgerResult<Option<GlobalLedgerRangeRead>> {
         // A view's Lab relation is decided from events outside the range.
         if request.query.view.is_some() {
@@ -1185,7 +1039,7 @@ impl GlobalLedger {
         if !sqlite::has_schema(&database)? {
             return Ok(None);
         }
-        let read = sqlite::read_range(&database, request, budget)?;
+        let read = sqlite::read_range(&database, request)?;
         // Every evidence opening reads the writer observation; this one does not report it.
         read_only::read_writer_metadata(&root.join("ledger"))?;
         Ok(Some(GlobalLedgerRangeRead {

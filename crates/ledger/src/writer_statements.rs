@@ -15,8 +15,9 @@
 use crate::global::LedgerWriterCommandKind;
 use rusqlite::types::Value;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
@@ -162,10 +163,57 @@ pub(crate) fn finish(
         });
 }
 
+/// The statements recorded for the threads that asked for their own, by thread.
+fn own_threads() -> MutexGuard<'static, HashMap<ThreadId, Vec<LedgerStatementRun>>> {
+    static OWN: OnceLock<Mutex<HashMap<ThreadId, Vec<LedgerStatementRun>>>> = OnceLock::new();
+    OWN.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Since 0.12.205: records the statements the SQLite medium reads rows with on the thread that
+/// started it, whatever root they read, until it is dropped: for a reader that runs on its
+/// caller's thread and not as a command of a writer (`LedgerReportReader`).
+pub struct ThreadStatementRecorder {
+    thread: ThreadId,
+    /// Started and dropped on one thread.
+    _thread: PhantomData<*const ()>,
+}
+
+impl ThreadStatementRecorder {
+    /// Starts recording this thread's statements, from none.
+    pub fn start() -> Self {
+        let thread = thread::current().id();
+        own_threads().insert(thread, Vec::new());
+        Self {
+            thread,
+            _thread: PhantomData,
+        }
+    }
+
+    /// The statements recorded since the start or the last call, in the order they ended. One its
+    /// reader stopped in the middle is not among them.
+    pub fn take(&self) -> Vec<LedgerStatementRun> {
+        own_threads()
+            .get_mut(&self.thread)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for ThreadStatementRecorder {
+    fn drop(&mut self) {
+        own_threads().remove(&self.thread);
+    }
+}
+
 /// Called by the SQLite medium when a statement it read rows with is done, with its SQL text,
 /// its bound values, its virtual-machine steps and (#422 RB-1) the rows it returned: recorded
-/// when a command of this thread is.
+/// when a command of this thread is, and when this thread records its own.
 pub(crate) fn statement_done(sql: &str, parameters: &[Value], steps: i32, rows: usize) {
+    if let Some(statements) = own_threads().get_mut(&thread::current().id()) {
+        statements.push(statement_run(sql, parameters, steps, rows));
+    }
     let recorders = armed()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -180,17 +228,22 @@ pub(crate) fn statement_done(sql: &str, parameters: &[Value], steps: i32, rows: 
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(statements) = current.get_mut(&thread) {
-            statements.push(LedgerStatementRun {
-                sql: sql.to_owned(),
-                after: match parameters.first() {
-                    // The medium's order-preserving `encode` (`global/sqlite.rs`) undone.
-                    Some(Value::Integer(value)) => Some((*value as u64) ^ (1_u64 << 63)),
-                    _ => None,
-                },
-                vm_steps: u64::try_from(steps).unwrap_or(0),
-                rows: u64::try_from(rows).unwrap_or(u64::MAX),
-            });
+            statements.push(statement_run(sql, parameters, steps, rows));
         }
+    }
+}
+
+/// One statement as it is recorded.
+fn statement_run(sql: &str, parameters: &[Value], steps: i32, rows: usize) -> LedgerStatementRun {
+    LedgerStatementRun {
+        sql: sql.to_owned(),
+        after: match parameters.first() {
+            // The medium's order-preserving `encode` (`global/sqlite.rs`) undone.
+            Some(Value::Integer(value)) => Some((*value as u64) ^ (1_u64 << 63)),
+            _ => None,
+        },
+        vm_steps: u64::try_from(steps).unwrap_or(0),
+        rows: u64::try_from(rows).unwrap_or(u64::MAX),
     }
 }
 

@@ -118,7 +118,8 @@ impl<B: DurableStorage> EventStore<B> {
     }
 }
 
-fn index_mismatch(role: LedgerIndexRole, row: &StoredIndexRow) -> GlobalLedgerError {
+/// `ledger_tag_index_mismatch`: `row` of `role` does not name the record at its sequence.
+pub(super) fn index_mismatch(role: LedgerIndexRole, row: &StoredIndexRow) -> GlobalLedgerError {
     GlobalLedgerError::fatal(
         LedgerCode::LedgerTagIndexMismatch.code(),
         LedgerLocation::LedgerIndexRows.location(),
