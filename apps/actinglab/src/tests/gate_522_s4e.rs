@@ -8,12 +8,17 @@
 // a layout of either kind takes the `package` revision 55, which `standard-pack build`'s revision
 // table (`apps/actinglab/src/resource_verify/revision.rs`) counts for it, in a pack of either mode,
 // whatever it holds; a pack without it keeps its revision, and the same name on a recognition target
-// or in a click keeps its own row (49, 51). This build declares [3, 59]. The zip entries are built in
+// or in a click keeps its own row (49, 51). This build declares [3, 60]. The zip entries are built in
 // memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+// Since 0.12.206: a layout's `instance_suppress_iou_milli` takes `package` 60, over this module's
+// packs.
+#[path = "gate_instance_suppress.rs"]
+mod gate_instance_suppress;
 
 /// The pack that holds the fixtures' control declaration and task.
 const PACK: &str = "neutral.layout.anchored";
@@ -107,7 +112,7 @@ fn rows(anchor: Option<Value>) -> Value {
 /// mode; the same layouts without it stay below the anchors' rows (49, 51 and 55), at what their
 /// other members need (a `repeated_anchor` layout's own are past 3). A colour probe's own anchor
 /// keeps row 49 and a click's row 51, beside a layout that writes none. This build's range,
-/// [3, 59], holds 55, and one that ends at 54, every earlier build's, does not.
+/// [3, 60], holds 55, and one that ends at 54, every earlier build's, does not.
 #[test]
 fn s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revision() {
     type LayoutOf = fn(Option<Value>) -> Value;
@@ -158,7 +163,7 @@ fn s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revisi
     );
 
     let own = own_package_range();
-    assert_eq!(own, [3, 59]);
+    assert_eq!(own, [3, 60]);
     assert!(package_edge_holds(own, [55, 55]));
     assert!(!package_edge_holds([3, 54], [55, 55]));
 }

@@ -258,6 +258,7 @@ impl ScanSource for Device {
             start_check: self.offset == 0,
             end_check: self.end_at.contains(&self.offset),
             frame_id: Some(frame_id(self.captures)),
+            suppressed_instances: None,
         })
     }
 

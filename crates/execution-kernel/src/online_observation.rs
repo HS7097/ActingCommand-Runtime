@@ -1274,12 +1274,20 @@ impl PreparedPageObservation {
                             .collect::<Vec<_>>();
                         evaluator
                             .scene_context(last)
-                            .project_candidates_with_samples(&layout.id, &frames, &mut record)
+                            .project_candidates_judged_with_samples(
+                                &layout.id,
+                                &frames,
+                                &mut record,
+                            )
                     }
-                    _ => context.project_candidates_with_samples(&layout.id, &[scene], &mut record),
+                    _ => context.project_candidates_judged_with_samples(
+                        &layout.id,
+                        &[scene],
+                        &mut record,
+                    ),
                 };
                 let (private, public) = match projected {
-                    Ok(projected) => {
+                    Ok((projected, _, judged)) => {
                         let (public, _) = projected
                             .split(
                                 &layout.candidate_privacy(metadata, projected.candidates().len()),
@@ -1297,6 +1305,13 @@ impl PreparedPageObservation {
                             let coverage = json!({"provided_frames":provided,"required_frames":layout.required_frames(),"aggregation":"production_owner"});
                             pair.0["coverage"] = coverage.clone();
                             pair.1["coverage"] = coverage;
+                        }
+                        // Since 0.12.206 (`contracts/candidate-projection.md`, "Generation"): how
+                        // many anchor matches the layout's `instance_suppress_iou_milli` left out,
+                        // which the projection cannot show; no member for a layout without it.
+                        if let Some(suppressed) = judged.suppressed_instances() {
+                            pair.0["suppressed_instances"] = json!(suppressed);
+                            pair.1["suppressed_instances"] = json!(suppressed);
                         }
                         pair
                     }

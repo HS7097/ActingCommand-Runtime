@@ -308,7 +308,10 @@ impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
     }
 
     /// The instance rectangles of a scene: every accepted anchor match moved by the layout's
-    /// `instance_rect` (anchor matching only, no features).
+    /// `instance_rect` (anchor matching only, no features). Since 0.12.206 through the enumeration
+    /// the projection numbers (`SceneEvaluation::evaluate_layout_anchor`), so that a match the
+    /// layout's `instance_suppress_iou_milli` takes out, on one capture and not on the next, does
+    /// not keep the list from settling.
     fn anchors(&self, scene: &Scene) -> Result<Vec<CandidateRect>, ContainedTaskError> {
         let invalid = || {
             ContainedTaskError::with_detail(
@@ -321,11 +324,11 @@ impl<'s, R: ContainedTaskRuntime> RuntimeScanSource<'s, R> {
         else {
             return Err(invalid());
         };
-        let search = self
+        let (search, _) = self
             .task
             .evaluator
             .scene_context(scene)
-            .evaluate_target_all(anchor, self.layout.suppress_iou_milli.unwrap_or(0))
+            .evaluate_layout_anchor(self.layout, anchor)
             .map_err(|error| {
                 ContainedTaskError::with_detail(
                     SharedCode::ContainedTaskRecognitionFailed.code(),
@@ -581,6 +584,7 @@ impl<R: ContainedTaskRuntime> ScanSource for RuntimeScanSource<'_, R> {
             start_check,
             end_check,
             frame_id,
+            suppressed_instances: judged.suppressed_instances().map(u32_of),
         })
     }
 

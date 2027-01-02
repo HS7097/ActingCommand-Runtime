@@ -284,6 +284,9 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
         let mut evidence = Vec::new();
         // #411 B47: the layouts whose features need a provider the Tools do not hold.
         let mut not_projected = Vec::new();
+        // Since 0.12.206: of each projected layout that declares `instance_suppress_iou_milli`, how
+        // many anchor matches that left out, which its candidates cannot show.
+        let mut suppression = Vec::new();
         // #411 Lab B-2: the most frames a projected layout used.
         let mut used_frames = 0;
         for layout in evaluator
@@ -296,11 +299,14 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
             // current frame last, as the kernel's select hands it its series.
             let required = layout.required_frames();
             let series = &frames[frames.len().saturating_sub(required)..];
-            let projected = match evaluator
+            let (projected, judged) = match evaluator
                 .scene_context(&loaded_scene.scene)
-                .project_candidates_with_samples(&layout.id, series, &mut |_, _, _, _| Ok(()))
-            {
-                Ok(projected) => projected,
+                .project_candidates_judged_with_samples(
+                    &layout.id,
+                    series,
+                    &mut |_, _, _, _| Ok(()),
+                ) {
+                Ok((projected, _, judged)) => (projected, judged),
                 // #411 B47: a feature that needs an OCR or NN provider the Tools do not hold
                 // leaves its layout not projected, named with why; the page is still answered,
                 // as an action's OCR target is not evaluated without failing (LAB-3).
@@ -331,6 +337,12 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
                 .map_err(|error| CliError::package_invalid(error.to_string()))?;
             sets.push(public);
             evidence.push(projected);
+            if let Some(suppressed) = judged.suppressed_instances() {
+                suppression.push(json!({
+                    "layout_id": layout.id,
+                    "suppressed_instances": suppressed,
+                }));
+            }
         }
         actingcommand_contract::validate_candidate_sets_budget(&sets)
             .map_err(|error| CliError::package_invalid(error.to_string()))?;
@@ -338,6 +350,11 @@ pub(crate) fn run_observe(global: &GlobalOptions, args: &[String]) -> CliOutcome
             payload["candidate_sets"] = json!(sets);
             payload["candidate_evidence"] = json!(evidence);
             payload["candidate_coverage"] = json!({"provided_frames":used_frames,"aggregation":"production_owner","task_preparation":"not_requested"});
+        }
+        // Since 0.12.206: each layout's count, in declaration order, 0 among them; no member
+        // where no projected layout declares the suppression.
+        if !suppression.is_empty() {
+            payload["candidate_suppression"] = json!(suppression);
         }
         // #411 B47: each layout not projected, in declaration order, with the OCR state.
         if !not_projected.is_empty() {

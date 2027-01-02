@@ -3109,8 +3109,12 @@ fn derive_candidate_layouts(
                     ),
                     ("order", required_field(layout, "order")?.clone()),
                 ]);
-                if let Some(value) = layout.get("suppress_iou_milli") {
-                    derived["suppress_iou_milli"] = value.clone();
+                // Since 0.12.206 the suppression of its instance rectangles too, as declared, beside
+                // that of its anchor matches.
+                for key in ["suppress_iou_milli", "instance_suppress_iou_milli"] {
+                    if let Some(value) = layout.get(key) {
+                        derived[key] = value.clone();
+                    }
                 }
                 for (key, label) in [
                     ("instance_rect", "candidate instance rect"),

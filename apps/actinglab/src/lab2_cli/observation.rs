@@ -526,6 +526,8 @@ pub(super) fn project(
             "candidate_coverage",
             // #411 B47: the layouts offline `observe` could not project, and why.
             "candidate_not_projected",
+            // Since 0.12.206: how many anchor matches a layout's second suppression left out.
+            "candidate_suppression",
             "recognition_coverage",
             "ocr",
         ]

@@ -38,6 +38,11 @@ use std::sync::Arc;
 use tempfile::TempDir;
 use zip::{ZipWriter, write::FileOptions};
 
+// Since 0.12.206: how many anchor matches a layout's second suppression left out, in the check's
+// text, over this module's package.
+#[path = "gate_instance_suppress_text.rs"]
+mod gate_instance_suppress_text;
+
 const COMMAND: &str = "package list-check";
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 60;
@@ -259,7 +264,7 @@ fn reading(id: &str, fact_key: &str, others: Option<Value>) -> Value {
     })
 }
 
-fn task() -> Value {
+fn task(layout: &Value) -> Value {
     json!({
         "schema_version": "0.9",
         "task_id": "task",
@@ -273,7 +278,7 @@ fn task() -> Value {
             {"outcome_key": "listed", "effect": "no_designated_effect",
              "terminal_pages": ["done"]}
         ]},
-        "candidate_layouts": [card_layout()],
+        "candidate_layouts": [layout],
         "operations": [
             {"id": "open", "from": "home", "to": "list",
              "click": {"kind": "point", "x": 1, "y": 1},
@@ -291,7 +296,7 @@ fn task() -> Value {
     })
 }
 
-fn pack() -> Value {
+fn pack(layout: &Value) -> Value {
     let colour = |id: &str, x: u32, expected: [u8; 3]| {
         json!({"type": "color", "id": id,
                "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
@@ -318,12 +323,12 @@ fn pack() -> Value {
              "expected": ["alpha"], "case_sensitive": true, "minimum_confidence": 0.1,
              "model_ref": "PP-OCRv6_medium", "model_sha256": "a".repeat(64)}
         ],
-        "candidate_layouts": [card_layout()]
+        "candidate_layouts": [layout]
     })
 }
 
-// The package, a zip of the kernel's form.
-fn package_zip() -> Vec<u8> {
+// The package over the cards' layout `layout`, a zip of the kernel's form.
+fn package_zip(layout: &Value) -> Vec<u8> {
     let json_bytes = |value: Value| serde_json::to_vec(&value).expect("JSON bytes");
     let pages = ["home", "list", "done"].map(|page| {
         json!({"id": format!("neutral/{page}"), "required": [format!("page/{page}")],
@@ -350,11 +355,14 @@ fn package_zip() -> Vec<u8> {
             "resources/manifest.json",
             json_bytes(json!({"schema_version": "0.3", "entry_task_id": "task"})),
         ),
-        ("resources/operations/task/task.json", json_bytes(task())),
+        (
+            "resources/operations/task/task.json",
+            json_bytes(task(layout)),
+        ),
         ("resources/assets/card.png", marker_png()),
         (
             "resources/recognition/neutral.test.pack.json",
-            json_bytes(pack()),
+            json_bytes(pack(layout)),
         ),
         (
             "resources/recognition/neutral.test.pages.json",
@@ -396,14 +404,19 @@ struct Fixture {
 }
 
 fn written() -> Fixture {
+    let screen = screen_png(&[ALPHA, ZULU, MISREAD_CHARLIE, YANKEE]);
+    written_over(&card_layout(), &screen)
+}
+
+// The package over the cards' layout `layout` and the screen `screen`, saved twice.
+fn written_over(layout: &Value, screen: &[u8]) -> Fixture {
     let root = TempDir::new().expect("a temporary directory");
     let package = root.path().join("neutral.linear.list.zip");
-    fs::write(&package, package_zip()).expect("the package");
+    fs::write(&package, package_zip(layout)).expect("the package");
     let frames = root.path().join("frames");
     fs::create_dir(&frames).expect("the frames' directory");
-    let screen = screen_png(&[ALPHA, ZULU, MISREAD_CHARLIE, YANKEE]);
     for name in ["0001.png", "0002.png"] {
-        fs::write(frames.join(name), &screen).expect("a frame");
+        fs::write(frames.join(name), screen).expect("a frame");
     }
     Fixture {
         root,

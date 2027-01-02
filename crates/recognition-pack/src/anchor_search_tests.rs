@@ -18,6 +18,11 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+// Since 0.12.206: a layout's instances also suppressed by the overlap of their instance rectangles,
+// over this module's images, frames and packs.
+#[path = "gate_instance_suppress.rs"]
+mod gate_instance_suppress;
+
 const ICON: &str = "assets/icon.png";
 const GREEN: [u8; 3] = [0, 200, 0];
 const LAYOUT: &str = "layout/marks";

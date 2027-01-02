@@ -280,6 +280,7 @@ impl ScanSource for Device {
             start_check: self.current.start,
             end_check: self.current.end,
             frame_id: Some(frame_id(self.captures)),
+            suppressed_instances: None,
         })
     }
 
@@ -1792,6 +1793,7 @@ impl ScanSource for Scrolled {
             start_check: self.current.start,
             end_check: self.current.end,
             frame_id: Some(frame_id(self.captures)),
+            suppressed_instances: None,
         })
     }
 
