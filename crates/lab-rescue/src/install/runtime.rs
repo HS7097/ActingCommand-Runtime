@@ -948,7 +948,7 @@ fn connect(state_root: &Path, initiator: Option<Initiator>) -> Result<RuntimeCli
 }
 
 /// An owner epoch's text, as runtime-info and the status spell it.
-fn epoch_text(epoch: OwnerEpoch) -> String {
+pub(super) fn epoch_text(epoch: OwnerEpoch) -> String {
     match serde_json::to_value(epoch) {
         Ok(Value::String(text)) => text,
         _ => String::new(),

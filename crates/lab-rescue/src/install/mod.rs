@@ -771,11 +771,11 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
 
 /// Since 0.12.205 (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"): what the
 /// start `command` does first with an unfinished conditional binding or hot-only change whose success
-/// is recorded, its files in place: ends it as `op resume` does, which sends nothing and moves no
-/// file, and answers what it ended (`operation_id`, `applied`, `settled_by`, `outcome`). Only with no
-/// Runtime running, as the start itself. `None` for every other root: whatever else is unfinished
-/// stays for [`journal::refuse_unfinished`], and one that could not be ended is its refusal with what
-/// stood in the way.
+/// is recorded: ends it as `op resume` does, which sends nothing and moves no file, and answers what it
+/// ended (`operation_id`, `applied`, `settled_by`, `outcome`; `applied` is null of one another change
+/// overtook). Only with no Runtime running, as the start itself. `None` for every other root: whatever
+/// else is unfinished stays for [`journal::refuse_unfinished`], and one that could not be ended is its
+/// refusal with what stood in the way.
 pub(crate) fn settle_answered(
     host: &dyn Host,
     paths: &Paths,

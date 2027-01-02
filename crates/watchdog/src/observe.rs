@@ -276,26 +276,82 @@ pub fn parse_journal(bytes: &[u8], modified_unix_ms: u64) -> Journal {
     }
 }
 
-/// Workflow #381 A R5b: each owner's last record, oldest first: one entry per run of
-/// consecutive records of one epoch, from a checkpoint's `last_record` and the physical
+/// The journal's owner records, oldest first: a checkpoint's `last_record` and the physical
 /// records. A complete line that is no owner record is `watchdog_journal_unrecognised`.
-fn owner_blocks(bytes: &[u8]) -> Result<Vec<OwnerRecord>, Outcome> {
+fn owner_lines(bytes: &[u8]) -> Result<Vec<OwnerRecord>, Outcome> {
     let complete = bytes
         .iter()
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |end| end + 1);
     let text = std::str::from_utf8(&bytes[..complete]).map_err(|error| not_utf8(&error))?;
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let value: Value = serde_json::from_str(line)
+                .map_err(|error| journal_unrecognised().caused_by(json_failure(&error)))?;
+            owner_line(&value)
+        })
+        .collect()
+}
+
+/// Workflow #381 A R5b: each owner's last record, oldest first: one entry per run of
+/// consecutive records of one epoch ([`owner_lines`]).
+fn owner_blocks(bytes: &[u8]) -> Result<Vec<OwnerRecord>, Outcome> {
     let mut owners: Vec<OwnerRecord> = Vec::new();
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let value: Value = serde_json::from_str(line)
-            .map_err(|error| journal_unrecognised().caused_by(json_failure(&error)))?;
-        let record = owner_line(&value)?;
+    for record in owner_lines(bytes)? {
         match owners.last_mut() {
             Some(last) if last.owner_epoch == record.owner_epoch => *last = record,
             _ => owners.push(record),
         }
     }
     Ok(owners)
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"): whether a
+/// Runtime was started on `state_root` after the owner `owner_epoch`, which is gone: whether one is
+/// among the owners the journal holds after that one's last record. Every owner of a journal without
+/// it counts, one begun anew since; without a journal there is none.
+///
+/// The latest epoch alone does not say it: `ledger-maintenance` and `claim-state-root` open and close
+/// an epoch of their own with no Runtime, and write nothing else. So an owner that never closed, or
+/// wrote more than its opening and its close, is a Runtime, and one that wrote those two alone is one
+/// when a start's log was written meanwhile, as [`close_logged`] tells a logged close. An owner that
+/// holds the lock now counts too: nothing is to be moved under it.
+pub fn started_since(
+    state_root: &Path,
+    log_directories: &[PathBuf],
+    owner_epoch: &str,
+) -> Result<bool, Outcome> {
+    let (lock, _, bytes) = read_owner_journal(state_root)?;
+    if lock == OwnerLock::Locked {
+        return Ok(true);
+    }
+    let records =
+        owner_lines(&bytes).map_err(|failure| failure.path(state_root.join(OWNER_JOURNAL_FILE)))?;
+    let later = records
+        .iter()
+        .rposition(|record| record.owner_epoch == owner_epoch)
+        .map_or(0, |last| last + 1);
+    let mut opened_and_closed = Vec::new();
+    for owner in records[later..].chunk_by(|one, next| one.owner_epoch == next.owner_epoch) {
+        let span = match owner {
+            [opened, closed] if !closed.active => closed
+                .closed_at_unix_ms
+                .map(|closed_at| (opened.started_at_unix_ms, closed_at)),
+            _ => None,
+        };
+        let Some(span) = span else {
+            return Ok(true);
+        };
+        opened_and_closed.push(span);
+    }
+    if opened_and_closed.is_empty() {
+        return Ok(false);
+    }
+    let logs = candidate_logs(log_directories, &FileTimes)?;
+    Ok(opened_and_closed
+        .into_iter()
+        .any(|(started_at, closed_at)| logged_during(&logs, started_at, closed_at)))
 }
 
 fn journal_unrecognised() -> Outcome {
