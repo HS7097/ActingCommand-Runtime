@@ -634,6 +634,19 @@ fn inst2_d_4_each_post_start_check_passes_and_fails() {
         ]
     );
     assert!(postcheck::failed(&rows).is_empty());
+    // Since 0.12.205: `ready` shows how long the start took where the Runtime's report says it,
+    // as it says it, and has no such member where it does not (this fake's own report).
+    assert_eq!(rows[0].values.get("timings"), None, "{:?}", rows[0]);
+    let timings = json!({
+        "stages": {"provider_ms": 900, "instances_ms": 100},
+        "total_ms": 1_000,
+        "selfchecks": [{"instance_alias": "node.a", "elapsed_ms": 90}],
+    });
+    patch(json!({"timings": timings.clone()}));
+    let timed = evaluate(&passing());
+    assert_eq!(timed[0].id, "ready");
+    assert_eq!(timed[0].result, CheckResult::Pass, "{:?}", timed[0]);
+    assert_eq!(timed[0].values["timings"], timings, "{:?}", timed[0]);
     // The edit after the adopt is reported beside `config`, never failed (review S2 H1).
     let config_row = rows
         .iter()

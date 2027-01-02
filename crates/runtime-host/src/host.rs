@@ -3596,8 +3596,12 @@ impl RuntimeHost {
             // Workflow #421 INST-2: the start is ready from here on, for `StartReport`.
             shared.note_start_ready(shared.clock.sample()?.unix_ms)?;
             shared.finish_install_preparation()?;
+            // Workflow #374 (since 0.12.205): the stages so far, for the first client that finds
+            // the Runtime below; the last stage ends with what it finds it by.
+            shared.note_start_stages(stages.times())?;
             publish_runtime_info(&host.info_path, &host.info)?;
             stages.end(StartStage::Publish);
+            shared.note_start_stages(stages.times())?;
             Ok::<_, RuntimeHostError>(())
         })();
         if let Err(mut original) = prepared {

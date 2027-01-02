@@ -184,6 +184,7 @@
 // Handset bindings on request: the same floor, updating from [18, 49] to [18, 50].
 // A conditional change of a handset binding: the same floor, from [18, 50] to [18, 51].
 // An explicit change of a complete named group: the same floor, from [18, 51] to [18, 52].
+// A start's timings in the start report: the same floor, from [18, 52] to [18, 56].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -254,22 +255,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 52]));
+fn pg2e_the_build_declares_runtime_client_18_to_56_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 56]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(52).contains("declares [18, 52]"),
-        "the row of revision 52 states the range"
+        client_row(56).contains("declares [18, 56]"),
+        "the row of revision 56 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build that can change one ungrouped handset only.
-    let previous = with_client([18, 51]);
+    // The build whose start report says no timings.
+    let previous = with_client([18, 52]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -310,7 +311,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 52]},
+                {"party": "I", "source": "declaration", "range": [18, 56]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

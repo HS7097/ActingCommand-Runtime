@@ -44,7 +44,7 @@ fn without_sampling_interval(status: &Value) -> Value {
 }
 
 fn start_report_json(reader: &mut TestClient) -> Value {
-    let request = reader.request(RuntimeOperation::StartReport);
+    let request = reader.request(RuntimeOperation::start_report());
     let receipt = reader.send(&request);
     let Some(RuntimeResult::StartReport { report }) = receipt.result() else {
         panic!("the start report: {receipt:?}");

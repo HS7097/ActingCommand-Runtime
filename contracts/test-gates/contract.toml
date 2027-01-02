@@ -1293,6 +1293,15 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# How long a start took, the contract's half (Workflow #374, since 0.12.205; runtime-client 56; contracts/runtime-interface.md, StartReport), no Runtime and no clock. A StartReport that does not ask is the text of every revision before, and a reader of those passes over with_timings of one that does (k1). A report without timings is byte for byte the one of before; one with them reads back as it was, a stage that has not ended left out, and is refused with a total that is not its stages' sum, with an instance twice and with an alias that is none (k2).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_start_timings::start_timings_k1_a_request_that_does_not_ask_keeps_its_bytes_and_one_that_does_is_read_as_it",
+    "actingcommand-contract::lib::runtime::gate_start_timings::start_timings_k2_the_answer_carries_them_only_when_they_are_there_and_they_hold_together",
+]
+incident = ["#374"]
+
 # A realtime takeover handed over (0.12.196; runtime-client 44; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action hand_over is one word, reads back and judges one judgement of 40 000 ms (h1); an answer without run_out is written as before, one with it holds together only beside the one judgement of a resume that did not find the battle over before it pressed, of the reason takeover.running_out, a deadline and the battle's application first, reads back and never falls short, handed_over_unresumed saying where the resume did and handed_over_unwatched where nothing looks at the battle (h2); its receipt is completed with the success code alone, or with the host's warning as that code's cause, always where the resume fell short or nothing looks at the battle and never where nothing was replaced, and a resume that fell short with the holds standing fails its request (h3). Adapted: every answer a test writes out names run_out none (gate_realtime_press, the host's gate_realtime_s2, actinglab's gate_realtime_s4 and gate_realtime_s5), asserting what it did
 [[gate]]
 coverage = "Y"

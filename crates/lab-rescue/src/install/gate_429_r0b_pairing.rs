@@ -104,6 +104,8 @@
 // The optional status read of handset bindings raises it to 50, still pairing with revision 49.
 // The conditional change of a handset binding raises it to 51, still pairing with revision 50.
 // The conditional change of one named group raises it to 52, still pairing with revision 51.
+// How long a start took, in the start report, raises it to 56 (53 to 55 are other slices'), still
+// pairing with revision 52.
 
 use super::manifest::{Speaks, UiDeclaration, parse_declaration};
 use super::plan::{Edge, EdgeResult, ui_edges};
@@ -142,7 +144,7 @@ fn failed(edges: &[Edge]) -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn r0b_the_build_declares_runtime_client_18_to_52() {
+fn r0b_the_build_declares_runtime_client_18_to_56() {
     // Workflow #432 AGT-1b (register §1.246) raises `max` to 5, #407 PERF-READ (§1.280) to 6,
     // #428 S168-LB1a (§1.311) to 7, #434 LAB-6S1a (§1.287) to 8, #463 V3 (§1.383) to 9, #437
     // G1 fix round 2 (§1.433) to 10, #463 S3-8 (§1.444) to 11, #480 PG-2c (§1.472) to 12,
@@ -159,9 +161,9 @@ fn r0b_the_build_declares_runtime_client_18_to_52() {
     // ledger's background check in the performance status to 43, a realtime takeover handed over to
     // 44, four reads of a client to 45, an emulator renumbered to 46 and read-only device windows
     // to 47, explicit window control to 48, pause deadlines on request to 49 and handset bindings
-    // to 50. A conditional change of one binding raises it to 51, a group to 52. The floor stayed at 3
-    // until #480 PG-2e (§1.485) raised it to 12, and FGBG-1 to 18.
-    assert_eq!(own_speaks().get("runtime-client"), Some(&[18, 52]));
+    // to 50. A conditional change of one binding raises it to 51, a group to 52, a start's timings
+    // to 56. The floor stayed at 3 until #480 PG-2e (§1.485) raised it to 12, and FGBG-1 to 18.
+    assert_eq!(own_speaks().get("runtime-client"), Some(&[18, 56]));
 }
 
 #[test]
@@ -170,7 +172,7 @@ fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() 
     // before LIFECYCLE-PHASE, [18, 26], [18, 27], [18, 28], [18, 29], [18, 30], [18, 31], [18, 32],
     // [18, 33], [18, 34], [18, 35], [18, 36], [18, 37], [18, 38], [18, 39], [18, 40], [18, 41],
     // [18, 42], [18, 43], [18, 44], [18, 45], [18, 46], [18, 47], [18, 48], [18, 49], [18, 50],
-    // [18, 51] and [18, 52]);
+    // [18, 51], [18, 52] and [18, 56]);
     // one below the floor ([12, 17], [3, 11] and [2, 2]) fails `ui_meets_next`, the only failed edge.
     for range in [
         [12, 18],
@@ -203,6 +205,7 @@ fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() 
         [18, 50],
         [18, 51],
         [18, 52],
+        [18, 56],
     ] {
         let edges = edges_with(range);
         assert!(
@@ -231,7 +234,7 @@ fn r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused() 
             "result": "fail",
             "parties": [
                 {"party": "U*", "source": "manifest", "range": [12, 17]},
-                {"party": "R*", "source": "manifest", "range": [18, 52]},
+                {"party": "R*", "source": "manifest", "range": [18, 56]},
             ],
         })
     );
