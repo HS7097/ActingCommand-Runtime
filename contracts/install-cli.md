@@ -47,6 +47,8 @@ INST-KEEP, since 0.12.133); `install leftovers` lists what is kept. The single-l
 - `<file>.old-<ms>`: a replaced program file, game-root item or game root;
 - `<file>.rolledback-<ms>`: a file an undo moved aside;
 - `actingd.config.json.prev-<ms>`: a replaced configuration (INST-3);
+- `<kept file>.copy`: since 0.12.205, a kept copy of the configuration or a build manifest whose
+  writing was cut off ("Stopped while a file is replaced"); nothing reads it, and it refuses no plan;
 - `<name>.new-<ms>.part`: a file or folder an operation is staging; `<name>.abandoned-<ms>` when an
   undo abandoned it; the rescue module's `instance add` (INST-5) writes its candidate so before its
   operation opens, `<ms>` the command's own milliseconds;
@@ -434,7 +436,8 @@ stopped, and until INST-3 it leaves the configuration alone.
 6. `stage_file` for every `new` or `replace` file: the kept build's file copied to
    `<dst>.new-<ms>.part` and its SHA-256 checked.
 7. `swap_file`, `tools\` first, then `runtime\`: a replaced `<dst>` renamed `<dst>.old-<ms>`,
-   then the part renamed `<dst>`. Unchanged files are never touched.
+   then the part renamed `<dst>`; a build manifest stays at its path ("Stopped while a file is
+   replaced", below). Unchanged files are never touched.
 8. `verify_tree`: every manifest file in place.
 9. `record_state`: `state.json`'s live build is the target, installed by this operation.
 10. (INST-3: `--with-config`; INST-2: `--start`.)
@@ -540,7 +543,35 @@ rename, run `actinglab emu selfcheck <instance> --accept-name "<name>"` on each 
   `undo` may not reverse (not the last) is `actingctl_usage_invalid` (`argument` `--operation`,
   `argument_problem` `unusable`).
 
-**Status** (done) answers the layout, the live and kept builds, the pack
+**Stopped while a file is replaced** (Workflow #453, since 0.12.205). Every row finds the root by
+`runtime\BUILD-MANIFEST.json` and the state root by `actingd.config.json`. Those two files and
+`tools\BUILD-MANIFEST.json` are replaced with a copy of the old one kept first (`.old-<ms>`,
+`.prev-<ms>`) and the part then renamed over the path in one rename, so that a stop anywhere in the
+swap leaves a file there, the old one or the new one. Two stops still leave none: one between the two
+renames of a swap of a build before 0.12.205, and one between the two renames by which an undo or an
+automatic rollback puts the kept file back. From there:
+
+- `undo`, `op resume` and `op status`, and no other row, find the root by the folder their program lies
+  in and the unfinished operation of its `current.json`, when that journal's swap names the missing file
+  and the kept copy is there; the state root is read from the kept configuration. A file no unfinished
+  operation accounts for is not guessed: the answer is `install_root_unresolved` or
+  `install_state_root_unresolved` as before, with `operation_unfinished` naming an unfinished operation
+  as a `related` link.
+- `undo` and `op resume` first rename the kept copy back, under the writer lock and (but for a change
+  made while the Runtime runs) the stopped rule, then go on as from any other stop.
+- Nothing goes on by itself: the watchdog stands aside (row 7a″) until a person, or an agent, runs one.
+  Run it with a kept build's program (`install\builds\<commit>\tools\actinglab.exe`) when the live
+  one is itself between its two renames.
+
+**Status** (done) answers, since 0.12.205 and only while an operation is unfinished, where it stands and
+what goes on from there. `stopped_at`: `running` (`true` while a command holds the writer lock, `false`
+when it is free and this kind of operation holds it while it runs, `null` when the lock does not say: a
+stop, a release of a hold, a staging, an adopt, an undo); `undo` (one began); `ended` (its end is
+journalled, only `current.json` is left to retire); `step` `{n, kind, target, state}`, the first step
+not done, or the next one the undo reverses, `null` when there is none; `steps`, how many there are;
+`missing`, those of the files above it replaces that are not there now. `next`: `resume` (`op resume
+<id>`) and `undo` (`undo <id>`), each only where it goes on, and absent while `running` is `true`. It
+always answers the layout, the live and kept builds, the pack
 register, the committed configuration SHA-256 and whether a candidate exists, the unfinished
 operation, the last finished operations, the leftovers count, and the rollback window's cheap
 parts (`rollback_window`, one row `{commit, ledger_edge_passes}` per kept build but the live one;
@@ -923,9 +954,11 @@ a read that failed) `no_seeding` requires `load` as before. The checks of the op
 read it from the newest close step before them that is not an automatic rollback's; `install
 start` reads it from the close of the operation that stopped the Runtime (`last_stop`, carried in
 its journal's `inputs` as `"first_epoch": true`), and only when that operation began no start of
-its own after its close. An automatic rollback's checks judge without it (their start follows the
-new build's Runtime, not S0's). Two cases judge a true first epoch not first, the safe side: (a) a
-close that finds no Runtime answering its status read, as when a close is resumed after the
+its own after its close. Since 0.12.205 the undo of that operation keeps the close's evidence whole,
+`kept` beside it, as it keeps a pause's (before, it was replaced, and the start after the undo of an
+update stopped in the middle failed `no_seeding` on a root started once). An automatic rollback's
+checks judge without it (their start follows the new build's Runtime, not S0's). Two cases judge a
+true first epoch not first, the safe side: (a) a close that finds no Runtime answering its status read, as when a close is resumed after the
 Runtime it stopped is gone, records `first_epoch` `false` with `first_epoch_unread`
 `runtime_not_running` and takes no fact; (b) an operation with a `start` step in any state other
 than `planned` counts as having started the Runtime itself (that start may have written the
@@ -1264,10 +1297,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     the same stopped rule before anything is moved (`owner_lock_held`, `runtime_running`,
     `processes_unreadable` of `install_resume` or `install_undo`; no status read comes first, so a
     running Runtime is `owner_lock_held`), as those of `place` while stopped do; those of a
-    `config_replace` begun with a Runtime are unchanged. A crash between the swap's two renames
-    leaves no live configuration: `undo` (which then reads the file the swap kept, the input
-    `backup`) puts it back, while `resume` cannot load the root (`config_unreadable`), a known
-    limit of every `config_replace` that a later slice lifts. With a Runtime answering, the
+    `config_replace` begun with a Runtime are unchanged. Since 0.12.205 a stop between the swap's
+    two renames leaves the live configuration in place, and `undo` and `resume` both go on from it ("Stopped
+    while a file is replaced"; before, neither found the root). With a Runtime answering, the
     candidate, its commit and its answer are as before: no entry gains the member. Kept off the
     production root until 0.12.62 ("Journals across versions").
   - **Taking it back**: `config restore <backup>` puts the kept file back by the same path.
@@ -4005,7 +4037,7 @@ table says, and its postconditions are unchanged.
 | `place_build` | `install\builds\<c>` holds the verified build | finish the rename | `install\builds\<c>` → `<c>.rolledback-<ms2>` |
 | `ledger_verify` | the target's verify exited 0 | run again | — |
 | `stage_file` | `<dst>.new-<ms>.part` holds the wanted SHA-256 | copy again | part → `.abandoned-<ms2>` |
-| `swap_file` | `<dst>` holds the new SHA-256; a replaced file's `.old-<ms>` holds the old one | finish whichever half is missing | `<dst>` → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; an added file → `.rolledback-<ms2>` |
+| `swap_file` | `<dst>` holds the new SHA-256; a replaced file's `.old-<ms>` holds the old one | finish whichever half is missing | `<dst>` → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; an added file → `.rolledback-<ms2>`. The configuration and the build manifests: "Stopped while a file is replaced" |
 | `record_state` | `state.json` says so | rewrite | rewrite the previous state |
 | `pause` | `status` shows the hold on every instance of the intent and every other pause as S0 had it (no Runtime: its pauses persist) | pause what is not yet held | — (the hold stays until `release-hold`; Workflow #515: the step's record kept whole, `kept` beside it, which `release-hold` reads) |
 | `close` | no Runtime answers; S0's head recorded | close again | — |
@@ -4038,7 +4070,8 @@ was composed from ("The base, looked at again").
 `<ms2>` is the undo's own Unix milliseconds. Crash points: before the first swap the live tree is
 untouched (resume restages, undo abandons the parts); between swaps every file is old or new,
 never torn (a rename is atomic), and between the two renames of one swap the live file is its
-`.old-<ms>` and the part waits (resume renames the part in, undo renames the `.old-<ms>` back);
+`.old-<ms>` and the part waits (resume renames the part in, undo renames the `.old-<ms>` back; the
+configuration and the build manifests stay at their path, "Stopped while a file is replaced");
 after the swaps the new tree is complete and the Runtime stopped (resume finishes, undo rolls
 back by record); after the end is journalled and before `current.json` is renamed, resume only
 renames it. While `current.json` exists every other mutating

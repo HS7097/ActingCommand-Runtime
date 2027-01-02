@@ -225,7 +225,8 @@ naming this file.
     you to do next: `composition_at_start`, or `composition_at_start_once_bound` when the
     configuration binds no instance to the game); `ac_undo` and `ac_op_resume`
     their `reverses` (`ac_undo` with `plan`) and their `schedule_changes`, where the answer
-    carries them; `ac_op_status` its `unfinished`, `last_operations` and, with `op`, `journal`;
+    carries them; `ac_op_status` its `unfinished`, `stopped_at`, `next`, `last_operations` and,
+    with `op`, `journal`;
     every other rescue tool, `ac_deploy` with `plan` among them, its outcome alone (with `plan`:
     `plan_id`, `commit_sha`). A part is kept whole while the header still fits; else
     `schedule_changes` without its rows `packages`, which `packages_total` counts, its four lists
@@ -1367,7 +1368,10 @@ naming this file.
   (`unfinished`, its `operation_id` among its members) while the detached run works, and the last
   operations (`last_operations`, each with its `operation_id`, `kind` and result) once it ended;
   with `op` set to an operation id it answers that operation's `journal`. Read it before you call
-  either tool again: a call made while an operation is unfinished is refused.
+  either tool again: a call made while an operation is unfinished is refused. Of an unfinished
+  operation it also says where it stands (`stopped_at`, `running` true while a command still works
+  on it, its `step` the one it stands at) and, once none does, what goes on from there (`next`:
+  `op resume`, `undo`): an operation that stopped never goes on by itself.
 - **Who started it.** The detached run records `Lab-MCP` in its journal, as the rescue rows the
   server serves in its own process do: its start sets the initiator's variable and, beside it, a
   marker only that start sets, without which a Lab process refuses `Lab-MCP`

@@ -78,6 +78,9 @@ pub(crate) mod place;
 pub(crate) mod plan;
 pub(crate) mod postcheck;
 pub(crate) mod programs;
+// Since 0.12.205: the way on from an operation that stopped while the configuration or a build
+// manifest was not at its path, and what `op status` says of an unfinished operation.
+pub(crate) mod recover;
 pub(crate) mod release;
 // Workflow #429 RB-1: the plan's check that the target names every subsystem the schedules a start
 // of it would read require.
@@ -400,6 +403,11 @@ mod gate_retire_ab_slots;
 // fails for one the command left so or did not mend, and every answer names it.
 #[cfg(test)]
 mod gate_unresolved_emulator;
+// Test-only: since 0.12.205, an update, a configuration's replacement, an undo and an automatic
+// rollback stopped before and after every rename of the configuration and the build manifests: the
+// root found from the program's place, the status, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_453_midway;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.
@@ -721,6 +729,8 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         CurrentState::None => return Err(unusable("--operation")),
     }
     let operation = Operation::load(host, &paths, operation_id, InstallLocation::Resume)?;
+    // Since 0.12.205: a file that stays in its place, away since the stop, is put back first.
+    recover::settle(&operation, InstallLocation::Resume)?;
     if instance_binding::is_binding(operation.journal()) {
         return instance_binding::recover(operation, None)
             .map(|answer| resumed(operation_id, answer));

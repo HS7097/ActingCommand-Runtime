@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #453, since 0.12.205 (contracts/install-cli.md, "Stopped while a file is replaced"): an
+// operation that stops anywhere while the configuration or a build manifest is replaced or put back
+// is found again from the program's own place, says where it stands, and is finished or taken back.
+// The process ends at a point of its own renames (`files::stops`: before and after each one of these
+// three files, their parts and their copies), by an unwind no error path of the installer sees; every
+// command after it locates the root as `rescue::answer_here` does (`recover::location` with the path
+// of a program of the root, never a location made by hand).
+// - t1: an update, every point: the manifests are at their path, each whole, the one of before or the
+//   new one; `op status` names the swap it stopped in and both commands; `op resume` ends with the new
+//   build, `undo` with the one of before, and the next plan is not refused for what was left.
+// - t2: a configuration replaced while no Runtime runs, every point, the same.
+// - t3: an undo, every point, of both: where the file is away the root is found by the operation;
+//   `op status` names `undo` alone, `op resume` is refused and moves nothing, `undo` ends it.
+// - t4: the stop a build before 0.12.205 leaves between its two renames (the live file is the kept
+//   one): only the three rows find the root; with an actingd under it nothing is moved; then both
+//   commands end it.
+// - t5: a file no unfinished operation accounts for is not guessed: the answer of before, naming the
+//   operation when there is one.
+// - t6: while a command holds the writer lock `op status` says so and names nothing to run.
+// - t7: an automatic rollback, every point of its reversal: `op resume` ends it rolled back, `undo`
+//   with the build of before.
+// - t8: a root started once, its update stopped in the middle and undone, starts again: the seeding
+//   its second start does by design passes `no_seeding`, since the undo keeps what the close read.
+// The machine is the fake host of `fixture.rs`: no device, no sleep; every root is a temporary folder
+// with neutral files.
+
+use super::files::{self, stops};
+use super::fixture::{BuildSpec, C1, C2, FakeHost, code, live_root, run, tree, word};
+use super::host::{Host, RunningImage};
+use super::lock::WriterLock;
+use super::recover;
+use super::state::Paths;
+use crate::agent_channel::Answer as Answered;
+use crate::codes::InstallLocation;
+use crate::rescue::{self, Context};
+use actingcommand_contract::outcome::Outcome;
+use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_lab_ops::locate;
+use serde_json::{Value, json};
+use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+const CONFIG: &str = "actingd.config.json";
+const RUNTIME: &str = "runtime/BUILD-MANIFEST.json";
+const TOOLS: &str = "tools/BUILD-MANIFEST.json";
+/// The three rows that go on from a stopped operation or say where it stands.
+const ROWS: [&str; 3] = ["op status", "op resume", "undo"];
+/// The two that end it.
+const ENDINGS: [&str; 2] = ["op resume", "undo"];
+/// The hold of the updates made while the Runtime runs.
+const HOLD: &str = "neutral-update";
+
+/// Runs `doing` in a process that ends at the point `point` of its renames; whether it got there.
+fn dies_at<T>(point: usize, doing: impl FnOnce() -> T) -> bool {
+    stops::at(point);
+    match catch_unwind(AssertUnwindSafe(doing)) {
+        Ok(_) => {
+            assert!(stops::clear(), "point {point} was passed");
+            false
+        }
+        Err(payload) if payload.is::<stops::Died>() => true,
+        Err(other) => resume_unwind(other),
+    }
+}
+
+/// A root whose live build is `C1`, adopted, and that keeps `C2`; no Runtime runs.
+fn prepared(base: &Path, name: &str) -> (FakeHost, PathBuf) {
+    let host = FakeHost::new(&base.join(format!("{name}-work")));
+    let root = live_root(base, name, &BuildSpec::new(C1));
+    let adopted = run(&host, &["adopt", "--root", word(&root)]);
+    assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");
+    let release = base.join(format!("{name}-release"));
+    BuildSpec::new(C2).write_release(&release);
+    let staged = run(
+        &host,
+        &[
+            "release",
+            "stage",
+            "--root",
+            word(&root),
+            "--dir",
+            word(&release),
+            "--local-build",
+        ],
+    );
+    assert_eq!(code(&staged), "install_command_done", "{staged:?}");
+    (host, root)
+}
+
+/// [`prepared`] with the Runtime of `C1` running, one start of it logged (the rollback gate's open).
+fn running(base: &Path, name: &str) -> (FakeHost, PathBuf) {
+    let (host, root) = prepared(base, name);
+    let open = json!({"schema_version": "actingcommand.outcome.v1", "code": "ledger_opened",
+        "category": "info", "values": {"sql_read_ms": 0, "verify_ms": 0, "material_ms": 0,
+        "restore_ms": 0, "meta_ms": 10, "tail_ms": 20, "index_ms": 900, "import_ms": 0,
+        "timeout_ms": 600_000}});
+    let at = host.now_unix_ms();
+    fs::write(
+        root.join(format!("actingd-{at}.log")),
+        format!("OUTCOME actingd: {open}\n"),
+    )
+    .expect("the start's log");
+    host.runtime.boot(&["node.a"]);
+    (host, root)
+}
+
+/// The words that apply the update to `C2`, planned now: alone, or (`composite`) with the Runtime's
+/// stop before it and its start after it.
+fn update_words(host: &FakeHost, root: &Path, composite: bool) -> Vec<String> {
+    let mut plan = vec!["update", "plan", "--root", word(root), "--build", C2];
+    if composite {
+        plan.push("--preview");
+    }
+    let planned = run(host, &plan);
+    assert_eq!(code(&planned), "install_command_done", "{planned:?}");
+    let plan_id = planned.members["plan_id"].as_str().expect("a plan id");
+    let mut words = vec![
+        "update",
+        "apply",
+        "--root",
+        word(root),
+        "--build",
+        C2,
+        "--plan",
+        plan_id,
+    ];
+    if composite {
+        words.extend(["--stop", "--hold", HOLD, "--start"]);
+    }
+    words.into_iter().map(str::to_owned).collect()
+}
+
+fn apply(host: &FakeHost, words: &[String]) -> super::Answer {
+    let words = words.iter().map(String::as_str).collect::<Vec<_>>();
+    run(host, &words)
+}
+
+/// A file with the same document as the root's configuration in other bytes, and the bytes of both:
+/// of before, then of the file.
+fn candidate(base: &Path, root: &Path) -> (PathBuf, Vec<u8>, Vec<u8>) {
+    let old = fs::read(root.join(CONFIG)).expect("the configuration");
+    let document: Value = serde_json::from_slice(&old).expect("JSON");
+    let new = serde_json::to_vec(&document).expect("JSON");
+    assert_ne!(old, new);
+    let file = base.join("candidate.json");
+    fs::write(&file, &new).expect("the candidate");
+    (file, old, new)
+}
+
+/// The places a person runs a program of the root from: the build kept of `C1`, and the live Tools.
+fn programs(root: &Path) -> [PathBuf; 2] {
+    let kept = root.join("install").join("builds").join(C1);
+    [kept, root.to_path_buf()].map(|base| base.join("tools").join("actinglab.exe"))
+}
+
+/// The rescue row `row` with `params`, asked of the kept build's program: its root found from there.
+fn ask(host: &FakeHost, root: &Path, row: &str, params: Value) -> (Value, u8) {
+    let [program, _] = programs(root);
+    let location = recover::location(host, row, &program)
+        .unwrap_or_else(|unlocated| panic!("{row}: no root: {unlocated:?}"));
+    let context = Context {
+        host,
+        location: &location,
+        initiator: Initiator::LabRescue,
+    };
+    let Value::Object(params) = params else {
+        panic!("parameters are an object: {params}");
+    };
+    match rescue::answer_with(&context, row, &params) {
+        Answered::Line(exit) => (exit.line.expect("an encoded line"), exit.code),
+        other => panic!("{row}: a line, not {other:?}"),
+    }
+}
+
+/// What holds after every stop: each program of the root finds it and its state root for the three
+/// rows, and `op status` answers. The operation's id and that answer. A copy that was being written is
+/// left half, as the stop of its write leaves it.
+fn stopped(host: &FakeHost, root: &Path, label: &str) -> (String, Value) {
+    for folder in [root.to_path_buf(), root.join("runtime"), root.join("tools")] {
+        for entry in fs::read_dir(&folder).expect("a folder").flatten() {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "copy")
+            {
+                let bytes = fs::read(&path).expect("the copy");
+                fs::write(&path, &bytes[..bytes.len() / 2]).expect("half of the copy");
+            }
+        }
+    }
+    for program in programs(root) {
+        for row in ROWS {
+            let found = recover::location(host, row, &program)
+                .unwrap_or_else(|unlocated| panic!("{label}: {row}: {unlocated:?}"));
+            assert_eq!(found.root, root, "{label}: {row}");
+            assert_eq!(found.config, root.join(CONFIG), "{label}: {row}");
+            assert_eq!(
+                found.state_root,
+                files::with_suffix(root, "-state"),
+                "{label}: {row}"
+            );
+        }
+    }
+    let (status, exit) = ask(host, root, "op status", json!({}));
+    assert_eq!(exit, 0, "{label}: {status}");
+    let id = status["unfinished"]["operation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{label}: an unfinished operation: {status}"))
+        .to_owned();
+    (id, status)
+}
+
+/// `op status` of an operation that stopped in the swap of `file`, which is there unless `away`.
+fn assert_in_the_swap(status: &Value, id: &str, file: &str, away: bool, label: &str) {
+    let stopped_at = &status["stopped_at"];
+    assert_eq!(stopped_at["step"]["kind"], "swap_file", "{label}: {status}");
+    assert_eq!(stopped_at["step"]["target"], file, "{label}: {status}");
+    assert_eq!(stopped_at["step"]["state"], "started", "{label}: {status}");
+    assert_eq!(stopped_at["running"], json!(false), "{label}: {status}");
+    assert_eq!(stopped_at["undo"], json!(false), "{label}: {status}");
+    assert_eq!(stopped_at["ended"], json!(false), "{label}: {status}");
+    let missing = if away { json!([file]) } else { json!([]) };
+    assert_eq!(stopped_at["missing"], missing, "{label}: {status}");
+    assert_eq!(
+        status["next"],
+        json!({"resume": ["op", "resume", id], "undo": ["undo", id]}),
+        "{label}: {status}"
+    );
+}
+
+/// Whether the root's program files are those of the build `commit`, whole.
+fn holds_build(root: &Path, commit: &str) -> bool {
+    let spec = BuildSpec::new(commit);
+    [("runtime", &spec.runtime), ("tools", &spec.tools)]
+        .iter()
+        .all(|(half, part)| {
+            let live = tree(&root.join(half));
+            part.entries()
+                .iter()
+                .all(|(path, bytes)| live.get(path) == Some(bytes))
+        })
+}
+
+/// Both manifests are at their path, each that of `C1` or that of `C2`, whole.
+fn assert_manifests_in_place(root: &Path, label: &str) {
+    for (half, file) in [("runtime", RUNTIME), ("tools", TOOLS)] {
+        let now = fs::read(root.join(file)).unwrap_or_else(|error| panic!("{label}: {error}"));
+        let whole = [C1, C2].into_iter().any(|commit| {
+            let spec = BuildSpec::new(commit);
+            let part = if half == "runtime" {
+                spec.runtime
+            } else {
+                spec.tools
+            };
+            part.entries()
+                .iter()
+                .any(|(path, bytes)| path == "BUILD-MANIFEST.json" && *bytes == now)
+        });
+        assert!(whole, "{label}: {file}");
+    }
+}
+
+/// The operation is over: nothing unfinished and no part left beside a file, so that (while no Runtime
+/// runs) the next plan is made.
+fn assert_over(host: &FakeHost, root: &Path, label: &str) {
+    assert!(
+        !root.join("install").join("current.json").exists(),
+        "{label}: unfinished"
+    );
+    let parts = tree(root)
+        .into_keys()
+        .filter(|name| !name.starts_with("install/") && name.ends_with(".part"))
+        .collect::<Vec<_>>();
+    assert!(parts.is_empty(), "{label}: {parts:?}");
+    if !host.runtime.running.get() {
+        let planned = run(
+            host,
+            &["update", "plan", "--root", word(root), "--build", C2],
+        );
+        assert_eq!(
+            code(&planned),
+            "install_command_done",
+            "{label}: {planned:?}"
+        );
+    }
+}
+
+fn journal_of(root: &Path, id: &str) -> Value {
+    let path = root
+        .join("install")
+        .join("operations")
+        .join(format!("{id}.json"));
+    serde_json::from_slice(&fs::read(path).expect("the journal")).expect("journal JSON")
+}
+
+/// Whether `outcome` names the unfinished operation `id` in a link.
+fn names_operation(outcome: &Outcome, id: &str) -> bool {
+    outcome
+        .causes()
+        .iter()
+        .any(|link| link.outcome().value("install_operation_id") == Some(&json!(id)))
+}
+
+#[test]
+fn midway_t1_an_update_stopped_at_any_rename_is_finished_or_taken_back() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        let mut point = 0;
+        loop {
+            let label = format!("{ending}, point {point}");
+            let (host, root) = prepared(temp.path(), &format!("update-{way}-{point}"));
+            let words = update_words(&host, &root, false);
+            if !dies_at(point, || apply(&host, &words)) {
+                break;
+            }
+            assert_manifests_in_place(&root, &label);
+            let (id, status) = stopped(&host, &root, &label);
+            let file = if point < 4 { TOOLS } else { RUNTIME };
+            assert_in_the_swap(&status, &id, file, false, &label);
+
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            assert_eq!(exit, 0, "{label}: {line}");
+            let build = if ending == "undo" { C1 } else { C2 };
+            assert!(holds_build(&root, build), "{label}: {line}");
+            assert_over(&host, &root, &label);
+            point += 1;
+        }
+        // Each manifest's copy and its swap, before and after.
+        assert_eq!(point, 8, "{ending}");
+    }
+}
+
+#[test]
+fn midway_t2_a_configuration_stopped_at_any_rename_is_finished_or_taken_back() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        let mut point = 0;
+        loop {
+            let label = format!("{ending}, point {point}");
+            let (host, root) = prepared(temp.path(), &format!("config-{way}-{point}"));
+            let (file, old, new) = candidate(temp.path(), &root);
+            let replace = json!({"file": word(&file)});
+            if !dies_at(point, || ask(&host, &root, "config replace", replace)) {
+                break;
+            }
+            let config = root.join(CONFIG);
+            let now = fs::read(&config).unwrap_or_else(|error| panic!("{label}: {error}"));
+            assert_eq!(now, if point < 3 { &old[..] } else { &new[..] }, "{label}");
+            let (id, status) = stopped(&host, &root, &label);
+            assert_in_the_swap(&status, &id, CONFIG, false, &label);
+
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            assert_eq!(exit, 0, "{label}: {line}");
+            let now = fs::read(&config).expect("the configuration");
+            if ending == "undo" {
+                assert_eq!(now, old, "{label}");
+            } else {
+                assert_eq!(now, new, "{label}");
+                let ms = id
+                    .strip_prefix("op-")
+                    .expect("the operation's milliseconds");
+                let kept = fs::read(root.join(format!("{CONFIG}.prev-{ms}")));
+                assert_eq!(kept.expect("the kept copy"), old, "{label}");
+            }
+            assert_over(&host, &root, &label);
+            point += 1;
+        }
+        assert_eq!(point, 4, "{ending}");
+    }
+}
+
+#[test]
+fn midway_t3_an_undo_stopped_at_any_rename_is_finished_by_undo() {
+    let temp = TempDir::new().expect("tempdir");
+    // Of an update the Runtime's manifest goes back first, then the Tools'.
+    for (case, files, points) in [
+        ("update", [RUNTIME, TOOLS], 8),
+        ("config", [CONFIG, CONFIG], 4),
+    ] {
+        let mut point = 0;
+        loop {
+            let label = format!("{case}, point {point}");
+            let (host, root) = prepared(temp.path(), &format!("undo-{case}-{point}"));
+            let (file, old, _) = candidate(temp.path(), &root);
+            let id = if case == "update" {
+                let applied = apply(&host, &update_words(&host, &root, false));
+                assert_eq!(code(&applied), "install_command_done", "{applied:?}");
+                let id = applied.outcome.value("install_operation_id").cloned();
+                id.expect("the operation")
+            } else {
+                let (line, exit) =
+                    ask(&host, &root, "config replace", json!({"file": word(&file)}));
+                assert_eq!(exit, 0, "{label}: {line}");
+                line["outcome"]["values"]["install_operation_id"].clone()
+            };
+            let undo = json!({"op": id});
+            if !dies_at(point, || ask(&host, &root, "undo", undo.clone())) {
+                break;
+            }
+            // Away from the rename that sets the new file aside to the one that puts the old one back.
+            let away = matches!(point % 4, 1 | 2);
+            let moved = files[point / 4];
+            let [program, _] = programs(&root);
+            assert_eq!(
+                locate::locate_from(&program).is_err(),
+                away && moved != TOOLS,
+                "{label}"
+            );
+            let (unfinished, status) = stopped(&host, &root, &label);
+            assert_eq!(json!(unfinished), id, "{label}");
+            let stopped_at = &status["stopped_at"];
+            assert_eq!(stopped_at["undo"], json!(true), "{label}: {status}");
+            assert_eq!(stopped_at["step"]["target"], moved, "{label}: {status}");
+            let missing = if away { json!([moved]) } else { json!([]) };
+            assert_eq!(stopped_at["missing"], missing, "{label}: {status}");
+            assert_eq!(status["next"], json!({"undo": ["undo", id]}), "{label}");
+
+            let before = tree(&root);
+            let (line, exit) = ask(&host, &root, "op resume", undo.clone());
+            assert_eq!(exit, 1, "{label}: {line}");
+            assert_eq!(
+                line["outcome"]["code"], "actingctl_usage_invalid",
+                "{label}: {line}"
+            );
+            assert_eq!(tree(&root), before, "{label}: nothing moved");
+
+            let (line, exit) = ask(&host, &root, "undo", undo);
+            assert_eq!(exit, 0, "{label}: {line}");
+            assert!(holds_build(&root, C1), "{label}: {line}");
+            let now = fs::read(root.join(CONFIG)).expect("the configuration");
+            assert_eq!(now, old, "{label}");
+            assert_over(&host, &root, &label);
+            point += 1;
+        }
+        assert_eq!(point, points, "{case}");
+    }
+}
+
+#[test]
+fn midway_t4_the_stop_of_a_build_before_is_finished_or_taken_back() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        for file in [CONFIG, RUNTIME] {
+            let label = format!("{ending}, {file}");
+            let case = if file == CONFIG { "config" } else { "update" };
+            let (host, root) = prepared(temp.path(), &format!("before-{case}-{way}"));
+            let (candidate, old, new) = candidate(temp.path(), &root);
+            // Stopped in the swap of the file, nothing of it done yet ...
+            let died = if file == CONFIG {
+                let replace = json!({"file": word(&candidate)});
+                dies_at(0, || ask(&host, &root, "config replace", replace))
+            } else {
+                let words = update_words(&host, &root, false);
+                dies_at(4, || apply(&host, &words))
+            };
+            assert!(died, "{label}");
+            let current = fs::read(root.join("install").join("current.json"));
+            let current: Value =
+                serde_json::from_slice(&current.expect("current.json")).expect("JSON");
+            let id = current["operation_id"].as_str().expect("the operation");
+            // ... then the first rename of a build before 0.12.205: the live file is the kept one.
+            let journal = journal_of(&root, id);
+            let kept = journal["steps"]
+                .as_array()
+                .and_then(|steps| {
+                    steps
+                        .iter()
+                        .find(|step| step["kind"] == "swap_file" && step["target"] == file)
+                })
+                .and_then(|step| step["intent"]["old"].as_str())
+                .unwrap_or_else(|| panic!("{label}: the kept name: {journal}"));
+            fs::rename(root.join(file), root.join(kept)).expect("the first rename");
+
+            let [program, _] = programs(&root);
+            assert!(locate::locate_from(&program).is_err(), "{label}");
+            assert!(
+                recover::location(&host, "leftovers", &program).is_err(),
+                "{label}: no other row"
+            );
+            let (unfinished, status) = stopped(&host, &root, &label);
+            assert_eq!(unfinished, id, "{label}");
+            assert_in_the_swap(&status, id, file, true, &label);
+
+            // The stopped rule before anything is moved.
+            host.processes.replace(vec![RunningImage {
+                pid: 41,
+                path: format!(
+                    "{}\\runtime\\actingcommand-actingd.exe",
+                    files::plain(&root)
+                ),
+                mcp_serve: false,
+                parent_pid: None,
+            }]);
+            let before = tree(&root);
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            assert_eq!(exit, 1, "{label}: {line}");
+            assert_eq!(
+                line["outcome"]["values"]["install_refusal"], "runtime_running",
+                "{label}: {line}"
+            );
+            assert_eq!(tree(&root), before, "{label}: nothing moved");
+            host.processes.replace(Vec::new());
+
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            assert_eq!(exit, 0, "{label}: {line}");
+            let forward = ending != "undo";
+            let build = if forward && file == RUNTIME { C2 } else { C1 };
+            assert!(holds_build(&root, build), "{label}: {line}");
+            let now = fs::read(root.join(CONFIG)).expect("the configuration");
+            let config = if forward && file == CONFIG { new } else { old };
+            assert_eq!(now, config, "{label}");
+            assert_over(&host, &root, &label);
+        }
+    }
+}
+
+#[test]
+fn midway_t5_a_file_no_operation_accounts_for_is_not_guessed() {
+    let temp = TempDir::new().expect("tempdir");
+    let aside = |root: &Path, file: &str| {
+        fs::rename(root.join(file), root.join("taken-by-hand")).expect("take the file away");
+    };
+
+    // No operation at all: the answer of every other row.
+    let (host, root) = prepared(temp.path(), "none");
+    aside(&root, CONFIG);
+    let [program, _] = programs(&root);
+    for row in ROWS {
+        let unlocated = recover::location(&host, row, &program).expect_err("no state root");
+        assert_eq!(unlocated.code().as_str(), "install_state_root_unresolved");
+        assert!(
+            !unlocated
+                .causes()
+                .iter()
+                .any(|link| link.outcome().value("install_operation_id").is_some()),
+            "{row}: {unlocated:?}"
+        );
+    }
+
+    // An update replaces no configuration, and a configuration's replacement no manifest.
+    let (host, root) = prepared(temp.path(), "other");
+    let words = update_words(&host, &root, false);
+    assert!(dies_at(4, || apply(&host, &words)));
+    let (id, _) = stopped(&host, &root, "other");
+    aside(&root, CONFIG);
+    let [program, _] = programs(&root);
+    for row in ROWS {
+        let unlocated = recover::location(&host, row, &program).expect_err("no state root");
+        assert_eq!(unlocated.code().as_str(), "install_state_root_unresolved");
+        assert!(names_operation(&unlocated, &id), "{row}: {unlocated:?}");
+    }
+
+    let (host, root) = prepared(temp.path(), "manifest");
+    let (file, _, _) = candidate(temp.path(), &root);
+    let replace = json!({"file": word(&file)});
+    assert!(dies_at(0, || ask(&host, &root, "config replace", replace)));
+    let (id, _) = stopped(&host, &root, "manifest");
+    aside(&root, RUNTIME);
+    let [program, _] = programs(&root);
+    for row in ROWS {
+        let unlocated = recover::location(&host, row, &program).expect_err("no root");
+        assert_eq!(unlocated.code().as_str(), "install_root_unresolved");
+        assert!(names_operation(&unlocated, &id), "{row}: {unlocated:?}");
+    }
+}
+
+#[test]
+fn midway_t6_a_status_names_nothing_to_run_while_a_command_runs() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root) = prepared(temp.path(), "held");
+    let words = update_words(&host, &root, false);
+    assert!(dies_at(0, || apply(&host, &words)));
+    let paths = Paths::resolve(&root).expect("the root's paths");
+    let held = WriterLock::take(&paths, 0, InstallLocation::Deploy).expect("the writer lock");
+    let (status, exit) = ask(&host, &root, "op status", json!({}));
+    assert_eq!(exit, 0, "{status}");
+    assert_eq!(status["stopped_at"]["running"], json!(true), "{status}");
+    assert!(status.get("next").is_none(), "{status}");
+    drop(held);
+    let (id, status) = stopped(&host, &root, "held");
+    assert_in_the_swap(&status, &id, TOOLS, false, "the lock free again");
+}
+
+#[test]
+fn midway_t7_an_automatic_rollback_stopped_at_any_rename_is_finished() {
+    let temp = TempDir::new().expect("tempdir");
+    for (way, ending) in ENDINGS.into_iter().enumerate() {
+        // The points of the swaps before it are t1's.
+        let mut point = 8;
+        loop {
+            let label = format!("{ending}, point {point}");
+            let (host, root) = running(temp.path(), &format!("rollback-{way}-{point}"));
+            host.runtime
+                .report_patch
+                .borrow_mut()
+                .insert(C2.to_owned(), json!({"tagged_state": "seed"}));
+            let words = update_words(&host, &root, true);
+            if !dies_at(point, || apply(&host, &words)) {
+                break;
+            }
+            let (id, status) = stopped(&host, &root, &label);
+            let stopped_at = &status["stopped_at"];
+            assert_eq!(
+                stopped_at["step"]["kind"], "reverse_files",
+                "{label}: {status}"
+            );
+            let moved = if point < 12 { RUNTIME } else { TOOLS };
+            let missing = if matches!(point % 4, 1 | 2) {
+                json!([moved])
+            } else {
+                json!([])
+            };
+            assert_eq!(stopped_at["missing"], missing, "{label}: {status}");
+            assert_eq!(
+                status["next"]["resume"],
+                json!(["op", "resume", id]),
+                "{label}"
+            );
+
+            let (line, exit) = ask(&host, &root, ending, json!({"op": id}));
+            if ending == "undo" {
+                assert_eq!(exit, 0, "{label}: {line}");
+            } else {
+                assert_eq!(exit, 1, "{label}: {line}");
+                assert_eq!(
+                    line["outcome"]["values"]["install_refusal"], "deploy_rolled_back",
+                    "{label}: {line}"
+                );
+                assert!(host.runtime.running.get(), "{label}");
+                assert_eq!(*host.runtime.build.borrow(), C1, "{label}");
+            }
+            assert!(holds_build(&root, C1), "{label}: {line}");
+            assert_over(&host, &root, &label);
+            point += 1;
+        }
+        assert_eq!(point, 16, "{ending}");
+    }
+}
+
+#[test]
+fn midway_t8_a_root_started_once_starts_again_after_the_undo() {
+    let temp = TempDir::new().expect("tempdir");
+    let (host, root) = running(temp.path(), "once");
+    // The Runtime that runs is the root's first; the next one of its build seeds, by design.
+    host.runtime.start_fact.borrow_mut().insert(
+        "live".to_owned(),
+        json!({"first_start": true, "tagged_state": "seed"}),
+    );
+    host.runtime
+        .report_patch
+        .borrow_mut()
+        .insert(C1.to_owned(), json!({"tagged_state": "seed"}));
+    let words = update_words(&host, &root, true);
+    assert!(dies_at(4, || apply(&host, &words)));
+    let (id, _) = stopped(&host, &root, "once");
+    let close_of = |journal: &Value| {
+        journal["steps"]
+            .as_array()
+            .and_then(|steps| steps.iter().find(|step| step["kind"] == "close"))
+            .map(|step| step["evidence"].clone())
+            .unwrap_or_else(|| panic!("the close: {journal}"))
+    };
+    let closed = close_of(&journal_of(&root, &id));
+    assert_eq!(closed["first_epoch"], json!(true), "{closed}");
+
+    let (line, exit) = ask(&host, &root, "undo", json!({"op": id}));
+    assert_eq!(exit, 0, "{line}");
+    // The close's record whole, what the undo set aside for it beside it.
+    let mut kept = closed;
+    kept["kept"] = json!([]);
+    assert_eq!(close_of(&journal_of(&root, &id)), kept);
+
+    let (line, exit) = ask(&host, &root, "up", json!({}));
+    assert_eq!(exit, 0, "{line}");
+    assert!(host.runtime.running.get());
+    assert_eq!(*host.runtime.build.borrow(), C1);
+    assert_eq!(line["post_check"]["failed"], json!([]), "{line}");
+    let seeding = line["post_check"]["checks"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "no_seeding"))
+        .unwrap_or_else(|| panic!("the row no_seeding: {line}"));
+    assert_eq!(seeding["result"], "pass", "{line}");
+    assert_eq!(
+        seeding["values"],
+        json!({"tagged_state": "seed", "first_epoch": true}),
+        "{line}"
+    );
+}

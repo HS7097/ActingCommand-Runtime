@@ -75,9 +75,10 @@ struct HeaderRow {
 /// (fix round 1) the line's `next`, what a placement with no Runtime answering tells the caller to
 /// do next (`composition_at_start`). `undo`, and (fix round 1) `op resume`, which answers the end
 /// of an undo it finished as the undo answered it: [`UNDONE`]. `op status`: the members the manual
-/// names as its answer (section 9), the unfinished operation, the last operations and, with `op`,
-/// that operation's `journal`. Every other row, `deploy` and its plan form among them (the manual
-/// names no member of that answer): no part, its outcome naming what it did (`deploy --plan`'s
+/// names as its answer (section 9), the unfinished operation with (since 0.12.205) where it stands and
+/// what goes on from there, the last operations and, with `op`, that operation's `journal`. Every
+/// other row, `deploy` and its plan form among them (the manual names no member of that answer): no
+/// part, its outcome naming what it did (`deploy --plan`'s
 /// `plan_id` and `commit_sha`). A part the line does not hold is passed over.
 static HEADERS: [HeaderRow; 4] = [
     HeaderRow {
@@ -94,7 +95,13 @@ static HEADERS: [HeaderRow; 4] = [
     },
     HeaderRow {
         row: "op status",
-        parts: &["/unfinished", "/last_operations", "/journal"],
+        parts: &[
+            "/unfinished",
+            "/stopped_at",
+            "/next",
+            "/last_operations",
+            "/journal",
+        ],
     },
 ];
 

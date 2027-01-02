@@ -8,8 +8,9 @@
 //! Before anything changes: the file is read (`--sha`, when given, must be its SHA-256) and the
 //! live build's check-config (`--install-root <root>`) must pass it. Then, while a Runtime runs:
 //! the hold and its guards (they report, never refuse), the formal close, the swap (the file
-//! staged as `actingd.config.json.new-<ms>.part`, the live file kept as
-//! `actingd.config.json.prev-<ms>`, the part renamed in and its SHA-256 checked), the start and
+//! staged as `actingd.config.json.new-<ms>.part`, a copy of the live file kept as
+//! `actingd.config.json.prev-<ms>` and the part renamed over it, so that its path never goes without
+//! a file (since 0.12.205, `super::update::swap_step`), its SHA-256 checked), the start and
 //! its post-start checks (the `config` check against the new file); the operation ends with the
 //! hold kept, and the module reads `alive` and releases it (`crate::rescue`). Without a running
 //! Runtime only the swap runs; the next start reads the new file.
@@ -981,8 +982,9 @@ pub(crate) fn is_cold(operation: &Operation<'_>) -> bool {
 
 /// Workflow #453 S3 fix 1: the state root and the writer lock's wait (`install.lock_wait_ms`) the
 /// undo of a cold `config_replace` `operation` judges by: from the live configuration, or, when
-/// there is none (a swap stopped between its two renames), from the file the swap kept it as (the
-/// input `backup`), so that the undo still puts that file back. A file that cannot be read refuses
+/// there is none (a swap of a build before 0.12.205, or an undo, stopped between its two renames),
+/// from the file the swap kept it as (the input `backup`), so that the undo still puts that file
+/// back; `super::recover::settle` reads it so too. A file that cannot be read refuses
 /// `config_unreadable` of `command`, an `install` section that does not read
 /// `install_section_invalid`.
 pub(crate) fn stopped_target(
@@ -1407,13 +1409,7 @@ pub(crate) fn swap_again(operation: &Operation<'_>, n: usize) -> Result<(), Outc
     let command = operation.journal().kind.location();
     let intent = operation.intent::<SwapIntent>(n)?;
     let dst = paths.step(&intent.dst);
-    super::update::swap(
-        command,
-        &dst,
-        &paths.step(&intent.part),
-        intent.old.as_deref().map(|old| paths.step(old)),
-        || Ok(()),
-    )?;
+    super::update::swap_step(command, paths, &intent, || Ok(()))?;
     if file_is(&dst, Some(intent.sha256.as_str())) {
         Ok(())
     } else {

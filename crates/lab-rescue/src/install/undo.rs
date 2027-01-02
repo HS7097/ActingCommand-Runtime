@@ -177,6 +177,11 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         CurrentState::None => {}
     }
     let mut operation = Operation::load(host, &paths, operation_id, UNDO)?;
+    // Since 0.12.205: a file every row finds the root by, away since the stop, is put back first; the
+    // plan form writes nothing.
+    if !plan_only {
+        super::recover::settle(&operation, UNDO)?;
+    }
     let kind = operation.journal().kind;
     // Workflow #463 S3-18: the plan form is a placement's only.
     if plan_only && kind != OperationKind::PackPlace {
@@ -489,9 +494,12 @@ fn planned(
 /// the pauses the step set as its own after the undo (`super::deploy::owned_hold` reads its `drained`
 /// and `own_pauses`, the global pause's revision among them) and hands back the global pause and
 /// every instance pause; before, the record was replaced and that `release-hold` answered
-/// `hold_not_owned`.
+/// `hold_not_owned`. Since 0.12.205 a `close` step's alike: an undo starts no Runtime, and the next
+/// start reads from it that the Runtime it stopped was in its root's first epoch (`first_epoch`,
+/// `super::deploy::last_stop`); before, that start's seeding, which its design asks for, failed
+/// `no_seeding`.
 fn undone_record(step: &journal::Step, kept: &[String]) -> Value {
-    if step.kind != StepKind::Pause {
+    if !matches!(step.kind, StepKind::Pause | StepKind::Close) {
         return json!({ "kept": kept });
     }
     let mut record = step
