@@ -6,7 +6,9 @@
 //! reached. A page then answers incomplete from that row on (`LedgerPageLimit::ReadBudget`);
 //! every other read answers `ledger_read_budget_exceeded`. The appends that waited meanwhile
 //! commit before the writer's next command. A read without a budget (an offline reader, or a
-//! writer opened without one) never stops.
+//! writer opened without one) never stops. Since 0.12.206 neither does the one load of the tagged
+//! state a start makes (`GlobalLedger::tagged_state`), which says how far past the budget it went
+//! ([`LedgerReadOverrun`]).
 //!
 //! #422 LN-WS (R1; the production stop of 2026-10-26 19:12:43): a read that serves a Runtime
 //! request (a view page, a subscription's replay page) is bounded inside its SQLite statements
@@ -33,6 +35,14 @@ pub(in crate::global) const READ_BUDGET_CHECK_ROWS: usize = 256;
 pub(in crate::global) const DEFAULT_READ_CHECK_VM_STEPS: u32 = 10_000;
 /// #422 LN-WS (R1): the largest `ledger_observer.read_check_vm_steps`.
 pub(in crate::global) const MAX_READ_CHECK_VM_STEPS: u32 = 1_000_000;
+
+/// How long a read took that no budget stopped, when that was the read budget
+/// (`ledger_observer.read_budget_ms`) or longer, on the writer's clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerReadOverrun {
+    pub budget_ms: u64,
+    pub elapsed_ms: u64,
+}
 
 /// One read's budget on the writer's clock (milliseconds) and the rows it visited.
 pub(in crate::global) struct ReadWork {
@@ -233,6 +243,17 @@ impl ReadWork {
     /// statements or its statement bound saw it), without another look at the clock.
     pub(in crate::global) fn was_spent(&self) -> bool {
         self.is_spent()
+    }
+
+    /// What has gone by since the read began, once that is its budget or more; `None` before, and
+    /// without a budget. It stops nothing.
+    pub(in crate::global) fn overrun(&self) -> Option<LedgerReadOverrun> {
+        let clock = self.clock.as_ref()?;
+        let elapsed_ms = clock().saturating_sub(self.started_ms);
+        (elapsed_ms >= self.budget_ms).then_some(LedgerReadOverrun {
+            budget_ms: self.budget_ms,
+            elapsed_ms,
+        })
     }
 
     /// The rows visited so far.

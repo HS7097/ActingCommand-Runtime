@@ -486,7 +486,7 @@ mod unknown_screen;
 pub(crate) mod ui_gate;
 
 use crate::recovery_timing::{
-    StartStage, StartStages, StartupRecoveryTiming, duration_ms, elapsed_ms, timed,
+    StartStage, StartStages, StartupRecoveryTiming, duration_ms, elapsed_ms, fact_load_line, timed,
 };
 #[cfg(test)]
 pub(crate) use contained_task::{
@@ -2545,8 +2545,17 @@ impl RuntimeHost {
         let frame_cleaner_runs = config.frame_cleaner_runs();
         let prepared = (|| {
             let facts = timed(&mut startup_recovery.fact_store_ms, || {
-                InstanceFactStore::recover(&ledger, Arc::clone(&state))
-            })?;
+                InstanceFactStore::recover_timed(
+                    &ledger,
+                    Arc::clone(&state),
+                    &mut startup_recovery.fact_load_overrun,
+                )
+            });
+            // Since 0.12.206: a read past the budget is said also when the load fails after it.
+            if let Some(overrun) = startup_recovery.fact_load_overrun {
+                println!("{}", fact_load_line(overrun));
+            }
+            let facts = facts?;
             let performance_interval = performance
                 .sample_interval()
                 .or_else(|| frame_cleaner_runs.then_some(Duration::from_secs(2)));

@@ -482,9 +482,11 @@ any database is put in the place of a root's own:
 2. Count the keys whose last record is a `fact.invalidated`, and those of them where the record that ended
    the reading is among the plan's. For each of these, see that the publication its `fact.invalidated`
    names is in the new database.
-3. Read `fact_store_ms` in the `actingd startup_recovery` line of both starts, each of them cold. It has to
-   lie well below `ledger_observer.read_budget_ms` (1,000 by default): the facts are read as one command
-   under that budget, and a start that spends it fails with `fact_store_recovery_failed`.
+3. Read `fact_store_ms` in the `actingd startup_recovery` line of both starts, each of them cold: a
+   start waits that long for the facts, and the new database is not to make it longer. They are read as
+   one command, which may take `ledger_observer.read_budget_ms` (1,000 by default) or longer without
+   failing the start; the line `actingd fact_store_load` before that one says so then
+   ([ledger-observer.md](ledger-observer.md) §11.5, "The read budget").
 4. Compare the facts at `facts_before_sequence` and at some positions after it. At the position before it
    the new database answers `fact_history_reclaimed`, and its Runtime goes on.
 
