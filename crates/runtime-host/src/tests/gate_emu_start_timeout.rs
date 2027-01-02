@@ -282,6 +282,16 @@ impl Bench {
         assert_eq!(self.state.emulator.bound_port(), on.then_some(PORT));
     }
 
+    /// Whether the emulator is on is not known, and the instance is pending.
+    #[track_caller]
+    fn assert_unknown(&self) {
+        assert_eq!(
+            instance_status(&self.host, ALIAS).emulator_state(),
+            EmulatorRunningState::Unknown
+        );
+        assert_eq!(self.state.emulator.bound_port(), None);
+    }
+
     fn close(self) {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close host");
@@ -604,9 +614,10 @@ fn emu_start_timeout_h9_nothing_is_new_while_the_tools_answers_agree() {
 }
 
 // (10) A Start that came up late whose answer names no emulator: it is refused after its one launch, ADB
-// is asked nothing, no port is bound and nothing opens; the emulator is left running, and the instance
-// off. A poll whose answer names none either changes nothing; the next one that names it recognizes it.
-// Goes red when a port is bound or asked before the name is known, or when the emulator is lost for good.
+// is asked nothing, no port is bound and nothing opens; the emulator is left running, and whether the
+// instance's is on reads unknown. A poll whose answer names none either changes nothing; the next one
+// that names it recognizes it. Goes red when a port is bound or asked before the name is known, when the
+// emulator left running still reads off, or when it is lost for good.
 #[test]
 fn emu_start_timeout_h10_a_late_start_without_a_name_is_neither_bound_nor_asked() {
     let bench = Bench::new();
@@ -621,7 +632,7 @@ fn emu_start_timeout_h10_a_late_start_without_a_name_is_neither_bound_nor_asked(
     );
     assert_eq!(bench.failed(HostCode::EmulatorStateReadFailed).len(), 1);
     bench.assert_untouched(before);
-    bench.assert_on(false);
+    bench.assert_unknown();
     assert!(bench.start_effects().is_empty());
 
     bench.host.start_emulator_watch().expect("the watch starts");
@@ -634,7 +645,7 @@ fn emu_start_timeout_h10_a_late_start_without_a_name_is_neither_bound_nor_asked(
     );
     assert_eq!(touched(&bench.state)[5], before[5], "no ADB at all");
     assert!(bench.state.emulator.reported_probes().is_empty());
-    bench.assert_on(false);
+    bench.assert_unknown();
     assert!(bench.told().is_empty());
     assert_eq!(
         bench.observed(HostCode::EmulatorStateReadFailed).len(),
@@ -652,8 +663,9 @@ fn emu_start_timeout_h10_a_late_start_without_a_name_is_neither_bound_nor_asked(
 
 // (11) A Start that came up late under another emulator's name, which the read at once after it confirms
 // (the instance is held) or answers without a name (this start alone is refused): either way ADB is asked
-// nothing, no port is bound and nothing opens, and the emulator there is not stopped. Goes red when a
-// start of the instance reaches the emulator of another.
+// nothing, no port is bound and nothing opens, the emulator there is not stopped, and whether the
+// instance's own is on reads unknown. Goes red when a start of the instance reaches the emulator of
+// another.
 #[test]
 fn emu_start_timeout_h11_a_late_start_of_another_emulator_is_neither_bound_nor_asked() {
     for (again, code, held) in [
@@ -673,6 +685,7 @@ fn emu_start_timeout_h11_a_late_start_of_another_emulator_is_neither_bound_nor_a
         assert!(receipt.outcome().is(code), "{receipt:?}");
         assert_eq!(bench.failed(HostCode::EmulatorNameMismatch).len(), held);
         bench.assert_untouched(before);
+        bench.assert_unknown();
         assert!(bench.told().is_empty());
         assert!(bench.start_effects().is_empty());
         assert_eq!(bench.commands(), [START]);

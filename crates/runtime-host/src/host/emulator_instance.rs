@@ -1877,6 +1877,8 @@ impl HostShared {
                 EmulatorNameVerdict::Its => None,
             };
             if let Some(refusal) = refusal {
+                // The launch ran and no answer settled what it left of the instance's own emulator.
+                self.forget_emulator_reading(instance_id)?;
                 return Err(self.control_failed(
                     mode,
                     links,
@@ -2889,19 +2891,26 @@ impl HostShared {
             _ if effect == EffectDisposition::Indeterminate => {
                 // Workflow #390 九处-1: the vendor command ran and no read settled what it left,
                 // so the Runtime holds no reading of the emulator any more.
-                if let Some(record) = lock(
-                    &self.registered_instances,
-                    HostLocation::ReadObservedBinding,
-                )?
-                .get_mut(&instance_id)
-                {
-                    record.emulator_state = EmulatorRunningState::Unknown;
-                }
+                self.forget_emulator_reading(instance_id)?;
                 self.invalidate_backend_selfcheck_facts(instance_id)?;
                 self.invalidate_present_fact(instance_id, DEVICE_CONNECTED_FACT_KEY)
             }
             _ => Ok(()),
         }
+    }
+
+    /// From now on it is not known whether the emulator of `instance_id` runs, until the next read
+    /// that tells.
+    fn forget_emulator_reading(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        if let Some(record) = lock(
+            &self.registered_instances,
+            HostLocation::ReadObservedBinding,
+        )?
+        .get_mut(&instance_id)
+        {
+            record.emulator_state = EmulatorRunningState::Unknown;
+        }
+        Ok(())
     }
 
     /// An instance a failed control left stopped, by the bounded read after it or by a restart's
