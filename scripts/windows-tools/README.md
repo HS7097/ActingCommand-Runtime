@@ -34,6 +34,18 @@ MuMu/Nemu, model, provider, or Runtime binaries.
   `actingcommand-device-test.exe` was retired in Runtime v0.11.6 and is no longer
   built or staged.
 
+Since 0.12.205 (Workflow #441) each of the two also carries `LICENSE` and a
+`THIRD-PARTY-NOTICES.txt` of its own; the downloader takes an artifact with both or with
+neither. `Write-ThirdPartyNotices.ps1` writes the notices in the build, from two `cargo tree`
+outputs, the package sources cargo fetched, the Rust toolchain's license texts and the
+declaration `distribution/windows/third-party-notices.json`. It fails, naming every case at
+once, when a package holds no license text and the declaration's `packages_without_text` does
+not name it with its license. So a new program in an artifact needs a row under `programs`, and a
+new dependency without a license file one under `packages_without_text`, with the SPDX id of the
+license whose standard text stands for it. `Assert-ReleaseLicenses.ps1` checks each staged
+artifact for the two files and for the name of every program; `Test-ThirdPartyNotices.ps1`
+checks both scripts against made-up crates.
+
 Before it compiles anything, the build fetches
 `https://dl.google.com/android/repository/platform-tools_r37.0.1-win.zip` (the only
 source: no other host, no cache, no fallback), requires HTTP 200 and the size and
@@ -66,7 +78,8 @@ exactly `actinglab.exe`, `actingledger.exe`, `actingcommand-vision-provider-chec
 the two MCP programs above that the manifest declares, and allows no directory other than
 `platform-tools`. A build since Workflow #434 LAB-7 declares `actinglab-mcp.exe`,
 `actingcommand-mcp-entry-g2.exe`, `acib.exe` and `acib-third-party-notices.md` (thirteen payloads;
-a manifest that declares either acib file requires both); a build from v0.12.18 to LAB-7 also
+a manifest that declares either acib file requires both, and since 0.12.205 one that declares
+`LICENSE` or `THIRD-PARTY-NOTICES.txt` requires both of those); a build from v0.12.18 to LAB-7 also
 declares the first entry `actingcommand-mcp-entry.exe`, which this verifier no longer takes; the
 layout name stays, so an artifact built before v0.12.18 still verifies with nine. A
 `platform-tools-v3` manifest built before

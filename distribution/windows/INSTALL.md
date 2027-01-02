@@ -45,7 +45,7 @@ Ambiguous or unsuccessful runs, missing/extra files and failed verification stop
 the download. Keep the manifest and original source/run identity with the files.
 
 The Runtime manifest declares `runtime_payload_layout: "distribution-v1"`.
-The artifact root contains exactly these seven files (Workflow #434 LAB-7, from
+The artifact root contains exactly these nine files (Workflow #434 LAB-7, from
 v0.12.168: `actingctl.exe` is no file of it; the Tools artifact's `actinglab.exe`
 does its work):
 
@@ -57,13 +57,17 @@ does its work):
   program embeds; a configuration names only the keys it changes)
 - `INSTALL.md`
 - `RELEASE-NOTES.md`
+- `LICENSE` (Workflow #441, from v0.12.205: the license of this project)
+- `THIRD-PARTY-NOTICES.txt` (likewise: what the program is built from beside this
+  project's own code, with every license text, and where the source is)
 - `BUILD-MANIFEST.json`
 
-The manifest binds the six payload files individually. Historical Runtime
+The manifest binds the eight payload files individually. Historical Runtime
 artifacts without the layout field have the fixed two-executable payload plus
-their manifest, and `distribution-v1` artifacts built before v0.12.0 have no
-`actingd.defaults.json`. An explicit unknown, empty or non-string layout is
-rejected; `distribution-v1` always requires all its payloads.
+their manifest, `distribution-v1` artifacts built before v0.12.0 have no
+`actingd.defaults.json`, and those built before v0.12.205 have neither license
+file. An explicit unknown, empty or non-string layout is rejected;
+`distribution-v1` always requires all its payloads.
 
 Tools use their separate artifact (`-ArtifactKind Tools`,
 `actingcommand-tools-<sha>`). Its manifest declares
@@ -90,6 +94,8 @@ key is 5037, the default, nothing starts it. From 0.12.198, while it stands in
 `enforce` or `observe`, it also ends the adb servers other programs start on other
 ports, those of an emulator's own tools among them (`contracts/runtime-config.md`,
 "The adb gate").
+Since 0.12.205 it also holds `LICENSE` and its own `THIRD-PARTY-NOTICES.txt`, which
+names what each program in it is built from, both in the manifest.
 The device-test probe `actingcommand-device-test.exe` was retired in Runtime
 v0.11.6; `platform-tools-v3` Tools artifacts built before that release also hold
 it (ten files). Historical Tools artifacts with `platform-tools-v2` hold

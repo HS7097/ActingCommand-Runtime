@@ -517,6 +517,64 @@ jobs:
           if (-not $?) {
             throw 'vision root materializer tests failed'
           }
+          # Workflow #441 (since 0.12.205): the writer and the check of the release packages' license
+          # files, against made-up crates and a made-up package folder; no cargo, no download.
+          & ./scripts/windows-tools/Test-ThirdPartyNotices.ps1 `
+            -TestRoot (Join-Path $taskRoot 'third-party-notices-tests')
+          if (-not $?) {
+            throw 'third-party notices tests failed'
+          }
+
+      # Workflow #441 (since 0.12.205): THIRD-PARTY-NOTICES.txt of each of the two release packages:
+      # for each of its programs the crates.io packages it is built from, the other third-party parts
+      # it carries (distribution/windows/third-party-notices.json) and every license text. The two
+      # dependency trees are those of the two cargo runs above, with the same selection of packages,
+      # so the same features; the texts come from the package sources those runs fetched, from this
+      # repository and from the Rust toolchain: nothing is downloaded. A package without a license
+      # text that the declaration does not name fails the step.
+      - name: Write the release packages' third-party notices
+        id: license_notices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $outDir = Join-Path $env:RUNNER_TEMP 'license-notices'
+          New-Item -ItemType Directory -Path $outDir | Out-Null
+          $selections = [ordered]@{
+            workspace = @('--workspace', '--exclude', 'actingcommand-ios-bridge')
+            acib = @('--package', 'actingcommand-ios-bridge')
+          }
+          $trees = @(foreach ($name in $selections.Keys) {
+            $selection = $selections[$name]
+            $lines = @(& cargo tree @selection --target x86_64-pc-windows-msvc `
+              --edges 'normal,build' --locked --offline --prefix depth --format '{p}|{l}')
+            if ($LASTEXITCODE -ne 0) {
+              throw "third_party_notices_failed: cargo tree ($name) exited $LASTEXITCODE"
+            }
+            $treePath = Join-Path $outDir "$name.tree.txt"
+            [IO.File]::WriteAllLines($treePath, [string[]]$lines)
+            $treePath
+          })
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $sysroot = (& rustc --print sysroot | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) {
+            throw "third_party_notices_failed: rustc --print sysroot exited $LASTEXITCODE"
+          }
+          $rustVersion = (& rustc --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) {
+            throw "third_party_notices_failed: rustc --version exited $LASTEXITCODE"
+          }
+          foreach ($package in @('runtime', 'tools')) {
+            & ./scripts/windows-tools/Write-ThirdPartyNotices.ps1 `
+              -Package $package `
+              -TreePath $trees `
+              -CrateSourceRoot (Join-Path $cargoHome 'registry\src') `
+              -StandardTextRoot (Join-Path $sysroot 'share\doc\rust\licenses') `
+              -RustVersion $rustVersion `
+              -OutputPath (Join-Path $outDir "$package\THIRD-PARTY-NOTICES.txt")
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "license_notices_dir=$outDir"
+          $global:LASTEXITCODE = 0
 
       - name: Boot smoke
         id: boot_smoke
@@ -736,6 +794,7 @@ jobs:
           TREE_SHA: ${{ steps.checkout.outputs.tree_sha }}
           PLATFORM_TOOLS_DIR: ${{ steps.platform_tools.outputs.platform_tools_dir }}
           ACIB_NOTICES_DIR: ${{ steps.acib_notices.outputs.acib_notices_dir }}
+          LICENSE_NOTICES_DIR: ${{ steps.license_notices.outputs.license_notices_dir }}
         run: |
           $ErrorActionPreference = 'Stop'
           $targetTriple = 'x86_64-pc-windows-msvc'
@@ -786,6 +845,12 @@ jobs:
           $acibNoticeFiles = @('acib-third-party-notices.md')
           if (-not $env:ACIB_NOTICES_DIR) {
             throw "acib's third-party notices are missing"
+          }
+          # Workflow #441 (since 0.12.205): each half carries this repository's LICENSE and its own
+          # third-party notices, which the step before wrote; its manifest lists both.
+          $licenseFiles = @('LICENSE', 'THIRD-PARTY-NOTICES.txt')
+          if (-not $env:LICENSE_NOTICES_DIR) {
+            throw "the release packages' third-party notices are missing"
           }
           # Workflow #337: the official platform-tools files the fetch step verified, under platform-tools/.
           $platformToolsFiles = @(
@@ -935,15 +1000,19 @@ jobs:
           Copy-BuildFiles -Names $acibNoticeFiles -SourceDirectory $env:ACIB_NOTICES_DIR -Destination $toolsDir
           New-Item -ItemType Directory -Path (Join-Path $toolsDir 'platform-tools') | Out-Null
           Copy-BuildFiles -Names $platformToolsFiles -SourceDirectory $env:PLATFORM_TOOLS_DIR -Destination $toolsDir
+          foreach ($half in @(@{ Package = 'runtime'; Directory = $runtimeDir }, @{ Package = 'tools'; Directory = $toolsDir })) {
+            Copy-BuildFiles -Names @('LICENSE') -SourceDirectory "$PWD" -Destination $half.Directory
+            Copy-BuildFiles -Names @('THIRD-PARTY-NOTICES.txt') -SourceDirectory (Join-Path $env:LICENSE_NOTICES_DIR $half.Package) -Destination $half.Directory
+          }
           New-BuildManifest `
             -ArtifactName $runtimeArtifactName `
             -Directory $runtimeDir `
-            -Names $runtimeFiles `
+            -Names ($runtimeFiles + $licenseFiles) `
             -RuntimeDistribution
           New-BuildManifest `
             -ArtifactName $toolsArtifactName `
             -Directory $toolsDir `
-            -Names ($toolFiles + $acibNoticeFiles + $platformToolsFiles) `
+            -Names ($toolFiles + $acibNoticeFiles + $licenseFiles + $platformToolsFiles) `
             -PlatformToolsLayout
           foreach ($directory in @($runtimeDir, $toolsDir)) {
             $written = (Get-Content -LiteralPath (Join-Path $directory 'BUILD-MANIFEST.json') -Raw |
@@ -1010,6 +1079,27 @@ jobs:
           }
           $count = @([regex]::Matches($notices, '(?m)^\| (?!Package \|)[^|\n]+ \| [^|\n]+ \| [^|\n]+ \|$')).Count
           Write-Host "acib release check: acib.exe and $noticesName listed and staged; $count package rows, idevice at $tag"
+
+      # Workflow #441 (since 0.12.205): every build, a pull request's as a release's, fails unless each
+      # staged package carries LICENSE and THIRD-PARTY-NOTICES.txt, both listed in its manifest, and
+      # the notices name every program of the package. Where the images of the documentation come from
+      # is still to be stated (NOTICE.md); that line alone is a warning, never a failure.
+      - name: Check the release packages' license files
+        shell: pwsh
+        env:
+          RUNTIME_ARTIFACT_DIR: ${{ steps.stage.outputs.runtime_artifact_dir }}
+          TOOLS_ARTIFACT_DIR: ${{ steps.stage.outputs.tools_artifact_dir }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($dir in @($env:RUNTIME_ARTIFACT_DIR, $env:TOOLS_ARTIFACT_DIR)) {
+            if (-not $dir) {
+              throw 'release_licenses_missing: the stage step named no artifact folder'
+            }
+            & ./scripts/windows-tools/Assert-ReleaseLicenses.ps1 -ArtifactDirectory $dir
+          }
+          if ((Get-Content -LiteralPath 'NOTICE.md' -Raw).Contains('Origin: to be added')) {
+            Write-Host '::warning title=Image origin::NOTICE.md does not state yet where the program icon and the diagrams come from'
+          }
 
       - name: Watchdog smoke
         if: ${{ steps.boot_smoke.outputs.boot == 'ok' }}

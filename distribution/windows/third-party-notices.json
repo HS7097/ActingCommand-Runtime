@@ -1,0 +1,83 @@
+{
+  "schema_version": "actingcommand.third-party-notices.v1",
+  "source": "https://github.com/HS7097/ActingCommand-Runtime",
+  "packages": {
+    "runtime": {
+      "title": "Runtime",
+      "notes": [],
+      "programs": [
+        { "file": "actingcommand-actingd.exe", "package": "actingcommand-actingd" }
+      ]
+    },
+    "tools": {
+      "title": "Tools",
+      "notes": [
+        "The Android SDK Platform-Tools in the folder platform-tools keep the notices Google ships with them: platform-tools/NOTICE.txt.",
+        "acib-third-party-notices.md, beside this file, also states the provenance of a module of idevice, which acib.exe is built from."
+      ],
+      "programs": [
+        { "file": "actinglab.exe", "package": "actingcommand-actinglab" },
+        { "file": "actingledger.exe", "package": "actingledger" },
+        { "file": "actingcommand-vision-provider-check.exe", "package": "actingcommand-vision-provider-check" },
+        { "file": "actingwatch.exe", "package": "actingcommand-actingwatch" },
+        { "file": "actinglab-mcp.exe", "package": "actingcommand-actinglab-mcp" },
+        { "file": "actingcommand-mcp-entry-g2.exe", "package": "actingcommand-mcp-entry-g2" },
+        { "file": "actingcommand-adb-guard.exe", "package": "actingcommand-adb-guard" },
+        { "file": "actingcommand-adb-gate.exe", "package": "actingcommand-adb-gate" },
+        { "file": "acib.exe", "package": "actingcommand-ios-bridge" }
+      ]
+    }
+  },
+  "components": [
+    {
+      "name": "Rust standard library",
+      "built_from": null,
+      "rust_version": true,
+      "license": "MIT OR Apache-2.0",
+      "copyright": ["The Rust Project Developers (see https://thanks.rust-lang.org)"],
+      "source": "https://github.com/rust-lang/rust",
+      "note": "The compiler links it into every program. The packages the library itself brings in are named, with their licenses, in the file COPYRIGHT-library.html of that Rust release.",
+      "texts": [{ "standard": "MIT" }, { "standard": "Apache-2.0" }]
+    },
+    {
+      "name": "scrcpy server",
+      "built_from": "actingcommand-device",
+      "tool_source": "scrcpy-server-5.0.1",
+      "license": "Apache-2.0",
+      "copyright": ["Copyright (C) 2018 Genymobile", "Copyright (C) 2018-2026 Romain Vimont"],
+      "source": "https://github.com/Genymobile/scrcpy",
+      "note": "The official release file, unchanged, embedded in the device library of this repository.",
+      "texts": [{ "standard": "Apache-2.0" }]
+    },
+    {
+      "name": "OpenH264",
+      "built_from": "openh264-sys2",
+      "license": "BSD-2-Clause",
+      "copyright": ["Copyright (c) 2013, Cisco Systems"],
+      "source": "https://github.com/cisco/openh264",
+      "note": "Compiled from the source the package bundles. It is not one of Cisco's own binaries and carries no patent licence from Cisco.",
+      "texts": [{ "crate_file": "upstream/LICENSE" }]
+    },
+    {
+      "name": "codex-goal-lifecycle (adapted source)",
+      "built_from": "actingcommand-agent-forward",
+      "license": "MIT",
+      "copyright": ["Copyright (c) 2026 HS7097"],
+      "source": "https://github.com/HS7097/codex-goal-lifecycle",
+      "note": "Source files of this repository's agent forwarding are adapted from it; NOTICE.md in the repository names them.",
+      "texts": [{ "repository": "crates/agent-forward/LICENSE-codex-goal-lifecycle.txt" }]
+    }
+  ],
+  "packages_without_text": [
+    { "name": "idevice", "license": "MIT", "text": "MIT" },
+    { "name": "ns-keyed-archive", "license": "MIT OR Apache-2.0", "text": "Apache-2.0" },
+    { "name": "openh264", "license": "BSD-2-Clause", "text": "BSD-2-Clause" },
+    { "name": "openh264-sys2", "license": "BSD-2-Clause", "text": "BSD-2-Clause" },
+    { "name": "plist-macro", "license": "MIT", "text": "MIT" },
+    { "name": "profiling", "license": "MIT OR Apache-2.0", "text": "Apache-2.0" },
+    { "name": "profiling-procmacros", "license": "MIT OR Apache-2.0", "text": "Apache-2.0" },
+    { "name": "realfft", "license": "MIT", "text": "MIT" },
+    { "name": "simd_helpers", "license": "MIT", "text": "MIT" },
+    { "name": "zune-inflate", "license": "MIT OR Apache-2.0 OR Zlib", "text": "Apache-2.0" }
+  ]
+}
