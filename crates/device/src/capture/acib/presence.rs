@@ -20,7 +20,7 @@
 //! cannot be confirmed is the one error: its resources are unconfirmed (the host fences the
 //! instance).
 
-use super::front::{IosFrontUnknown, ask, device_problem_of, line_of, run_read};
+use super::front::{IosFrontUnknown, USB_ONLY, ask, device_problem_of, line_of, run_read};
 use super::{ACIB_KEY_SALT_VARIABLE, AcibCaptureSource, AcibCommand, ChildEnded};
 use crate::{DeviceResult, IosFrontProblem};
 use serde::Deserialize;
@@ -99,12 +99,10 @@ pub fn observe_acib_screen_stream(
     source: &AcibCaptureSource,
     device_key: &str,
 ) -> DeviceResult<IosScreenStream> {
-    Ok(
-        match ask(source, device_key, STREAM_VERB, &["--usb-only"])? {
-            Ok(ended) => read_screen_stream(ended),
-            Err(problem) => IosScreenStream::Unread(IosFrontUnknown::of(problem)),
-        },
-    )
+    Ok(match ask(source, device_key, STREAM_VERB, &[USB_ONLY])? {
+        Ok(ended) => read_screen_stream(ended),
+        Err(problem) => IosScreenStream::Unread(IosFrontUnknown::of(problem)),
+    })
 }
 
 /// The members of `acib devices`' line the Runtime reads; every other member is left unread.

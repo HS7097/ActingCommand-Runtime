@@ -5483,13 +5483,14 @@ tests = [
 ]
 incident = ["#479 IOS-INPUT"]
 
-# An iPhone's window (0.12.205; contracts/live-view.md, "An iPhone's window"): the two read-only looks before its window opens and before its controller acts, and a window's gesture, acib scripted behind its launcher. Plugged in is the phone's own key listed over USB by acib devices, under that row's number; over the network alone or another phone beside it is not, and the key twice over USB, a word of the whole command, no answer, a gone child and one past its 5 s wait are no answer with their cause; one that cannot be ended is an error with unconfirmed resources (t1). The screen is free, streamed or unknown only where acib hid-probe --usb-only's problem and occupancy say the same; an ordinary probe's line is no answer (t2). A window's gesture asks its check once, right before its child, for 7 s and the press; refused, no child starts and the reading is spent; let go, a child that pressed nothing is not asked again (t3).
+# An iPhone's window (0.12.205; contracts/live-view.md, "An iPhone's window"): the two read-only looks before its window opens and before its controller acts, and a window's gesture, acib scripted behind its launcher. Plugged in is the phone's own key listed over USB by acib devices, under that row's number; over the network alone or another phone beside it is not, and the key twice over USB, a word of the whole command, no answer, a gone child and one past its 5 s wait are no answer with their cause; one that cannot be ended is an error with unconfirmed resources (t1). The screen is free, streamed or unknown only where acib hid-probe --usb-only's problem and occupancy say the same; an ordinary probe's line is no answer (t2). A window's gesture asks its check once, right before its child, for 4 s and the press; refused, no child starts and the reading is spent; let go, a child that pressed nothing is not asked again and is the refusal of an input nothing was sent of (t3). The read before it and the gesture carry --usb-only, no other input's do; a phone not listed over USB once is not read and not pressed, each with its cause; the gesture's deadline is 6050 ms for a tap, ended 2 s past it, and one without an answer stays unsettled, a release following (t4).
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_window_t1_a_phone_is_plugged_in_only_as_its_own_key_is_listed_over_usb",
     "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_window_t2_a_screen_is_free_only_where_the_probe_says_so_twice",
     "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_window_t3_a_windows_gesture_is_judged_for_all_its_time_before_its_child_and_asks_once",
+    "actingcommand-device::lib::capture::acib::input::gate_479_ios_run::ios_window_t4_a_windows_read_and_gesture_go_over_usb_alone_within_their_own_time",
 ]
 incident = ["#535 iPhone window"]
 

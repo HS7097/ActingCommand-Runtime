@@ -49,6 +49,10 @@ const _: () = assert!(ACIB_FRONT_WAIT_MS > ACIB_FRONT_DEADLINE_MS);
 /// The one reader of `acib orientation` the Runtime asks (`--via`): the lockdown service, no tunnel.
 const ORIENTATION_READER: &str = "springboard";
 
+/// The flag that keeps a command off a phone reached over the network (`apps/acib/README.md`, "Over
+/// USB alone"): what a person's window asks of its phone.
+pub(super) const USB_ONLY: &str = "--usb-only";
+
 /// Workflow #479 IOS-RUN: the interface orientations `acib`'s touch takes (`--orientation`), in
 /// `acib orientation`'s words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,16 +134,18 @@ pub enum IosFront {
 /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
 /// input"): the orientation of the interface of the iOS handset whose key is `device_key`, read for a
 /// coordinate input decided on a frame of `width` x `height`, through the `acib` of `source`; one of
-/// the frame's shape leaves its reading for that input in `touch`.
+/// the frame's shape leaves its reading for that input in `touch`. `usb_only`, for an input of a
+/// person's window (since 0.12.205): a phone not listed over USB is not read.
 pub fn observe_acib_orientation(
     source: &AcibCaptureSource,
     device_key: &str,
     (width, height): (u32, u32),
     touch: &AcibTouchState,
+    usb_only: bool,
 ) -> DeviceResult<IosFrameOrientation> {
     // A reading is of this check alone.
     touch.forget_reading();
-    let answer = ask_acib_orientation(source, device_key, width > height, touch)?;
+    let answer = ask_acib_orientation(source, device_key, width > height, touch, usb_only)?;
     if let IosFrameOrientation::Fits(orientation) = answer {
         touch.note_reading(OrientationReading {
             width,
@@ -210,12 +216,17 @@ pub(super) fn ask_acib_orientation(
     device_key: &str,
     landscape: bool,
     touch: &AcibTouchState,
+    usb_only: bool,
 ) -> DeviceResult<IosFrameOrientation> {
     if touch.press_unsettled() {
         return Ok(IosFrameOrientation::PressUnsettled);
     }
-    let own = ["--via", ORIENTATION_READER];
-    Ok(match ask(source, device_key, "orientation", &own)? {
+    let own: &[&str] = if usb_only {
+        &["--via", ORIENTATION_READER, USB_ONLY]
+    } else {
+        &["--via", ORIENTATION_READER]
+    };
+    Ok(match ask(source, device_key, "orientation", own)? {
         Ok(ended) => read_orientation(ended, landscape),
         Err(problem) => IosFrameOrientation::Unread(IosFrontUnknown::of(problem)),
     })
@@ -378,8 +389,15 @@ fn shared_word(word: &str) -> Option<AcibProblem> {
 /// cause; `None` for a word of none of its answers. The service the reader asks is the interface's
 /// own, so one that could not be reached is an orientation not read.
 fn orientation_problem_of(word: &str) -> Option<IosFrontUnknown> {
-    if word == "orientation_failed" {
-        return Some(IosFrontUnknown::of(IosFrontProblem::IosOrientationUnread));
+    let own = match word {
+        "orientation_failed" => Some(IosFrontProblem::IosOrientationUnread),
+        // The two refusals of a command asked for USB alone.
+        "usb_device_missing" => Some(IosFrontProblem::IosDeviceNotListed),
+        "usb_device_ambiguous" => Some(IosFrontProblem::IosDeviceServiceUnreachable),
+        _ => None,
+    };
+    if let Some(problem) = own {
+        return Some(IosFrontUnknown::of(problem));
     }
     let acib_problem = shared_word(word)?;
     let problem = match acib_problem {

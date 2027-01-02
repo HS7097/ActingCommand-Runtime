@@ -1523,7 +1523,8 @@ incident = ["#515 FOCUS-READ"]
 # gestures (c1); nonzero view and sequences, coordinate and duration bounds (c2); capabilities,
 # answer identity and the committed input's terminal must match the request (c3).
 # Revision 54: ios_window is on the wire only when true (c1), needs window_for and a lease of 20000
-# at least (c2), and alone lets a window answer work and acib_screen_capture (c3).
+# at least (c2), and alone lets a window answer work and acib_screen_capture, which alone may say
+# phone_unchecked, on the wire only when true (c3).
 [[gate]]
 coverage = "Y"
 tests = [

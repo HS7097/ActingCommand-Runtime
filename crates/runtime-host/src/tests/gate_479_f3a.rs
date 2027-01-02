@@ -242,7 +242,13 @@ pub(super) struct ScriptedAcib {
     /// of one capture, input or probe, which are kept in turn: nothing sleeps.
     moved: Mutex<Duration>,
     pub(super) pauses: Mutex<Vec<Duration>>,
+    /// An iPhone's window (0.12.205): what a test does as the next launch of a command starts, by
+    /// the command's name (`Self::meanwhile`).
+    meanwhile: Mutex<Vec<(&'static str, Meanwhile)>>,
 }
+
+/// What a test does while a scripted command runs, once.
+type Meanwhile = Box<dyn FnOnce() + Send>;
 
 impl ScriptedAcib {
     pub(super) fn with(children: Vec<Child>) -> Arc<Self> {
@@ -296,6 +302,16 @@ impl ScriptedAcib {
         }
     }
 
+    /// `act` runs as the next launch of `verb`, named as [`Self::then`] names it, starts, before
+    /// that command answers: what happens while it runs, on the thread that waits for it.
+    #[cfg(windows)]
+    pub(super) fn meanwhile(&self, verb: &'static str, act: impl FnOnce() + Send + 'static) {
+        self.meanwhile
+            .lock()
+            .expect("meanwhile")
+            .push((verb, Box::new(act)));
+    }
+
     pub(super) fn launches(&self) -> usize {
         self.launches.load(Ordering::Acquire)
     }
@@ -322,11 +338,21 @@ impl AcibLauncher for ScriptedAcib {
             .arguments
             .iter()
             .any(|argument| argument == "--usb-only");
-        let asked = if usb_only {
+        let asked = if verb == "hid-probe" && usb_only {
             USB_ONLY_PROBE
         } else {
             verb.as_str()
         };
+        let meanwhile = {
+            let mut waiting = self.meanwhile.lock().expect("meanwhile");
+            waiting
+                .iter()
+                .position(|(name, _)| *name == asked)
+                .map(|index| waiting.remove(index).1)
+        };
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         let child = if asked == "hid-probe" {
             self.probes
                 .lock()

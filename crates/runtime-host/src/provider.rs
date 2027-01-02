@@ -1087,12 +1087,13 @@ impl ExecutionBackendEntry {
 
     /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
     /// input"): the orientation of this iOS handset's interface for a frame of `width` x `height`,
-    /// by one read-only `acib orientation`, its reading kept for that frame's input. Refused as
-    /// [`Self::ios_screen_binding`].
+    /// by one read-only `acib orientation`, its reading kept for that frame's input; over USB alone
+    /// for an input of a person's window (`usb_only`). Refused as [`Self::ios_screen_binding`].
     fn observe_ios_orientation(
         &self,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         let binding = self.ios_screen_binding()?;
         let Some(source) = self.ios_capture.as_ref() else {
@@ -1108,6 +1109,7 @@ impl ExecutionBackendEntry {
             binding.device_key().as_str(),
             (width, height),
             &self.ios_touch,
+            usb_only,
         )
     }
 
@@ -2928,9 +2930,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         match &*self.entry(instance_alias)? {
-            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height),
+            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height, usb_only),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
                 "a fixture simulation instance has no iOS screen",

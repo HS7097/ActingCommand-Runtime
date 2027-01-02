@@ -49,13 +49,14 @@
 //! the interface's orientation is read once more as the host reads it (since 0.12.196 the
 //! orientation alone, not what is in front), and leaves no reading for another input; only an
 //! interface still in the reading's orientation is asked again, and any other answer, or any mishap
-//! of the read, ends the input with its last ask's failure. The open's probe asks again only
+//! of the read, ends the input with its last ask's failure. A gesture of a person's window (since
+//! 0.12.205) buys one ask, over USB alone. The open's probe asks again only
 //! when it built its tunnel and a service in it did not answer (`ios_touch_service_failed` with no
 //! `acib` word), and not once it has used more than [`ACIB_PROBE_ASK_AGAIN_WITHIN`]. Each ask again
 //! is one warning (`input_ios_retried`, where the source's warnings go); the kernel and the host
 //! see one input and one result. A press not known to have ended is never asked again.
 
-use super::front::{IosFrameOrientation, IosOrientation, ask_acib_orientation};
+use super::front::{IosFrameOrientation, IosOrientation, USB_ONLY, ask_acib_orientation};
 use super::{
     ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_KEY_SALT_VARIABLE, ACIB_POLL, AcibCaptureSource,
     AcibCommand, AcibLauncher, ChildEnded, ChildProblem, ChildRefused, Readers, StreamRead,
@@ -86,6 +87,10 @@ mod gate_479_ios_run;
 /// service, the stream's start and its 300 ms settle, and the HID service (0.7 to 0.9 s a whole tap
 /// on the phone tried).
 pub const ACIB_TOUCH_SETUP_MS: u64 = 6_000;
+/// The same of a gesture of a person's window (since 0.12.205; `contracts/live-view.md`, "An
+/// iPhone's window"), which presses on the picture the person saw: that picture ages while `acib`
+/// gets ready, so it gets less. A gesture not pressed by then presses nothing (`ios_no_time_left`).
+pub const ACIB_WINDOW_SETUP_MS: u64 = 3_000;
 /// What `acib`'s touch commands keep of their deadline to end what they started: the lift by the
 /// deadline less 2000 ms, the stream's stop by the deadline less 250 (`apps/acib/README.md`,
 /// "Deadlines").
@@ -123,11 +128,21 @@ pub const fn acib_touch_wait_ms(planned_ms: u64) -> u64 {
     acib_touch_deadline_ms(planned_ms) + ACIB_TOUCH_WAIT_MARGIN_MS
 }
 
-/// The latest a gesture planned to take `planned_ms` is lifted, from the start of its child: what
-/// comes before the press, the gesture and the time `acib` gives its lift. Nothing of the Runtime's
-/// reaches the child in between, so a permission that must cover the whole contact covers this.
-pub const fn acib_touch_lift_ms(planned_ms: u64) -> u64 {
-    acib_touch_deadline_ms(planned_ms) - ACIB_AFTER_LIFT_MS
+/// `acib`'s own deadline for a gesture planned to take `planned_ms`, of a person's `window` or not.
+const fn gesture_deadline_ms(window: bool, planned_ms: u64) -> u64 {
+    if window {
+        ACIB_WINDOW_SETUP_MS + ACIB_TOUCH_RESERVE_MS + planned_ms
+    } else {
+        acib_touch_deadline_ms(planned_ms)
+    }
+}
+
+/// The latest a gesture of a person's window planned to take `planned_ms` is lifted, from the start
+/// of its child: what comes before the press, the gesture and the time `acib` gives its lift.
+/// Nothing of the Runtime's reaches the child in between, so a permission that must cover the whole
+/// contact covers this.
+pub const fn acib_window_lift_ms(planned_ms: u64) -> u64 {
+    gesture_deadline_ms(true, planned_ms) - ACIB_AFTER_LIFT_MS
 }
 
 const _: () = assert!(ACIB_AFTER_LIFT_MS < ACIB_TOUCH_RESERVE_MS);
@@ -508,6 +523,15 @@ fn refused(verb: &str, problem: IosInputProblem) -> DeviceError {
     failed(verb, IosInputFailure::of(problem), None)
 }
 
+/// `error`, of a gesture known to have pressed nothing: under a person's `window` the refusal of an
+/// input nothing was sent of, as the window's own check refuses one; of any other input as it is.
+fn unpressed(window: Option<&InputExecutionContext>, error: DeviceError) -> DeviceError {
+    match window {
+        Some(_) => error.with_input_unsupported(),
+        None => error,
+    }
+}
+
 /// The verb of a release (`acib release`), the reset's and the one after a gesture whose press is
 /// not known to have ended.
 const RELEASE_VERB: &str = "release";
@@ -582,6 +606,9 @@ const fn shared_cause_of(word: AcibProblem) -> Option<IosInputProblem> {
 fn touch_problem_of(word: &str) -> Option<IosInputFailure> {
     let own = match word {
         "touchscreen_not_listed" => Some(IosInputProblem::IosTouchscreenNotListed),
+        // The two refusals of a command asked for USB alone, before anything is connected.
+        "usb_device_missing" => Some(IosInputProblem::IosDeviceNotListed),
+        "usb_device_ambiguous" => Some(IosInputProblem::IosDeviceServiceUnreachable),
         "stream_start_failed" | "stream_start_unanswered" => {
             Some(IosInputProblem::IosStreamStartFailed)
         }
@@ -1107,54 +1134,36 @@ impl AcibInputBackend {
     /// orientation, or any mishap of that read, makes the ask that failed the last one, with nothing
     /// more given; a read whose child's end could not be confirmed leaves its resources unconfirmed
     /// beside that ask's failure. Since 0.12.205 a gesture under a person's window (`window`, the
-    /// window's check of its one picture and its control) buys one ask: nothing takes a permission
-    /// back once its child started, so the check is asked right before that, for the time until the
-    /// latest the gesture is lifted ([`acib_touch_lift_ms`]); refused there, no child is started.
+    /// window's check of its one picture and its control) buys one ask, over USB alone and with
+    /// less time before its press ([`ACIB_WINDOW_SETUP_MS`]): nothing takes a permission back once
+    /// its child started, so the check is asked right before that, for the time until the latest the
+    /// gesture is lifted ([`acib_window_lift_ms`]); refused there, no child is started. One that is
+    /// known to have pressed nothing is the window's refusal of it ([`unpressed`]), which costs the
+    /// person the picture and not the control.
     fn gesture(
         &mut self,
         gesture: &Gesture,
         window: Option<&InputExecutionContext>,
     ) -> DeviceResult<()> {
         let verb = gesture.verb();
-        if self.touch.press_unsettled() {
-            return Err(refused(verb, IosInputProblem::IosPressUnsettled));
-        }
-        let Some(reading) = self.touch.take_reading() else {
-            return Err(refused(verb, IosInputProblem::IosFrontUnread));
-        };
+        let (command, reading) = self
+            .gesture_command(gesture, window.is_some())
+            .map_err(|error| unpressed(window, error))?;
         let planned_ms = gesture.planned_ms();
-        if planned_ms > ACIB_GESTURE_LIMIT_MS {
-            return Err(refused(verb, IosInputProblem::IosGestureTooLong));
-        }
-        if !gesture.points().into_iter().all(|at| reading.holds(at)) {
-            return Err(refused(verb, IosInputProblem::IosPointOutsideFrame));
-        }
-        let Some(program) = self.source.program().filter(|program| program.is_file()) else {
-            return Err(refused(verb, IosInputProblem::AcibMissing));
-        };
-        let mut command = command_base(&self.source, program, verb, &self.device_key);
-        command.arguments.extend([
-            "--frame".to_owned(),
-            format!("{}x{}", reading.width, reading.height),
-            "--orientation".to_owned(),
-            reading.orientation.as_str().to_owned(),
-        ]);
-        command.arguments.extend(gesture.flags());
-        command.arguments.extend([
-            "--timeout-ms".to_owned(),
-            acib_touch_deadline_ms(planned_ms).to_string(),
-        ]);
+        let wait = Duration::from_millis(
+            gesture_deadline_ms(window.is_some(), planned_ms) + ACIB_TOUCH_WAIT_MARGIN_MS,
+        );
         if let Some(window) = window {
             window
                 .check
-                .before_press(Some(Duration::from_millis(acib_touch_lift_ms(planned_ms))))?;
+                .before_press(Some(Duration::from_millis(acib_window_lift_ms(planned_ms))))?;
         }
         let launcher = &*self.source.launcher;
         let started = launcher.now();
         let mut waits = ACIB_TOUCH_ASK_WAITS.iter();
         let mut asks = 1_u32;
         let (end, child_running) = loop {
-            let (end, child_running) = self.ask_gesture(&command, planned_ms);
+            let (end, child_running) = self.ask_gesture(&command, wait);
             let again = window.is_none()
                 && end.asks_again()
                 && launcher.now().saturating_sub(started) <= ACIB_TOUCH_ASK_AGAIN_WITHIN;
@@ -1186,7 +1195,11 @@ impl AcibInputBackend {
         // beside the input's own (`with_ios_input_release_failure`). None is sent while the
         // gesture's child may still run (its end not confirmed): two children would touch at once.
         let follows = end.unsettled && !child_running;
+        let pressed_nothing = end.pressed_nothing && end.unconfirmed.is_none();
         let result = self.finish(verb, end);
+        if pressed_nothing {
+            return result.map_err(|error| unpressed(window, error));
+        }
         if !follows {
             return result;
         }
@@ -1194,13 +1207,57 @@ impl AcibInputBackend {
         result.map_err(|error| with_follow_up(error, follow_up))
     }
 
-    /// One child of the gesture `command`, planned to take `planned_ms`, run to its end: how it
-    /// ended, and whether the child may still run (its end not confirmed).
-    fn ask_gesture(&self, command: &AcibCommand, planned_ms: u64) -> (TouchEnd, bool) {
+    /// The command of `gesture` on the frame the host read the orientation for, and that reading,
+    /// taken with it; for a person's window over USB alone, within its own time. Refused before any
+    /// child: a press not known to have ended, no reading, a gesture too long or a point outside the
+    /// frame, and no `acib`.
+    fn gesture_command(
+        &self,
+        gesture: &Gesture,
+        window: bool,
+    ) -> DeviceResult<(AcibCommand, OrientationReading)> {
+        let verb = gesture.verb();
+        if self.touch.press_unsettled() {
+            return Err(refused(verb, IosInputProblem::IosPressUnsettled));
+        }
+        let Some(reading) = self.touch.take_reading() else {
+            return Err(refused(verb, IosInputProblem::IosFrontUnread));
+        };
+        let planned_ms = gesture.planned_ms();
+        if planned_ms > ACIB_GESTURE_LIMIT_MS {
+            return Err(refused(verb, IosInputProblem::IosGestureTooLong));
+        }
+        if !gesture.points().into_iter().all(|at| reading.holds(at)) {
+            return Err(refused(verb, IosInputProblem::IosPointOutsideFrame));
+        }
+        let Some(program) = self.source.program().filter(|program| program.is_file()) else {
+            return Err(refused(verb, IosInputProblem::AcibMissing));
+        };
+        let mut command = command_base(&self.source, program, verb, &self.device_key);
+        if window {
+            command.arguments.push(USB_ONLY.to_owned());
+        }
+        command.arguments.extend([
+            "--frame".to_owned(),
+            format!("{}x{}", reading.width, reading.height),
+            "--orientation".to_owned(),
+            reading.orientation.as_str().to_owned(),
+        ]);
+        command.arguments.extend(gesture.flags());
+        command.arguments.extend([
+            "--timeout-ms".to_owned(),
+            gesture_deadline_ms(window, planned_ms).to_string(),
+        ]);
+        Ok((command, reading))
+    }
+
+    /// One child of the gesture `command`, waited for `wait`, run to its end: how it ended, and
+    /// whether the child may still run (its end not confirmed).
+    fn ask_gesture(&self, command: &AcibCommand, wait: Duration) -> (TouchEnd, bool) {
         match run_touch_child(
             &*self.source.launcher,
             command,
-            Duration::from_millis(acib_touch_wait_ms(planned_ms)),
+            wait,
             self.bounds.poll,
             self.bounds.line_limit.saturating_add(1),
         ) {
@@ -1221,7 +1278,14 @@ impl AcibInputBackend {
     /// which carries its unconfirmed resources (the fence of the host's own read).
     fn still_turned_so(&self, reading: OrientationReading) -> Result<bool, DeviceError> {
         let landscape = reading.width > reading.height;
-        match ask_acib_orientation(&self.source, &self.device_key, landscape, &self.touch) {
+        // Only an input outside a window is asked again, so this one is not for USB alone.
+        match ask_acib_orientation(
+            &self.source,
+            &self.device_key,
+            landscape,
+            &self.touch,
+            false,
+        ) {
             Ok(answer) => Ok(answer == IosFrameOrientation::Fits(reading.orientation)),
             Err(error)
                 if error.resource_quiescence() == Some(DeviceResourceQuiescence::Unconfirmed) =>

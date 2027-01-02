@@ -163,6 +163,7 @@ fn opened() -> LiveViewOpened {
         fps_cap: 60,
         fps_cap_reason: LiveViewFpsCapReason::Requested,
         expires_at_unix_ms: 1_000_006_000,
+        phone_unchecked: false,
     }
 }
 
@@ -512,8 +513,8 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
             request(LiveViewEdge::default(), 60, MAX_LIVE_VIEW_TTL_MS + 1),
             "ttl_ms",
         ),
-        // Revision 54: no gesture on an iPhone fits a shorter lease, and an ordinary preview has
-        // no use for the member.
+        // Revision 54: a shorter lease leaves too little time to see an iPhone's picture and press
+        // on it, and an ordinary preview has no use for the member.
         (
             LiveViewRequest {
                 ttl_ms: MIN_IOS_WINDOW_TTL_MS - 1,
@@ -673,6 +674,26 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
     assert!(without_video.matches_request(&ios_window()));
     assert!(!without_video.matches_request(&video));
     assert!(opened().matches_request(&ios_window()));
+    // That its phone was not looked at is a window's without video to say, and is on the wire only
+    // when it says so (the answer above holds no such member).
+    let unchecked = LiveViewOpened {
+        phone_unchecked: true,
+        ..without_video
+    };
+    assert!(unchecked.matches_request(&ios_window()));
+    assert!(!unchecked.matches_request(&preview));
+    let with_video = LiveViewOpened {
+        phone_unchecked: true,
+        ..opened()
+    };
+    assert!(!with_video.matches_request(&video));
+    assert!(!with_video.matches_request(&ios_window()));
+    let wire = serde_json::to_value(&unchecked).expect("the answer encodes");
+    assert_eq!(wire["phone_unchecked"], json!(true));
+    assert_eq!(
+        serde_json::from_value::<LiveViewOpened>(wire).expect("the answer decodes"),
+        unchecked
+    );
     let ill_formed_opened = [
         LiveViewOpened {
             fps_cap: 61,

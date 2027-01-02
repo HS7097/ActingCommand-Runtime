@@ -2282,13 +2282,15 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
     /// input"): read-only, the orientation of the interface of the instance's iOS handset for a
     /// frame of `width` x `height`, the one the coordinate input about to be sent was decided on;
-    /// what is in front is not asked. Opens no device session. Providers without an iOS handset
-    /// keep this refusal.
+    /// what is in front is not asked. Since 0.12.205 an input of a person's window asks it of a
+    /// phone listed over USB alone (`usb_only`). Opens no device session. Providers without an iOS
+    /// handset keep this refusal.
     fn observe_ios_orientation(
         &self,
         _instance_alias: &str,
         _width: u32,
         _height: u32,
+        _usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         Err(DeviceError::transient(
             "iOS orientation observation unsupported by this provider",

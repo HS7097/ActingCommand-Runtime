@@ -412,7 +412,7 @@ fn orientation_of(
     touch: &AcibTouchState,
     frame: (u32, u32),
 ) -> DeviceResult<IosFrameOrientation> {
-    observe_acib_orientation(&source(launcher), KEY, frame, touch)
+    observe_acib_orientation(&source(launcher), KEY, frame, touch, false)
 }
 
 /// What is in front, asked for a frame of `frame`, through `launcher`.
@@ -1097,7 +1097,7 @@ fn ios_front_gate_t1_the_orientation_is_the_frames_or_the_frame_is_stale_or_it_i
 
     let nowhere = AcibCaptureSource::new(None, AcibKeySalt::new(SALT));
     assert_eq!(
-        observe_acib_orientation(&nowhere, KEY, LANDSCAPE, &touch).expect("no acib"),
+        observe_acib_orientation(&nowhere, KEY, LANDSCAPE, &touch, false).expect("no acib"),
         unread(IosFrontProblem::AcibMissing)
     );
 
@@ -2367,9 +2367,10 @@ fn window(refuses: bool) -> (Arc<WindowCheck>, InputExecutionContext) {
 }
 
 /// A window's gesture asks its check right before its child starts, for the time until the gesture
-/// is lifted at the latest: 7 s and the press itself (a tap's 50 ms, a long tap's hold, a swipe's
+/// is lifted at the latest: 4 s and the press itself (a tap's 50 ms, a long tap's hold, a swipe's
 /// duration). Refused there, no child is started, and the picture's one reading is spent. Let go, a
-/// child that pressed nothing is not asked again: a window's picture buys one ask. Nothing of this
+/// child that pressed nothing is not asked again: a window's picture buys one ask, and its failure
+/// is the refusal of an input nothing was sent of, as the one with no reading is. Nothing of this
 /// is asked of a gesture under no window.
 #[test]
 fn ios_window_t3_a_windows_gesture_is_judged_for_all_its_time_before_its_child_and_asks_once() {
@@ -2397,13 +2398,14 @@ fn ios_window_t3_a_windows_gesture_is_judged_for_all_its_time_before_its_child_a
     }
     assert_eq!(
         check.asked.lock().expect("asked").as_slice(),
-        [7_050, 8_500, 7_300].map(|ms| Some(Duration::from_millis(ms)))
+        [4_050, 5_500, 4_300].map(|ms| Some(Duration::from_millis(ms)))
     );
     assert_eq!(launcher.verbs(), ["orientation"; 3], "nothing was started");
     let spent = input
         .tap_in_frame(&witness, 10, 20, &refusing)
         .expect_err("no reading is left");
     assert_eq!(problem_of(&spent), IosInputProblem::IosFrontUnread);
+    assert!(spent.input_unsupported());
 
     let launcher = ScriptedLauncher::by_verb(vec![
         (
@@ -2420,6 +2422,7 @@ fn ios_window_t3_a_windows_gesture_is_judged_for_all_its_time_before_its_child_a
         .tap_in_frame(&witness, 10, 20, &letting)
         .expect_err("its one ask pressed nothing");
     assert_eq!(problem_of(&failed), IosInputProblem::IosStreamStartFailed);
+    assert!(failed.input_unsupported());
     assert!(launcher.pauses().is_empty(), "no second ask");
     assert!(!touch.press_unsettled());
     orientation_of(&launcher, &touch, LANDSCAPE).expect("the host's next read");
@@ -2431,4 +2434,96 @@ fn ios_window_t3_a_windows_gesture_is_judged_for_all_its_time_before_its_child_a
         ["orientation", "tap", "orientation", "tap"]
     );
     assert_eq!(check.asked.lock().expect("asked").len(), 2);
+}
+
+/// What a window asks of its phone goes over USB alone: the read of the orientation and the gesture
+/// carry `--usb-only`, which neither does for any other input. Not listed over USB, or listed twice,
+/// the orientation is not read and leaves no reading, and the gesture pressed nothing, each with its
+/// cause. The gesture's command has three seconds before its press in place of six, and the Runtime
+/// ends it 2 s past its own deadline and no sooner; one that gave no answer by then may have
+/// pressed: it is no refusal of the window's, the press stays unsettled and a release follows.
+#[test]
+fn ios_window_t4_a_windows_read_and_gesture_go_over_usb_alone_within_their_own_time() {
+    let over_usb = |launcher: &ScriptedLauncher| {
+        launcher
+            .arguments()
+            .iter()
+            .map(|arguments| arguments.iter().any(|flag| flag == "--usb-only"))
+            .collect::<Vec<_>>()
+    };
+    let of_window = |launcher: &Arc<ScriptedLauncher>, touch: &AcibTouchState| {
+        observe_acib_orientation(&source(launcher), KEY, LANDSCAPE, touch, true).expect("an answer")
+    };
+    let missing = |command: &str, word: &str| {
+        Script::answering(
+            &format!("{{\"command\":\"{command}\",\"problem\":\"{word}\"}}"),
+            false,
+        )
+    };
+    let witness = witness();
+    for (word, unread, unpressed) in [
+        (
+            "usb_device_missing",
+            IosFrontProblem::IosDeviceNotListed,
+            IosInputProblem::IosDeviceNotListed,
+        ),
+        (
+            "usb_device_ambiguous",
+            IosFrontProblem::IosDeviceServiceUnreachable,
+            IosInputProblem::IosDeviceServiceUnreachable,
+        ),
+    ] {
+        let launcher = ScriptedLauncher::with(vec![
+            missing("orientation", word),
+            turned("landscape_right"),
+            missing("tap", word),
+        ]);
+        let touch = Arc::new(AcibTouchState::new());
+        let mut input = backend(&launcher, &touch);
+        let (_check, letting) = window(false);
+        assert_eq!(
+            of_window(&launcher, &touch),
+            IosFrameOrientation::Unread(IosFrontUnknown::of(unread)),
+            "{word}"
+        );
+        assert!(touch.take_reading().is_none(), "{word}");
+        of_window(&launcher, &touch);
+        let failed = input
+            .tap_in_frame(&witness, 10, 20, &letting)
+            .expect_err("no phone over USB");
+        assert_eq!(problem_of(&failed), unpressed, "{word}");
+        assert!(failed.input_unsupported(), "{word}");
+        assert!(!touch.press_unsettled(), "{word}");
+        assert_eq!(launcher.verbs(), ["orientation", "orientation", "tap"]);
+        assert_eq!(over_usb(&launcher), [true; 3], "{word}");
+    }
+
+    let launcher = ScriptedLauncher::with(vec![
+        turned("landscape_right"),
+        Script::hanging(true),
+        released(),
+    ]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    let (_check, letting) = window(false);
+    of_window(&launcher, &touch);
+    let unknown = input
+        .tap_in_frame(&witness, 10, 20, &letting)
+        .expect_err("no answer in time");
+    assert_eq!(problem_of(&unknown), IosInputProblem::AcibNoAnswerInTime);
+    assert!(!unknown.input_unsupported(), "it may have pressed");
+    assert!(touch.press_unsettled());
+    assert_eq!(launcher.verbs(), ["orientation", "tap", "release"]);
+    let arguments = launcher.arguments();
+    assert_eq!(value_of(&arguments[1], "--timeout-ms"), Some("6050"));
+    assert_eq!(launcher.ended_at(), [Duration::from_millis(8_050)]);
+
+    let launcher = ScriptedLauncher::with(vec![turned("landscape_right"), touched()]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the host's read");
+    input.tap(&witness, 10, 20).expect("a run's tap");
+    assert_eq!(over_usb(&launcher), [false; 2], "no other input asks so");
+    let arguments = launcher.arguments();
+    assert_eq!(value_of(&arguments[1], "--timeout-ms"), Some("9050"));
 }

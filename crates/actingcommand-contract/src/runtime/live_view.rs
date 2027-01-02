@@ -47,8 +47,8 @@ pub const MAX_LIVE_VIEW_TTL_MS: u64 = 30_000;
 pub const DEFAULT_LIVE_VIEW_TTL_MS: u64 = 6_000;
 /// `runtime-client` 54: the shortest lease of a request with [`LiveViewRequest::ios_window`], in
 /// milliseconds. A gesture on an iPhone runs as a program of its own that nothing calls back, so it
-/// is sent only while the window's lease covers its latest lift, seven seconds and the press itself
-/// after its start; a shorter lease could never send one.
+/// is sent only while the window's lease covers its latest lift, four seconds and the press itself
+/// after its start; a much shorter lease would leave no time to see a picture and press on it.
 pub const MIN_IOS_WINDOW_TTL_MS: u64 = 20_000;
 /// `runtime-client` 54: the longest the Runtime looks at an iPhone before it answers an open with
 /// [`LiveViewRequest::ios_window`], in milliseconds. A client waits this long plus its IO timeout.
@@ -368,6 +368,11 @@ pub struct LiveViewOpened {
     pub fps_cap: u32,
     pub fps_cap_reason: LiveViewFpsCapReason,
     pub expires_at_unix_ms: u64,
+    /// `runtime-client` 54, an iPhone's window only: the phone was not looked at before this window
+    /// opened, since work held it or it is fenced. Whether it is plugged in and its screen is free
+    /// is first known from the first refresh of a takeover. False is omitted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone_unchecked: bool,
 }
 
 impl LiveViewOpened {
@@ -380,18 +385,21 @@ impl LiveViewOpened {
     /// A video window promises a scrcpy stream even before its first picture. An ordinary
     /// preview may instead follow work or use a different capture backend. Only a request with
     /// `ios_window` may be answered a window without video (`runtime-client` 54): an iPhone's, whose
-    /// pictures are the `work` of its controller, `acib`'s own.
+    /// pictures are the `work` of its controller, `acib`'s own, and only that one may say that the
+    /// phone was not looked at.
     pub fn matches_request(&self, request: &LiveViewRequest) -> bool {
         let answered = (self.source, self.capture_backend);
+        let ios_window = request.ios_window
+            && answered
+                == (
+                    LiveViewSource::Work,
+                    RuntimeCaptureBackend::AcibScreenCapture,
+                );
         self.is_well_formed()
-            && (request.window_for.is_none()
-                || answered == (LiveViewSource::Stream, RuntimeCaptureBackend::Scrcpy)
-                || (request.ios_window
-                    && answered
-                        == (
-                            LiveViewSource::Work,
-                            RuntimeCaptureBackend::AcibScreenCapture,
-                        )))
+            && (ios_window
+                || (!self.phone_unchecked
+                    && (request.window_for.is_none()
+                        || answered == (LiveViewSource::Stream, RuntimeCaptureBackend::Scrcpy))))
     }
 }
 

@@ -412,6 +412,7 @@ fn gate_a_client_latches_on_fatal_and_transport_failures_and_never_on_a_non_fata
                                     fps_cap: 30,
                                     fps_cap_reason: LiveViewFpsCapReason::Requested,
                                     expires_at_unix_ms: 30_000,
+                                    phone_unchecked: false,
                                 }),
                             },
                         )

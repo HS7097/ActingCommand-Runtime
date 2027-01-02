@@ -499,8 +499,9 @@ fn phone_link(host: &RuntimeHost, state: DeviceLinkState) {
     .expect("the handset's link");
 }
 
-/// A failure after admission has exactly one input outcome, the receipt's terminal.
-fn failed_press(
+/// A failure after admission has exactly one input outcome, the receipt's terminal. Read by
+/// `gate_535_ios_window` too.
+pub(super) fn failed_press(
     host: &RuntimeHost,
     receipt: &RuntimeReceipt,
     effect: EffectDisposition,

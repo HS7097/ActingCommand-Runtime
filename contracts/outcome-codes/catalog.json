@@ -13588,7 +13588,7 @@
           "description": "The phone is listed over USB under another connection than at the takeover's first look: it was unplugged meanwhile. The control is not restored; take it over again."
         },
         "unread": {
-          "description": "The look gave no answer: ios_front_problem says why where the Runtime knows, with acib's own word in acib_problem."
+          "description": "The look gave no answer: ios_front_problem says why where the Runtime knows, with acib's own word in acib_problem. Nothing is known of the phone then, so a control stays and the next refresh looks again."
         }
       }
     },

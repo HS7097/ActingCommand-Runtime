@@ -937,13 +937,14 @@ impl HostShared {
             )
         };
         let settings = self.live_view_settings().map_err(failed)?;
+        let mut phone_unchecked = false;
         let (capture_backend, display) = if window {
             let display = self
                 .window_display(&registered, &settings.display_stream, request.ios_window)
                 .map_err(failed)?
                 .ok_or_else(unsupported)?;
             if display.has_no_video() {
-                self.admit_ios_window(validated, &registered)?;
+                phone_unchecked = !self.admit_ios_window(validated, &registered)?;
                 (RuntimeCaptureBackend::AcibScreenCapture, Some(display))
             } else {
                 (RuntimeCaptureBackend::Scrcpy, Some(display))
@@ -1162,6 +1163,7 @@ impl HostShared {
                     fps_cap: shown.fps_cap,
                     fps_cap_reason: shown.fps_cap_reason,
                     expires_at_unix_ms,
+                    phone_unchecked,
                 }),
             },
             failure_outcome: None,

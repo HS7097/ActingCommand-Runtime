@@ -14,8 +14,8 @@ use actingcommand_contract::{
     LiveViewGesture,
 };
 use actingcommand_device::{
-    ACIB_TAP_PRESS_MS, DeviceError, DeviceResult, InputBridgeGesture, InputCheckPhase,
-    InputCheckStop, InputOperationCheck, acib_touch_lift_ms,
+    ACIB_TAP_PRESS_MS, ACIB_WINDOW_SETUP_MS, DeviceError, DeviceResult, InputBridgeGesture,
+    InputCheckPhase, InputCheckStop, InputOperationCheck, IosInputProblem, acib_window_lift_ms,
 };
 use actingcommand_execution_kernel::{
     CaptureDelivery, CaptureGeometrySessionRef, FrameOwner, HandsetEndpoint,
@@ -23,15 +23,21 @@ use actingcommand_execution_kernel::{
 use std::sync::Weak;
 
 const FRAME_MAX_AGE_MS: u64 = 3_000;
-/// An iPhone's picture and everything asked of the phone between it and the gesture are programs of
-/// their own, about a second each, and the interface's orientation is read anew before the gesture.
-/// Three seconds would leave a person no time to press. The age is judged as the gesture's program
-/// starts.
-const IOS_FRAME_MAX_AGE_MS: u64 = 10_000;
+/// How old an iPhone's picture may be as the finger lands on it. The picture and everything asked of
+/// the phone between it and the gesture are programs of their own, about a second each, so the three
+/// seconds of the other devices would leave a person no time to press.
+const IOS_PRESS_MAX_AGE_MS: u64 = 10_000;
 
+// Nothing of the picture's time is left to press in otherwise.
+const _: () = assert!(ACIB_WINDOW_SETUP_MS < IOS_PRESS_MAX_AGE_MS);
+
+/// How old a control frame may be as its gesture starts. An iPhone's finger lands up to
+/// [`ACIB_WINDOW_SETUP_MS`] after its program started, and nothing calls that program back: what it
+/// may take is off the picture's age before it starts. The age counts from before the picture's own
+/// program started, which took as long to start as the gesture's does.
 const fn frame_max_age_ms(backend: CaptureBackendName) -> u64 {
     match backend {
-        CaptureBackendName::AcibScreenCapture => IOS_FRAME_MAX_AGE_MS,
+        CaptureBackendName::AcibScreenCapture => IOS_PRESS_MAX_AGE_MS - ACIB_WINDOW_SETUP_MS,
         _ => FRAME_MAX_AGE_MS,
     }
 }
@@ -45,8 +51,18 @@ fn unsupported() -> RequestFailure {
 }
 
 /// Only a confirmed pre-contact refusal reaches here. A missing reply keeps
-/// the ordinary backend failure and its indeterminate effect.
+/// the ordinary backend failure and its indeterminate effect. An iPhone's gesture that pressed
+/// nothing says why with its own code; only one that ran out of the time before its press is a
+/// picture grown too old to press on.
 pub(super) fn press_refusal(error: &ExecutionKernelError) -> RuntimeHostError {
+    if let Some(failure) = error.failure_context().ios_input_failure()
+        && !matches!(
+            failure.problem,
+            IosInputProblem::IosNoTimeLeft | IosInputProblem::AcibDeadlinePassed
+        )
+    {
+        return RuntimeHostError::execution(HostLocation::ExecuteInputBackend, error);
+    }
     let code = match error.failure_context().input_check_stop() {
         Some(InputCheckStop::Lease) => LiveViewCode::ControlLost,
         Some(InputCheckStop::Cancelled) => LiveViewCode::ControlInvalid,
@@ -362,7 +378,7 @@ impl HostShared {
         // the permission has to last for all of that, not for the contact alone.
         let lasting = |contact_ms| {
             Duration::from_millis(if ios {
-                acib_touch_lift_ms(contact_ms)
+                acib_window_lift_ms(contact_ms)
             } else {
                 contact_ms
             })

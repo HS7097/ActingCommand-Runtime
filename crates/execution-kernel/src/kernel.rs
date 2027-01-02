@@ -666,15 +666,17 @@ impl ExecutionKernel {
     /// Since 0.12.196: read-only, the interface's orientation of an iOS handset for a frame of
     /// `width` x `height` a coordinate input was decided on
     /// (`ExecutionBackendProvider::observe_ios_orientation`), driven on the provider directly outside
-    /// any session; the device error comes back untyped for the host.
+    /// any session; the device error comes back untyped for the host. `usb_only` for an input of a
+    /// person's window (since 0.12.205).
     pub fn observe_ios_orientation(
         &self,
         instance_alias: &str,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFrameOrientation> {
         self.provider
-            .observe_ios_orientation(instance_alias, width, height)
+            .observe_ios_orientation(instance_alias, width, height, usb_only)
     }
 
     /// Workflow #479 IOS-RUN: read-only, whether the application is in front of an iOS handset for a

@@ -8,15 +8,21 @@
 //! - **Is the phone there.** No watch follows an iPhone's connection, so each refresh and each
 //!   gesture first looks whether it is plugged in (`acib devices`). The first look of a takeover
 //!   keeps the number of that connection: a phone unplugged meanwhile, and one plugged in again, has
-//!   lost this control, as an Android phone whose link went down has.
+//!   lost this control, as an Android phone whose link went down has. A look without an answer says
+//!   neither: the action is refused and the control stays.
 //! - **Is its screen free.** A gesture streams the phone's screen while it lasts, and its end stops
 //!   every stream there is, somebody else's too. So a window opens, and a takeover begins, only on a
 //!   phone seen to stream to nobody (`acib hid-probe --usb-only`). While work of the Runtime holds
-//!   the phone its own gestures stream: the open asks nothing then, and the takeover, which waits
-//!   for that work to end, asks. Nothing is written down of a stream that a Runtime killed in a
-//!   gesture left on the phone: the next start finds it here, and refuses.
+//!   the phone its own gestures stream, and a fenced phone may still have a child on it: the open
+//!   asks nothing then and says that it did not look, and the takeover, which waits for that work to
+//!   end, asks. Nothing is written down of a stream that a Runtime killed in a gesture left on the
+//!   phone: the next start finds it here, and refuses.
 //!
-//! Both looks only read. No lock is held across one.
+//! Both looks only read. The one before a takeover's actions is made under the takeover's lease. The
+//! one before the open has none, so it holds the device's admission guard to its end, as a keyless
+//! observation does: work that comes meanwhile waits in the queue and is granted right after it,
+//! and no two programs are on the phone at once. It waits for nobody: a guard somebody else holds is
+//! the phone at work.
 
 use super::live_control::Control;
 use super::*;
@@ -95,17 +101,24 @@ fn window_phone_unready(
 }
 
 impl HostShared {
-    /// Before the window of the iPhone `registered` opens: refused unless the phone is plugged in
-    /// and streams its screen to nobody, or work of the Runtime holds it, whose gestures stream.
+    /// Before the window of the iPhone `registered` opens: whether the phone was looked at, which is
+    /// refused unless it is plugged in and streams its screen to nobody. Nothing is asked of a phone
+    /// that somebody holds, a lease or the device's admission guard, or that is fenced; such a window
+    /// opens all the same and its first refresh looks.
     pub(super) fn admit_ios_window(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         registered: &RegisteredInstance,
-    ) -> Result<(), RequestFailure> {
+    ) -> Result<bool, RequestFailure> {
         const AT: ContractLocation = ContractLocation::LiveViewOpen;
         let (instance, alias) = (registered.instance_id(), registered.instance_alias.as_str());
-        if self.phone_at_work(instance)? {
-            return Ok(());
+        let guard = self.instance_guard(instance)?;
+        // Held until this returns: no lease is granted while the look's program runs.
+        let Some(_admission) = self.try_lock_admission(&guard, instance)? else {
+            return Ok(false);
+        };
+        if self.phone_taken(instance)? {
+            return Ok(false);
         }
         let seen = match self.execution()?.observe_ios_screen_stream(alias) {
             Ok(seen) => seen,
@@ -115,18 +128,15 @@ impl HostShared {
             }
         };
         match streamed(seen) {
-            None => Ok(()),
-            // Work that came during the look may be the one that streams.
-            Some((LiveViewPhoneState::ScreenStreamed, _)) if self.phone_at_work(instance)? => {
-                Ok(())
-            }
+            None => Ok(true),
             Some(unready) => Err(denied(refused(AT, alias, unready))),
         }
     }
 
     /// Before a refresh or a gesture of `control`, whose lease is `token`: an iPhone it controls is
     /// plugged in under the connection of its first look, at which its screen was free. Any other
-    /// device is not asked. A phone that is not as it has to be takes the control back.
+    /// device is not asked. A phone that is not as it has to be takes the control back; a look
+    /// without an answer refuses this action alone, and the next one looks again.
     pub(super) fn confirm_window_phone(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -147,28 +157,41 @@ impl HostShared {
         let looked = kernel
             .observe_ios_cable(alias)
             .and_then(|cable| window_phone_unready(kernel, control, cable));
-        let failure = match looked {
-            Ok(None) => return Ok(()),
-            Ok(Some(unready)) => denied(refused(AT, alias, unready)),
+        match looked {
+            Ok(None) => Ok(()),
+            Ok(Some(unready)) => {
+                if unready.0 != LiveViewPhoneState::Unread {
+                    control.revoke();
+                }
+                Err(denied(refused(AT, alias, unready)))
+            }
             Err(error) => {
                 let links = request.event_links(Some(instance), Some(token.lease_id()), None);
-                self.look_failed((instance, alias), AT, links, &error)
+                Err(self.look_failed((instance, alias), AT, links, &error))
             }
-        };
-        control.revoke();
-        Err(failure)
+        }
     }
 
-    /// Whether work holds the phone of `instance` now.
-    fn phone_at_work(&self, instance: InstanceId) -> RuntimeHostResult<bool> {
-        Ok(lock(&self.scheduler, ContractLocation::LiveViewOpen)?
+    /// Whether the phone of `instance` is not free to be looked at: work holds it now, or an
+    /// application on it is fenced, whose child may still be on the phone.
+    fn phone_taken(&self, instance: InstanceId) -> RuntimeHostResult<bool> {
+        let at_work = lock(&self.scheduler, ContractLocation::LiveViewOpen)?
             .active_lease(instance)
-            .is_some())
+            .is_some();
+        if at_work {
+            return Ok(true);
+        }
+        for member in self.device_members(instance) {
+            if self.resource_fenced(member)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A look that did not run: refused as one without an answer. One whose child may still run
-    /// leaves the instance's resources unconfirmed: the instance is fenced, and the request fails
-    /// with the fence.
+    /// leaves the instance's resources unconfirmed: the instance is fenced and waits for a person,
+    /// and the request fails with the fence.
     fn look_failed(
         &self,
         (instance, alias): (InstanceId, &str),
@@ -189,7 +212,7 @@ impl HostShared {
         let mut unconfirmed = saying(fatal, alias, unread).with_native_detail(detail);
         unconfirmed.lifecycle.instance_id = Some(instance);
         unconfirmed.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
-        match self.settle_unconfirmed_adb(unconfirmed, instance, links) {
+        match self.settle_unconfirmed_look(unconfirmed, instance, links) {
             Ok(fence) => RequestFailure::fence_without_terminal(fence),
             Err(poison) => RequestFailure::poison_without_terminal(poison),
         }

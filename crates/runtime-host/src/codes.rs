@@ -5140,8 +5140,8 @@ actingcommand_contract::outcome_codes! {
         /// open, or its controller's refresh or gesture was not carried out and the control given
         /// back: the Runtime looked at the phone first and it was not as it has to be
         /// (`live_view_phone_state`). Why a look gave no answer is `ios_front_problem`, with
-        /// `acib`'s own word (`acib_problem`) where it answered one. Denied; nothing was sent to
-        /// the phone's screen.
+        /// `acib`'s own word (`acib_problem`) where it answered one; such a look takes no control
+        /// back. Denied; nothing was sent to the phone's screen.
         PhoneUnready => "live_view_phone_unready": error / none,
         /// Info (since 0.12.182; the coordinator's rulings of 12-20 on S2, item 3). A view opened:
         /// the views open now (`count`) and the bytes their surfaces map (`mapped_bytes`). A daemon
@@ -5225,7 +5225,7 @@ actingcommand_contract::outcome_vocabulary! {
         NotOnUsb => "not_on_usb",
         /// The phone was unplugged and plugged in again since the takeover's first look.
         PluggedAgain => "plugged_again",
-        /// The look gave no answer.
+        /// The look gave no answer, so nothing is known of the phone: a control stays.
         Unread => "unread",
     }
 }

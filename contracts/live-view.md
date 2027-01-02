@@ -75,25 +75,49 @@ touches the phone by the existing screenshots and gestures of `acib`, under the 
 - **A phone that streams its screen.** The end of any of `acib`'s gestures stops every stream of
   the phone, another program's too. So before the window opens the Runtime reads whether the phone
   streams its screen (`acib hid-probe --usb-only`), for up to 12 s, and opens it only on a clear no.
-  While work of the Runtime holds the phone it does not ask: those gestures stream. A stream that a
+  Work that asks for the phone meanwhile waits in the queue and is granted right after the look, so
+  the two are never on the phone at once. While somebody has the phone already (work of the
+  Runtime, whose gestures stream, or another look) or it is fenced, the Runtime does not ask, the
+  window opens all the same and its answer says `phone_unchecked: true`: say that the phone was not
+  looked at yet. The first refresh of a takeover looks. A stream that a
   Runtime killed in a gesture left behind is not recorded; the next start finds it here and refuses.
 - **The phone is there.** Nothing watches an iPhone's connection, so the Runtime looks for it over
   USB before each refresh and each gesture (`acib devices`), and at the first refresh of a takeover
   also whether its screen is streamed. A phone unplugged, or plugged in again since that first look,
-  has lost the control, as an Android handset whose link went down has.
-- **One picture, one gesture.** A refreshed picture is good for 10 s from its capture (3 s for the
-  other devices), since each look, screenshot and gesture is a program of its own. Which way the
+  has lost the control, as an Android handset whose link went down has. The read of the interface's
+  orientation and the gesture after it go over USB alone too (`--usb-only`): a phone unplugged in
+  between is not pressed over the network.
+- **One picture, one gesture.** No finger lands on a picture more than 10 s old, its age counted
+  from before its capture. Nothing calls a gesture's program back once it started, and it may take
+  3 s before its press, after which it presses nothing; so it starts only within 7 s of the capture
+  (3 s for the other devices), which is the `expires_at_unix_ms` of the refreshed picture. What the
+  looks before it take counts. Too old is `live_view_control_frame_stale`, no gesture started, and
+  the control stays: refresh. Which way the
   interface is turned is read once right before the gesture; a phone turned since its picture is
-  refused `capture_frame_stale` and the control stays. A gesture is asked of the phone once: an
-  attempt that pressed nothing is not repeated as a run's is.
-- **Time left.** Nothing reaches a gesture once its program started, so it is sent only while the
-  grant and the window both last longer than the time to its latest lift: 7 s plus the press (50 ms
+  refused `capture_frame_stale` and the control stays. **Nothing looks for another application or a
+  system dialog in front since the picture**, as for every input of an iOS handset
+  ([device-binding.md](device-binding.md), "What follows from it"): one of the same orientation gets
+  the press.
+- **An attempt that pressed nothing** is not repeated as a run's is. It is Denied, recorded
+  `not_performed`, and the control stays for a fresh picture: `live_view_control_frame_stale` when it
+  ran out of the time before its press, otherwise `input_backend_operation_failed`, both caused by
+  `input_ios_failed` with its `ios_input_problem`. A phone's input that could not be opened
+  (`input_backend_open_failed`) gives the control back as on any device.
+- **Time left.** For the same reason a gesture is sent only while the
+  grant and the window both last longer than the time to its latest lift: 4 s plus the press (50 ms
   for a tap, `duration_ms` for the others). Renew the window before a gesture, not during one.
 - **Refusal.** A phone that is not ready is `live_view_phone_unready` (Denied), with `alias` and
   `live_view_phone_state`: `screen_streamed`, `stream_unknown`, `not_on_usb`, `plugged_again` or
   `unread` (why in `ios_front_problem` and `acib_problem`). At an open there is no window; under
-  control nothing was sent and the control was given back: take it over again. To clear a stream
+  control nothing was sent and the control was given back: take it over again. Only `unread`, which
+  says nothing of the phone, leaves the control where it is: refresh. To clear a stream
   nobody owns, run a gesture of a task on the phone or safely reset its application.
+- **A look that cannot be ended** fences the instance (`instance_resources_fenced`, Failed, caused by
+  `live_view_phone_unready`), since its program may still be on the phone. No recovery ladder starts
+  for it, whatever `rules.direct_runs` says, since a ladder would end and start the application: the
+  instance waits for a person (`instance_resources_fence_awaiting_person`, `resource_fence` with
+  `awaiting_person` in the status), with the Runtime's own rechecks, and a self-check that passes
+  lifts the fence.
 
 Neither look changes anything on the phone, and no command of a window locks it, wakes it or
 presses its buttons.
@@ -418,7 +442,7 @@ showing a frame adds no record and gives no authority to act on it.
 
 | Request | Members | Answer |
 |---|---|---|
-| `OpenLiveView` | `{instance_alias, request: {edge?, max_fps?, ttl_ms?, window_for?, ios_window?}}` | `LiveViewOpened {opened: {view_id, surface: {name, bytes, slots, slot_bytes, header_bytes, layout}, source, capture_backend, fps_cap, fps_cap_reason, expires_at_unix_ms}}` |
+| `OpenLiveView` | `{instance_alias, request: {edge?, max_fps?, ttl_ms?, window_for?, ios_window?}}` | `LiveViewOpened {opened: {view_id, surface: {name, bytes, slots, slot_bytes, header_bytes, layout}, source, capture_backend, fps_cap, fps_cap_reason, expires_at_unix_ms, phone_unchecked?}}` |
 | `RenewLiveView` | `{view_id}` | `LiveViewRenewed {renewed: {view_id, expires_at_unix_ms}}` |
 | `CloseLiveView` | `{view_id}` | `LiveViewClosed {closed: {view_id, frames_delivered, frames_dropped}}` |
 | `LiveViewStatus` | `{view_id?}` | `LiveViewStatusRead {status: {views: [{view_id, instance_alias, state, pause?, end?, until_unix_ms?, fps_cap, fps_cap_reason, frames_delivered, frames_dropped, last_frame_age_ms?}]}}` |
@@ -437,6 +461,8 @@ showing a frame adds no record and gives no authority to act on it.
 - `ios_window`: an optional boolean with `window_for` (`runtime-client` 54): the console can show an
   iPhone's window, which has no video. It raises the least `ttl_ms` to 20 000
   (`MIN_IOS_WINDOW_TTL_MS`).
+- `phone_unchecked`: only of an iPhone's window, and only when true: the phone was not looked at
+  before the window opened ("An iPhone's window").
 - `surface.layout` is `actingcommand.live-view.v1` and `surface.slots` 3; `source` and
   `capture_backend` are closed words.
 - All four are general reads ([runtime-interface.md](runtime-interface.md), "New request kinds"); an

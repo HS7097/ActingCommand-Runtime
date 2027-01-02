@@ -1288,7 +1288,9 @@ preparation").
   `drag`: the vertical brake's and the pause and brake's points with their pause at the second
   point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
   32 points, as many as the Runtime's path drag sends); the reset is one `acib release`.
-  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press and the 3 s
+  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press (3 s for a
+  gesture of a person's window, since 0.12.205, which goes over USB alone with the read before it:
+  `--usb-only`, [live-view.md](live-view.md), "An iPhone's window") and the 3 s
   `acib` keeps to end it; the Runtime waits 2 s longer and **never ends a touching child before
   that wait**, whatever its streams do, so it ends no gesture `acib` is still within. A failure is
   `input_backend_operation_failed` (`input_backend_open_failed` for the probe) caused by
