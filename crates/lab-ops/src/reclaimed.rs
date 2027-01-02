@@ -67,8 +67,11 @@ pub fn read_from(
     root: Result<PathBuf, Outcome>,
 ) -> Reclaimed {
     let runs = runs.into_iter().collect::<Vec<_>>();
+    if runs.is_empty() {
+        return Reclaimed::default();
+    }
     let known = serves(root);
-    if runs.is_empty() || known == Some(false) {
+    if known == Some(false) {
         return Reclaimed::default();
     }
     match client.reclaimed_runs(&runs) {
