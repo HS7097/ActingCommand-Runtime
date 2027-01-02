@@ -5348,7 +5348,7 @@ actingcommand_contract::outcome_vocabulary! {
         Unchanged => "unchanged",
         /// The video ended before a picture after the press was taken.
         StreamEnded => "stream_ended",
-        /// The picture was taken and could not be stored.
+        /// The picture was taken and could not be stored, or the Runtime was stopping already.
         StoreFailed => "store_failed",
     }
 }

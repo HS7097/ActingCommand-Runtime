@@ -7,8 +7,10 @@
 //! **A press, in order.**
 //! 1. [`HostShared::bind_press_picture`] gives the pressed frame its identity, which the input's
 //!    intent names (`before_frame_id`), and a place among the pictures that wait. Without a place the
-//!    press goes on without a picture and the answer says why.
-//! 2. Once the intent is written, [`HostShared::store_press_picture`] hands the picture over.
+//!    press goes on without a picture and the answer says why. It waits for nothing: the finger has
+//!    yet to come down.
+//! 2. Once the intent is written, [`HostShared::store_press_picture`] hands the picture over, whether
+//!    the press then succeeds or fails: the picture of one that failed is the one that is asked for.
 //! 3. Once the input is committed, [`HostShared::expect_after_picture`] says when the next picture
 //!    is due. The press after it, the end of the control or the Runtime's stop takes it at once
 //!    instead ([`HostShared::end_press_pictures`], [`HostShared::stop_press_pictures`]).
@@ -25,12 +27,13 @@
 //! A frame is stored once. Every press on it names the same identity; only when storing it failed
 //! does the next press store it again, under the identity it has.
 //!
-//! **Its time is the press's**, not the frame's own: a picture that has not changed for an hour is an
-//! hour old, and the frame cleaner counts a picture's day, and the failures of the thirty seconds
-//! after it, from the time it carries.
+//! **Its time is the press's**, taken as the frame is bound, and not the frame's own: a picture that
+//! has not changed for an hour is an hour old, and the frame cleaner counts a picture's day, and the
+//! failures of the thirty seconds after it, from the time it carries.
 //!
 //! **One thread** stores them all, in the order of their places. It starts with the first picture and
-//! ends with the Runtime. Nothing here holds the queue's lock over the ledger, the store or a
+//! ends with the Runtime, whose stop starts no other: a picture handed over from then on is recorded
+//! as failed at once. Nothing here holds the queue's lock over the ledger, the store or a
 //! device; that lock is a leaf. The records are not handed to the pipeline monitor: the time to write
 //! a file is no capture's latency. No failure of a picture stops the Runtime or an application; only
 //! the ledger's own does, as everywhere.
@@ -116,6 +119,8 @@ pub(crate) struct BoundPicture {
     device: InstanceId,
     frame: PressFrame,
     frame_id: IssuedFrameId,
+    /// When it was bound, the time the stored picture carries: a failure of the press comes after it.
+    at_unix_ms: u64,
     /// None when an earlier press on the frame had it stored, or has it waiting.
     place: Option<Place>,
 }
@@ -150,7 +155,8 @@ struct PictureJob {
     at_unix_ms: u64,
     /// The picture after the press.
     after: bool,
-    place: Place,
+    /// Given back with the job, once the picture is stored or not.
+    _place: Place,
 }
 
 enum Work {
@@ -160,6 +166,14 @@ enum Work {
 
 /// Why a picture is not stored: the word for it and the failure behind it.
 type Refusal = (LiveViewPictureAbsence, Outcome);
+
+/// The refusal of a picture the Runtime's stop has no time for, or that came after it began.
+fn stopping() -> Refusal {
+    (
+        LiveViewPictureAbsence::StoreFailed,
+        Outcome::new(HostCode::RuntimeStopping).operation(CONTROL),
+    )
+}
 
 /// A later picture that is not due yet.
 struct AfterPress {
@@ -183,8 +197,9 @@ struct KnownFrame {
     stream_seq: u64,
     frame_id: IssuedFrameId,
     state: FrameState,
-    /// The latest press on it since it began to wait, which stores it again should it fail.
-    again: Option<PressLinks>,
+    /// The latest press on it since it began to wait and that press's time, which stores it again
+    /// should it fail.
+    again: Option<(PressLinks, u64)>,
 }
 
 #[derive(Default)]
@@ -226,7 +241,8 @@ struct PictureQueue {
     settings: PressPictureSettings,
     devices: BTreeMap<InstanceId, DevicePictures>,
     thread: Option<JoinHandle<RuntimeHostResult<()>>>,
-    /// Set by the Runtime's stop: until when what waits is still stored. Nothing new is bound.
+    /// Set by the Runtime's stop: until when what waits is still stored. Nothing new is bound, no
+    /// thread is started and nothing handed over waits any more.
     stop_by_monotonic_ms: Option<u64>,
 }
 
@@ -256,6 +272,9 @@ pub(super) struct LivePictures {
     /// Tests: the thread takes nothing up while it is set, but for the Runtime's stop.
     #[cfg(test)]
     held: AtomicBool,
+    /// Tests: the system starts no thread while it is set.
+    #[cfg(test)]
+    unstartable: AtomicBool,
 }
 
 impl LivePictures {
@@ -267,7 +286,8 @@ impl LivePictures {
 impl HostShared {
     /// A press on `frame` of `device`'s video begins: the later picture of the press before it is
     /// taken now if it was not due yet, then `frame` gets the identity the press's intent names.
-    /// The word instead says why there is no picture of it; the press goes on all the same.
+    /// The word instead says why there is no picture of it; the press goes on all the same. Nothing
+    /// is waited for, not even the capacity gate's answer ([`Self::capacity_known_closed`]).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn bind_press_picture(
         &self,
@@ -276,7 +296,7 @@ impl HostShared {
         settings: PressPictureSettings,
     ) -> RuntimeHostResult<Result<BoundPicture, LiveViewPictureAbsence>> {
         let now = self.runtime_clock_sample()?;
-        let closed = self.capacity_gate_closed()?;
+        let closed = self.capacity_known_closed()?;
         let minted = self
             .events
             .issuer()
@@ -306,12 +326,28 @@ impl HostShared {
             device,
             frame: frame.clone(),
             frame_id,
+            at_unix_ms: now.unix_ms,
             place,
         }))
     }
 
+    /// Whether the last capacity sample closed the gate, as far as that can be told at once. A sample
+    /// or an admission under way holds the monitor's lock over the disks and the ledger, and no press
+    /// waits for it: the gate then counts as open here, and the thread that stores the picture asks it
+    /// before it writes anything.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn capacity_known_closed(&self) -> RuntimeHostResult<bool> {
+        match self.performance.try_lock() {
+            Ok(performance) => performance.capacity_gate_closed(),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Poisoned(_)) => Err(lock_poison_error(HostLocation::AdmitCapacity)),
+        }
+    }
+
     /// The intent that names `bound` is written: its picture is stored for the press `links`, unless
-    /// an earlier press on the frame had it stored.
+    /// an earlier press on the frame had it stored. Whoever wrote the intent calls it whatever becomes
+    /// of the press: a frame the ledger names and never heard of again reads as if the Runtime had
+    /// been killed. Without an intent `bound` is dropped instead.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn store_press_picture(
         &self,
@@ -322,9 +358,9 @@ impl HostShared {
             device,
             frame,
             frame_id,
+            at_unix_ms,
             place,
         } = bound;
-        let at_unix_ms = self.runtime_clock_sample()?.unix_ms;
         let mut queue = self.live_pictures.queue();
         let place = match place {
             Some(place) => place,
@@ -336,7 +372,7 @@ impl HostShared {
                 {
                     // Stored later or never, this press is the one that tries again.
                     Some(known) if known.state == FrameState::Waiting => {
-                        known.again = Some(links);
+                        known.again = Some((links, at_unix_ms));
                         return Ok(());
                     }
                     Some(known) => known.state == FrameState::Failed,
@@ -349,19 +385,26 @@ impl HostShared {
                 Place(Arc::clone(&self.live_pictures))
             }
         };
-        queue.devices.entry(device).or_default().wait_for(
-            &frame.stream,
-            frame.picture.sequence(),
-            frame_id,
-        );
-        queue.work.push_back(Work::Store(PictureJob {
+        let stream_seq = frame.picture.sequence();
+        let job = PictureJob {
             picture: frame.picture,
             frame_id,
             links,
             at_unix_ms,
             after: false,
-            place,
-        }));
+            _place: place,
+        };
+        // The Runtime's stop stores what waited when it began, and nobody would store this one.
+        if queue.stop_by_monotonic_ms.is_some() {
+            drop(queue);
+            return self.settle_press_picture(Work::Store(job), Some(stopping()));
+        }
+        queue
+            .devices
+            .entry(device)
+            .or_default()
+            .wait_for(&frame.stream, stream_seq, frame_id);
+        queue.work.push_back(Work::Store(job));
         self.wake_picture_thread(queue)
     }
 
@@ -382,6 +425,11 @@ impl HostShared {
         let now = self.runtime_clock_sample()?;
         let device = links.device;
         let mut queue = self.live_pictures.queue();
+        if queue.stop_by_monotonic_ms.is_some() {
+            drop(queue);
+            let (absence, cause) = stopping();
+            return self.record_after_absence(&links, absence, Some(cause));
+        }
         queue.settings = settings;
         self.take_after_picture(&mut queue, device, now.unix_ms)?;
         queue.devices.entry(device).or_default().after = Some(AfterPress {
@@ -461,7 +509,7 @@ impl HostShared {
                         links: after.links,
                         at_unix_ms,
                         after: true,
-                        place: Place(Arc::clone(&self.live_pictures)),
+                        _place: Place(Arc::clone(&self.live_pictures)),
                     }));
                     return Ok(true);
                 }
@@ -473,12 +521,17 @@ impl HostShared {
     }
 
     /// Hands the thread what `queue` holds, starting it with the first picture. A thread the system
-    /// does not start fails the pictures that wait; the next press tries again.
+    /// does not start fails the pictures that wait; the next press tries again. Once the Runtime's
+    /// stop began none is started, for nobody would join it: the stop itself does not end before the
+    /// queue is empty and no later picture is to come.
     fn wake_picture_thread(
         &self,
         mut queue: MutexGuard<'_, PictureQueue>,
     ) -> RuntimeHostResult<()> {
         self.live_pictures.changed.notify_all();
+        if queue.stop_by_monotonic_ms.is_some() {
+            return Ok(());
+        }
         if queue
             .thread
             .as_ref()
@@ -491,18 +544,7 @@ impl HostShared {
         let Some(shared) = self.own_handle.get().and_then(std::sync::Weak::upgrade) else {
             return Ok(());
         };
-        let spawned = thread::Builder::new()
-            .name("actingd-live-pictures".to_owned())
-            .spawn(move || {
-                let ended = shared.store_press_pictures();
-                if let Err(error) = &ended
-                    && error.is_fatal()
-                {
-                    shared.fatal.mark(error.clone())?;
-                }
-                ended
-            });
-        let error = match spawned {
+        let error = match start_picture_thread(shared) {
             Ok(thread) => {
                 queue.thread = Some(thread);
                 return Ok(());
@@ -557,12 +599,7 @@ impl HostShared {
                 drop(queue);
                 let late = stop_by
                     .is_some_and(|stop_by| now.monotonic_ms >= stop_by)
-                    .then(|| {
-                        (
-                            LiveViewPictureAbsence::StoreFailed,
-                            Outcome::new(HostCode::RuntimeStopping).operation(CONTROL),
-                        )
-                    });
+                    .then(stopping);
                 self.settle_press_picture(work, late)?;
                 queue = pictures.queue();
                 continue;
@@ -682,8 +719,9 @@ impl HostShared {
             (false, Some(_)) => FrameState::Waiting,
             (false, None) => FrameState::Failed,
         };
-        if let Some(links) = again {
+        if let Some((links, at_unix_ms)) = again {
             job.links = links;
+            job.at_unix_ms = at_unix_ms;
             job.after = false;
             queue.work.push_back(Work::Store(job));
         }
@@ -789,6 +827,28 @@ impl HostShared {
     }
 }
 
+/// Starts the thread that stores the pictures of `shared`.
+fn start_picture_thread(
+    shared: Arc<HostShared>,
+) -> std::io::Result<JoinHandle<RuntimeHostResult<()>>> {
+    // Windows' own refusal: not enough memory.
+    #[cfg(test)]
+    if shared.live_pictures.unstartable.load(Ordering::Acquire) {
+        return Err(std::io::Error::from_raw_os_error(8));
+    }
+    thread::Builder::new()
+        .name("actingd-live-pictures".to_owned())
+        .spawn(move || {
+            let ended = shared.store_press_pictures();
+            if let Err(error) = &ended
+                && error.is_fatal()
+            {
+                shared.fatal.mark(error.clone())?;
+            }
+            ended
+        })
+}
+
 /// `picture` at its full size as a PNG of RGB8 pixels, as the other backends' frames are stored.
 fn picture_png(picture: &LiveStreamPicture) -> ArtifactStoreResult<Vec<u8>> {
     let (width, height) = picture.size();
@@ -813,7 +873,13 @@ fn picture_png(picture: &LiveStreamPicture) -> ArtifactStoreResult<Vec<u8>> {
 impl RuntimeHost {
     /// A tap by `request` under `token` on `frame`: bound, sent with the bound frame in its intent,
     /// stored, and the later picture expected, above the stream's newest number before the tap.
-    /// Answers what was bound: the frame's identity, or why there is none.
+    /// Answers what was bound: the frame's identity, or why there is none; the tap's failure when the
+    /// device fails it.
+    ///
+    /// **The real caller hands the picture over whether the press succeeds or fails**, and does it
+    /// between the intent and the finger; only a press whose intent was not written drops what it
+    /// bound. No such place is open to a test's input, so here it is handed over behind the input, of
+    /// which every tap these tests send wrote its intent, before the input's answer is looked at.
     pub(crate) fn press_on_video_for_test(
         &self,
         (request, token, connection): (&RuntimeRequest, &LeaseToken, ConnectionId),
@@ -832,25 +898,24 @@ impl RuntimeHost {
             LiveStreamWait::Picture(newest) => newest.sequence(),
             LiveStreamWait::Unchanged | LiveStreamWait::Ended => 0,
         };
-        let (sent, _) = shared
-            .input(
-                &request,
-                token,
-                &InputAction::Tap { x: 1, y: 1 },
-                connection,
-                ExecutionBackendProvenance::PhysicalDevice,
-                input::RuntimeInputContext {
-                    before_frame_id: named.ok(),
-                    ..input::RuntimeInputContext::default()
-                },
-            )
-            .map_err(|failure| *failure.error)?;
-        let RuntimeResult::InputCommitted { action_id } = sent.result else {
-            panic!("a committed tap");
-        };
+        let sent = shared.input(
+            &request,
+            token,
+            &InputAction::Tap { x: 1, y: 1 },
+            connection,
+            ExecutionBackendProvenance::PhysicalDevice,
+            input::RuntimeInputContext {
+                before_frame_id: named.ok(),
+                ..input::RuntimeInputContext::default()
+            },
+        );
         if let Ok(bound) = bound {
             shared.store_press_picture(bound, PressLinks::of(&request, device, token, None))?;
         }
+        let (sent, _) = sent.map_err(|failure| *failure.error)?;
+        let RuntimeResult::InputCommitted { action_id } = sent.result else {
+            panic!("a committed tap");
+        };
         shared.expect_after_picture(
             PressLinks::of(&request, device, token, Some(action_id)),
             &frame.stream,
@@ -870,12 +935,47 @@ impl RuntimeHost {
         shared.bind_press_picture(shared.device_key(instance), frame, settings)
     }
 
+    /// What was bound alone is handed over for the press `request` under `token`, and the later
+    /// picture expected. No input is sent, so neither picture names an action.
+    pub(crate) fn hand_over_press_picture_for_test(
+        &self,
+        (request, token): (&RuntimeRequest, &LeaseToken),
+        bound: BoundPicture,
+        settings: PressPictureSettings,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(CONTROL)?;
+        let request = request.validate().expect("a valid request");
+        let device = shared.device_key(token.instance_id());
+        let links = PressLinks::of(&request, device, token, None);
+        let PressFrame {
+            stream, picture, ..
+        } = bound.frame().clone();
+        shared.store_press_picture(bound, links.clone())?;
+        shared.expect_after_picture(links, &stream, picture.sequence(), settings)
+    }
+
     pub(crate) fn end_press_pictures_for_test(
         &self,
         instance: InstanceId,
     ) -> RuntimeHostResult<()> {
         let shared = self.shared_ref(CONTROL)?;
         shared.end_press_pictures(shared.device_key(instance))
+    }
+
+    /// The Runtime's stop of the pictures, as its shutdown runs it; the host goes on.
+    pub(crate) fn stop_press_pictures_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(CONTROL)?.stop_press_pictures()
+    }
+
+    /// How much waits that nobody took up yet, whether the Runtime's stop began, and whether there is
+    /// a thread that the stop did not take to join.
+    pub(crate) fn press_pictures_state_for_test(&self) -> RuntimeHostResult<(usize, bool, bool)> {
+        let queue = self.shared_ref(CONTROL)?.live_pictures.queue();
+        Ok((
+            queue.work.len(),
+            queue.stop_by_monotonic_ms.is_some(),
+            queue.thread.is_some(),
+        ))
     }
 
     /// Whether nothing waits to be stored and no later picture is still to come.
@@ -891,6 +991,18 @@ impl RuntimeHost {
         pictures.held.store(held, Ordering::Release);
         drop(queue);
         pictures.changed.notify_all();
+        Ok(())
+    }
+
+    /// While `refused`, the system does not start the thread.
+    pub(crate) fn refuse_press_pictures_thread_for_test(
+        &self,
+        refused: bool,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(CONTROL)?
+            .live_pictures
+            .unstartable
+            .store(refused, Ordering::Release);
         Ok(())
     }
 }

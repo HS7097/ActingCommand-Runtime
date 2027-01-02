@@ -13719,7 +13719,7 @@
           "description": "The video ended, or its window did, before the picture after the press was due, so there was nothing left to take it from."
         },
         "store_failed": {
-          "description": "The picture was taken but could not be stored. The linked cause names what failed, and so does the capture.failed record of the same request and action where writing it had begun."
+          "description": "The picture was taken but could not be stored, or the Runtime was already stopping when it was to be taken. The linked cause names what failed, and so does the capture.failed record of the same request and action where writing it had begun."
         }
       }
     },

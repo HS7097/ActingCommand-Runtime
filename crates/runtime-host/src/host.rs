@@ -297,7 +297,7 @@ mod live_input;
 // a thread of their own.
 mod live_picture;
 #[cfg(test)]
-pub(crate) use live_picture::{PressFrame, PressPictureSettings};
+pub(crate) use live_picture::{BoundPicture, PressFrame, PressPictureSettings};
 // The console's live view, S2 (`contracts/live-view.md`): the table of views, their writers and
 // the four requests of a view.
 mod live_view;

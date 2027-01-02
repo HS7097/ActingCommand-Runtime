@@ -7,13 +7,15 @@
 // - e1: both pictures: five records each under the press's request, the pin among them, the later
 //   one's with the press's action and the earlier one's without; the file is the video's frame; the
 //   ledger reader relates both to the press and reports no gap.
-// - e2: a day after the press the frame cleaner takes both files.
+// - e2: a day after the press the frame cleaner removes both files, and moves neither to its kept ones.
 // - e3: a second press on a frame names the same frame, and nothing is stored again; the reader
 //   relates the one picture to both presses.
 // - e4: a picture that cannot be stored is one `capture.failed` of its own code; the press was made
-//   and the Runtime goes on; the next press on the frame stores it, and the reader relates it to both.
+//   and the Runtime goes on; the next press on the frame stores it, and the reader relates it to both;
+//   on a page that ends before that press the reader does not call the picture failed.
 // - e5: two presses on a frame before the first was stored: when that fails, the second tries again.
-// - e6: no newer picture is `unchanged`, an ended video `stream_ended`; nothing was asked for.
+// - e6: no newer picture is `unchanged`, an ended video `stream_ended`; nothing was asked for, and the
+//   reader takes the word for what it is and reports no gap.
 // - e7: the next press takes the picture after the one before it at once, and is made on that very
 //   picture, which is stored once.
 // - e8: with every place taken a press has no picture and is made; its word and the later picture's
@@ -22,6 +24,14 @@
 //   the gate's refusal and the later one's word `capacity`; the next press is not held back either.
 // - e10: the Runtime's stop stores what waits and takes the later picture not due yet; what it has no
 //   time for is recorded as failed, one by one.
+// - e11: a press the device fails once its intent is written has its picture stored all the same, at
+//   the time of the press and not of the failure, and the frame cleaner keeps it as evidence of that.
+// - e12: a press is bound while the performance monitor's lock is held, as a sample of disks that do not
+//   answer holds it; the gate that sample closed is met by the thread that stores the picture.
+// - e13: while the Runtime's stop waits for the thread, the control's end starts no second one, and the
+//   later picture it takes is stored; what is handed over after the stop is recorded as failed at once.
+// - e14: a thread the system does not start is the failure of the picture that waited for it, and the
+//   next press starts it and stores the picture.
 // Nothing here sleeps or reads the wall clock; the thread that stores is waited for by its records.
 
 use super::gate_513_hot2::{MIB, Volumes, pair};
@@ -32,7 +42,8 @@ use super::gate_live_view_s3::FakeStream;
 use super::instance_workers::{all_events, wait_until, wait_until_or};
 use super::*;
 use crate::codes::{HostCode, LiveViewCode, LiveViewPictureAbsence};
-use crate::host::{PressFrame, PressPictureSettings};
+use crate::host::{BoundPicture, PressFrame, PressPictureSettings};
+use actingcommand_artifact_store::KEPT_DIRECTORY;
 use actingcommand_contract::{ActionId, FrameId, RequestId};
 use actingcommand_device::{LiveStream, LiveStreamWait, encode_png_fast};
 use actingcommand_ledger_forensics::{
@@ -40,6 +51,7 @@ use actingcommand_ledger_forensics::{
     MAX_FORENSIC_EVENTS, TaskEvidenceReport,
 };
 
+const GATE_WAIT: Duration = Duration::from_secs(30);
 const DAY_MS: u64 = 86_400_000;
 /// The records of a picture that is stored, in their order.
 const STORED: [EventType; 5] = [
@@ -64,6 +76,7 @@ fn earlier_alone() -> PressPictureSettings {
 struct Window {
     root: TempDir,
     clock: Arc<ManualRuntimeClock>,
+    device: Arc<FakeState>,
     free: Arc<AtomicU64>,
     host: RuntimeHost,
     ids: IdentifierIssuer,
@@ -78,6 +91,7 @@ impl Window {
     fn held(number: u64) -> Self {
         let root = TempDir::new().expect("tempdir");
         let clock = manual_clock();
+        let device = configured_state();
         let instance = instance_id();
         let host = RuntimeHost::start(
             config(&root)
@@ -85,7 +99,7 @@ impl Window {
                 .with_capacity_thresholds(pair(1, 2))
                 .with_performance_ticks_held_for_test()
                 .with_stuck_recovery(recovery_off(&[ALIAS])),
-            Arc::new(FakeProvider::one(ALIAS, instance, configured_state())),
+            Arc::new(FakeProvider::one(ALIAS, instance, Arc::clone(&device))),
         )
         .expect("runtime host");
         let free = Arc::new(AtomicU64::new(1_024 * MIB));
@@ -107,6 +121,7 @@ impl Window {
         Self {
             root,
             clock,
+            device,
             free,
             host,
             ids,
@@ -131,24 +146,45 @@ impl Window {
         }
     }
 
+    /// The envelope of any request: a press itself is sent as the control sends it.
+    fn envelope(&self) -> RuntimeRequest {
+        request_of(
+            &self.ids,
+            RuntimeOperation::ObserveReadonly {
+                instance_alias: ALIAS.to_owned(),
+            },
+        )
+    }
+
     /// A press on `frame`, which is always made: its request, and the identity its frame got.
     fn press(
         &self,
         frame: &PressFrame,
         settings: PressPictureSettings,
     ) -> (RequestId, Result<FrameId, LiveViewPictureAbsence>) {
-        // The envelope of any request: the tap itself is sent as the control sends it.
-        let request = request_of(
-            &self.ids,
-            RuntimeOperation::ObserveReadonly {
-                instance_alias: ALIAS.to_owned(),
-            },
-        );
+        let request = self.envelope();
         let named = self
             .host
             .press_on_video_for_test((&request, &self.token, self.connection), frame, settings)
             .expect("the press is made");
         (request.request_id(), named)
+    }
+
+    /// What was bound alone, handed over as the picture of a press of its own: its request.
+    fn hand_over(&self, bound: BoundPicture, settings: PressPictureSettings) -> RequestId {
+        let request = self.envelope();
+        self.host
+            .hand_over_press_picture_for_test((&request, &self.token), bound, settings)
+            .expect("the picture is handed over");
+        request.request_id()
+    }
+
+    /// How much waits for the pictures' thread, whether the Runtime's stop began, and whether there is
+    /// a thread the stop did not take.
+    fn pictures(&self) -> (usize, bool, bool) {
+        self.host
+            .press_pictures_state_for_test()
+            .expect("the pictures")
     }
 
     fn hold(&self, held: bool) {
@@ -188,23 +224,74 @@ impl Window {
         }
     }
 
+    /// The file of the picture whose records are `stored`.
+    fn file_of(&self, stored: &[PersistedEvent]) -> PathBuf {
+        let artifact = artifact_of(stored);
+        self.root
+            .path()
+            .join(artifact.object_key().expect("the picture's file"))
+    }
+
+    /// The frame cleaner's rounds a day later, until none of `files` is where it was stored.
+    fn clean_a_day_later(&self, files: &[PathBuf]) {
+        assert!(files.iter().all(|file| file.exists()));
+        self.clock.advance(DAY_MS);
+        wait_until("the frame cleaner to take the pictures", || {
+            self.host.clean_frames_for_test().expect("a round");
+            files.iter().all(|file| !file.exists())
+        });
+    }
+
+    /// Whether the frame cleaner moved `file` to what it keeps (`kept/<date>/<leaf>/<time>_<name>`)
+    /// instead of removing it.
+    fn is_kept(&self, file: &Path) -> bool {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a file's name");
+        let within = |folder: PathBuf| {
+            fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.expect("an entry").path())
+        };
+        within(self.root.path().join(KEPT_DIRECTORY))
+            .flat_map(within)
+            .flat_map(within)
+            .any(|kept| {
+                kept.file_name()
+                    .and_then(|kept| kept.to_str())
+                    .is_some_and(|kept| kept.ends_with(name))
+            })
+    }
+
     /// Stops the Runtime and reads its ledger as `actingledger` does.
     fn evidence(self) -> TaskEvidenceReport {
+        evidence_of(&self.stopped(), None)
+    }
+
+    /// Stops the Runtime: what it leaves behind.
+    fn stopped(self) -> TempDir {
         self.host.close().expect("the Runtime stops clean");
-        let request = ForensicRequest::task_evidence(
-            self.root.path(),
-            ForensicEventsRequest::new(
-                ForensicEventFilter::default(),
-                0,
-                None,
-                MAX_FORENSIC_EVENTS,
-            )
-            .expect("a page of the ledger"),
-        );
-        match actingcommand_ledger_forensics::run(request).expect("the task evidence") {
-            ForensicOutput::Machine(ForensicReport::TaskEvidence(report)) => *report,
-            _ => panic!("a task evidence report"),
-        }
+        self.root
+    }
+}
+
+/// What `actingledger` reads in the state root `root`, `through` a record or to the end.
+fn evidence_of(root: &TempDir, through: Option<u64>) -> TaskEvidenceReport {
+    let request = ForensicRequest::task_evidence(
+        root.path(),
+        ForensicEventsRequest::new(
+            ForensicEventFilter::default(),
+            0,
+            through,
+            MAX_FORENSIC_EVENTS,
+        )
+        .expect("a page of the ledger"),
+    );
+    match actingcommand_ledger_forensics::run(request).expect("the task evidence") {
+        ForensicOutput::Machine(ForensicReport::TaskEvidence(report)) => *report,
+        _ => panic!("a task evidence report"),
     }
 }
 
@@ -360,21 +447,13 @@ fn e2_the_frame_cleaner_takes_both_pictures_a_day_after_the_press() {
     let told = window.told(request, 2 * STORED.len());
     let files = told
         .chunks(STORED.len())
-        .map(|stored| {
-            let artifact = artifact_of(stored);
-            window
-                .root
-                .path()
-                .join(artifact.object_key().expect("the picture's file"))
-        })
+        .map(|stored| window.file_of(stored))
         .collect::<Vec<_>>();
-    assert!(files.len() == 2 && files.iter().all(|file| file.exists()));
+    assert_eq!(files.len(), 2);
 
-    window.clock.advance(DAY_MS);
-    wait_until("the frame cleaner to take both pictures", || {
-        window.host.clean_frames_for_test().expect("a round");
-        files.iter().all(|file| !file.exists())
-    });
+    window.clean_a_day_later(&files);
+    // Gone, and not moved to where the pictures of a failure go (e11).
+    assert!(files.iter().all(|file| !window.is_kept(file)));
     window.host.close().expect("close host");
 }
 
@@ -418,6 +497,7 @@ fn e4_a_picture_that_cannot_be_stored_stops_nothing_and_the_next_press_stores_it
     let told = window.told(first, FAILED.len());
     assert_eq!(types(&told), FAILED);
     assert_eq!(named(&told), (Some(frame), None));
+    let failed_at = told[1].sequence();
     let failure = told[1].payload().outcome().expect("what failed");
     // The device gave its frame: nothing here counts toward a recovery of the application.
     assert!(!failure.is(RuntimeErrorCode::CaptureFailed), "{failure:?}");
@@ -429,7 +509,8 @@ fn e4_a_picture_that_cannot_be_stored_stops_nothing_and_the_next_press_stores_it
     assert_eq!(types(&told), STORED);
     assert_eq!(named(&told), (Some(frame), None));
 
-    let report = window.evidence();
+    let root = window.stopped();
+    let report = evidence_of(&root, None);
     assert_eq!(report.inputs.len(), 2);
     for input in &report.inputs {
         assert_eq!(
@@ -444,6 +525,20 @@ fn e4_a_picture_that_cannot_be_stored_stops_nothing_and_the_next_press_stores_it
             [told[4].sequence()]
         );
     }
+
+    // A page that ends with the failure cannot know of the press that stored the picture later.
+    let page = evidence_of(&root, Some(failed_at));
+    let [input] = page.inputs.as_slice() else {
+        panic!("one input: {:?}", page.inputs);
+    };
+    assert_eq!(
+        (
+            input.before_frame.capture.state,
+            input.before_frame.png.state
+        ),
+        ("outside_window_or_missing", "outside_window_or_missing")
+    );
+    assert_eq!(input.before_frame.capture.source_sequences, [failed_at]);
 }
 
 #[test]
@@ -474,6 +569,7 @@ fn e6_without_a_newer_picture_the_press_says_so_and_asks_for_none() {
     window.clock.advance(400);
     let told = window.told(first, STORED.len() + 1);
     assert_eq!(absence(&told[5]), Some("unchanged"));
+    let unchanged = told[5].sequence();
     let events = all_events(&window.host);
     let (_, committed) = input_of(&events, first);
     assert_eq!(
@@ -486,7 +582,20 @@ fn e6_without_a_newer_picture_the_press_says_so_and_asks_for_none() {
     window.clock.advance(400);
     let told = window.told(second, 1);
     assert_eq!(absence(&told[0]), Some("stream_ended"));
-    window.host.close().expect("close host");
+    let ended = told[0].sequence();
+
+    let report = window.evidence();
+    let after = report
+        .inputs
+        .iter()
+        .map(|input| &input.after_capture)
+        .collect::<Vec<_>>();
+    assert_eq!(after.len(), 2);
+    for (after, word) in after.into_iter().zip([unchanged, ended]) {
+        assert_eq!(after.state, "not_produced");
+        assert_eq!(after.source_sequences, [word]);
+    }
+    assert!(report.gaps.is_empty(), "{:?}", report.gaps);
 }
 
 #[test]
@@ -639,4 +748,191 @@ fn e10_the_runtimes_stop_stores_what_waits_and_records_what_it_has_no_time_for()
     );
     assert_eq!(told.len(), 3);
     assert_eq!(absence(&told[2]), Some("store_failed"));
+}
+
+#[test]
+fn e11_a_press_that_fails_keeps_its_picture_as_evidence_of_the_failure() {
+    let window = Window::held(6_112);
+    // The device takes a second over the tap and then fails it.
+    let clock = Arc::clone(&window.clock);
+    *window.device.input_hook.lock().expect("input hook") =
+        Some(Box::new(move || clock.advance(1_000)));
+    window.device.fail_input.store(true, Ordering::Release);
+    let request = window.envelope();
+    window
+        .host
+        .press_on_video_for_test(
+            (&request, &window.token, window.connection),
+            &window.shown(1),
+            PressPictureSettings::default(),
+        )
+        .expect_err("the device fails the tap");
+    let request = request.request_id();
+    let told = window.told(request, STORED.len());
+    assert_eq!(types(&told), STORED);
+
+    let events = all_events(&window.host);
+    let of_press = |kind: EventType| {
+        events
+            .iter()
+            .find(|event| {
+                event.event_type() == kind && event.links().request_id() == Some(&request)
+            })
+            .expect("a record of the input")
+    };
+    let frame = before_frame(of_press(EventType::InputIntent));
+    assert!(frame.is_some());
+    assert_eq!(named(&told), (frame, None));
+    // The picture is of the press, and the failure came after it.
+    assert_eq!(artifact_of(&told).created_at_unix_ms, POLICY_NOW_UNIX_MS);
+    assert_eq!(
+        of_press(EventType::InputFailed).timestamp_unix_ms(),
+        POLICY_NOW_UNIX_MS + 1_000
+    );
+
+    // A day later it is moved where the press of e2 has its pictures removed.
+    let file = window.file_of(&told);
+    window.clean_a_day_later(std::slice::from_ref(&file));
+    assert!(window.is_kept(&file), "the picture of a failure is kept");
+    window.host.close().expect("close host");
+}
+
+#[test]
+fn e12_a_press_waits_for_no_sample_of_the_performance_monitor() {
+    let window = Window::held(6_113);
+    window.free.store(0, Ordering::Release);
+    let now = window.clock.sample().expect("the clock").unix_ms;
+    window
+        .host
+        .sample_performance_for_test(now)
+        .expect("the sample that closes the gate");
+    let shown = window.shown(1);
+
+    let bound = thread::scope(|scope| {
+        let sampling = window
+            .host
+            .hold_performance_monitor_for_test()
+            .expect("the monitor's lock");
+        let (host, instance, shown) = (&window.host, window.instance, &shown);
+        let (answer, answered) = mpsc::channel();
+        scope.spawn(move || {
+            answer
+                .send(host.bind_press_picture_for_test(instance, shown, earlier_alone()))
+                .expect("the press is waited for");
+        });
+        let bound = answered.recv_timeout(GATE_WAIT);
+        // Let go before the answer is looked at: a press that waited for it ends then, and the test
+        // fails instead of hanging.
+        drop(sampling);
+        bound.expect("the press waits for no sample")
+    });
+    let Ok(bound) = bound.expect("the pictures") else {
+        panic!("a place: what the sample found is not known yet");
+    };
+
+    // The thread that stores the picture asks the gate, which that sample had closed.
+    let frame = bound.frame_id();
+    let request = window.hand_over(bound, earlier_alone());
+    let told = window.told(request, FAILED.len());
+    assert_eq!(types(&told), FAILED);
+    assert_eq!(named(&told), (Some(frame), None));
+    let refused = told[1].payload().outcome().expect("the gate's refusal");
+    assert_eq!(refused.code().as_str(), "capacity_admission_refused");
+    window.host.close().expect("close host");
+}
+
+#[test]
+fn e13_the_runtimes_stop_starts_no_second_thread_and_fails_what_comes_after_it() {
+    let window = Window::held(6_114);
+    let settings = PressPictureSettings::default();
+    let Ok(late) = window
+        .host
+        .bind_press_picture_for_test(window.instance, &window.shown(1), settings)
+        .expect("the pictures")
+    else {
+        panic!("a place");
+    };
+    window.hold(true);
+    window.video.publish(FRAME, 20);
+    let (request, _) = window.press(&window.shown(2), settings);
+    window.video.publish(FRAME, 30);
+
+    let second_thread = thread::scope(|scope| {
+        // The thread waits for the monitor's lock over the press's picture, and the stop for the
+        // thread; the clock stands still, so the later picture is nobody's yet.
+        let sampling = window
+            .host
+            .hold_performance_monitor_for_test()
+            .expect("the monitor's lock");
+        window.hold(false);
+        wait_until("the thread to take the picture up", || {
+            window.pictures().0 == 0
+        });
+        let stop = scope.spawn(|| window.host.stop_press_pictures_for_test());
+        wait_until("the stop to wait for the thread", || window.pictures().1);
+        window
+            .host
+            .end_press_pictures_for_test(window.instance)
+            .expect("the control's end");
+        let (waiting, _, thread) = window.pictures();
+        assert_eq!(waiting, 1, "the later picture, taken by the control's end");
+        drop(sampling);
+        stop.join().expect("the stop's thread").expect("the stop");
+        thread
+    });
+    assert!(!second_thread, "the stop joined the only thread");
+    let told = window.told(request, 2 * STORED.len());
+    assert_eq!(types(&told), [STORED, STORED].concat());
+
+    let frame = late.frame_id();
+    let request = window.hand_over(late, settings);
+    let told = window.told(request, FAILED.len() + 1);
+    assert_eq!(types(&told[..2]), FAILED);
+    assert_eq!(named(&told[..2]), (Some(frame), None));
+    assert!(
+        told[1]
+            .payload()
+            .outcome()
+            .is_some_and(|outcome| outcome.is(HostCode::RuntimeStopping))
+    );
+    assert_eq!(absence(&told[2]), Some("store_failed"));
+    assert!(!window.pictures().2, "no thread is started for it");
+    assert!(
+        window
+            .host
+            .press_pictures_settled_for_test()
+            .expect("the pictures"),
+        "every place came back"
+    );
+    window.host.close().expect("close host");
+}
+
+#[test]
+fn e14_a_thread_the_system_does_not_start_fails_the_picture_and_the_next_press_tries_again() {
+    let window = Window::held(6_115);
+    let shown = window.shown(1);
+    let refuse = |refused: bool| {
+        window
+            .host
+            .refuse_press_pictures_thread_for_test(refused)
+            .expect("the pictures");
+    };
+    refuse(true);
+    let (first, bound) = window.press(&shown, earlier_alone());
+    let frame = bound.expect("the frame's identity");
+    let told = window.told(first, FAILED.len());
+    assert_eq!(types(&told), FAILED);
+    assert_eq!(named(&told), (Some(frame), None));
+    assert!(
+        told[1]
+            .payload()
+            .outcome()
+            .is_some_and(|outcome| outcome.is(LiveViewCode::PictureThreadSpawnFailed))
+    );
+
+    refuse(false);
+    let (second, bound) = window.press(&shown, earlier_alone());
+    assert_eq!(bound, Ok(frame), "the identity the frame has");
+    assert_eq!(types(&window.told(second, STORED.len())), STORED);
+    window.host.close().expect("close host");
 }

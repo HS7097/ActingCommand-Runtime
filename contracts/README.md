@@ -205,7 +205,14 @@ Since 0.12.206 a frame stored for a press on a window's live video is `linked` a
 recorded behind the press's intent, and for every press of the same lease on that frame, which is
 stored once: under the request of one of them, and again under a later one's when the first time
 failed. It is told by its own records: written under the request of an input no run sent, while the
-lease of the press held the same instance.
+lease of the press held the same instance. On a bounded page that holds only its failure it is
+`outside_window_or_missing`, for a later press may have stored it. The file's time
+(`created_at_unix_ms`) is that of the press, or of the moment the picture after it was taken, never
+the time the video's picture was made, which can be much older. When the intent names a frame of which
+the ledger has neither a picture nor a failure, the Runtime was killed meanwhile: whether the picture
+was stored is then not known. A press that has no picture after it says why in a record of its own
+(`live_view_press_after_absent`); `after_capture` is then `not_produced`, with that record as its
+source, and no gap.
 
 Relations outside a bounded page are `outside_window_or_missing`, and the
 window remains incomplete without declaring those sources absent. Legacy

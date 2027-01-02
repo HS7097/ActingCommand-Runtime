@@ -1076,7 +1076,7 @@ fn task_evidence_report(
                         && candidate.links().action_id().copied() == physical
                 })
                 .collect::<Vec<_>>();
-            let after_capture = task_evidence_relation(
+            let mut after_capture = task_evidence_relation(
                 event,
                 after_candidates.clone(),
                 limited,
@@ -1091,6 +1091,14 @@ fn task_evidence_report(
                         })
                 },
             );
+            if after_candidates.is_empty()
+                && let Some(told) = physical.and_then(|action| told_without_picture(events, action))
+            {
+                after_capture = TaskEvidenceRelation {
+                    state: "not_produced",
+                    source_sequences: vec![told.sequence()],
+                };
+            }
             let after = if after_capture.state == "linked" {
                 after_candidates[0].links().frame_id().copied()
             } else {
@@ -1258,18 +1266,32 @@ fn stored_for_a_press(
             .is_some_and(|request| presses.contains(request))
 }
 
+/// Since 0.12.206: the record by which the press `action` on a window's video says that no picture of
+/// the screen after it was taken, known by the value that says why.
+fn told_without_picture(events: &[PersistedEvent], action: ActionId) -> Option<&PersistedEvent> {
+    events.iter().find(|event| {
+        event.links().action_id() == Some(&action)
+            && event
+                .payload()
+                .outcome()
+                .is_some_and(|outcome| outcome.value("live_view_picture_absence").is_some())
+    })
+}
+
 /// Since 0.12.206: the relation to the picture `candidates` are the records of, all of them stored
 /// for a press: to its one `stored` record, whatever failed before it (a later press on the same
-/// frame stores it again), else `failed`.
+/// frame stores it again), else `failed`. A `limited` page cannot say that no later press did.
 fn press_picture_relation(
     candidates: &[&PersistedEvent],
     stored: EventType,
+    limited: bool,
 ) -> TaskEvidenceRelation {
     let kept = candidates
         .iter()
         .filter(|candidate| candidate.event_type() == stored)
         .collect::<Vec<_>>();
     let (state, sources) = match kept.len() {
+        0 if limited => ("outside_window_or_missing", candidates.iter().collect()),
         0 => ("failed", candidates.iter().collect()),
         1 => ("linked", kept),
         _ => ("ambiguous", kept),
@@ -1319,7 +1341,7 @@ fn task_frame_evidence(
                 .all(|record| stored_for_a_press(presses, input, record))
     };
     let capture = if pressed(&capture_candidates) {
-        press_picture_relation(&capture_candidates, EventType::CaptureCompleted)
+        press_picture_relation(&capture_candidates, EventType::CaptureCompleted, limited)
     } else {
         let mut capture =
             task_evidence_relation(input, capture_candidates.clone(), limited, true, |event| {
@@ -1348,7 +1370,7 @@ fn task_frame_evidence(
         })
         .collect::<Vec<_>>();
     let mut png = if pressed(&png_candidates) {
-        press_picture_relation(&png_candidates, EventType::ArtifactVerified)
+        press_picture_relation(&png_candidates, EventType::ArtifactVerified, limited)
     } else {
         task_evidence_relation(input, png_candidates.clone(), limited, true, |event| {
             (if before {
