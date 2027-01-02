@@ -2457,6 +2457,26 @@ impl ExecutionBackendProvider for FakeProvider {
         scripted.ok_or_else(|| DeviceError::transient("the fake provider reaches no iOS handset"))
     }
 
+    // Workflow #437 LADDER-FRONT: the foreground query's answer, counted and failed as it is, as an
+    // iOS handset gives it: its own application in front; another one scripted there, its own
+    // suspended; none, no answer.
+    fn observe_ios_application_front(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        use actingcommand_device::{
+            IosFront, IosFrontMismatch, IosFrontProblem, IosFrontUnknown, IosOrientation,
+        };
+        let observed = self.observe_foreground_application(instance_alias)?;
+        Ok(if observed.assigned_in_front() {
+            IosFront::InFront(IosOrientation::LandscapeRight)
+        } else if observed.foreground.is_some() {
+            IosFront::NotInFront(IosFrontMismatch::IosSuspended)
+        } else {
+            IosFront::Unknown(IosFrontUnknown::of(IosFrontProblem::IosStateUnheard))
+        })
+    }
+
     // Workflow #515 FOCUS-READ: the scripted window focus (`window_focus`), every query's answer
     // while it is set. Workflow #515 NAMED-TAP: each query is counted (`window_focus_reads`).
     // Workflow #515 FREE-TOUCH: unset, the window of the application the foreground query reports

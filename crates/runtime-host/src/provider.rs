@@ -1131,6 +1131,38 @@ impl ExecutionBackendEntry {
         )
     }
 
+    /// Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in
+    /// front"): whether `application_id` is in front of this iOS handset bound by `binding`, of
+    /// either shape (`observe_acib_application_front`), in the device layer's own answers; no `acib`
+    /// known is no answer. It leaves no reading for an input.
+    fn ios_application_front(
+        &self,
+        binding: &KeyedHandsetBinding,
+        application_id: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        let Some(source) = self.ios_capture.as_ref() else {
+            return Ok(actingcommand_device::IosFront::Unknown(
+                actingcommand_device::IosFrontUnknown::of(
+                    actingcommand_device::IosFrontProblem::AcibMissing,
+                ),
+            ));
+        };
+        actingcommand_device::observe_acib_application_front(
+            source,
+            binding.device_key().as_str(),
+            application_id,
+            &self.ios_touch,
+        )
+    }
+
+    /// Workflow #437 LADDER-FRONT (0.12.205): [`Self::ios_application_front`] of the configured
+    /// application, for who tells one that is not in front from no answer. Refused as
+    /// [`Self::ios_screen_binding`].
+    fn observe_ios_application_front(&self) -> DeviceResult<actingcommand_device::IosFront> {
+        let binding = self.ios_screen_binding()?;
+        self.ios_application_front(&binding, &self.application_id())
+    }
+
     /// The capture configuration an open uses: the bound endpoint's, with the binding's index,
     /// after the CAP-IDX port check (a refusal is observed as a failed capture open).
     fn capture_for_open(&self, reader: &InstanceStateReader) -> DeviceResult<CaptureBackendConfig> {
@@ -1595,21 +1627,18 @@ impl ExecutionBackendEntry {
         // (`observe_acib_application_front`), and none otherwise (`not_in_front`,
         // `unknown`, a press not known to have ended, no `acib` known), so the switch before a run
         // takes the front as unknown then. A child whose end cannot be confirmed is the error.
+        // Workflow #437 LADDER-FRONT: who must tell those answers apart asks
+        // `observe_ios_application_front` itself.
         let ios = self.endpoint().ios_binding();
         if let Some(binding) = ios {
             ios_no_adb_baseline(binding.as_ref())?;
             let application_id = self.application_id();
-            let in_front = match (binding, self.ios_capture.as_ref()) {
-                (Some(binding), Some(source)) => matches!(
-                    actingcommand_device::observe_acib_application_front(
-                        source,
-                        binding.device_key().as_str(),
-                        &application_id,
-                        &self.ios_touch,
-                    )?,
+            let in_front = match binding {
+                Some(binding) => matches!(
+                    self.ios_application_front(&binding, &application_id)?,
                     actingcommand_device::IosFront::InFront(_)
                 ),
-                _ => false,
+                None => false,
             };
             return Ok(ForegroundApplicationObservation {
                 foreground: in_front.then(|| application_id.clone()),
@@ -2915,6 +2944,19 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     ) -> DeviceResult<actingcommand_device::IosFront> {
         match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.observe_ios_front(width, height),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS screen",
+            )),
+        }
+    }
+
+    fn observe_ios_application_front(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosFront> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_application_front(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
                 "a fixture simulation instance has no iOS screen",

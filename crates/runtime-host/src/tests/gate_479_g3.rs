@@ -19,11 +19,16 @@
 // - g3_h3: B's launch when `acib front` cannot tell stops every other member, as the switch does
 //   when an Android device reports no member's package in front; with B in front of the other
 //   shape, a second read of the portrait shape tells it, and nothing is stopped.
+// - g3_h4 (Workflow #437 LADDER-FRONT, 0.12.205): the look the recovery ladder takes before its
+//   return-home package runs on a member: only `in_front`, of either shape, is its own application;
+//   left behind is not in front, and no answer is told apart from it, neither a failure. It asks
+//   nothing else of the phone.
 
 use super::gate_369_s6c::send;
 use super::gate_479_f3a::{SALT, answer, bound_ios, picture, probed};
 use super::*;
 use crate::codes::HostCode;
+use crate::host::OwnFront;
 use actingcommand_contract::{InputFrameReference, InstanceStuckRecovery};
 use actingcommand_device::{
     AcibBounds, AcibCaptureSource, AcibCommand, AcibKeySalt, AcibLauncher, AcibProcess, AdbConfig,
@@ -51,6 +56,9 @@ const IN_FRONT_PORTRAIT: &str = "{\"command\":\"front\",\"device\":3,\"front\":\
 /// `acib front`'s answer of an application left behind another.
 const SUSPENDED: &str =
     "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"suspended\"}";
+/// `acib front`'s answer of an application that does not run.
+const NOT_RUNNING: &str =
+    "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"not_running\"}";
 /// `acib front`'s answer of an interface of the other shape.
 const OTHER_SHAPE: &str = "{\"command\":\"front\",\"device\":3,\"front\":\"not_in_front\",\"mismatch\":\"orientation_differs\"}";
 /// `acib front`'s answer when the application's state was not heard (status 1).
@@ -484,6 +492,71 @@ fn g3_h3_a_read_that_tells_nothing_stops_every_other_member_and_either_shape_is_
             format!("front {APP_B} portrait"),
             format!("launch {APP_B}"),
         ],
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// Workflow #437 LADDER-FRONT (`contracts/device-group.md`, "Where the switch runs"): a handset that
+/// answers that A is left behind, or does not run, has A's application not in front; one that cannot
+/// tell, or whose interface turned between the two shapes asked about, does not say, which the
+/// ladder tells apart; A in front, in either shape, lets its return-home package run. Each look is
+/// `acib front` of A's bundle and nothing more. (A drill is refused on a handset of this system, so
+/// the climb itself is `gate_ladder_front`'s, on a fake.)
+#[test]
+fn g3_h4_the_ladders_look_before_its_return_home_package_takes_only_in_front_for_it() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, phone) = group(
+        &root,
+        vec![
+            (SUSPENDED, true),
+            (NOT_RUNNING, true),
+            (UNHEARD, false),
+            (OTHER_SHAPE, true),
+            (OTHER_SHAPE, true),
+            (OTHER_SHAPE, true),
+            (IN_FRONT_PORTRAIT, true),
+            (IN_FRONT, true),
+        ],
+    );
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let leased = send(
+        &host,
+        RuntimeOperation::acquire_lease(A, ids.mint_holder_id().expect("holder")),
+        4940,
+    );
+    let Some(RuntimeResult::LeaseGranted { token }) = leased.result() else {
+        panic!("A's lease: {leased:?}");
+    };
+    let connection = ConnectionId::new(4940).expect("connection");
+    for (answer, front) in [
+        ("left behind", OwnFront::NotInFront),
+        ("not running", OwnFront::NotInFront),
+        ("no answer", OwnFront::Untold),
+        ("turned between the two shapes", OwnFront::Untold),
+        ("in front of the other shape", OwnFront::InFront),
+        ("in front", OwnFront::InFront),
+    ] {
+        let look = host
+            .own_application_in_front_for_test(token, connection)
+            .expect("no Runtime failure")
+            .expect("no failed read");
+        assert_eq!(look, front, "{answer}");
+    }
+    let landscape = format!("front {APP_A} landscape");
+    let portrait = format!("front {APP_A} portrait");
+    assert_eq!(
+        phone.steps(),
+        [
+            landscape.clone(),
+            landscape.clone(),
+            landscape.clone(),
+            landscape.clone(),
+            portrait.clone(),
+            landscape.clone(),
+            portrait,
+            landscape,
+        ]
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");

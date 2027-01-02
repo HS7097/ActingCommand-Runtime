@@ -4202,6 +4202,7 @@ impl HostShared {
                     request: context.request.clone(),
                     token: token.clone(),
                     connection_id: context.connection_id,
+                    own_front: None,
                 },
             )?;
         }

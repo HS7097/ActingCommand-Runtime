@@ -43,8 +43,9 @@ const MAX_WAIT_MS: u64 = 100_000;
 
 /// The return-home package of these rows (`neutral`, no entry page, page-graph): its targets are
 /// `home` (the fake's red frame) and `terminal`, the activity page, recognised by the fake's
-/// unknown frame (first pixel `[1, 2, 3]`). Only `terminal`'s mapping is `busy`.
-fn busy_return_home_package() -> Vec<u8> {
+/// unknown frame (first pixel `[1, 2, 3]`). Only `terminal`'s mapping is `busy`. Workflow #437
+/// LADDER-FRONT: shared with `gate_ladder_front` (`pub(super)`).
+pub(super) fn busy_return_home_package() -> Vec<u8> {
     let region = json!({"x": 0, "y": 0, "width": 1, "height": 1});
     let task = json!({
         "schema_version": "0.6",
