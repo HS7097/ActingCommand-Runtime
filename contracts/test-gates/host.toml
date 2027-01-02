@@ -9274,3 +9274,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator",
 ]
 incident = ["12-28 an emulator known by its number alone"]
+
+# Workflow #513, a handset the private binding file binds no device to is reached by no way in (since 0.12.205; contracts/device-binding.md, "Unbound handset"), on the registry actingd registers it in and against a fake phone that counts: its adb a batch file that writes down each command, its port a listener that takes each connection. Every open, command and read of the backend table, for each pair of touch and capture a handset may name, is refused at device_endpoint_unbound or answers that there is nothing to reach (e1); a host of that handset alone, a new one per entry, starts, and the automatic emulator start, a self-check, a frame, a sequence of frames, a press under a lease, an application command, the read of what is in front, a live window, a preview and its control, and a pause with its resume end without it (e2); so do a drill of the recovery ladder on the device, its application rung having a package, which ends exhausted (e3), and a standby action due on a manual clock, its stretch given up (e4). No command and no connection after each; the same phone counts one of each when the same handset is bound. Red while any of them reaches the phone before the binding is asked. No device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e1_no_entry_of_the_backend_table_reaches_a_handset_nothing_binds",
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e2_no_request_reaches_a_handset_nothing_binds",
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e3_a_recovery_ladder_does_not_reach_a_handset_nothing_binds",
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e4_a_standby_action_does_not_reach_a_handset_nothing_binds",
+]
+incident = ["#513 an unbound phone stopped every start of the Lab"]

@@ -279,7 +279,7 @@ fn instance_text(instance: InstanceId) -> String {
 
 /// The configuration actingd assembles over the defaults file: the `device_state` section
 /// `section` over the quiet hour, and the instance `id`'s entry with the idle action `action`.
-fn manifest(id: InstanceId, action: &str, section: &Value) -> RuntimeConfigManifest {
+pub(super) fn manifest(id: InstanceId, action: &str, section: &Value) -> RuntimeConfigManifest {
     let id = instance_text(id);
     let mut device_state = json!({
         "sample_interval_ms": QUIET_MS,

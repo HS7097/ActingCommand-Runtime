@@ -6,11 +6,13 @@
 // binding file binds no device to and another application beside it, in composer mode, judged by
 // check-config and then started as the daemon starts it (`gate_513_b1_1b`'s host and client, on real
 // files). The ids, names and paths are made up; the other application is a fixture; no device is
-// touched and no adb runs.
+// touched.
 // - `s2_an_unbound_handset_passes_check_config_with_a_note_and_the_others_start`: check-config is
 //   `check_config_passed` with one note `device_binding_missing` naming the handset alone; the start
 //   of the same file goes on, the handset unavailable to scheduling under `device_link:unbound` and
-//   the other application available.
+//   the other application available. The handset's adb, a program that writes down each command it is
+//   given, is given none from check-config to the Runtime's close (every other way in, entry by entry:
+//   the runtime-host's `gate_513_unbound_entries`).
 // - `s2_each_unbound_handset_has_its_note_and_a_broken_file_still_refuses`: two handsets without a
 //   row, beside one bound, have a note each in the configuration's order; a binding file that is no
 //   document still refuses the whole configuration (`device_binding_file_invalid`).
@@ -23,6 +25,8 @@ use actingcommand_contract::{
     DEVICE_BINDINGS_SCHEMA, EventPayload, EventQuery, EventType, FactContent, FactPayload,
     FactScope, FactValue, InstanceId,
 };
+#[cfg(windows)]
+use actingcommand_device::{Adb, AdbConfig};
 use actingcommand_ledger::{GlobalLedger, GlobalLedgerEvidenceConfig};
 use actingcommand_policy::{
     DEFAULT_HEAVY_THRESHOLD_MILLI, EvaluationFacts, EvaluationResources, HostResourceSnapshot,
@@ -31,6 +35,7 @@ use actingcommand_policy::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -135,10 +140,17 @@ fn s2_an_unbound_handset_passes_check_config_with_a_note_and_the_others_start() 
         &game.join("schedule.json"),
         &schedule(&[rule(PACKAGE, PACKAGE, true)]),
     );
-    let mut value = file(
-        root.path(),
-        vec![phone(PHONE, instance_id()), entry(OTHER, instance_id())],
-    );
+    // The handset's adb is a program that writes down each command it is given.
+    let adb = root.path().join("adb.cmd");
+    fs::write(
+        &adb,
+        "@echo off\r\n>>\"%~dp0calls.txt\" echo %*\r\necho device\r\nexit /b 0\r\n",
+    )
+    .expect("the handset's adb");
+    let calls = root.path().join("calls.txt");
+    let mut handset = phone(PHONE, instance_id());
+    handset["adb_path"] = json!(adb);
+    let mut value = file(root.path(), vec![handset, entry(OTHER, instance_id())]);
     value["standard_packs"] = json!({"root": "packages"});
     value["policy"] = policy(&[PHONE, OTHER]);
     let live = root.path().join(LIVE);
@@ -153,6 +165,10 @@ fn s2_an_unbound_handset_passes_check_config_with_a_note_and_the_others_start() 
         [json!({"alias": PHONE})],
         "{checked}"
     );
+    assert!(
+        !calls.exists(),
+        "check-config gave the handset's adb a command"
+    );
 
     // The same file started: the Runtime runs both, the handset unavailable to scheduling, its
     // record saying why, and the other application available.
@@ -160,6 +176,22 @@ fn s2_an_unbound_handset_passes_check_config_with_a_note_and_the_others_start() 
     drop(client);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
+    assert!(
+        !calls.exists(),
+        "the start gave the handset's adb a command"
+    );
+    // That adb does write down what it is given.
+    #[cfg(windows)]
+    {
+        let asked = Adb::new(AdbConfig {
+            adb_path: adb.display().to_string(),
+            ..AdbConfig::default()
+        })
+        .get_state("TESTSERIAL5133");
+        assert_eq!(asked.expect("the program runs"), "device");
+        let written = fs::read_to_string(&calls).expect("the command it was given");
+        assert!(written.contains("TESTSERIAL5133"), "{written}");
+    }
     let state_root = root.path().join("state");
     let ledger = GlobalLedger::open_evidence(
         GlobalLedgerEvidenceConfig::new(state_root.as_path()),

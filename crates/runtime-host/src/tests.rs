@@ -1025,6 +1025,11 @@ mod gate_live_view_run;
 // shows the first one (Windows only, as the surface).
 #[cfg(windows)]
 mod gate_live_first_frame;
+// Since 0.12.205 (contracts/device-binding.md, "Unbound handset"): every way in, asked of a handset the
+// private binding file binds no device to, against a fake phone that counts: no command and no
+// connection (Windows only, as its adb is a batch file and the live views' surface is Windows').
+#[cfg(windows)]
+mod gate_513_unbound_entries;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
