@@ -47,6 +47,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+# Before anything is touched: this script really installs a Runtime and starts it, so it runs on a
+# GitHub-hosted runner of GitHub Actions, which is thrown away afterwards, and nowhere else; no
+# parameter says otherwise. A self-hosted runner is refused too: it may hold an installation in use.
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
+    throw 'install_walk_refused: this is not a GitHub-hosted runner of GitHub Actions. The script really installs a Runtime and starts it, which must not happen on a machine that may hold an installation in use. Nothing was done.'
+}
+
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $WorkRoot = [IO.Path]::GetFullPath($WorkRoot)

@@ -53,8 +53,9 @@ jobs:
     # request, the stable push, dispatches and the release call build as before.
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && contains(github.event.pull_request.head.ref, '-red-')) }}
     runs-on: windows-latest
-    # Since 0.12.205 the install walk follows a build of up to half an hour (45 before it).
-    timeout-minutes: 60
+    # Since 0.12.205 the install walk follows a build of about half an hour (45 before it): its four
+    # steps take a few minutes, and up to 75 by their own limits.
+    timeout-minutes: 90
     steps:
       - name: Resolve exact source SHA
         id: source
@@ -1180,11 +1181,13 @@ jobs:
       # Workflow #453 P4 (since 0.12.205), the install walk: the two staged packages installed,
       # upgraded to, broken off, resumed and undone by the installer's own commands
       # (scripts/windows-tools/Test-InstallWalk.ps1 says what each walk does and checks). It comes
-      # after the uploads, so that the packages of a red walk can be looked at, and before the
-      # release, which a red walk stops. No device and no instance. The walks that upgrade start
-      # from the previous release; when it cannot be had they are skipped and the last step of this
-      # section says so, in its own name, as a warning and in the run's summary.
+      # before the release, which a red walk stops. The packages of a red walk can be looked at: the
+      # steps above uploaded them, but for a release run, which uploads nothing there and keeps them
+      # in the last step of this section. No device and no instance. The walks that upgrade start
+      # from the previous release; when it cannot be had they are skipped and a step says so, in its
+      # own name, as a warning and in the run's summary.
       - name: Install walk (a new root)
+        id: install_walk
         if: ${{ steps.boot_smoke.outputs.boot == 'ok' }}
         timeout-minutes: 20
         shell: pwsh
@@ -1275,6 +1278,21 @@ jobs:
           $said = "The upgrade, the killed upgrade, its resume and the undo were NOT walked on this build: $env:REASON."
           Write-Host "::warning title=Install walk skipped its upgrades::$said"
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "**Install walk: upgrades not walked.** $said"
+
+      # A release run whose walk is red keeps both packages, as one build artifact and not as a
+      # release, so that they need no second build. The first walk runs only when everything before
+      # it passed, so a failure after it is one of this section's. The run stays red and the release
+      # below is not published.
+      - name: Keep the packages of a red install walk
+        if: ${{ inputs.release_tag && failure() && steps.install_walk.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unreleased-packages-${{ inputs.release_tag }}
+          path: |
+            ${{ steps.stage.outputs.runtime_artifact_dir }}
+            ${{ steps.stage.outputs.tools_artifact_dir }}
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish the release
         id: publish

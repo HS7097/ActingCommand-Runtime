@@ -229,8 +229,9 @@ The `Test Windows artifact tooling` step of the Windows exact-SHA build runs it.
 
 `Test-InstallWalk.ps1` (Workflow #453 P4, since 0.12.205) walks the ways an installation goes with
 the real programs, by the commands a person runs ([install-cli.md](../../contracts/install-cli.md)).
-The Windows exact-SHA build runs it on the two packages it staged, after their upload and before a
-release is published, in a step of its own per walk:
+The Windows exact-SHA build runs it on the two packages it staged, after their upload (a release run
+uploads them only when a walk is red) and before a release is published, in a step of its own per
+walk:
 
 | `-Walk` | What is done | What has to hold after it |
 |---|---|---|
@@ -247,7 +248,8 @@ configuration file.
 
 There is no device and no instance, so nothing here shows that an upgrade hands back an application's
 pause. `-WorkRoot` is the walk's own folder; the processes that run from it are ended with the walk.
-Do not run it on a machine with an installation in use.
+Because it really installs a Runtime and starts it, it refuses to run (`install_walk_refused: …`)
+anywhere but on a GitHub-hosted runner of GitHub Actions.
 
 ## Cleanup
 

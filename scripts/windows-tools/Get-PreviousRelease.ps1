@@ -11,8 +11,9 @@
 #
 # Prints one JSON line {found, tag, commit, dir, reason}. `found` is false when the release cannot
 # be had (`reason` says why: the release list or the history not read, no earlier release, a
-# download that failed, each after -Attempts tries): the caller says aloud that it walked no
-# upgrade. Files that came and are not the release's are no such case: the script fails.
+# download that failed, each after -Attempts tries, and a try that takes too long has failed): the
+# caller says aloud that it walked no upgrade. Files that came and are not the release's are no such
+# case: the script fails.
 # Needs gh with a token that reads the repository (GH_TOKEN). Diagnostics are host lines.
 
 [CmdletBinding()]
@@ -32,6 +33,14 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference = $false
 
+# The longest one try of a gh command may take; then it is ended and has failed. A network that hangs
+# thus ends in `found: false` and not in the limit of the step that runs this script (15 minutes in
+# the Windows exact-SHA build), which would fail the build. Why 60 s: the longest command, the
+# download of some 130 MB, needs a few seconds on the runner and fits at 2.2 MB/s; and four commands
+# (the list, two comparisons, the download) that all need their whole third try end within 14
+# minutes, 4 × (3 × 60 s + 30 s between the tries).
+$GhTryTimeoutSeconds = 60
+
 if ($SourceSha -cnotmatch '\A[0-9a-f]{40}\z') {
     throw "previous_release_failed: -SourceSha is not 40 lowercase hexadecimal digits: $SourceSha"
 }
@@ -41,18 +50,32 @@ if (Test-Path -LiteralPath $OutputPath) {
 }
 New-Item -ItemType Directory -Path $OutputPath | Out-Null
 
-# The output of one gh command, tried again after 10 s, 20 s, …; $null when every try failed.
+# The output of one gh command, tried again after 10 s, 20 s, …; $null when every try failed. Each
+# try writes files of its own, so that none waits for what an ended one still holds.
+$script:GhTries = 0
 function Invoke-Gh {
     param([Parameter(Mandatory)][string[]] $Arguments)
+    $words = foreach ($argument in $Arguments) {
+        $argument -cmatch '\s' ? "`"$argument`"" : $argument
+    }
     for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         if ($attempt -gt 1) {
             Start-Sleep -Seconds (10 * ($attempt - 1))
         }
-        $errorFile = "$OutputPath.gh-error.log"
-        $text = (& gh @Arguments 2> $errorFile | Out-String)
-        $exit = $LASTEXITCODE
+        $script:GhTries++
+        $outputFile = "$OutputPath.gh-$($script:GhTries).out.log"
+        $errorFile = "$OutputPath.gh-$($script:GhTries).err.log"
+        $process = Start-Process -FilePath gh -ArgumentList $words -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outputFile -RedirectStandardError $errorFile
+        $null = $process.Handle
+        if (-not $process.WaitForExit($GhTryTimeoutSeconds * 1000)) {
+            $process.Kill()
+            Write-Host "previous release: gh $($Arguments -join ' ') did not end within $GhTryTimeoutSeconds s and was ended (try $attempt of $Attempts)"
+            continue
+        }
+        $exit = $process.ExitCode
         if ($exit -eq 0) {
-            return $text
+            return [IO.File]::ReadAllText($outputFile)
         }
         $detail = ([IO.File]::ReadAllText($errorFile) -replace '\s+', ' ').Trim()
         Write-Host "previous release: gh $($Arguments -join ' ') exited $exit (try $attempt of $Attempts): $detail"
