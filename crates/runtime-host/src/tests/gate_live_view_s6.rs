@@ -3839,3 +3839,56 @@ fn s6_h26_another_emulator_from_the_file_closes_the_stream_of_the_one_before_fir
         managed.host.close().expect("close host");
     }
 }
+
+// Since 0.12.205 (`contracts/emulator-control.md`, "A status that contradicts itself"): the tool denies an
+// emulator that came up after it had given its launch up. A window asks ADB nothing itself: before
+// anything settled that status it gets no picture; after a self-check, whose one probe ADB answered, it
+// opens. Goes red when a window trusts the tool's finished start alone, or never opens on such an emulator.
+#[test]
+fn s6_h27_a_window_goes_by_adbs_last_answer_for_a_status_that_contradicts_itself() {
+    let denied = || emulator_controller::denied_state(FAKE_EMULATOR_ADB_PORT);
+    let managed = Managed::start(4_680, named());
+    managed.on_controlled_emulator();
+    let preview = managed.open();
+    managed.live(&preview);
+    managed.state.emulator.script_read(denied());
+    let refused = managed.window(connection(4_681));
+    wait_until_or(
+        "the window's target verdict",
+        || managed.status(&refused).end.is_some(),
+        || format!("{:?}", managed.status(&refused)),
+    );
+    assert_eq!(
+        managed.status(&refused).end,
+        Some(LiveViewEnd::StreamFailed)
+    );
+    assert!(managed.state.emulator.reported_probes().is_empty());
+    managed.host.close().expect("close host");
+
+    let managed = Managed::start(4_682, named());
+    managed.on_controlled_emulator();
+    managed.state.emulator.script_read(denied());
+    let checked = send(
+        &managed.host,
+        &managed.ids,
+        connection(4_683),
+        RuntimeOperation::SelfCheckInstance {
+            instance_alias: ALIAS.to_owned(),
+            accept_name: None,
+        },
+    );
+    assert_eq!(
+        checked.state(),
+        RuntimeReceiptState::Completed,
+        "{checked:?}"
+    );
+    managed.state.emulator.script_read(denied());
+    let window = managed.window(managed.console);
+    managed.live(&window);
+    assert_eq!(
+        managed.state.emulator.reported_probes(),
+        [FAKE_EMULATOR_ADB_PORT],
+        "the self-check's alone"
+    );
+    managed.host.close().expect("close host");
+}

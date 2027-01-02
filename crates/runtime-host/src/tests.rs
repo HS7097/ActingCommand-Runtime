@@ -203,6 +203,9 @@ mod gate_emu_watch;
 // EMU-BIND (0.12.28): the watch recognizes a running emulator whose endpoint the Runtime holds
 // pending or bound to another port, and binds it without starting anything.
 mod gate_emu_bind;
+// Since 0.12.205: a launch that passed the vendor tool's own bound and came up, whose status then denies
+// Android for good: ADB decides, once the emulator is known by its name.
+mod gate_emu_start_timeout;
 // WATCH-P (0.12.32, Alice's ruling 112): the watch neither restarts nor recognizes an instance its
 // own scheduling pause holds, in any stage.
 mod gate_watch_p;

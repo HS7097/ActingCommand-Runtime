@@ -9274,3 +9274,25 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h15_the_new_number_ends_the_hold_of_the_old_ones_other_emulator",
 ]
 incident = ["12-28 an emulator known by its number alone"]
+
+# Since 0.12.205 (contracts/emulator-control.md, "Tool dispatch, timeouts and wait criteria" and "A status that contradicts itself"): a launch that passes the vendor tool's own bound comes up all the same, while the tool keeps its launch time-out and denies from then on that Android started. Device half, over the injected vendor surface on the replay's own clock: a Start that came up after the tool gave its launch up ends as running with the tool's code, one launch sent; one that never came up, or never says so whole, fails mumu_manager_launch_error at the end of its one wait with the code and the whole time; another launch error still ends a Start at once; a Stop whose answers carry the old code is confirmed, one shutdown sent, and one that does nothing is an expired wait; the contradiction needs all five of its members. Host half, one instance bound by discovery to the scripted emulator on a manual Runtime clock: (1) a late Start is bound, prepared and read as on at every poll, told once, the Stop works and ends the stretch; (2) ADB silent to the end of the start's wait fails it emulator_control_adb_not_ready with launch_error_code and elapsed_ms; (3) a Start that never came up fails with launch_error_code, and the read after it applies ADB's answer; (4) a pending instance whose emulator the tool denies is recognized at the next poll with no command sent; (5) with ADB silent it stays off, unbound, neither recognized nor started, told once over two polls with ADB's failure, until ADB answers; an agreeing answer ends the stretch; (6) an answer without a name or of another emulator asks ADB nothing; (7) a person's start and the daemon start's of an emulator that is up send no launch, with ADB silent or no name one; (8) a self-check recognizes it once ADB answers; (9) while the tool's answers agree no reported port is probed and neither the new code nor its value is recorded; (h27) a window asks ADB nothing and goes by its last answer. No device; the vendor's tool and adb never run.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_start_that_came_up_late_is_taken_as_up",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_start_that_never_came_up_fails_at_the_end_of_its_wait",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_every_other_answer_to_a_start_is_read_as_before",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_a_stop_reads_no_launch_error_of_the_launch_before_it",
+    "actingcommand-device::lib::tests::gate_emu_start_timeout::emu_start_timeout_an_answer_contradicts_itself_only_with_every_member",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h1_a_start_that_came_up_late_is_used_as_any_other",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h2_a_late_start_whose_adb_stays_silent_fails_with_the_tools_code",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h3_a_start_that_never_came_up_fails_with_the_tools_code",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h4_an_emulator_the_tool_denies_is_recognized_at_the_next_poll",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h5_an_emulator_whose_adb_is_silent_stays_off_until_it_answers",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h6_adb_is_asked_only_for_the_instances_own_emulator",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h7_a_start_of_an_emulator_that_is_up_sends_no_launch",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h8_a_self_check_recognizes_an_emulator_the_tool_denies",
+    "actingcommand-runtime-host::lib::tests::gate_emu_start_timeout::emu_start_timeout_h9_nothing_is_new_while_the_tools_answers_agree",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_s6::s6_h27_a_window_goes_by_adbs_last_answer_for_a_status_that_contradicts_itself",
+]
+incident = ["01-01 two emulators that came up after the vendor tool's launch time-out stood without work"]

@@ -1095,6 +1095,10 @@ close of a retained session and before its opens:
 
 - stopped (no emulator process): the check ends `instance_not_running` (stage
   `read_instance_state`); nothing opens and nothing is started;
+- (since 0.12.205) a status of its own emulator that contradicts itself
+  (`emulator-control.md`, "A status that contradicts itself") is first settled
+  by one ADB probe at the reported port: answered, the emulator is running as
+  in the next item; silent, its device cannot be recognized;
 - running while the Runtime holds the instance stopped or unrecognized (its
   binding pending, its emulator reading not `on`, or bound to another port
   than the one reported): the recognition that follows a Runtime `start`

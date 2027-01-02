@@ -61,19 +61,18 @@ impl HostShared {
                 state.android_started = true;
                 None
             }
-            // A shutdown ended the probe: nothing was learnt.
-            Err(_) if stopped() => return Ok(()),
             Err(error) => {
                 let failure = RuntimeHostError::execution(HostLocation::ProbeAdbBaseline, &error);
-                Some(
-                    if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {
-                        let links = self.emulator_watch_links(instance_id)?;
-                        self.settle_unconfirmed_adb(failure, instance_id, links)?
-                            .outcome()
-                    } else {
-                        failure.record_outcome()
-                    },
-                )
+                if error.resource_quiescence() == Some(ResourceQuiescence::Unconfirmed) {
+                    let links = self.emulator_watch_links(instance_id)?;
+                    let settled = self.settle_unconfirmed_adb(failure, instance_id, links)?;
+                    Some(settled.outcome())
+                } else if stopped() {
+                    // A shutdown ended the probe: nothing was learnt.
+                    return Ok(());
+                } else {
+                    Some(failure.record_outcome())
+                }
             }
         };
         self.note_contradicted_status(instance_id, alias, adb_port, state.launch_err_code, silent)
