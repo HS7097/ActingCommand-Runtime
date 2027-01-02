@@ -4808,3 +4808,16 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_513_swap::swap_t11_another_partys_pause_is_neither_taken_nor_ended",
 ]
 incident = ["#513"]
+
+# Who is paused in a diagnosis (since 0.12.205; contracts/runtime-state-observation.md, "Who is paused"), over the scripted Runtime, a made-up program root and a child that is a closure: no process, no device, no clock. A child ended at its deadline: suspended has a row of each pause the Runtime holds, the eight lists the report alone gives are named and empty, the answer is neither incomplete nor warns, and the pauses were asked in a request of their own without candidate rows (t1). A whole report in time: the answer of before, member for member, a pair a changed package lifts under lift alone; a pause the report does not know is a row after its rows (t2). The Runtime's refusal of the pauses, and a deadline that came first: suspended_incomplete and incomplete, with the refusal or call_budget_exhausted naming suspended; its refusal of the candidate rows leaves the pauses there and only not_run is gone (t3). No Runtime reached and an unknown instance: the child is ended and reaped before the failure is answered, the failure its own; a child that could not be ended is said beside it (t4). A manifest that declares runtime-client 44, none or no JSON: the pauses are not asked for, a whole report answers as before, and without one suspended is incomplete with the reason as the warning (t5). A report in part: the lists it left out are named, the answer complete; the Runtime's list cut at its 256: suspended_total and suspended_incomplete, unless a whole report lists them (t6). Red without it: every one.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t1_a_late_child_leaves_the_runtimes_rows_and_names_the_lists_it_left_out",
+    "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t2_a_child_in_time_answers_what_it_answered_before",
+    "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t3_what_the_runtime_did_not_answer_is_what_is_incomplete",
+    "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t4_a_diagnosis_that_fails_leaves_no_child_running",
+    "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t5_an_older_runtime_is_not_asked_and_the_child_decides_as_before",
+    "actingcommand-lab-ops::lib::gate_diagnose_core::diagnose_core_t6_a_report_in_part_names_its_lists_and_a_list_past_the_bound_its_total",
+]
+incident = ["2027-01-02 every diagnosis incomplete"]

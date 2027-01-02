@@ -230,10 +230,11 @@ not register. Every QueryEvents page of a diagnosis (the errors page, the failur
 listing, the runs' status, the dispatch intents and relayed terminals) asks for no run
 recovery (`without_run_recovery`, [global-ledger-query.md](global-ledger-query.md)): no part
 of a diagnosis reads the groups. Every section reads only before the call's deadline (MCP's
-call budget less the second it keeps back, the CLI's 24 s), in this order: the errors page,
+call budget less the second it keeps back, the CLI's 24 s), in this order: who is paused (below,
+since 0.12.205), the errors page,
 `failures_grouped`, `not_run`, then the listing, `runs` and `runs_grouped`, so that the
 listing, the read that grows with the window, cannot leave the others unread. A section the
-deadline cut, or whose read failed, answers `<section>_incomplete: true` (`runs`,
+deadline cut, or whose read failed, answers `<section>_incomplete: true` (`suspended`, `runs`,
 `errors_page`, `runs_grouped`, `failures_grouped`; an errors page not read has no rows) with
 the warning `call_budget_exhausted` naming it (`member`) or the read's failure, and the
 diagnosis answers the other sections and is `incomplete`; `not_run` not read is absent, with
@@ -243,6 +244,35 @@ its pages, but a read under way at the deadline can still send more than the pag
 each page ending at the client's own socket timeout: the listing, the first page of each
 listing type it has not read yet (at most four); or one run's status read, its Runtime
 restart pages (up to four) and its lease pages (up to two).
+
+**Who is paused** (since 0.12.205). A diagnosis's `suspended` is read of the running Runtime:
+`ScheduleExplanation` with `with_paused_tasks` and no candidate rows, a request apart from
+`not_run`'s, whose answer grows with the rules and is refused whole past one frame. The `actingd
+suspended` child still runs beside it and only adds the detail ([policy-suspension.md](policy-suspension.md),
+"What a client reads" and "`actingd suspended`").
+- With its whole report the answer is what it was: each pause is the report's row, a pair a changed
+  package lifts is under `lift` alone, and a pause the Runtime holds that the report does not list,
+  one that came after the report's read, is a row after them.
+- Without it, each pause is a row of what the Runtime keeps, its members where the report's row has
+  them: `task_id`, `instance_id` (the alias), `failure` with its `code` alone, `pause_cause`, `paused`
+  with `decision_id` and `observed_at_unix_ms`, and `in_catalog`. Such a row has no `step`, `package`,
+  `frames` or `lifts_when`, and a pair a changed package lifts is among them: the Runtime measures
+  no package.
+- A report that did not come (`suspended_report` says why), or not whole, answers
+  `suspended_detail_incomplete: true` and `suspended_detail_missing`, the names of the lists it left
+  out: `packs`, `remedies`, `reruns`, `lift`, `repeating`, `report_warnings`, `clock_slots`, `held`. An
+  empty list named there was not read; it does not say there is none. `[]` says that only parts of
+  rows were left out (a run's `step` and `frames`, the daemon's start; `report_warnings` has
+  `ledger_read_incomplete`). **Neither makes the diagnosis `incomplete`**, which its sections and its
+  warnings alone decide: what the Runtime did not answer.
+- The Runtime's list ends at 256 pauses: where it holds more and no whole report lists them,
+  `suspended_total` counts them all and `suspended_incomplete` is `true`.
+- A Runtime whose manifest in the program root does not declare `runtime-client` 45 is not asked. Its
+  rows are the report's alone, and without a whole report `suspended_incomplete` and `incomplete` are
+  `true`, with why it was not asked as the warning (`runtime_operation_unsupported`, or why its
+  revisions could not be learnt).
+- A diagnosis that fails before it reads the report (no Runtime reached, no such instance) ends the
+  child first and waits until it has ended.
 
 `list_contained_runs` (Workflow #389 MCP-3) pages the same listing for the Lab's `runs`
 and MCP `ac_runs`: the runs first recorded in a window, on one instance or all, newest

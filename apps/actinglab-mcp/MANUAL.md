@@ -445,6 +445,13 @@ naming this file.
   press failed at the device; the lease, the takeover or a capture was lost before the pause could be
   judged; or the Runtime gave no answer. `realtime.judgement` is then that one's, `realtime_outcome`
   its outcome where it fell short too.
+- `ac_diagnose` answers who is paused from the running Runtime (since 0.12.205): `suspended`, a row
+  for each pause. A local report adds its detail (why each pause still stands, and the lists `packs`,
+  `remedies`, `reruns`, `lift`, `repeating`, `report_warnings`, `clock_slots` and `held`); when it did
+  not come in time, `suspended_detail_incomplete` is `true` and `suspended_detail_missing` names the
+  lists it left out: an empty list named there was not read. Judge whether the answer is whole by
+  `incomplete` alone, which says that the Runtime did not answer something; `suspended_incomplete`
+  says that who is paused is not all known.
 - `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
   holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
   `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
