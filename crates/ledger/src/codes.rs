@@ -181,6 +181,14 @@ actingcommand_contract::outcome_codes! {
         /// `ledger_sequence` on were reclaimed, so one missing among them is not told from a lost one.
         /// Said once a pass; nothing stops for it.
         LedgerReclaimedUnreadable => "ledger_reclaimed_unreadable": warning / none,
+        /// Workflow #285 R4 (since 0.12.206): a database written anew without reclaimed records is not
+        /// the same in everything else: the first check (`name`) it did not pass, and of how many
+        /// (`count`). It is no database to use.
+        LedgerReclaimBuildMismatch => "ledger_reclaim_build_mismatch": error / none,
+        /// Workflow #285 R4 (since 0.12.206): a reclaim plan is not as it was written, was judged by
+        /// other rules, or is not of this ledger: the member of `plan.json` (`field`). Nothing was
+        /// written by it.
+        LedgerReclaimPlanMismatch => "ledger_reclaim_plan_mismatch": error / none,
         LedgerRecordMismatch => "ledger_record_mismatch": error / none,
         LedgerRecordMissing => "ledger_record_missing": error / none,
         LedgerRecordRejected => "ledger_record_rejected": error / none,
@@ -561,6 +569,10 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #285 R1: judging which records a reclaim would let go, on a stopped ledger or a
         /// marked copy of one.
         LedgerReclaimPlan => "ledger_reclaim_plan",
+        /// Workflow #285 R4: writing a new database without the records an approved plan lets go.
+        LedgerReclaimBuild => "ledger_reclaim_build",
+        /// Workflow #285 R4: comparing a database written anew with the one it was made from.
+        LedgerReclaimCompare => "ledger_reclaim_compare",
         /// Workflow #285 (since 0.12.206): where a time stands among the ledger's records, or where a
         /// run's records lie, by point reads on a read-only connection.
         LedgerPointRead => "ledger_point_read",

@@ -4,31 +4,36 @@
 //! owner, and `plan.bits`, one bit for every sequence. Nothing in them names a path or the time the
 //! plan was made, so the same ledger and the same request give the same bytes.
 
-use super::{LedgerReclaimCutoffs, LedgerReclaimHold, WRITE};
+use super::{BUILD, LedgerReclaimCutoffs, LedgerReclaimHold, WRITE};
 use crate::codes::LedgerCode;
 use crate::global::retention::{DAY_MS, local_date};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use crate::local_time::machine_local_offset_ms;
-use actingcommand_contract::EventType;
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::retention_class::RetentionClass;
+use actingcommand_contract::{EventType, LedgerHeld};
 use actingcommand_runtime_database::digest;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
-use std::fs::OpenOptions;
-use std::io::Write as _;
+use std::fs::{File, OpenOptions};
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 
 /// The schema of `plan.json`.
 pub const LEDGER_RECLAIM_PLAN_SCHEMA: &str = "actingcommand.ledger-reclaim-plan.v1";
 /// The rules the plan was judged by: another number when a rule is added, dropped or read otherwise.
-pub(super) const RULE_VERSION: u32 = 1;
+/// 2: the place a look-back ends at steps back behind a stretch of a clock that was reset, and the
+/// holds are the ones the Runtime keeps.
+pub(super) const RULE_VERSION: u32 = 2;
+/// The longest `plan.json` that is read: its parts are the event types, the rules and the holds.
+const MAX_PLAN_BYTES: u64 = 16 * 1024 * 1024;
 const PLAN_FILE: &str = "plan.json";
 const PAGE_FILE: &str = "plan.md";
 const BITS_FILE: &str = "plan.bits";
 
 /// How many records, and the bytes of their canonical records: without their other columns and
 /// without their part of the indexes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimAmount {
     pub records: u64,
     pub bytes: u64,
@@ -50,7 +55,7 @@ impl LedgerReclaimAmount {
 
 /// What an event type is to the reclaim. It goes by the class of the type alone, never by the
 /// severity: a failed task's record is a summary at Warning and above too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerReclaimClass {
     /// Single frames, repeated observations and performance samples.
@@ -80,13 +85,14 @@ impl LedgerReclaimClass {
 
 /// Why a record of a class that may go stays. A record counts once, under the first of these that
 /// holds, in this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerReclaimRule {
     /// Its look-back has not passed, or has not begun: its run is not settled.
     WithinLookBack,
-    /// By the time it names its look-back has passed, but a record within it stands before it, or
-    /// before the end of its run: a clock was set back in between, or had been ahead.
+    /// By the time it names its look-back has passed, but a record of a later time stands before it, or
+    /// before the end of its run, than its look-back or any record before that look-back has: a clock
+    /// was set back in between, or had been ahead.
     TimeOutOfOrder,
     /// It is at or after the start line.
     AfterStartLine,
@@ -136,7 +142,7 @@ impl LedgerReclaimRule {
 
 /// Why a run did not finish what it began. It counts once, under the first of these that holds, in
 /// this order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerReclaimUnfinished {
     /// A press of a step without an end: no later record completes the effect of its step or
@@ -148,6 +154,11 @@ pub enum LedgerReclaimUnfinished {
     OpenIntent,
     /// It had begun a step when its Runtime ended: it has no terminal, or the one a start writes.
     Cut,
+    /// A press of a step without an end, as the first, but of each such press the run recorded the
+    /// input it made, before its next press: a list scrolled to its end without the thing looked for,
+    /// say, which ends the run and not the step. No effect is in doubt; they are counted apart, so that
+    /// it is seen how much is kept for them.
+    MadeEffect,
 }
 
 impl LedgerReclaimUnfinished {
@@ -158,12 +169,13 @@ impl LedgerReclaimUnfinished {
             Self::OpenDispatch => "派发没记完",
             Self::OpenIntent => "意图还开着",
             Self::Cut => "做到一半被切断",
+            Self::MadeEffect => "都点到了、那一步没做完",
         }
     }
 }
 
 /// Why it could not be judged whether a record may go. It stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerReclaimUndecided {
     TypeUnknown,
@@ -177,7 +189,7 @@ pub enum LedgerReclaimUndecided {
 }
 
 /// The records of an event type on one side of Warning.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimKind {
     pub event_type: String,
     pub class: LedgerReclaimClass,
@@ -188,7 +200,7 @@ pub struct LedgerReclaimKind {
 }
 
 /// What one rule keeps of one class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimKept {
     pub class: LedgerReclaimClass,
     pub rule: LedgerReclaimRule,
@@ -196,7 +208,7 @@ pub struct LedgerReclaimKept {
 }
 
 /// The runs [`LedgerReclaimRule::UnfinishedRun`] keeps records of for one cause, and those records.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimUnfinishedRuns {
     pub cause: LedgerReclaimUnfinished,
     pub runs: u64,
@@ -204,18 +216,20 @@ pub struct LedgerReclaimUnfinishedRuns {
 }
 
 /// What stays of one class because it could not be judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimUnjudged {
     pub class: LedgerReclaimClass,
     pub cause: LedgerReclaimUndecided,
     pub kept: LedgerReclaimAmount,
 }
 
-/// The cutoffs by the ledger's order: of each, the sequence of the first record of that time or a
-/// later one, one past the head where there is none. From it on nothing has outlived that look-back,
-/// whatever time it names. In a ledger whose clock was never set back these are the cutoffs themselves;
-/// a record of a clock that ran ahead pulls them towards the ledger's beginning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// The cutoffs by the ledger's order: of each, the sequence after the record of the latest time before
+/// it, of those that stand before the first record of that time or a later one; that first one itself
+/// where none stands before it, and one past the head where there is none of that time. From it on
+/// nothing has outlived that look-back, whatever time it names. In a ledger whose clock was never set
+/// back these are the cutoffs themselves; a record of a clock that ran ahead pulls them towards the
+/// ledger's beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimLines {
     pub observations_before_sequence: u64,
     pub steps_before_sequence: u64,
@@ -225,7 +239,7 @@ pub struct LedgerReclaimLines {
 /// The start line: every record from `sequence` on stays, because the next start still reads back to
 /// it. `sequence` is the least of the four; it is 1, and nothing goes, where one of them is not known,
 /// the frame index does not cover every record or a dump waits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimStartLine {
     pub sequence: u64,
     /// The first record of the owner epochs a start still settles.
@@ -244,7 +258,7 @@ pub struct LedgerReclaimStartLine {
 }
 
 /// The names the plan was given of the stored files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimFileCounts {
     /// All of them, whatever they name.
     pub listed: u64,
@@ -257,7 +271,7 @@ pub struct LedgerReclaimFileCounts {
 
 /// `plan.bits`: the bit of sequence `n` is bit `(n - 1) % 8`, the lowest first, of byte
 /// `(n - 1) / 8`; it is set where the record would go.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerReclaimBits {
     pub sequences: u64,
     pub byte_count: u64,
@@ -265,7 +279,8 @@ pub struct LedgerReclaimBits {
 }
 
 /// The plan. Its records are judged at one head; nothing was changed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LedgerReclaimPlan {
     pub rule_version: u32,
     pub head_sequence: u64,
@@ -299,7 +314,58 @@ struct PlanFile<'a> {
     plan: &'a LedgerReclaimPlan,
 }
 
+/// The same file, read back.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredPlanFile {
+    schema: String,
+    plan_sha256: String,
+    plan: LedgerReclaimPlan,
+}
+
 impl LedgerReclaimPlan {
+    /// The plan in the folder it was written to, with the digest that names it. Every part of it is
+    /// checked against that digest, and the bits against the plan; `ledger_reclaim_plan_mismatch` names
+    /// the member that is not as it was written, or `/plan/rule_version`: this build judges by other
+    /// rules.
+    pub fn read(folder: &Path) -> GlobalLedgerResult<(String, Self)> {
+        const SCHEMA: &str = "/schema";
+        const SHA256: &str = "/plan_sha256";
+        const BITS: &str = "/plan/bits";
+        let bytes = read_whole(&folder.join(PLAN_FILE), MAX_PLAN_BYTES, SCHEMA)?;
+        let stored: StoredPlanFile = serde_json::from_slice(&bytes)
+            .map_err(|error| mismatch(SCHEMA).with_detail(error.to_string()))?;
+        if stored.schema != LEDGER_RECLAIM_PLAN_SCHEMA {
+            return Err(mismatch(SCHEMA));
+        }
+        let mut plan = stored.plan;
+        let compact = serde_json::to_vec(&plan)
+            .map_err(|error| mismatch(SHA256).with_detail(error.to_string()))?;
+        if digest(&compact) != stored.plan_sha256 {
+            return Err(mismatch(SHA256));
+        }
+        if plan.rule_version != RULE_VERSION {
+            return Err(mismatch("/plan/rule_version"));
+        }
+        let whole = plan.head_sequence.div_ceil(8);
+        if (plan.bits.sequences, plan.bits.byte_count) != (plan.head_sequence, whole) {
+            return Err(mismatch(BITS));
+        }
+        let bits = read_whole(&folder.join(BITS_FILE), whole, BITS)?;
+        let set = bits
+            .iter()
+            .map(|byte| u64::from(byte.count_ones()))
+            .sum::<u64>();
+        if bits.len() as u64 != whole
+            || digest(&bits) != plan.bits.sha256
+            || set != plan.remove.records
+        {
+            return Err(mismatch(BITS));
+        }
+        plan.removed = bits;
+        Ok((stored.plan_sha256, plan))
+    }
+
     /// Whether the record at `sequence` would go.
     pub fn removes(&self, sequence: u64) -> bool {
         sequence
@@ -413,13 +479,29 @@ impl LedgerReclaimPlan {
         } else {
             let _ = writeln!(page, "特意标了留的：{} 处。", self.holds.len());
             for hold in &self.holds {
-                let _ = writeln!(
-                    page,
-                    "- {}：第 {} 条到第 {} 条",
-                    hold.name,
-                    grouped(hold.from_sequence),
-                    grouped(hold.through_sequence),
-                );
+                let name = hold.name.as_deref().unwrap_or("读不全的一处，按能读出的留");
+                let _ = match &hold.held {
+                    LedgerHeld::Run { .. } => writeln!(page, "- {name}：一次任务"),
+                    LedgerHeld::Range {
+                        instance_id,
+                        from_sequence,
+                        to_sequence,
+                        from_unix_ms,
+                        to_unix_ms,
+                    } => writeln!(
+                        page,
+                        "- {name}：{}从 {} 到 {}，第 {} 条到第 {} 条",
+                        if instance_id.is_some() {
+                            "一个应用，"
+                        } else {
+                            ""
+                        },
+                        local_time(*from_unix_ms),
+                        local_time(*to_unix_ms),
+                        grouped(*from_sequence),
+                        grouped(*to_sequence),
+                    ),
+                };
             }
         }
         let _ = write!(
@@ -459,6 +541,34 @@ impl LedgerReclaimPlan {
             LedgerReclaimAmount::sum(kinds().map(|kind| kind.remove)),
         )
     }
+}
+
+/// `ledger_reclaim_plan_mismatch`: the member of `plan.json` at the pointer `member` is not as it was
+/// written, or not what the ledger has.
+pub(super) fn mismatch(member: &'static str) -> GlobalLedgerError {
+    GlobalLedgerError::request(
+        LedgerCode::LedgerReclaimPlanMismatch.code(),
+        BUILD.location(),
+    )
+    .with_outcome(
+        Outcome::new(LedgerCode::LedgerReclaimPlanMismatch)
+            .operation(BUILD)
+            .field(member),
+    )
+}
+
+/// A whole file of at most `limit` bytes; a longer one is a [`mismatch`] of `member`.
+fn read_whole(path: &Path, limit: u64, member: &'static str) -> GlobalLedgerResult<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(limit.saturating_add(1)).read_to_end(&mut bytes))
+        .map_err(|error| {
+            GlobalLedgerError::io(LedgerCode::LedgerIo.code(), BUILD.location(), &error)
+        })?;
+    if bytes.len() as u64 > limit {
+        return Err(mismatch(member));
+    }
+    Ok(bytes)
 }
 
 /// A file that is not there yet, whole on the disk.

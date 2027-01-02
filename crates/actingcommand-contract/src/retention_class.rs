@@ -45,7 +45,8 @@
 //! - Every record of a run that did not finish what it began: a press whose step has no end, a dispatch
 //!   or an intent that is still open, or a run that was cut after it began a step. What was done in it
 //!   is told nowhere else. `task.step_started` and `task.step_finished` say so themselves, so a run is
-//!   judged before any of its records is removed.
+//!   judged before any of its records is removed. (A run whose Runtime ended somebody else's program
+//!   itself is none of them: the terminal it then wrote says what became of it.)
 
 use crate::EventType;
 
