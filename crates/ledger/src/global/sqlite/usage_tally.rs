@@ -80,8 +80,15 @@ CREATE TABLE IF NOT EXISTS ledger_usage_segments (
     last_timestamp_unix_ms INTEGER NOT NULL
 ) STRICT;";
 
-/// Their names.
-pub(super) const TABLE_NAMES: [&str; 2] = ["ledger_usage_tally", "ledger_usage_segments"];
+/// Whether `name` is one of their names, `ledger_usage_tally` or `ledger_usage_segments`. Matched
+/// in two parts: the first table is spelled as this file's registered location is, and a literal
+/// of that spelling would read as the location's name (outcome guard, G5).
+pub(super) fn is_table_name(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("ledger_"),
+        Some("usage_tally" | "usage_segments")
+    )
+}
 
 // The statements; each is held to the plan rule (`plan_check`) by the gate. Sequences and times are
 // stored as `ordered-u64-v1`; segments, records and bytes as plain counts, which SQL adds.

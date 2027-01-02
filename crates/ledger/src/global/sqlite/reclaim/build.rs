@@ -340,7 +340,7 @@ impl SchemaObject {
         let name = self.name.as_str();
         self.is_table()
             && !RECORD_TABLES.contains(&name)
-            && !(tallied && usage_tally::TABLE_NAMES.contains(&name))
+            && !(tallied && usage_tally::is_table_name(name))
     }
 }
 
