@@ -365,7 +365,9 @@ presses on one frame are both made. Never send again what was not answered.
   finger, its input recorded as not performed.
 - *The session.* Another work's failure can close the device's session under a control. The press
   after it confirms the device and opens the touch again by itself, which takes as long as a takeover.
-  While the session is there, nobody asks again whether it is the same device.
+  While the session is there, nobody asks again whether it is the same device. A phone's capture that such
+  a failure leaves failed is nothing to this control; an emulator has one backend for capture and touch,
+  and where that failed its check the device is given back (`live_view_control_unavailable`).
 - *Renewal.* A press renews the grant as a gesture on a current picture does. One the Runtime refuses for
   what it knows beforehand does not; one refused only just before the finger has renewed it already.
 

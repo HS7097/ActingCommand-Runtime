@@ -28,7 +28,8 @@
 //   session open.
 // - s6_v7: once the session that read the screen is gone, whoever closed it, the next press confirms the
 //   device and reads the screen again; turned meanwhile, it is not pressed on, unless the window shows
-//   the turn; with somebody at the device it is not waited for.
+//   the turn; with somebody at the device it is not waited for. A capture that another work's look left
+//   failed takes neither this control nor its takeover away, and does a takeover on pictures.
 // - s6_v8: an emulator that is another one by then is given back. Another window's check under way is
 //   waited for by asking again, at the takeover and at a press.
 // - s6_v9: presence renews the grant as long as it may and no longer, a press counts it anew, and with a
@@ -1130,6 +1131,17 @@ fn s6_v7_once_its_session_is_gone_a_press_asks_for_the_screen_again() {
         pressed(&video.press(control_id, &frame, TAP));
         assert_eq!(video.uses(), after, "{failed_look}: and only once");
     }
+    // That look had opened the capture anew, which failed its check with it. To a control on the video
+    // that is nothing, now or at its takeover; one on pictures is not given.
+    assert!(matches!(
+        answer(&video.call(Control::Release { control_id })),
+        Answer::Released { .. }
+    ));
+    assert_refused(
+        &video.call(Control::TakeOver {}),
+        "live_view_control_unavailable",
+    );
+    let control_id = video.take();
 
     // The phone was turned while nobody could read it.
     video

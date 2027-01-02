@@ -725,6 +725,10 @@ impl HostShared {
                 }
             }
         }
+        // A control on the video takes no picture of the device: a capture that failed its check, as
+        // another work's look can leave it under the control, says nothing of the touch. An
+        // emulator's pair has one check for both, which counts for either kind.
+        let pictures = !control.on_video();
         for (member, _) in members {
             if self.resource_fenced(member)?
                 || self.instance_lent(member)?
@@ -733,7 +737,7 @@ impl HostShared {
                 || self.resume_reconnect_deferred(member)?
                 || !self.performance_released(member)?
                 || self
-                    .recovery_entry_unavailable(member, true, true)?
+                    .recovery_entry_unavailable(member, pictures, true)?
                     .is_some()
             {
                 return Ok(false);
