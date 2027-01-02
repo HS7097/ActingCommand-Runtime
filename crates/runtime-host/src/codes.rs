@@ -3352,9 +3352,10 @@ actingcommand_contract::outcome_locations! {
         WaitLabArrival => "wait_lab_arrival",
         WithholdPolicyInstanceAvailability => "withhold_policy_instance_availability",
         WriteCatalogState => "write_catalog_state",
-        /// Workflow #285 R4: writing build.json beside a ledger database written anew, the last thing
-        /// that is written of it, once it passed every check.
-        WriteLedgerReclaimBuild => "write_ledger_reclaim_build",
+        /// Workflow #285 R4: writing one of the two small files beside a ledger database written anew,
+        /// written.json once it was written to its end or build.json once it passed every check. Writing
+        /// the database itself is `ledger_reclaim_build`.
+        WriteLedgerReclaimBuildRecord => "write_ledger_reclaim_build_record",
         /// Workflow #285 R4: writing which ledger records this Runtime read, for a rehearsal that asks
         /// for it (`ledger_observer.start_read_log_path`), at the end of the start and of the close.
         WriteLedgerStartReads => "write_ledger_start_reads",

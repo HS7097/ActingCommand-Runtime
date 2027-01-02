@@ -180,7 +180,7 @@ actingcommand_contract::outcome_codes! {
         /// background check cannot trust the row that says which of the `count` records from
         /// `ledger_sequence` on were reclaimed, so one missing among them is not told from a lost one.
         /// Said once a pass; nothing stops for it.
-        LedgerReclaimedUnreadable => "ledger_reclaimed_unreadable": warning / none,
+        LedgerReclaimedSegmentUnreadable => "ledger_reclaimed_segment_unreadable": warning / none,
         /// Workflow #285 R4 (since 0.12.206): a database written anew without reclaimed records is not
         /// the same in everything else: the first check (`name`) it did not pass, and of how many
         /// (`count`). It is no database to use.

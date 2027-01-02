@@ -1303,7 +1303,7 @@
     },
     "name": {
       "type": "name",
-      "description": "The name of an entry under a folder; or, for ledger-maintenance reclaim-build, of a check a new database did not pass."
+      "description": "The name of an entry under a folder; or, for ledger-maintenance reclaim-build, of a check a new database did not pass; or, on the ledger_hold codes, of a ledger hold."
     },
     "fate": {
       "type": "vocab:fate",

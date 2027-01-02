@@ -2069,7 +2069,8 @@ because its look-back is over, or was never recorded.
   stopped after a part, and what is left is still there and may be taken out later. `records`: how many
   of the class were taken out up to now, in all rounds and whatever the state; while it is `marked` it
   can be 0. `at_unix_ms`: when this was last written. `unread_code`: the code of why it is not known of a
-  class that is not in `classes`. A run without `reclaimed` lost nothing so.
+  class that is not in `classes`. Nothing was reclaimed of a run without `reclaimed`: what it lacks
+  was never recorded.
 - `ReclaimedRuns {runs}` (general, read, recording nothing, on the UI list): 1 to 100 run ids, each once. It
   answers `reclaimed_runs_read {view}`: `runs`, each `{run_id, reclaimed}`, of those alone that have it, in
   their order. Ask it after the run was read: nothing taken out meanwhile goes unsaid. It is answered
