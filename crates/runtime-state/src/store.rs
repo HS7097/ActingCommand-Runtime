@@ -538,6 +538,18 @@ impl RuntimeStateStore {
         Ok(store)
     }
 
+    /// Since 0.12.205: the typed state view of an already opened shared database for a reader of
+    /// single rows beside the Runtime (`actingd suspended`). Nothing is validated here:
+    /// [`Self::from_database`] reads every row of every State table, and the planning signals'
+    /// projection grows with the ledger's history. Each document and projection entry is validated
+    /// when it is read, as on any view.
+    pub fn reading_rows(database: Arc<RuntimeDatabase>) -> Self {
+        Self {
+            release_blobs: database.root().join(RUNTIME_RELEASE_BLOB_DIRECTORY),
+            database,
+        }
+    }
+
     pub fn database_path(&self) -> &Path {
         self.database.database_path()
     }

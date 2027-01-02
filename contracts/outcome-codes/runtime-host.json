@@ -20494,12 +20494,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
-      "status": "active",
+      "review": "pending",
+      "status": "retired",
       "since": "0.12.0",
-      "description": "The read-only suspension report (actingd suspended) could not read the state root's ledger to its end and gave no report. This does not say whether any task is suspended, nor that the ledger is damaged.",
-      "common_causes": "The state root still has its ledger in the old segment format. The report does not check stored material there, so its read stops at the first record that refers to a stored file, such as a frame, for which the ledger records no deletion, even when the ledger and the files are sound. A record of an event schema this build does not read, a damaged record or tail and a segment read short give the same code. A ledger in the SQLite database never gives it. A second check, for a run whose rows were not read, is an internal guard: the report leaves the fields of such a run empty before it could fail.",
-      "handling": "Do not conclude from this code that the ledger is damaged; a complete copy of the state root or a longer deadline gives the same answer. Check first that the configuration given to the report names the intended state root. If it does, the report cannot be given while that ledger is in segment format, and this build does not start on it either: import the ledger into SQLite with actingd ledger-maintenance (backup first, then import with that backup), then run the report again. If you suspect damage, run actingd ledger-maintenance verify, which reads the segments without the material: migration_source_incomplete means they are not whole. Each ledger-maintenance run writes its own owner records to the state root. Do not edit or remove the segment files."
+      "retired_in": "0.12.205",
+      "description": "Retired in 0.12.205. The read-only suspension report (actingd suspended) could not read the state root's ledger to its end and gave no report. This does not say whether any task is suspended, nor that the ledger is damaged.",
+      "common_causes": "The state root still had its ledger in the old segment format. The report no longer reads that format: such a root answers suspended_ledger_unavailable. A ledger in the SQLite database never gave this code.",
+      "handling": "None in 0.12.205 and later: the code is no longer emitted. For an older outcome do not conclude that the ledger is damaged: check that the configuration named the intended state root, and import a ledger in segment format into SQLite with actingd ledger-maintenance (backup first, then import with that backup)."
     },
     "suspended_ledger_unavailable": {
       "category": "error",
@@ -20515,11 +20516,11 @@
         "request_id": "optional",
         "state_root": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The suspension reporter could not access the state directory or read the ledger evidence it needed.",
-      "common_causes": "The state root is not a directory, or a ledger selection, query or range read returned an error.",
+      "common_causes": "The state root is not a directory, its database does not open, its ledger is still in the old segment format, or a read of its ledger or State rows returned an error.",
       "handling": "Verify state_root and inspect any linked ledger failure. Restore readable evidence before interpreting missing suspension records."
     },
     "synthetic_request_invalid": {

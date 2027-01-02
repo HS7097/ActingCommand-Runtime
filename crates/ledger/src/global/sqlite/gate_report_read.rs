@@ -120,6 +120,10 @@ fn report_read_a_every_statement_is_an_index_read_without_a_sort() {
         ),
         (TASK_DISPATCHES.to_owned(), "ledger_run_facts_key"),
         (run_records, "ledger_links_run"),
+        (
+            newest_run_statement(),
+            "SEARCH l USING INDEX ledger_links_run (run_id=? AND sequence>? AND sequence<?)",
+        ),
     ] {
         let check = check_plan(&statement);
         assert!(check.violations.is_empty(), "{statement}: {check:?}");
@@ -169,7 +173,7 @@ fn report_read_b_a_deadline_inside_a_statement_keeps_the_pages_before_it() {
             "the look at which the deadline passed is the last one"
         );
         assert!(
-            intents.starts_with(&read) && read.len() % PAGE_ROWS == 0,
+            intents.starts_with(&read) && read.len().is_multiple_of(PAGE_ROWS),
             "{ahead} of {looks}: whole pages, newest first: {read:?}"
         );
         assert!(
@@ -263,11 +267,19 @@ fn reads_behind(history: u64) -> (u64, usize) {
         RUNS
     );
     let run_id = *walked[0].links().run_id().expect("the newest run");
+    let run = LedgerReportLink::Run(run_id);
     let terminal = reader
-        .run_records(run_id, &[EventType::TaskCompleted], (intents[0], head))
+        .linked_records(run, &[EventType::TaskCompleted], (intents[0], head))
         .expect("the run's records")
         .expect("read whole");
     assert_eq!(terminal.len(), 1, "{terminal:?}");
+    assert_eq!(
+        reader
+            .newest_run_record(run_id, EventType::TaskCompleted, (0, head))
+            .expect("the run's newest terminal")
+            .expect("read whole"),
+        terminal.first().cloned()
+    );
     let read = (counter.vm_steps(), counter.sequences_read().events.len());
     drop(counter);
     drop(clock);

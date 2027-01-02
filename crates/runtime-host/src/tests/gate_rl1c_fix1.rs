@@ -4,19 +4,23 @@
 // `rd-1027/v01220-review/rl1c.md` H1 and M1): `actingd suspended`'s report.
 //
 // - H1: the report's ledger read is bounded. On a large fake ledger (LN-1's synthetic ledger) a
-//   report whose budget holds fewer records than the ledger's records of the types it selects
-//   answers, incomplete: no rows and the warning `ledger_read_incomplete`; it never holds the
-//   whole ledger. The same report without that bound answers complete. No clock is read: the
-//   bound is the budget's most records.
+//   report whose deadline has passed answers, incomplete: every table `null` and named, and the
+//   warning `ledger_read_incomplete`. The same report without a deadline answers complete, and
+//   returns (since 0.12.205) far fewer rows than the ledger holds. No clock is read: the deadline
+//   is the fake read clock's.
 // - M1: in composer mode a game whose `schedule.json` the composition refuses is a warning
 //   `<code>:<game>:sha256:<hex>` of the report, the refused file by its sha256, which says why
 //   that game has no rows.
 
 use super::gate_372k2::{slot_sources, slot_task};
 use super::gate_rl1b::{GAME_A, SERVER_A, bundle, schedule_a, write_json};
+use super::gate_rl1c_fix2::assert_nothing_read;
 use super::*;
 use crate::SuspendedReadBudget;
-use actingcommand_ledger::{SyntheticInstance, SyntheticLedgerSpec, write_synthetic_ledger};
+use actingcommand_ledger::{
+    LedgerReadClock, SyntheticInstance, SyntheticLedgerSpec, ThreadStatementRecorder,
+    write_synthetic_ledger,
+};
 use actingcommand_runtime_database::RuntimeDatabase;
 use serde_json::{Value, json};
 
@@ -32,12 +36,10 @@ fn warnings(report: &Value) -> Vec<String> {
         .collect()
 }
 
-/// H1 (work order item 1): a report on a large fake ledger whose budget holds fewer records than
-/// its read must hold answers incomplete within that budget, with no rows and the warning
-/// `ledger_read_incomplete`; the budget is far below the ledger's records, so the report never
-/// holds them all. Without that bound the same report answers complete. RL-1c fix 2 (#411 M2)
-/// adapts the budget: the read no longer holds the fake ledger's `runtime.fact_recorded` rows,
-/// so half of them is no longer below what it holds; one record is (the read holds the head row).
+/// H1 (work order item 1): a report on a large fake ledger whose deadline has passed answers
+/// incomplete, with every table `null` and named and the warning `ledger_read_incomplete`. Without
+/// that bound the same report answers complete; its statements return together fewer rows than a
+/// hundredth of the ledger's records, so it never holds them all.
 #[test]
 fn rl1c_fix1_the_suspended_report_answers_incomplete_within_its_budget() {
     let root = TempDir::new().expect("the state root");
@@ -57,11 +59,6 @@ fn rl1c_fix1_the_suspended_report_answers_incomplete_within_its_budget() {
         )
         .expect("the synthetic ledger")
     };
-    let max_events = 1_usize;
-    assert!(
-        (max_events as u64) * 10 < generated.records,
-        "the budget is far below the ledger's records: {generated:?}"
-    );
 
     let host = config(&root);
     let sources = slot_sources(1, &[slot_task(&[600], 1)], None);
@@ -71,33 +68,25 @@ fn rl1c_fix1_the_suspended_report_answers_incomplete_within_its_budget() {
         host: &host,
         catalog: &sources,
     };
+    let clock = LedgerReadClock::arm(0);
     let bounded = crate::suspension_report_within(
         &request,
-        SuspendedReadBudget {
-            max_events,
-            ..SuspendedReadBudget::until(None)
-        },
+        SuspendedReadBudget::until(Some(clock.deadline())),
     )
     .unwrap_or_else(|error| panic!("the bounded report answers: {error}"));
-    assert_eq!(
-        warnings(&bounded).last().map(String::as_str),
-        Some("ledger_read_incomplete"),
-        "{bounded:#}"
-    );
-    for list in [
-        "suspended",
-        "lifted",
-        "repeating",
-        "clock_slots",
-        "packs",
-        "remedies",
-    ] {
-        assert_eq!(bounded[list], json!([]), "{list}: {bounded:#}");
-    }
-    assert_eq!(bounded["through_sequence"], Value::Null, "{bounded:#}");
+    drop(clock);
+    assert_nothing_read(&bounded);
 
+    let recorder = ThreadStatementRecorder::start();
     let whole = crate::suspension_report_within(&request, SuspendedReadBudget::until(None))
         .unwrap_or_else(|error| panic!("the unbounded report answers: {error}"));
+    let rows = recorder.take().iter().map(|run| run.rows).sum::<u64>();
+    drop(recorder);
+    assert!(
+        rows * 100 < generated.records,
+        "the report read {rows} rows of a ledger of {} records",
+        generated.records
+    );
     assert!(
         !warnings(&whole).contains(&"ledger_read_incomplete".to_owned()),
         "{whole:#}"

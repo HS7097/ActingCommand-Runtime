@@ -3,7 +3,7 @@
 // ROUT-L RL-1c follow-up (#411 6444982862 L1; 0.12 wave 1 slice W1-9, fix round 1, review
 // rd-1028/review-w1-9.md L1): the read of one run a report shows, under a deadline, stops wherever
 // the deadline passes, in the middle of its pages included, and nothing of that run is kept: a run
-// is read whole or not at all. Since 0.12.205 that read is `LedgerReportReader::run_records`, by
+// is read whole or not at all. Since 0.12.205 that read is `LedgerReportReader::linked_records`, by
 // the run's link index (until then a range read of every row between the run's dispatch and its
 // settlement, `GlobalLedger::open_range_within`): it reads no record of another run.
 //
@@ -14,9 +14,8 @@
 
 use super::missing_material::formal_root;
 use super::*;
-use crate::global::{DEFAULT_REPORT_CHECK_VM_STEPS, LedgerReportReader};
+use crate::global::{DEFAULT_REPORT_CHECK_VM_STEPS, LedgerReportLink, LedgerReportReader};
 use crate::{LedgerReadClock, LedgerReadCounter};
-use actingcommand_contract::RunId;
 use std::collections::BTreeSet;
 
 /// The records of each of the two runs, which the ledger holds in turn: several of the tests'
@@ -56,14 +55,14 @@ fn rl1c_follow_l1_a_runs_read_its_deadline_stops_anywhere_keeps_none_of_the_run(
     .expect("the opening")
     .expect("a deadline that never passes");
     drop(clock);
-    let shown: RunId = *shown.transport();
+    let shown = LedgerReportLink::Run(*shown.transport());
     // The run's records under a deadline that passes after `ahead` looks, the looks taken, and the
     // event rows read.
     let attempt = |ahead: u64| {
         let clock = LedgerReadClock::arm(ahead);
         let counter = LedgerReadCounter::start();
         let records = reader
-            .run_records(shown, &[EventType::CommandReceived], (0, head))
+            .linked_records(shown, &[EventType::CommandReceived], (0, head))
             .expect("a read its deadline stops is no error");
         let read = counter.sequences_read().events;
         let looks = clock.looks();

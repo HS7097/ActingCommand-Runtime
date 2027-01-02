@@ -67,8 +67,8 @@ pub use sqlite::scrub::{
 pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};
 // Since 0.12.205: the reads of a report that answers by its deadline with what it read.
 pub use sqlite::report_read::{
-    DEFAULT_REPORT_CHECK_VM_STEPS, LedgerReportEnd, LedgerReportOrder, LedgerReportReader,
-    LedgerReportRows, LedgerReportWalk, LedgerTaskDispatches,
+    DEFAULT_REPORT_CHECK_VM_STEPS, LedgerReportEnd, LedgerReportLink, LedgerReportOrder,
+    LedgerReportReader, LedgerReportRows, LedgerReportWalk, LedgerTaskDispatches,
 };
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
 pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};

@@ -8,6 +8,9 @@ mod blackout;
 pub(crate) use blackout::{
     BlackoutContext, BlackoutGate, evaluation_deadline_ms, policy_blackout_entry,
 };
+// Since 0.12.205: the generation the Runtime uses, read beside it (`actingd suspended`).
+mod catalog_in_use;
+pub(crate) use catalog_in_use::read_catalog_in_use;
 mod catalog_preview;
 pub(crate) mod clock_slot;
 #[cfg(test)]

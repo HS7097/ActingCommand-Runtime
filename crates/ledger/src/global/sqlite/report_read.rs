@@ -39,7 +39,7 @@ use crate::global::index_read::{
 };
 use crate::global::read_work::DEFAULT_READ_CHECK_VM_STEPS;
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
-use actingcommand_contract::{EventQuery, EventType, RunId};
+use actingcommand_contract::{EventQuery, EventType, FrameId, RunId};
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::Connection;
 use rusqlite::types::Value as SqlValue;
@@ -91,6 +91,13 @@ pub struct LedgerReportWalk {
     pub through: u64,
     pub order: LedgerReportOrder,
     pub page_rows: usize,
+}
+
+/// The link the records of [`LedgerReportReader::linked_records`] have in common.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerReportLink {
+    Run(RunId),
+    Frame(FrameId),
 }
 
 /// The dispatch intents of a policy task the run index names
@@ -293,17 +300,22 @@ impl LedgerReportReader {
         Ok(LedgerReportEnd::Whole)
     }
 
-    /// The records of the run `run_id` of one of `event_types` with `after < sequence <= through`,
-    /// in ledger order, by the run's link index: no record of another run is read. `None`: the
-    /// deadline passed first.
-    pub fn run_records(
+    /// The records `link` names of one of `event_types` with `after < sequence <= through`, in
+    /// ledger order, by the link's index: no record of another run or frame is read. `None`: the
+    /// deadline passed first, and nothing of them is kept.
+    pub fn linked_records(
         &self,
-        run_id: RunId,
+        link: LedgerReportLink,
         event_types: &[EventType],
         (after, through): (u64, u64),
     ) -> GlobalLedgerResult<Option<Vec<PersistedEvent>>> {
+        let (run_id, frame_id) = match link {
+            LedgerReportLink::Run(run_id) => (Some(run_id), None),
+            LedgerReportLink::Frame(frame_id) => (None, Some(frame_id)),
+        };
         let query = EventQuery {
-            run_id: Some(run_id),
+            run_id,
+            frame_id,
             event_types: event_types.to_vec(),
             ..EventQuery::default()
         };
@@ -330,6 +342,26 @@ impl LedgerReportReader {
             }
         }
         Ok(Some(records))
+    }
+
+    /// The newest record of `event_type` of the run `run_id` with `after < sequence <= through`, if
+    /// it has one: the run's link index walked from its newest record back to it. `None`: the
+    /// deadline passed first.
+    pub fn newest_run_record(
+        &self,
+        run_id: RunId,
+        event_type: EventType,
+        (after, through): (u64, u64),
+    ) -> GlobalLedgerResult<Option<Option<PersistedEvent>>> {
+        let values = [
+            SqlValue::Text(views::key(run_id)?),
+            SqlValue::Integer(encode(after)),
+            SqlValue::Integer(encode(through.min(self.opened.head))),
+            SqlValue::Text(views::key(event_type)?),
+        ];
+        Ok(self
+            .records(&newest_run_statement(), &values)?
+            .map(|read| read.into_iter().next()))
     }
 
     /// The newest `limit` dispatch intents of the policy task `task_id` (on any instance) with a
@@ -566,6 +598,19 @@ fn walk_statement(order: LedgerReportOrder, page_rows: usize) -> String {
     };
     format!(
         "SELECT {EVENT_COLUMNS} FROM ledger_events WHERE event_type=? AND sequence>? AND sequence<=? ORDER BY sequence{direction} LIMIT {page_rows}"
+    )
+}
+
+/// The statement of a run's newest record of a type in a range of sequences, by the run's link
+/// index (`ledger_links_run`, `run_id, sequence`) from its end.
+fn newest_run_statement() -> String {
+    let columns = EVENT_COLUMNS
+        .split(',')
+        .map(|column| format!("e.{column}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "SELECT {columns} FROM ledger_links l INDEXED BY ledger_links_run CROSS JOIN ledger_events e ON e.sequence=l.sequence WHERE l.run_id=?1 AND l.sequence>?2 AND l.sequence<=?3 AND +e.event_type=?4 ORDER BY l.sequence DESC LIMIT 1"
     )
 }
 

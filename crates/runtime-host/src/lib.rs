@@ -127,6 +127,8 @@ pub use state_root_installation::{
 };
 mod strategy;
 mod suspension_lift;
+// Since 0.12.205 judged against the generation the Runtime uses
+// (`host::standard_pack_schedule_in_use`) and read within its deadline (`suspension_report::reads`).
 mod suspension_report;
 // Workflow #422 LN-4: whether a start loads the tagged state or seeds it once.
 mod tagged_state;

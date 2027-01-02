@@ -9,13 +9,15 @@
 //! Loads and assembles the configuration exactly as startup does, then reads the state root's
 //! ledger read-only; nothing is written and no lock is taken, so it runs beside the daemon.
 //! ROUT-L RL-1c (#411): in composer mode (a `policy` without `catalog`) the pairs are judged
-//! against the composition the scheduler workbench makes for the configured instances.
+//! against the composition the scheduler workbench makes for the configured instances. Since
+//! 0.12.205 it is the one the Runtime made and uses, read from the state root; it is composed here
+//! only without that one, and the report then says why (`schedule`, `schedule_composed_now`).
 
 use super::*;
 use actingcommand_contract::codes::ContractLocation;
 use actingcommand_runtime_host::{
     ComposedSuspensionReportRequest, SuspendedReadBudget, SuspensionReportRequest,
-    compose_configured_standard_packs, composed_suspension_report_within, suspension_report_within,
+    composed_suspension_report_within, standard_pack_schedule_in_use, suspension_report_within,
 };
 
 /// Workflow #378 A6a (model section 7.4): suspended v2, the report's members with `outcome`
@@ -107,11 +109,11 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
             budget,
         ),
         // ROUT-L RL-1c (#411; board 6435964241): composer mode names no catalog; the report reads
-        // what the configuration schedules, the composition the scheduler workbench makes for the
+        // what the configuration schedules, the composition the scheduler workbench made for the
         // configured instances.
         None => {
             let schedule =
-                compose_configured_standard_packs(&host).map_err(ActingdError::runtime)?;
+                standard_pack_schedule_in_use(&host, budget).map_err(ActingdError::runtime)?;
             composed_suspension_report_within(
                 &ComposedSuspensionReportRequest {
                     config_path: &config_path,

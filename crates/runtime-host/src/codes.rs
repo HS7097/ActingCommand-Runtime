@@ -1760,7 +1760,9 @@ actingcommand_contract::outcome_codes! {
         StrategyProposalInvalid => "strategy_proposal_invalid": error / none,
         StrategyVersionPatchInvalid => "strategy_version_patch_invalid": error / none,
         StuckRecoveryInstanceUnknown => "stuck_recovery_instance_unknown": error / none,
-        SuspendedLedgerIncomplete => "suspended_ledger_incomplete": error / none,
+        // `suspended_ledger_incomplete` is retired in 0.12.205: the suspension report reads the
+        // SQLite ledger alone, and a read its deadline cuts gives a report that names what it left
+        // out. A root still in segment format is `suspended_ledger_unavailable`.
         SuspendedLedgerUnavailable => "suspended_ledger_unavailable": error / none,
         SyntheticRequestInvalid => "synthetic_request_invalid": error / none,
         SystemClockOverflow => "system_clock_overflow": error / none,

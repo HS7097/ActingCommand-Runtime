@@ -895,6 +895,8 @@ fn read_declarations(
             continue;
         };
         let package = directory.join(&entry.directory);
+        #[cfg(test)]
+        DECLARATIONS_READ_FOR_TEST.with(|read| read.set(read.get() + 1));
         let package_marks = declaration_marks(&package);
         let capabilities = if package_marks.contains(&DeclarationMark::Failed) {
             unreadable.insert(package_id.to_owned(), files_state(&package_marks, None));
@@ -2999,29 +3001,81 @@ fn composed_manifest<'a>(
 /// same composer and the same games in use, and the configuration with the composition's
 /// procedure bindings installed, as the workbench installs them. check-config computes over it
 /// what catalog mode computes over `policy.catalog` (the missing fact readers, the remedy
-/// declarations and the task package admission); `actingd suspended` reads its report against
-/// it. Read only; nothing is recorded.
+/// declarations and the task package admission). Since 0.12.205 `actingd suspended` reads its
+/// report against the composition the Runtime already made and uses, which composes nothing
+/// ([`standard_pack_schedule_in_use`]), and against this one only without it. Read only; nothing is
+/// recorded.
 pub struct ConfiguredStandardPackSchedule {
-    composition: Option<StandardPackComposition>,
+    compiled: Option<Arc<CompiledCatalog>>,
     host: crate::RuntimeHostConfig,
     problems: Vec<Outcome>,
     warnings: Vec<String>,
+    basis: ScheduleBasis,
+}
+
+/// Since 0.12.205: which composition a [`ConfiguredStandardPackSchedule`] is, as `actingd
+/// suspended` says it (`schedule`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "basis", rename_all = "snake_case")]
+pub(crate) enum ScheduleBasis {
+    /// The generation the Runtime uses, read from the state root.
+    ActiveGeneration {
+        catalog_id: String,
+        catalog_version: u64,
+        catalog_hash: String,
+    },
+    /// Composed now from the game roots; `why` the generation in use was not read, where it was
+    /// asked for, and the failure of its read, if one failed.
+    ComposedNow {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<ComposedNowWhy>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failure: Option<Outcome>,
+    },
+}
+
+/// Since 0.12.205: why a composition was made now instead of reading the one in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ComposedNowWhy {
+    /// The state root has no active generation (no Runtime composed one yet).
+    NoActiveGeneration,
+    /// The active generation is no composition of the scheduler workbench's, or its composition
+    /// record is not one this build reads.
+    ActiveNotComposed,
+    /// The active generation could not be read, or the ledger does not name it as the one in use.
+    ActiveUnverified,
+}
+
+impl ComposedNowWhy {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoActiveGeneration => "no_active_generation",
+            Self::ActiveNotComposed => "active_not_composed",
+            Self::ActiveUnverified => "active_unverified",
+        }
+    }
 }
 
 impl ConfiguredStandardPackSchedule {
     /// RL-1c fix 1 (#411 M1): each of [`Self::problems`] as `<code>:<game>:sha256:<hex>` (the
     /// game's `schedule.json` as read, `unread` when none was read): why a game has no rows, or
-    /// why its paused pairs are `task_not_in_catalog`, in `actingd suspended`'s warnings.
+    /// why its paused pairs are `task_not_in_catalog`, in `actingd suspended`'s warnings. Since
+    /// 0.12.205 first `schedule_composed_now:<why>` when the composition in use was asked for and
+    /// could not be read, and none for the composition in use.
     pub fn problem_warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Since 0.12.205: which composition this is.
+    pub(crate) fn basis(&self) -> &ScheduleBasis {
+        &self.basis
     }
 
     /// The composed catalog; `None` when the composition as a whole is refused (its problems
     /// say why).
     pub fn compiled(&self) -> Option<&CompiledCatalog> {
-        self.composition
-            .as_ref()
-            .map(StandardPackComposition::compiled)
+        self.compiled.as_deref()
     }
 
     /// The configuration with the composition's procedure bindings (none without a
@@ -3174,10 +3228,87 @@ pub fn compose_configured_standard_packs(
         .collect();
     Ok(ConfiguredStandardPackSchedule {
         host: config.clone().with_procedure_manifest(manifest),
-        composition,
+        compiled: composition.map(|composition| Arc::new(composition.compiled().clone())),
         problems,
         warnings,
+        basis: ScheduleBasis::ComposedNow {
+            why: None,
+            failure: None,
+        },
     })
+}
+
+/// Since 0.12.205 (`contracts/policy-suspension.md`, "`actingd suspended`"): the
+/// [`ConfiguredStandardPackSchedule`] a report is judged against: the composition the Runtime of
+/// `config`'s state root made and uses, read from its generation directory and checked against the
+/// ledger (`crate::policy_host::read_catalog_in_use`), with its composition record's procedure
+/// bindings below `config`'s `standard_packs.root`, as a start adopts it
+/// (`adopt_standard_pack_generation_on_start`). No game root and no package is read, so the time it
+/// takes does not follow the number of packages. Without such a generation the configuration's
+/// rules are composed now ([`compose_configured_standard_packs`]), which reads and compiles every
+/// registered package, and the schedule says why (`schedule_composed_now:<why>`, first among
+/// [`ConfiguredStandardPackSchedule::problem_warnings`]). `budget` bounds the ledger's reads alone.
+pub fn standard_pack_schedule_in_use(
+    config: &crate::RuntimeHostConfig,
+    budget: crate::SuspendedReadBudget,
+) -> RuntimeHostResult<ConfiguredStandardPackSchedule> {
+    let in_use = crate::policy_host::read_catalog_in_use(
+        config.state_root(),
+        budget.ends_at(),
+        budget.check_vm_steps,
+    );
+    let (why, failure) = match in_use {
+        Ok(Some(in_use)) => {
+            let record = in_use
+                .composition_record
+                .filter(|_| in_use.generation.catalog_id() == STANDARD_PACKS_CATALOG_ID)
+                .and_then(|bytes| serde_json::from_slice::<CompositionRecord>(&bytes).ok())
+                .filter(|record| record.schema_version == COMPOSITION_RECORD_SCHEMA);
+            if let Some(record) = record {
+                let manifest = composed_manifest(
+                    record.procedures.iter().map(|procedure| {
+                        (
+                            procedure.procedure_ref.as_str(),
+                            procedure.game_id.as_str(),
+                            procedure.directory.as_str(),
+                        )
+                    }),
+                    config.standard_packs_root(),
+                )?;
+                return Ok(ConfiguredStandardPackSchedule {
+                    host: config.clone().with_procedure_manifest(manifest),
+                    compiled: Some(in_use.compiled),
+                    problems: Vec::new(),
+                    warnings: Vec::new(),
+                    basis: ScheduleBasis::ActiveGeneration {
+                        catalog_id: in_use.generation.catalog_id().to_owned(),
+                        catalog_version: in_use.generation.catalog_version(),
+                        catalog_hash: in_use.generation.catalog_hash().to_owned(),
+                    },
+                });
+            }
+            (ComposedNowWhy::ActiveNotComposed, None)
+        }
+        Ok(None) => (ComposedNowWhy::NoActiveGeneration, None),
+        Err(error) => (ComposedNowWhy::ActiveUnverified, Some(error.outcome())),
+    };
+    let mut schedule = compose_configured_standard_packs(config)?;
+    schedule
+        .warnings
+        .insert(0, format!("schedule_composed_now:{}", why.as_str()));
+    schedule.basis = ScheduleBasis::ComposedNow {
+        why: Some(why),
+        failure,
+    };
+    Ok(schedule)
+}
+
+/// Tests (since 0.12.205): the packages whose files this thread read for a game root's
+/// declarations.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DECLARATIONS_READ_FOR_TEST: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// Workflow #515 CATALOG-PREFLIGHT (`contracts/standard-pack-schedule.md`, "A composition refused
