@@ -1680,6 +1680,7 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::gate_453_p2::p2_manifest_says_why_the_adapters_could_not_be_listed",
     "actingcommand-actingd::bin:actingcommand-actingd::gate_453_p2::p2_manifest_takes_adapters_for_directml_only",
     "actingcommand-lab-rescue::lib::install::gate_453_p2::p2_a_root_without_a_section_gets_its_files_and_its_section_in_one_operation",
+    "actingcommand-lab-rescue::lib::install::gate_453_p2::p2_files_put_in_place_beforehand_are_checked_and_get_their_section",
     "actingcommand-lab-rescue::lib::install::gate_453_p2::p2_a_check_config_that_refuses_or_does_not_answer_takes_everything_back",
     "actingcommand-lab-rescue::lib::install::gate_453_p2::p2_a_failed_check_after_the_section_takes_everything_back",
     "actingcommand-lab-rescue::lib::install::gate_453_p2::p2_a_stop_on_the_way_leaves_a_whole_configuration_which_resume_finishes_and_undo_takes_back",

@@ -10,6 +10,8 @@
 //   one from before kept, the salt in no journal and no answer; the programs run are the live
 //   build's three reads and nothing else, so nothing is fetched; the same command again changes
 //   nothing;
+// - `p2_files_put_in_place_beforehand_are_checked_and_get_their_section`: with `--from` the vision
+//   root itself, no file moves and the section is written;
 // - `p2_a_check_config_that_refuses_or_does_not_answer_takes_everything_back`: the configuration
 //   byte for byte as before, every placed file set aside, nothing unfinished, no `next`;
 // - `p2_a_failed_check_after_the_section_takes_everything_back`: the same once the section was in,
@@ -482,6 +484,42 @@ fn p2_a_root_without_a_section_gets_its_files_and_its_section_in_one_operation()
     assert_eq!(again["placed"], json!([]), "{again}");
     assert_eq!(programs(&prepared), [check]);
     assert_eq!(tree(&prepared.root), before);
+}
+
+// Every file put into the default vision root beforehand, and `--from` naming that folder itself: no
+// file is placed or moved, and the section is written all the same: `vision_config` and
+// `post_check` are the steps.
+#[test]
+fn p2_files_put_in_place_beforehand_are_checked_and_get_their_section() {
+    let prepared = prepared("inplace");
+    for pin in pins("cpu") {
+        write_at(&prepared.vision, pin.path, pin.bytes);
+    }
+
+    let (placed, exit) = rescue_line(
+        &prepared,
+        "vision place",
+        json!({"from": word(&prepared.vision), "provider": "cpu"}),
+    );
+
+    assert_eq!(exit, 0, "{placed}");
+    assert_eq!(top_value(&placed, "installation_changed"), &json!(true));
+    assert_eq!(placed["placed"], json!([]), "{placed}");
+    assert_eq!(tree(&prepared.vision), pinned_tree("cpu"));
+    assert_eq!(
+        live_config(&prepared),
+        with_section(&prepared, &cpu_section())
+    );
+    assert_eq!(
+        prepared
+            .host
+            .log
+            .borrow()
+            .iter()
+            .filter(|entry| entry.starts_with("step "))
+            .count(),
+        2
+    );
 }
 
 // The live build's check-config refuses the configuration with the section, or is still running at
