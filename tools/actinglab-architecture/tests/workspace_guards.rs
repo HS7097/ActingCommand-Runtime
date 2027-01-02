@@ -2833,6 +2833,7 @@ const ADB_COMMAND_MAKERS: &[(&str, &str)] = &[
 const LAB_RUNS_TO_END: &str = "crates/lab-ops/src/child.rs::run_to_end";
 const LAB_RUNS: &str = "crates/lab-ops/src/child.rs::run_captured";
 const LAB_RUNS_ENDING: &str = "crates/lab-ops/src/child.rs::run_captured_ending";
+const LAB_RUNS_UNTIL: &str = "crates/lab-ops/src/child.rs::run_captured_until";
 const LAB_RUN: &str = "crates/lab-ops/src/child.rs::run";
 const LAB_HIDES: &str = "crates/lab-ops/src/child.rs::hide_window";
 const INSTALLER_RUNS: &str = "crates/lab-rescue/src/install/host.rs::run_to_its_end";
@@ -2906,7 +2907,7 @@ const HIDDEN_FURTHER_ON: &[(&str, &[&str])] = &[
     ("crates/lab-ops/src/devices.rs::run_adb", &[LAB_HIDES]),
     (
         "crates/lab-ops/src/diagnose.rs::SuspensionReport::start",
-        &[LAB_RUNS_ENDING, LAB_RUN, LAB_HIDES],
+        &[LAB_RUNS_UNTIL, LAB_RUN, LAB_HIDES],
     ),
     (
         "crates/lab-ops/src/lab_child.rs::Actinglab::command",
@@ -2928,7 +2929,7 @@ const HIDDEN_FURTHER_ON: &[(&str, &[&str])] = &[
     ),
     (
         "crates/lab-rescue/src/install/host.rs::SystemHost::run_program_ending",
-        &[LAB_RUNS_ENDING, LAB_RUN, LAB_HIDES],
+        &[LAB_RUNS_ENDING, LAB_RUNS_UNTIL, LAB_RUN, LAB_HIDES],
     ),
 ];
 /// The starts that give no such flag, each with why it may.

@@ -19,8 +19,8 @@ use actingcommand_contract::{FactScalar, IdentifierIssuer};
 use actingcommand_ledger::{
     GlobalLedger, LedgerCapturePolicy, LedgerFailurePlan, LedgerFailureSink, LedgerMaintenance,
     LedgerOpenTiming, LedgerOwnerReadLine, LedgerScrubClock, LedgerScrubPolicy,
-    LedgerScrubProgressPolicy, LedgerScrubStop, LedgerWalPolicy, LedgerWritePolicy,
-    WatermarkRatios,
+    LedgerScrubProgressPolicy, LedgerScrubStop, LedgerTableCheckLimits, LedgerWalPolicy,
+    LedgerWritePolicy, WatermarkRatios,
 };
 use actingcommand_runtime_config::{
     ConfigCode, ConfigFailure, DefaultsFile, LedgerObserverConfig, find_row, ledger_observer,
@@ -236,6 +236,19 @@ pub fn open(
     Ok(ledger)
 }
 
+/// What the ledger's background check of a table may use, as `table_check_limits` of the host hands
+/// it: from `ledger_observer.scrub_table_check_*`.
+fn table_check_limits(section: &LedgerObserverConfig) -> LedgerTableCheckLimits {
+    LedgerTableCheckLimits {
+        bytes_per_second: section.scrub_table_check_bytes_per_second,
+        burst_bytes: section.scrub_table_check_burst_bytes,
+        memory_yield_milli: section.scrub_table_check_memory_yield_milli,
+        memory_yield_min_bytes: section.scrub_table_check_memory_yield_min_bytes,
+        memory_yield_max_bytes: section.scrub_table_check_memory_yield_max_bytes,
+        memory_resume_milli: section.scrub_table_check_memory_resume_milli,
+    }
+}
+
 /// What the Runtime hands its writer: change `ledger_failure_plan` of the host with it (above).
 fn failure_plan(
     copy: &MarkedCopy,
@@ -257,7 +270,8 @@ fn failure_plan(
         section.wal_limit_bytes,
         section.wal_over_limit_ms,
     )?
-    .with_check_limit_bytes(section.scrub_whole_file_check_wal_limit_bytes)?;
+    .with_check_limit_bytes(section.scrub_whole_file_check_wal_limit_bytes)?
+    .with_growth_window_ms(section.scrub_table_check_estimate_window_ms);
     let wal = match &parts.log_clock {
         Some(clock) => wal.with_clock(Arc::clone(clock)),
         None => wal,
@@ -268,6 +282,8 @@ fn failure_plan(
         section.scrub_pass_interval_ms,
     )?
     .with_whole_file_check_interval_ms(section.scrub_whole_file_check_interval_ms)?
+    .with_table_check_limits(table_check_limits(section))?
+    .with_deferrals_warn(section.scrub_table_check_deferrals_warn)?
     .with_wal_checkpoint(wal)
     .with_progress(LedgerScrubProgressPolicy::new(
         section.scrub_progress_interval_ms,

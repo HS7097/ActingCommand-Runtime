@@ -186,10 +186,14 @@ fn head_and_unlocks(root: &TempDir) -> (u64, usize) {
         .expect("a bounded read of the ledger");
     (
         read.head_sequence(),
-        read.events()
-            .iter()
-            .filter(|event| is_unlock(event))
-            .count(),
+        read.query(&EventQuery {
+            event_type: Some(EventType::CliCommand),
+            ..EventQuery::default()
+        })
+        .expect("the selected type")
+        .iter()
+        .filter(|event| is_unlock(event))
+        .count(),
     )
 }
 

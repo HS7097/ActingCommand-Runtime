@@ -3303,8 +3303,8 @@ pub fn standard_pack_schedule_in_use(
     Ok(schedule)
 }
 
-/// Tests (since 0.12.205): the packages whose files this thread read for a game root's
-/// declarations.
+// Tests (since 0.12.205): the packages whose files this thread read for a game root's
+// declarations.
 #[cfg(test)]
 thread_local! {
     pub(crate) static DECLARATIONS_READ_FOR_TEST: std::cell::Cell<u64> =
