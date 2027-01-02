@@ -1699,11 +1699,14 @@ queued (a fence's recheck, a probe of an unavailable instance, a link's restore)
 Then the session is closed, everything else is as it was, and what waited is served on the device it was
 asked for; ask for the change again after it. With none waiting, no request is taken any more on the word
 of the registration before: one that had named the instance before the change and reaches the queue after
-that look, a direct run or a Lab operation that was reading its package meanwhile among them, is Denied
-`runtime_instance_identity_mismatch` (`runtime_busy`; a Lab operation says it as the failure of its stage
-`lease`, a switch of backends as the cause of its refusal), nothing of it sent to either device, and asked
-again it goes to the device of after. The routine entries the quiet lets wait keep or lose their place as
-the change says.
+that look, a direct run or a Lab operation that was reading its package meanwhile and a drill of the
+recovery ladder among them, is Denied `runtime_instance_identity_mismatch` (`runtime_busy`; a Lab operation
+says it as the failure of its stage `lease`, a switch of backends as the cause of its refusal), or, where
+the emulator of after is not running, `instance_not_running` for a direct run, a reset, a command of the
+application and a lease asked of the queue, which are asked that first. Nothing of it is sent to either
+device, and asked again it goes to the device of after. The same emulator bound at another port is no such
+change and denies nothing. The routine entries the quiet lets wait keep or lose their place as the change
+says.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

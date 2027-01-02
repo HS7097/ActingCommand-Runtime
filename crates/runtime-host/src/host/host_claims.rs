@@ -870,10 +870,23 @@ impl HostShared {
 
     /// Registers `work` before its claim can be granted (Q-6), then requests the claim: a
     /// claim granted at once goes straight to the worker; a queued one goes there from the
-    /// pump or the transfer that grants it.
+    /// pump or the transfer that grants it. The claim is the Runtime's own and names no
+    /// registration.
     pub(super) fn request_host_claim_work(
         &self,
         claim: super::lease::HostClaim<'_>,
+        work: HostClaimWork,
+    ) -> Result<(), RequestFailure> {
+        self.request_named_host_claim_work(claim, None, work)
+    }
+
+    /// [`Self::request_host_claim_work`] of a claim a person's request is behind: `named` is the
+    /// registration the request named its instance by as it began (since 0.12.205;
+    /// `HostShared::request_host_claim`).
+    pub(super) fn request_named_host_claim_work(
+        &self,
+        claim: super::lease::HostClaim<'_>,
+        named: Option<&RegisteredInstance>,
         work: HostClaimWork,
     ) -> Result<(), RequestFailure> {
         let request = claim.request.clone();
@@ -881,7 +894,7 @@ impl HostShared {
         let connection_id = claim.connection_id;
         let instance_id = self.resolve_instance(claim.instance_alias)?.instance_id();
         lock(&self.host_claim_work, HostLocation::RegisterHostClaimWork)?.insert(request_id, work);
-        match self.request_host_claim(claim, None) {
+        match self.request_host_claim(claim, named) {
             Ok(super::lease::HostClaimAdmission::Granted(token)) => {
                 let work = lock(&self.host_claim_work, HostLocation::TakeHostClaimWork)?
                     .remove(&request_id);
