@@ -59,7 +59,10 @@ a match can use of a long history. Since 0.12.205 (#285 S2) a root whose main fi
 are longer than a limit together is refused before anything of it is read, with
 `state_database_whole_read_too_large` (`actual_bytes`, `limit_bytes`): 512 MiB for the input root of
 a running Runtime's match, its own state root among them, which answers the request `denied` and
-records nothing; 4 GiB for each of B's two roots, unless `--whole-ledger` is given.
+records nothing; 4 GiB for each of B's two roots, unless `--whole-ledger` is given. So B is no way
+around a refused match where the Runtime itself has a long history: B's second root is the ledger the
+signatures are registered in, which is that Runtime's. What is left there is an input root of a
+shorter history for the Runtime's match.
 
 Each prefix contains events from sequence 1 through the requested inclusive bound,
 up to 16,384 events and 32 MiB of canonical event JSON plus newlines. The matcher

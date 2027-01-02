@@ -71,7 +71,8 @@ fn database_bytes(root: &Path) -> u64 {
         .sum()
 }
 
-// Refused for its length: nothing printed, nothing opened, and the text names the way through.
+// Refused for its length: nothing printed, nothing opened, and the text names the way through and
+// what it costs a Runtime beside it.
 fn assert_refused(answer: &Answer, bytes: u64, limit_bytes: u64, command: &[&str]) {
     assert_eq!(
         answer.code.as_deref(),
@@ -84,6 +85,7 @@ fn assert_refused(answer: &Answer, bytes: u64, limit_bytes: u64, command: &[&str
     for part in [
         format!("actual_bytes={bytes};limit_bytes={limit_bytes}"),
         FLAG.to_owned(),
+        "from a Runtime running on the same machine".to_owned(),
     ] {
         assert!(
             answer.text.contains(&part),

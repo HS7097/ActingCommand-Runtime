@@ -732,7 +732,8 @@ Since 0.12.205 (#285 S2) they, `tail`, `repairs`, `frames` and `signatures` refu
 database whose files are longer than 4 GiB together before they open it
 (`state_database_whole_read_too_large`, "A read of the whole file" in
 [runtime-database.md](runtime-database.md)); `--whole-ledger`, a flag without a
-value, reads it all the same. `events`, `views`, `facts` and `export --performance`
+value, reads it all the same, taking the memory and the disk from a Runtime
+running on the same machine. `events`, `views`, `facts` and `export --performance`
 read a bounded part, know no such limit and refuse the flag.
 `GlobalLedger::open_range_within(root, request, deadline)` (RL-1c follow-up, #411 L1; since
 0.12.25) is `open_range` whose read is checked against `deadline` row by row, its extent check

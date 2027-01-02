@@ -42,7 +42,8 @@ impl WholeLedgerRead {
                 refused.detail = format!(
                     "{sizes}; this command checks the whole database file and keeps every record \
                      in memory; events, views, facts and export --performance read a bounded part, \
-                     and --whole-ledger reads the whole ledger all the same"
+                     and --whole-ledger reads the whole ledger all the same, taking the memory and \
+                     the disk from a Runtime running on the same machine"
                 );
             }
             refused

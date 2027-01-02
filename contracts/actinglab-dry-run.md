@@ -166,7 +166,7 @@ refused form runs before it refuses; every other check runs only on a real invoc
 | `env status` | no_effect | | |
 | `lab run` | refused | `explicit_offline_entry_required` (exit 3) | flag parsing, legacy routing flags; alternative `package dry-run` |
 | `lab validate` | no_effect | | |
-| `lab signatures` | refused | `dry_run_unsupported` | `register`, `match`, `retire`; no check first; alternative the read-only `actingledger --state-root <historical-root> signatures --through <sequence> --catalog-state-root <registered-ledger-root> --catalog-through <sequence>` (`diagnostic-signatures.md`) |
+| `lab signatures` | refused | `dry_run_unsupported` | `register`, `match`, `retire`; no check first; alternative the read-only `actingledger --state-root <historical-root-up-to-4-GiB> signatures --through <sequence> --catalog-state-root <registered-ledger-root-up-to-4-GiB> --catalog-through <sequence>`, which refuses a longer ledger (`diagnostic-signatures.md`) |
 | `lab debug-package` | refused | `dry_run_unsupported` | no check first; alternative `lab validate` |
 | `lab watch` | no_effect | | |
 | `lab unpin` | refused | `dry_run_unsupported` | no check first; alternative `lab watch` |

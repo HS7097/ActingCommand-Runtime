@@ -17,7 +17,8 @@ use actingcommand_ledger::{GlobalLedgerError, GlobalLedgerEvidenceConfig};
 /// its input whole, inside the running Runtime and at no pace: SQLite's check of the whole file, then
 /// every record kept in memory. A match itself takes at most the first 16,384 records and 32 MiB of
 /// them (`contracts/diagnostic-signatures.md`), so a longer input costs the Runtime more than a match
-/// can use; `actingledger signatures` reads it in a process of its own.
+/// can use. What is left then is an input of a shorter history: `actingledger signatures` reads whole
+/// the ledger the signatures are registered in too, which is this Runtime's own.
 const INPUT_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 
 impl HostShared {
