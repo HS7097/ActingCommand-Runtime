@@ -131,6 +131,10 @@
 //! same steps start the member that was stopped again when the start after it failed
 //! ([`RestFrom::Failed`]). Fix round 3: the switch says whose stop it asked for however it ended, and a
 //! stop whose force-stop went through leaves the front down though the close after it failed.
+//!
+//! Workflow #437 LADDER-FRONT (0.12.205): the ladder's return-home rung asks step 1 alone before its
+//! package runs ([`HostShared::own_application_in_front`]), so that on a device of several it never
+//! runs over another member's application.
 
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::HostPackageRun;
@@ -1288,6 +1292,59 @@ impl HostShared {
         .clone())
     }
 
+    /// Step 1 of a switch for `alias`, `token`'s member: the key must still validate as the device's,
+    /// then one foreground read through the member's registration. The step's own failure otherwise:
+    /// the scheduler's refusal, before any device step, or the read's
+    /// ([`Self::switch_read_failed`], its records under `links`).
+    fn read_front(
+        &self,
+        links: EventLinksDraft,
+        token: &LeaseToken,
+        connection_id: ConnectionId,
+        alias: &str,
+    ) -> RuntimeHostResult<Result<crate::ForegroundApplicationObservation, RuntimeHostError>> {
+        let now = self.monotonic_ms()?;
+        if let Err(error) = lock(&self.scheduler, HostLocation::ValidateRuntimeLease)?
+            .validate_write(token, connection_id, now)
+        {
+            return Ok(Err(RuntimeHostError::scheduler(
+                HostLocation::SwitchApplication,
+                &error,
+            )
+            .naming_lease(token.lease_id())));
+        }
+        match self.execution()?.observe_foreground_application(alias) {
+            Ok(observation) => Ok(Ok(observation)),
+            Err(error) => self
+                .switch_read_failed(links, token.instance_id(), alias, &error)
+                .map(Err),
+        }
+    }
+
+    /// Workflow #437 LADDER-FRONT (0.12.205; `contracts/device-group.md`, "Where the switch runs"):
+    /// whether the application of `token`'s member is in front of its device, by step 1 of a switch
+    /// ([`Self::read_front`]) and nothing more: nothing is stopped, started or recorded, and what the
+    /// host holds in front stays as it was. An iOS handset that answers anything but that it is in
+    /// front, no answer included, has it not in front, as in a switch. The failure of the step is the
+    /// step's own, as [`Self::switch_application`] refuses a member it cannot tell.
+    pub(super) fn own_application_in_front(
+        &self,
+        links: EventLinksDraft,
+        token: &LeaseToken,
+        connection_id: ConnectionId,
+    ) -> RuntimeHostResult<Result<bool, RuntimeHostError>> {
+        let Some(resolved) = self.switch_registration(token.instance_id())? else {
+            return Ok(Err(member_mismatch()));
+        };
+        let alias = resolved.instance_alias.as_str();
+        let Some(own) = self.execution()?.assigned_application_id(alias) else {
+            return Ok(Err(no_assigned_application()));
+        };
+        Ok(self
+            .read_front(links, token, connection_id, alias)?
+            .map(|observation| observation.shows(&own, observation.assigned_user)))
+    }
+
     /// The switch's steps for `token`'s member, a member of a device group of several
     /// ([`Self::switch_front`]). Workflow #526 rest quiet: `reach` is moved on as they go: once what
     /// is in front was read, and once every member the switch had to stop is stopped. Workflow #526
@@ -1310,23 +1367,9 @@ impl HostShared {
         let Some(own) = self.execution()?.assigned_application_id(alias) else {
             return Ok(Err(no_assigned_application()));
         };
-        let now = self.monotonic_ms()?;
-        if let Err(error) = lock(&self.scheduler, HostLocation::ValidateRuntimeLease)?
-            .validate_write(token, connection_id, now)
-        {
-            let refusal = RuntimeHostError::scheduler(HostLocation::SwitchApplication, &error)
-                .naming_lease(token.lease_id());
-            return Ok(Err(switch_failed(
-                alias,
-                ApplicationSwitchStep::ForegroundRead,
-                &own,
-                &refusal,
-            )));
-        }
-        let observation = match self.execution()?.observe_foreground_application(alias) {
+        let observation = match self.read_front(links.clone(), token, connection_id, alias)? {
             Ok(observation) => observation,
-            Err(error) => {
-                let cause = self.switch_read_failed(links, member, alias, &error)?;
+            Err(cause) => {
                 return Ok(Err(switch_failed(
                     alias,
                     ApplicationSwitchStep::ForegroundRead,
