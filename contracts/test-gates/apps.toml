@@ -5119,6 +5119,16 @@ tests = [
 ]
 incident = ["#285 R9a"]
 
+# What report export writes of a run by what it is told of the reclaiming of its records (#285, since 0.12.206; contracts/problem-report.md section 2), on the made-up Runtime of RPT-1, each time of a run with its steps and of one that ended without any: told nothing, the run's section is byte for byte the text it always had, and every entry but the manifest is the one of the same run under an id that is not asked about; a class that was only chosen so far, marked with no record gone, has a line that says so in both languages and the rest of the section and its data are as told nothing, while one marked again after an earlier round is called reclaimed; the whole request refused by a scripted Runtime, the section says not known with the code in each place that would say that none was recorded, every part carries the code, and the page of the first step found is not called the one the run started on
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_467_rpt1::said_a_run_asked_about_and_told_nothing_is_written_as_it_always_was",
+    "actingcommand-lab-ops::lib::gate_467_rpt1::said_a_class_only_chosen_so_far_is_called_chosen_and_nothing_reclaimed",
+    "actingcommand-lab-ops::lib::gate_467_rpt1::said_a_run_whose_question_fails_is_not_known_and_never_none_recorded",
+]
+incident = ["#285 R9a"]
+
 # The watchdog's query of the scheduled task holds nobody else up (Workflow #374, since 0.12.205; contracts/runtime-watchdog.md, "Task"): the status's task section says how long its query took whichever way it ended and the overview's block repeats it; the overview reads that block after every read of the Runtime, so its seconds are none of theirs, in the place it always had; a deployment's check that the Runtime is alive reads a status that asks nothing of the task, the row alive still does. No real scheduler, no device, no wait.
 [[gate]]
 coverage = "Y"

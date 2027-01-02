@@ -375,6 +375,9 @@ impl HostShared {
                 | RuntimeOperation::QueryEvents { .. }
                 // Workflow #468 S4b: a page of a window's runs, a ledger read as QueryEvents.
                 | RuntimeOperation::QueryRuns { .. }
+                // Workflow #285: what was reclaimed of some runs, a ledger read as QueryRuns, asked
+                // right after the run is read.
+                | RuntimeOperation::ReclaimedRuns { .. }
                 | RuntimeOperation::ReadMaterial { .. }
                 // Workflow #389 section 3.6: accepted while the start prepares.
                 | RuntimeOperation::BindChannel { .. }

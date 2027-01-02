@@ -65,7 +65,8 @@ pub(super) fn of_run(
 }
 
 /// What the ledger says of each of `runs` that it says something of, in their order, read in one
-/// snapshot on a connection of its own (`GlobalLedger::reclaimed_runs`).
+/// snapshot on a connection of its own (`GlobalLedger::reclaimed_runs`, and without a writer
+/// `GlobalLedger::reclaimed_runs_offline`).
 pub(in crate::global) fn of_runs(
     database: &RuntimeDatabase,
     runs: &[RunId],

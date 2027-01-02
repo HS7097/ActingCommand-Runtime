@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Workflow #285 R9a (since 0.12.206; `runtime-client` 58; `contracts/ledger-observer.md` §11.12): what
-//! was reclaimed of a run's records, which `runs`, `run show` and `run evidence` put beside what they
-//! read of it ([`MEMBER`]). A record whose look-back is over may be taken out of the ledger, so a run's
-//! answer that lacks a step, or what one of its steps recognized, says whether it was taken out, which
-//! class of the records, how many and when, or, without the member, that none was: what is missing then
-//! was never recorded.
+//! was reclaimed of a run's records, which `runs`, `run show`, `run evidence` and `report export` put
+//! beside what they read of it ([`MEMBER`]). A record whose look-back is over may be taken out of the
+//! ledger, so a run's answer that lacks a step, or what one of its steps recognized, says whether it was
+//! taken out, which class of the records, how many and when, or, without the member, that none was: what
+//! is missing then was never recorded.
 //!
 //! - **Asked last.** Each row asks (`ReclaimedRuns`) after it read the run: a record taken out meanwhile
 //!   is then said too.
@@ -18,13 +18,15 @@
 //!   that does not read. It is never left out as if nothing had been reclaimed. A connection that ends at
 //!   the request is one of them where the manifest declares [`RECLAIMED_REVISION`] or more: that Runtime
 //!   knows the request, so its connection was lost.
+//! - **What a reader did not find** it does not call "never recorded" before it asked: [`Absent`] is which
+//!   of the three it is by what is said of the run.
 //!
 //! The sentence for a person stands in the operation table (`contracts/lab-operations.json`), once for
 //! every front.
 
 use crate::{locate, runtime_facts};
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{RunId, RunReclaimed};
+use actingcommand_contract::{ReclaimedClass, RunId, RunReclaimed};
 use actingcommand_runtime_client::{ClientCode, RuntimeClient};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -50,6 +52,34 @@ impl Reclaimed {
     pub fn insert(&self, answer: &mut Value, run_id: Option<RunId>) {
         if let (Some(said), Value::Object(members)) = (self.of(run_id), answer) {
             members.insert(MEMBER.to_owned(), json!(said));
+        }
+    }
+}
+
+/// What a reader says of a class of a run's records that it did not find (`contracts/ledger-observer.md`
+/// §11.12, "What is not there").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Absent {
+    /// Nothing of the class is gone: there never was one. So it is of a class that was only chosen so far
+    /// (`marked` with 0 records): this was asked after the run was read, so what was missing then was
+    /// missing with every record of it there.
+    NeverRecorded,
+    /// Records of the class were taken out: what is missing of it is taken for one of them.
+    Reclaimed,
+    /// What the ledger says of the class was not read: it may be either.
+    NotKnown,
+}
+
+impl Absent {
+    /// Which it is of `class` by what is `said` of the run, `None` when nothing is.
+    pub fn of(said: Option<&RunReclaimed>, class: ReclaimedClass) -> Self {
+        let Some(said) = said else {
+            return Self::NeverRecorded;
+        };
+        match said.classes.iter().find(|read| read.class == class) {
+            Some(read) if read.records > 0 => Self::Reclaimed,
+            None if said.unread_code.is_some() => Self::NotKnown,
+            Some(_) | None => Self::NeverRecorded,
         }
     }
 }

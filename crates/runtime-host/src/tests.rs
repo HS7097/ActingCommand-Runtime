@@ -1279,6 +1279,9 @@ mod gate_285_r2;
 // #285 R9a (since 0.12.206): what was reclaimed of a run's records is in every answer the run is shown
 // by, `runs`, `run show`, `run evidence` and the console's `QueryRuns`, and in no other's.
 mod gate_285_r9a;
+// #285 (since 0.12.206): `report export` says of what it did not find of a run that it was reclaimed, or
+// that this is not known, and `run evidence` gives no step an earlier step's recognition for its own.
+mod gate_285_said;
 
 // #285 R3 (since 0.12.206): the facts at an earlier position are told from the fact records, the
 // inputs and the types the facts list, the same without the reclaimed ones, or the position is refused.

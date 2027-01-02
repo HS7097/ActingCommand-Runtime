@@ -37,12 +37,12 @@ use actingcommand_runtime_database::RuntimeDatabase;
 use serde_json::{Value, json};
 
 /// When the rows were written.
-const AT: u64 = UNTIL + 50_000;
+pub(super) const AT: u64 = UNTIL + 50_000;
 /// The member.
-const MEMBER: &str = "reclaimed";
+pub(super) const MEMBER: &str = "reclaimed";
 
 /// The page every step of [`stepped`]'s runs starts from and ends on, and the target found there.
-const PAGE: &str = "neutral/home";
+pub(super) const PAGE: &str = "neutral/home";
 const TARGET: &str = "neutral.button";
 
 /// One row of `ledger_reclaimed_runs`: the place of its run in the fixture, its class, its state and how
@@ -58,7 +58,7 @@ const ROWS: [Row; 5] = [
 ];
 
 /// What an answer says of one class of its run's records.
-fn of_class(class: &str, state: &str, records: u64) -> Value {
+pub(super) fn of_class(class: &str, state: &str, records: u64) -> Value {
     json!({
         "class": class,
         "state": state,
@@ -93,7 +93,7 @@ fn expected(place: usize) -> Option<Value> {
 
 /// Makes the closed root one of format 3 without the records at `gone`, and with `rows`, each of a run
 /// by its id, as in [`ROWS`].
-fn take_out(root: &TempDir, gone: &[u64], rows: &[(&str, &str, &str, i64)]) {
+pub(super) fn take_out(root: &TempDir, gone: &[u64], rows: &[(&str, &str, &str, i64)]) {
     let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
     reclaim_for_test(&database, gone, ReclaimForTest::Reclaimed).expect("format 3");
     drop(database);
@@ -110,14 +110,14 @@ fn take_out(root: &TempDir, gone: &[u64], rows: &[(&str, &str, &str, i64)]) {
 }
 
 /// One run of [`stepped`]: its request, and the sequences of its step records and of its recognitions.
-struct SteppedRun {
-    request: RequestId,
-    steps: Vec<u64>,
-    recognitions: Vec<u64>,
+pub(super) struct SteppedRun {
+    pub(super) request: RequestId,
+    pub(super) steps: Vec<u64>,
+    pub(super) recognitions: Vec<u64>,
 }
 
 /// A whole run by hand of two steps, each started after the recognition it decided on.
-fn stepped(records: &mut Records, instance: IssuedInstanceId) -> SteppedRun {
+pub(super) fn stepped(records: &mut Records, instance: IssuedInstanceId) -> SteppedRun {
     let run = records.run(instance);
     records.by_hand(&run);
     records.admitted(&run);
@@ -173,7 +173,12 @@ fn stepped(records: &mut Records, instance: IssuedInstanceId) -> SteppedRun {
 
 /// The line of the Lab's row `name` about the run `request`, on `client`, as the command line answers it,
 /// the ledger's head aside, which each start moves.
-fn row_line(client: &RuntimeClient, root: &TempDir, name: &str, request: &Value) -> Value {
+pub(super) fn row_line(
+    client: &RuntimeClient,
+    root: &TempDir,
+    name: &str,
+    request: &Value,
+) -> Value {
     let table = operation_table().unwrap_or_else(|outcome| panic!("the table reads: {outcome}"));
     let operation = table
         .operation(name)

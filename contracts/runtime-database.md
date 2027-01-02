@@ -26,6 +26,9 @@ State view, and the range opening of the offline `actingledger events` and
 bounded offline snapshot of an SQLite root (`GlobalLedger::open_metadata`, #422
 LN-OFF-1, since 0.12.32), and `ledger-maintenance verify` without flags (#422
 LN-VERIFY, since 0.12.36): every row they read is authenticated on its own.
+The Lab's `recognition-regression` opens through it a second time (#285, since 0.12.206;
+`GlobalLedger::reclaimed_runs_offline`), for the format's number and the run's own rows of
+`ledger_reclaimed_runs`, which only say why a frame has no original record.
 `verify --structure` (since 0.12.195) opens through it too, reads no row's content and then
 runs the whole-file check itself (`check_structure`, below).
 `ledger-maintenance usage` (#285 D2a) uses it under both offline locks after measuring the

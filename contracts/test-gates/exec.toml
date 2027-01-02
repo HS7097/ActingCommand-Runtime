@@ -1236,6 +1236,15 @@ tests = [
 ]
 incident = ["#331"]
 
+# Workflow #285 (since 0.12.206; contracts/recognition-regression.md, "The original record"), on the same run's closed root and a second run's whose frame was stored and never recognized: with every record there the first is answered with the members it always had and the second with its frames as no_original_record and nothing else said; once the first run's recognition facts are taken out, each sequence recorded as reclaimed, every frame is no_original_record while the ledger has no row about the run, and with a row while the frames' files are there; without the files each frame the run recognized is original_record_reclaimed, counted as such and not as without a record, and reclaimed says how many and when, or with a row that does not read original_record_not_known, with the code; the second run is answered as on the ledger with every record each time but for reclaimed itself. By the frame's file and whether a recognition began on it, each known or not, a frame without a record is none recorded, what is said of the run, or not known
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::recognition_regression::tests::said_a_frame_without_a_record_is_told_by_its_file_and_by_whether_one_began",
+    "actingcommand-actinglab::runtime_input_proxy::rsu1_recognition_regression_replays_the_kept_frames_against_the_original_record",
+]
+incident = ["#285 R9a"]
+
 # Workflow #373 NAV-3a follow-up (M-373 v1.1 §3.8, §4.3; test row N3a-9; wave 14 rulings, NAV-3a items 3 and 5; register §1.73): bundle v4 refuses a maintenance entry with the retired use prerequisite (the bundle index and the source declaration array do not decode, a game root holding it is standard_pack_root_invalid malformed) and reads the same entry with return_home alone; a navigable_route package that declares a prerequisite package without an entry page (none, or any) is contained_task_control_invalid with reason=prerequisite_requires_page_entry, and with an entry page, whatever page it is, that page is checked first; record stop's prerequisite_entry_example is the package's place in its game's standard-pack registry (bundle.json, its packs[] entry and its directory), the same after the recording stopped
 [[gate]]
 key = "71"
