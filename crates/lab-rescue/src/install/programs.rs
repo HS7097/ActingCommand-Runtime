@@ -437,7 +437,9 @@ pub(crate) const LAB_PROGRAM: &str = "actinglab.exe";
 /// at which the child is ended (it is read only: ending it loses nothing). The child reads the
 /// registry and the runtime pin compiled into it and waits on nothing: no file of the root, no
 /// other program; 30 s is the start of the process with a wide margin for a machine under load.
-/// A bound of what the child does, not a tunable.
+/// A bound of what the child does, not a tunable. Since 0.12.205 also that of the manifest `vision
+/// place --provider` asks for ([`vision_manifest_to_write`]), which for `directml` lists this
+/// machine's adapters too, one read of the system.
 pub(crate) const VISION_MANIFEST_TIMEOUT_MS: u64 = 30_000;
 
 /// Workflow #453 S7: the bound of `actingd vision check` in the rescue row `vision check`, at

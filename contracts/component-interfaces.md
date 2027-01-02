@@ -495,8 +495,9 @@ Also planned by the same design (§5.2), outside the rows above:
   raise. They are optional members of the single-location journal `install-operation.v1`, which
   `install-root` does not cover, written only by the Lab's rescue module. `install-cli` does not
   move either: the rescue module's operation kinds `config_replace` and `pack_place`, and
-  (Workflow #453 S9, 0.12.60; register §1.367) `vision_place` with its step `vision_file`, are
-  operations a UI that drives `actingctl install` never starts.
+  (Workflow #453 S9, 0.12.60; register §1.367) `vision_place` with its step `vision_file` (and,
+  since 0.12.205, `vision_config`), are operations a UI that drives `actingctl install` never
+  starts.
 
 #428 S168-LB1a ([v012-register.md](v012-register.md) §1.309; "Planned: Workflow #428 S168-LB1"
 below; the coordinator's ruling 4 of 11-11, not Alice's words) takes `runtime-client` 7 and

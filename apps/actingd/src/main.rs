@@ -103,6 +103,10 @@ mod gate_453_s4;
 // temporary vision roots.
 #[cfg(test)]
 mod gate_453_s7;
+// Test-only: since 0.12.205, `actingd vision manifest --provider directml --adapters` on a fake
+// adapter source.
+#[cfg(test)]
+mod gate_453_p2;
 // Test-only: #398 DB-1, `devices bind --config` against a candidate configuration, read back by
 // the start's assembly and by check-config.
 #[cfg(test)]
