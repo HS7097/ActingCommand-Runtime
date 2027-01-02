@@ -169,11 +169,12 @@ pub use super::sqlite::reclaim::{
     LedgerReclaimComparison, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
     LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimJudged, LedgerReclaimKept,
     LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimLoss, LedgerReclaimOrigin,
-    LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress, LedgerReclaimRestoreInputs,
-    LedgerReclaimRestored, LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimSince,
-    LedgerReclaimStanding, LedgerReclaimStartLine, LedgerReclaimStarts, LedgerReclaimStep,
-    LedgerReclaimStretch, LedgerReclaimUndecided, LedgerReclaimUnfinished,
-    LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, LedgerReclaimWatch,
+    LedgerReclaimOwn, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress,
+    LedgerReclaimRestated, LedgerReclaimRestoreInputs, LedgerReclaimRestored, LedgerReclaimRule,
+    LedgerReclaimSide, LedgerReclaimSince, LedgerReclaimStanding, LedgerReclaimStartLine,
+    LedgerReclaimStarts, LedgerReclaimStep, LedgerReclaimStretch, LedgerReclaimUndecided,
+    LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
+    LedgerReclaimWatch,
 };
 
 /// No journal writes occur until this same held file is moved into the final writer.
@@ -348,16 +349,16 @@ impl LedgerMaintenance {
     }
 
     /// Workflow #285 R5: what `database` was given after its record `after`, each record read and
-    /// checked, and the first `listed` of those that may not be lost with it. `None`: `watch` stopped
-    /// it.
+    /// checked, and the first `listed` of those that may not be lost with it, `own` being what a start
+    /// writes of itself that the records' types do not tell. `None`: `watch` stopped it.
     pub fn reclaim_since(
         &self,
         database: &RuntimeDatabase,
-        after: u64,
-        listed: usize,
+        (after, listed): (u64, usize),
+        own: &LedgerReclaimOwn<'_>,
         watch: &Arc<LedgerReclaimWatch>,
     ) -> GlobalLedgerResult<Option<LedgerReclaimSince>> {
-        sqlite::reclaim::since(database, after, listed, watch)
+        sqlite::reclaim::since(database, (after, listed), own, watch)
     }
 
     /// Workflow #285 R5 (`contracts/ledger-maintenance.md`, "Writing reclaimed records back"): writes

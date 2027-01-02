@@ -2813,9 +2813,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "ledger-maintenance reclaim-undo did not put the old database back: since the swap the new one was given count records that are not only what a start says of itself or what the Runtime looked at of its own accord, the first of them at ledger_sequence. With the old database they would be lost. The report lists the first of them as records. No file was moved.",
-      "common_causes": "A task ran, somebody changed a setting, a pause or a hold, a client sent a command, a stored file was cleaned up, or an instance's facts were published, since the Runtime started on the new database.",
-      "handling": "Keep the new database: it has everything the old one had but the reclaimed records. Write the ones that are missed back with reclaim-restore. Going back all the same would lose what the listed records say, and no command does it."
+      "description": "ledger-maintenance reclaim-undo did not put the old database back: since the swap the new one was given count records that neither the next start on the old database writes again by itself nor the old database has the same of already, the first of them at ledger_sequence. With the old database they would be lost. The report lists the first of them as records. No file was moved.",
+      "common_causes": "A task ran, somebody changed a setting, a pause or a hold, a client sent a command, the recovery ladder worked on an instance, the policy recorded a planning signal, an instance's readings were published, or a Runtime ended without closing, since the swap. A pause or a setting a start only recorded again as it found it is none of them.",
+      "handling": "Read the listed records: a pause or a setting among them says that somebody changed it since. Keep the new database: it has everything the old one had but the reclaimed records. Write the ones that are missed back with reclaim-restore. Going back all the same would lose what the listed records say, and no command does it."
     },
     "ledger_reclaim_source_mismatch": {
       "category": "error",
@@ -8550,7 +8550,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Writing reclaimed records back, for ledger-maintenance reclaim-restore, from the database the ledger was made from: holding the two against each other, writing rows of the reclaimed records anew by the plan, and writing each record with its rows, its bit and its counts in one transaction for each segment."
+      "description": "Writing reclaimed records back, for ledger-maintenance reclaim-restore, from the database the ledger was made from: holding the two against each other, writing rows of the reclaimed records anew by the plan, and writing each record with its rows, its bit and its counts in one transaction for each segment, whose records are read there again, every row held against the record's own bytes, before it is committed."
     },
     "ledger_attempt_watch": {
       "owner": "ledger",

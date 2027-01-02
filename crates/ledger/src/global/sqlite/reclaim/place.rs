@@ -7,10 +7,17 @@
 //!
 //! - **The key** is the one of the state root the database is to be one of: the head's row and every row
 //!   of the reclaimed records are read with it, so a database of another root does not read at all.
-//! - **What may be lost** is a list of what every start writes of itself and what it then only looked at.
+//! - **What may be lost** goes by one rule: only what the next start on the old database writes again by
+//!   itself, or what says the same as the old one says already. What tells of something that happened (a
+//!   press, a run's end, what was spent, what a person asked for, a pause or a setting that was changed,
+//!   records that are missing) may not. What is let through is named in [`may_be_lost`], each with why it
+//!   fits the rule; what does not fit it is not let through, however likely it is that nobody misses it.
 //!   Every event type is named, and every phase of the lifecycle records, so that a new one does not
 //!   compile before somebody has judged it. In doubt it may not be lost: the old database is then not put
 //!   back, which loses nothing.
+//! - **What was set** and a start records again as it finds it (the pauses, the changed settings) is held
+//!   against what the old database has of it, which whoever asks read there ([`LedgerReclaimOwn`]): the
+//!   same may be lost, and anything else says that somebody changed it since.
 
 use super::super::reclaimed;
 use super::super::{
@@ -24,26 +31,37 @@ use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    EventPayload, EventSource, EventType, RunId, RuntimeLifecyclePhase, RuntimePayload,
+    ADB_GATE_FACT_KEY, EffectDisposition, EventPayload, EventSource, EventType, FactPayload,
+    FactScalar, FactValue, RunId, RuntimeFactRecord, RuntimeFactScope, RuntimeLifecyclePhase,
+    RuntimePayload, STORAGE_FACT_KEY,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, TransactionBehavior};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What a ledger some of whose records were reclaimed says of itself.
 const ORIGIN: &str = "SELECT generation,rule_version,plan_sha256,source_head_sequence,source_head_sha256 FROM ledger_reclaim_state WHERE singleton=1";
 
 /// The runtime facts a start records of itself and of what it finds, by how their keys begin. Every
-/// other one may hold what a person set or what a run left: a pause, a changed setting, a hold.
-const FACTS_OF_A_START: [&str; 7] = [
+/// other one may hold what a person set or what a run left: a hold, a wake that was sent.
+/// - `config.`: the configuration in effect, recorded by every start.
+/// - `device.`, `backend.` and the adb gate: observed anew by every start; an older record of them says
+///   nothing any more.
+/// - How much is stored: measured again. From which start on runs are settled, which applications rest and
+///   which tasks wait at a cap: each is bound to the start that wrote it, and the next start writes its
+///   own. What could change the last two but a start or an evaluation is a dispatch or a command, which has
+///   a record of its own.
+const FACTS_OF_A_START: [&str; 8] = [
     "config.",
     "device.",
     "backend.",
-    "health.",
-    "host.storage",
+    ADB_GATE_FACT_KEY,
+    STORAGE_FACT_KEY,
     "host.contained_settlement",
     "host.idle_state",
+    "host.capped_episodes",
 ];
 
 /// What a database says of itself, read with the key of a state root.
@@ -160,12 +178,63 @@ fn origin_of(
     })
 }
 
+/// What a Runtime writes of its own at a start, where the record's type and its key alone do not tell
+/// it: only whoever runs the Runtime knows how it names itself and what it goes by.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LedgerReclaimOwn<'a> {
+    /// The runtime facts of what was set before, which every start that finds them records again.
+    pub restated: &'a [LedgerReclaimRestated],
+    /// The keys of the facts the Runtime publishes about its own instances.
+    pub published_keys: &'a [&'a str],
+    /// The sources it names itself as in them.
+    pub published_by: &'a [&'a str],
+}
+
+/// A runtime fact of what was set before: a start records it again as it finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerReclaimRestated {
+    pub key: &'static str,
+    /// What the database that is put back has of it, its latest record; none where it has none.
+    pub value: Option<FactValue>,
+    /// The members of its rows that only name the start that recorded it.
+    pub of_the_start: &'static [&'static str],
+}
+
+impl LedgerReclaimRestated {
+    /// Whether `record` says of this fact what the other database says already.
+    fn is_said_by(&self, record: &RuntimeFactRecord) -> bool {
+        if record.scope != RuntimeFactScope::Runtime || record.key != self.key {
+            return false;
+        }
+        match (&self.value, &record.value) {
+            (Some(FactValue::RecordList(before)), FactValue::RecordList(now)) => {
+                before.len() == now.len()
+                    && before
+                        .iter()
+                        .zip(now)
+                        .all(|(before, now)| self.set_in(before).eq(self.set_in(now)))
+            }
+            (Some(before), now) => before == now,
+            (None, _) => false,
+        }
+    }
+
+    /// What a row says was set.
+    fn set_in<'r>(
+        &'r self,
+        row: &'r BTreeMap<String, FactScalar>,
+    ) -> impl Iterator<Item = (&'r String, &'r FactScalar)> {
+        row.iter()
+            .filter(move |(member, _)| !self.of_the_start.contains(&member.as_str()))
+    }
+}
+
 /// One record that may not be lost.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LedgerReclaimLoss {
     pub sequence: u64,
     pub event_type: String,
-    /// Of a runtime fact its key.
+    /// Of a fact its key, of several published together the first one's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fact_key: Option<String>,
     /// Of a lifecycle record the word of its phase.
@@ -201,6 +270,8 @@ impl std::fmt::Display for LedgerReclaimLoss {
 pub struct LedgerReclaimSince {
     /// All of it.
     pub records: u64,
+    /// The same by event type.
+    pub types: BTreeMap<String, u64>,
     /// What of it may not be lost, and the first of those, as many as were asked for.
     pub not_to_be_lost: u64,
     pub first: Vec<LedgerReclaimLoss>,
@@ -234,11 +305,12 @@ impl LedgerReclaimSince {
 }
 
 /// Reads every record of `database` after the one at `after`, each authenticated and none missing, and
-/// lists the first `listed` of those that may not be lost. `None`: `watch` stopped it.
+/// lists the first `listed` of those that may not be lost. `own` is what a start writes that the types do
+/// not tell. `None`: `watch` stopped it.
 pub(in crate::global) fn since(
     database: &RuntimeDatabase,
-    after: u64,
-    listed: usize,
+    (after, listed): (u64, usize),
+    own: &LedgerReclaimOwn<'_>,
     watch: &Arc<LedgerReclaimWatch>,
 ) -> GlobalLedgerResult<Option<LedgerReclaimSince>> {
     if watch.asks_to_stop() {
@@ -247,7 +319,7 @@ pub(in crate::global) fn since(
     let sql_failed = |error| sql_error(error, UNDO.location());
     let mut connection = database.connection(UNDO.location())?;
     stoppable(&connection, watch).map_err(sql_failed)?;
-    let read = watch.attend(|| read_since(database, &mut connection, (after, listed), watch));
+    let read = watch.attend(|| read_since(database, &mut connection, (after, listed), own, watch));
     unstoppable(&connection).map_err(sql_failed)?;
     if watch.stopped() {
         // Whatever the interrupted statement said of itself, it was stopped.
@@ -260,6 +332,7 @@ fn read_since(
     database: &RuntimeDatabase,
     connection: &mut Connection,
     (after, listed): (u64, usize),
+    own: &LedgerReclaimOwn<'_>,
     watch: &LedgerReclaimWatch,
 ) -> GlobalLedgerResult<LedgerReclaimSince> {
     let snapshot = connection
@@ -280,7 +353,11 @@ fn read_since(
             &mut |event: LedgerEventMetadata| -> GlobalLedgerResult<bool> {
                 since.records += 1;
                 watch.at(since.records);
-                if !may_be_lost(&event) {
+                *since
+                    .types
+                    .entry(views::key(event.event_type())?)
+                    .or_default() += 1;
+                if !may_be_lost(&event, own) {
                     since.not_to_be_lost += 1;
                     if since.first.len() < listed {
                         since.first.push(loss_of(&event)?);
@@ -312,7 +389,7 @@ fn loss_of(event: &LedgerEventMetadata) -> GlobalLedgerResult<LedgerReclaimLoss>
     })
 }
 
-/// The key of the runtime fact a record sets or drops.
+/// The key of the fact a record sets or drops, of several it publishes together the first one's.
 fn fact_key(payload: &EventPayload) -> Option<&str> {
     match payload {
         EventPayload::Runtime(RuntimePayload::FactRecorded(recorded)) => {
@@ -321,15 +398,60 @@ fn fact_key(payload: &EventPayload) -> Option<&str> {
         EventPayload::Runtime(RuntimePayload::FactInvalidated(invalidated)) => {
             Some(invalidated.invalidation().key.as_str())
         }
+        EventPayload::Fact(FactPayload::Published(published)) => {
+            Some(published.record().key.as_str())
+        }
+        EventPayload::Fact(FactPayload::Invalidated(invalidated)) => {
+            Some(invalidated.invalidation().key.as_str())
+        }
         _ => None,
     }
 }
 
-/// Whether `event` may be lost with the database it is in: it says how a Runtime started, ran and ended,
-/// and what it looked at, of its own accord and for no run. A record that is not named here as such may
-/// not, and neither may one this build cannot tell.
+/// Whether a runtime fact is one a start records of itself and of what it finds, or says what the other
+/// database says already.
+fn of_a_start(payload: &EventPayload, own: &LedgerReclaimOwn<'_>) -> bool {
+    let recorded = match payload {
+        EventPayload::Runtime(RuntimePayload::FactRecorded(recorded)) => Some(recorded.record()),
+        _ => None,
+    };
+    fact_key(payload).is_some_and(|key| {
+        FACTS_OF_A_START
+            .iter()
+            .any(|begins| key.starts_with(begins))
+    }) || recorded.is_some_and(|record| own.restated.iter().any(|fact| fact.is_said_by(record)))
+}
+
+/// Whether an observation holds nothing but what the Runtime publishes about its own instances: whether
+/// each is available, what it can do and which tasks it prefers. A start publishes them again from the
+/// configuration and from its own look at the device. A client that publishes one names another source.
+fn published_by_the_runtime(payload: &EventPayload, own: &LedgerReclaimOwn<'_>) -> bool {
+    match payload {
+        EventPayload::Fact(FactPayload::Published(published)) => {
+            published.records().all(|record| {
+                own.published_keys.contains(&record.key.as_str())
+                    && own.published_by.contains(&record.source_detector.as_str())
+            })
+        }
+        _ => false,
+    }
+}
+
+/// Whether a failure says that nothing was done: a warning of what was found.
+fn did_nothing(payload: &EventPayload) -> bool {
+    match payload {
+        EventPayload::Runtime(RuntimePayload::Failed(failed)) => {
+            failed.effect_disposition() == EffectDisposition::NotPerformed
+        }
+        _ => false,
+    }
+}
+
+/// Whether `event` may be lost with the database it is in, by the rule at the head of this file: the next
+/// start on the other one writes it again by itself, or the other one says the same already. A record that
+/// is not named here as such may not, and neither may one this build cannot tell.
 #[deny(clippy::wildcard_enum_match_arm)]
-fn may_be_lost(event: &LedgerEventMetadata) -> bool {
+fn may_be_lost(event: &LedgerEventMetadata, own: &LedgerReclaimOwn<'_>) -> bool {
     let of_no_run = event.links().run_id().is_none();
     match event.event_type() {
         // The starts and what each says of itself.
@@ -337,12 +459,9 @@ fn may_be_lost(event: &LedgerEventMetadata) -> bool {
         | EventType::RuntimeTakeover
         | EventType::RuntimeInstanceBound
         | EventType::ProviderStartupObserved
-        // The ledger's own. What a dump brought in is there beside the import, each record by itself.
-        | EventType::LedgerRecovered
-        | EventType::LedgerGapRecorded
+        // How far the ledger's own check of this file is: that of the other file goes on from where it was.
         | EventType::LedgerHealthObserved
-        | EventType::LedgerDumpImported
-        // How the machine was.
+        // How the machine was, which is measured again all the time.
         | EventType::PerformancePressureStarted
         | EventType::PerformancePressureEnded
         | EventType::PerformanceStutterDetected
@@ -358,14 +477,19 @@ fn may_be_lost(event: &LedgerEventMetadata) -> bool {
 
         EventType::RuntimeLifecycleObserved => of_no_run && of_the_owner_epoch(event.payload()),
         EventType::RuntimeFactRecorded | EventType::RuntimeFactInvalidated => {
-            fact_key(event.payload()).is_some_and(|key| {
-                FACTS_OF_A_START
-                    .iter()
-                    .any(|begins| key.starts_with(begins))
-            })
+            of_a_start(event.payload(), own)
+        }
+        EventType::FactPublished => published_by_the_runtime(event.payload(), own),
+        // What a start and a Runtime at rest warn of, which they do again as long as it is so. One that
+        // did something, or does not know whether it did, and one of a run may not be lost.
+        EventType::RuntimeFailed => {
+            of_no_run
+                && event.origin().source() == EventSource::Runtime
+                && did_nothing(event.payload())
         }
 
-        // A look at a screen that belongs to no run, with the frame it stored.
+        // A look at a screen that belongs to no run, with the frame it stored: the next start looks again.
+        // One somebody asked for stands after the command it came with.
         EventType::MonitorProbeRequested
         | EventType::MonitorProbeStarted
         | EventType::MonitorProbeCompleted
@@ -385,9 +509,10 @@ fn may_be_lost(event: &LedgerEventMetadata) -> bool {
         | EventType::ArtifactStoreFailed
         | EventType::ArtifactVerificationFailed => of_no_run,
 
-        // A lease for no run that the Runtime took itself. The ledger's own writers are the scheduler
-        // and the Runtime whoever asked; one a client asked for stands after the command it came with,
-        // which may not be lost.
+        // A lease for no run with its admission: each start takes one of every instance to look at its
+        // device. The writers of these records are the scheduler and the Runtime whoever asked, so one a
+        // client asked for directly looks the same; it is over with the Runtime it was taken from, and
+        // what was done under it has records of its own.
         EventType::LeaseRequested
         | EventType::LeaseTransitionIntent
         | EventType::LeaseTransitionFailed
@@ -406,8 +531,12 @@ fn may_be_lost(event: &LedgerEventMetadata) -> bool {
         }
 
         // What somebody asked for, what a run did, what was settled, what the next start goes by, and
-        // what became of a stored file.
-        EventType::RuntimeFailed
+        // what became of a stored file. Of the ledger's own: that its writer was not closed, that records
+        // are missing and nobody knows which, and what an earlier Runtime could not write; no start on the
+        // other database writes any of them again.
+        EventType::LedgerRecovered
+        | EventType::LedgerGapRecorded
+        | EventType::LedgerDumpImported
         | EventType::SchedulerPreempted
         | EventType::LeaseTransferred
         | EventType::MonitorRecoveryAdmitted
@@ -439,7 +568,6 @@ fn may_be_lost(event: &LedgerEventMetadata) -> bool {
         | EventType::ApplicationIntent
         | EventType::ApplicationCompleted
         | EventType::ApplicationFailed
-        | EventType::FactPublished
         | EventType::FactInvalidated
         | EventType::PolicyFactRefreshTransition
         | EventType::PolicyNotRunChanged

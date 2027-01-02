@@ -40,7 +40,8 @@ pub use compare::{
     LedgerReclaimComparison, LedgerReclaimSide,
 };
 pub use place::{
-    LedgerReclaimLoss, LedgerReclaimOrigin, LedgerReclaimSince, LedgerReclaimStanding,
+    LedgerReclaimLoss, LedgerReclaimOrigin, LedgerReclaimOwn, LedgerReclaimRestated,
+    LedgerReclaimSince, LedgerReclaimStanding,
 };
 pub(in crate::global) use place::{since, standing};
 pub use plan::{

@@ -9,6 +9,10 @@
 //! - **Each record is checked as it was when it was left out**: its bytes against its hash, its tag and
 //!   the hash of the record before it; and where it is written back it joins the record before it and the
 //!   one after it, where those are there.
+//! - **So is what goes with it.** The old database may have lain on a disk for months, and its columns,
+//!   its links, its artifacts and its frame index rows are in none of those hashes. Before a segment is
+//!   committed it is read as every reader of the ledger reads it, each row of it held against what the
+//!   record's own bytes say; what differs takes the whole segment back.
 //! - **One transaction for each segment** (65,536 sequences): the records with their link, artifact and
 //!   frame index rows, their bits, their counts, those of their runs, and the generation. So a stop, a
 //!   failure or a crash leaves whole segments written back and the others as they were, and the same
@@ -22,8 +26,9 @@
 use super::super::reclaimed::{self, Reclaimed, SEGMENT_BYTES, Stored};
 use super::super::{
     ARTIFACT_COLUMNS, EVENT_COLUMNS, FORMAL_FORMAT_VERSION, LINK_COLUMNS, RECLAIMED_FORMAT_VERSION,
-    SqlValue, authenticated_head, decode, encode, failure, find_record_hash, read_rows_bound,
-    sequence_discontinuity, sql_error, stored_format,
+    RowReader, SqlValue, append_detail, authenticated_head, decode, encode, failure,
+    find_record_hash, frame_refs, read_rows_bound, sequence_discontinuity, sql_error,
+    stored_format,
     usage_tally::{first_of, last_of, segment_of},
     views,
 };
@@ -36,6 +41,7 @@ use super::{
     LedgerReclaimAmount, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimWatch, RESTORE,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
+use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{EventType, RunId};
@@ -406,6 +412,16 @@ impl Restorer<'_> {
         let tally = self.write_rows(&transaction, stretches, goes_back)?;
         self.clear_bits(&transaction, (segment, stretches), state.rule_version)?;
         self.take_counts(&transaction, segment, &tally)?;
+        self.read_back(&transaction, stretches)
+            .map_err(|mut error| {
+                append_detail(
+                    &mut error,
+                    &format!(
+                        "segment={segment} was read again before its commit, and nothing of it was written back"
+                    ),
+                );
+                error
+            })?;
         transaction
             .execute(NEXT_GENERATION, [])
             .map_err(sql_failed)?;
@@ -482,6 +498,38 @@ impl Restorer<'_> {
             }
         }
         Ok(tally)
+    }
+
+    /// Reads the records of `stretches` where they were written, once they are told as there: each row of
+    /// them is the one the record's own bytes give, with its links and its artifacts, and where the frame
+    /// index covers them so are its rows there.
+    fn read_back(&self, target: &Connection, stretches: &[(u64, u64)]) -> GlobalLedgerResult<()> {
+        let extent = frame_refs::read_extent(target)?;
+        let mut reader = RowReader::new(self.databases.0, target, None);
+        // Nothing a Runtime needs, which the log of a start's reads is of.
+        reader.noted = false;
+        for (first, last) in stretches {
+            self.watch.go_on()?;
+            let after = first.saturating_sub(1);
+            let mut named = Vec::new();
+            reader.read_chunks(
+                &[],
+                after,
+                *last,
+                true,
+                &mut |event: LedgerEventMetadata| -> GlobalLedgerResult<bool> {
+                    let sequence = event.sequence();
+                    if extent.is_some_and(|(from, through)| (from..=through).contains(&sequence)) {
+                        named.push((sequence, frame_refs::frame_refs(&event)?));
+                    }
+                    Ok(true)
+                },
+            )?;
+            if let Some(extent) = extent {
+                frame_refs::check_chunk(target, extent, (after, *last), &named)?;
+            }
+        }
+        Ok(())
     }
 
     fn clear_bits(

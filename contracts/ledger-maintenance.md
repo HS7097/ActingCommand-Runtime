@@ -526,7 +526,9 @@ limit and says how far it is as `reclaim-build` does; Ctrl+C stops it as long as
 word for a database; without one it is `maintenance_arguments_invalid`, `field` `/new_dir`); it names every
 check but `start_reads_present` and `file_same` (`checks`); it was made from a stopped root, and the old
 database file still has the length, the time of its last write and the log it had (`source`; a log that held
-something and holds nothing now was copied into the file, and `head` tells the rest); the new database has
+something and holds nothing now was copied into the file, and `head` tells the rest; where the file is
+another one and its log is byte for byte the one it had, the copying was cut, and with `merge_wal` it is
+copied again); the new database has
 nothing in its log (`new_log`), reads with the key of this root, is of format 3 and keeps a log
 (`new_ledger`), and says of itself the plan, the rules, the source and the number of reclaimed records
 `build.json` says (`told`); no dump waits for the next start (`dump`); the old one has nothing in its log, or
@@ -561,32 +563,65 @@ The request has the members of the swap's, `schema` `actingcommand.ledger-reclai
 same two folders, `merge_wal` for the new database's log, and `listed_records`, how many records a refusal
 lists (10 by default, 1 to 1,000).
 
-It reads every record the new database was given after the swap, each checked and none missing. Only these
-may be lost:
+It reads every record the new database was given after the swap, each checked and none missing. **Only what
+the next start on the old database writes again by itself, or what says the same as the old one says already,
+may be lost.** So a start and a close on the new database, under a pause as well, leave the way back open.
+These are let through, each for one of the two reasons:
 
-- the start of an owner epoch and what it says of itself: `runtime.started`, `runtime.takeover`,
-  `runtime.instance_bound`, `provider.startup_observed`, `runtime.fact_snapshot` and the lifecycle records of
-  how an epoch began, ran and ended and of what it saw of its devices;
-- runtime facts whose key begins with `config.`, `device.`, `backend.`, `health.`, `host.storage`,
-  `host.contained_settlement` or `host.idle_state`;
-- the ledger's own records of a recovery, a gap, its health and an imported dump, and the performance records;
-- of no run: a probe, a capture and a recognition with the frame it stored, and a lease and an admission the
-  Runtime took itself.
+| Record | Condition | Why it may be lost |
+|---|---|---|
+| `runtime.started`, `runtime.takeover`, `runtime.instance_bound`, `provider.startup_observed` | none | Every start writes its own. |
+| `runtime.lifecycle_observed` | of no run, and how an epoch began, ran and ended or what was seen of a device: not a recovery's rungs, a startup package, another backend, a lifted fence, or what others were told | The next start and its own look at the devices write them again. |
+| `runtime.fact_recorded`, `runtime.fact_invalidated` of `config.…`, `device.…`, `backend.…`, `provider.adb_gate`, `host.storage…`, `host.contained_settlement…`, `host.idle_state…`, `host.capped_episodes…` | none | Observed or counted anew by the next start. What else could change the last two is a dispatch or a command, which has a record of its own. |
+| `runtime.fact_recorded` of `host.scheduling_pause`, `host.config_overrides` | it says what the old database's latest record of that fact says, but for which start found it | Every start that finds one records it again. The old database has the same pauses and the same changed settings. |
+| `fact.published` | each fact in it is `session.instance.available`, `session.instance.capabilities` or `session.instance.preferred_tasks`, and its source one the Runtime names itself by | The next start publishes them of its instances again. |
+| `runtime.failed` | of no run, by the Runtime, and it says that nothing was done | A warning of what was found, which is given again as long as it is so. |
+| `runtime.fact_snapshot` | none | An image of the runtime facts, each of which is judged by its own record. |
+| `ledger.health_observed`, the `performance.…` records | none | The ledger's check and the measuring go on by themselves. |
+| probes, captures and recognitions, with the artifacts they stored | of no run | The next start looks again. A frame stored since stays on the disk as one no record names. |
+| leases, and the scheduler's admissions, queueings and denials | of no run | Each start takes one of every instance to look at its device. One a client asked for directly looks the same; it ended with its Runtime, and what was done under it has records of its own. |
 
 Any other one refuses the undo: `ledger_reclaim_undo_refused`, with how many there are as `count` and the
 first as `ledger_sequence`, and the first `listed_records` of them in the report's `records` (`sequence`,
-`event_type` and, where it has one, `fact_key`, `phase` and `run_id`). So a changed setting, a pause, a hold,
-a command, a task, an outside fact or a file that was cleaned up since keeps the new database, and
-`reclaim-restore` is the way to a record that is missed.
+`event_type` and, where it has one, `fact_key`, `phase` and `run_id`). So each of these keeps the new
+database: a pause or a setting changed since, a hold, a command, a task, a press, a climb of the recovery
+ladder, a planning signal, a reading published by anyone but the Runtime of its own instances, and a ledger
+whose writer was not closed (`ledger.recovered`), which misses records (`ledger.gap_recorded`) or took a dump
+in. That a stored file was cleaned up is in no record and keeps nothing. `reclaim-restore` is the way to a
+record that is missed.
+
+Where the new database does not read at all, or a Runtime crashed on it, the undo is refused too, for nobody
+can tell what is in it. Then stop and let a person decide: start nothing, move nothing and delete nothing.
+The old database is whole in its folder in `retired_dir`.
 
 It asks the old database in its folder `source`, `old_ledger` and `head` as the swap does, that no dump waits
 and that the new one's log holds nothing or `merge_wal` is set. The table of the swap holds, read from the
 other end: where both are out of their places it moves the old one back, so it also takes back a swap that
 was cut, and where the old one is in the root there is nothing to do. On success `status` is
-`reclaim-undo-sqlite`, with the swap's members and `records_since`, how many records went with the new
-database. That one is no longer the file `build.json` names: another swap needs a new plan and a new build.
+`reclaim-undo-sqlite`, with the swap's members, `records_since`, how many records went with the new
+database, and `types_since`, how many of each event type. That one is no longer the file `build.json` names:
+another swap needs a new plan and a new build.
 The owner journal keeps the epochs that ran on the new database; a start on the old one takes them as it
 takes the epochs of these commands, which no ledger has either.
+
+**For who carries it out:**
+
+- **Write `merge_wal` `true` into both requests from the start.** A log that holds nothing is then left as it
+  is, and one that holds something needs no second run.
+- **Between the first start on the new database and the decision to keep it, only look.** Open no live view,
+  set and lift no pause, change no setting, mark nothing to be kept and run nothing of the Lab, nobody at
+  all: each leaves a record that closes the way back. Look, stop the Runtime, decide.
+- **Keep `build.json` in `new_dir`.** Neither command runs without it, and the undo needs the old database on
+  the volume of the state root: once that was moved to another one, only `reclaim-restore` is left, with its
+  new folder as `old_dir`.
+- **After an undo reopen the console and the MCP clients.** The same sequence is another record in each of the
+  two databases, and what they have read stays with them.
+- **Rehearse on a copy first, and count there.** Take the latest restart under a pause in the copied ledger,
+  count what it wrote from the start to the first dispatch by type and key, and hold it against the table
+  above: none of it should be refused. Look for `session.book`, which the book of resources may publish at a
+  start, and for `policy.planning_signal_observed`, which neither is let through. Then go the whole way with
+  the pause set: swap, start, stop, undo, start. A fixture has no device to look at; only a real ledger shows
+  all a start writes.
 
 ## Writing reclaimed records back (since 0.12.206)
 
@@ -613,6 +648,10 @@ A request that names neither a record nor `plan_dir` is refused. What it names a
   was carried out (`plan`).
 - **Each record** is checked against its hash, its tag and the hash of the one before it, and where it is
   written back against the records on both sides of it that are there.
+- **So is what goes with it.** The columns beside the record, its link row, its artifact rows and its frame
+  index rows are in none of those hashes. Before a segment is committed its records are read there again, and
+  each of those rows is held against what the record's own bytes say. Where one differs nothing of the
+  segment is written back (`ledger_record_mismatch`, `ledger_index_mismatch`).
 - **One transaction for each segment** of 65,536 sequences has its records with their link, artifact and
   frame index rows, clears their bits, takes them out of `ledger_reclaimed_counts` and
   `ledger_reclaimed_runs`, where a row that comes to none goes, and raises `generation`. Ctrl+C, a failure or

@@ -14,10 +14,11 @@
 //!   file is moved; as it was, the database passes.
 //! - r5_h4: an old database with something in its log is refused; with `merge_wal` the log is copied into
 //!   the file, once: a run that was stopped after it goes on without another copy, and what was in the
-//!   log alone is in the old database.
+//!   log alone is in the old database. One that was cut while it was copied is copied again by the same
+//!   request, and by no other.
 //! - r5_h5: after a start and a close on the new database the old one is put back, byte for byte, and a
 //!   Runtime starts on it, whose owner journal has epochs it knows nothing of. An undo that is cut goes on
-//!   too. The new one is none to swap in any more.
+//!   too, and says what went by type. The new one is none to swap in any more.
 //! - r5_h6: with facts published since, the undo is refused and lists them, as many as asked for.
 //! - r5_h7: the records that went are written back from the old database into the new one in its place,
 //!   which then verifies whole; stopped it says so, a broken row is written anew by the plan, and a request
@@ -26,12 +27,23 @@
 //!   running Runtime are refused.
 //! - r5_h9: how a comparison came out is told before the check of the structure is through, and who stops
 //!   it then is told what was found; a root a Runtime ran on since is refused before anything is compared.
+//! - r5_h10: with everything and one instance paused, a changed setting and the capped episodes on the
+//!   root, a start and a close on the new database record each of them again, and the undo still is made:
+//!   they say what the old one has.
+//! - r5_h11: with the pause lifted, or the setting changed, in between, the undo is refused and lists that
+//!   one fact.
 
 use super::*;
 use crate::{
     LEDGER_RECLAIM_BUILD_SCHEMA, LedgerReclaimPlaceReceipt, LedgerReclaimRestoreReceipt,
     LedgerReclaimRestoreRequest, LedgerReclaimSwapRequest, LedgerReclaimUndoRequest,
 };
+use actingcommand_contract::{
+    ConfigSettingChange, RuntimeFactRecord, RuntimeFactScope, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
+};
+use actingcommand_runtime_config::frame_retention::EVIDENCE_MAX_AGE_DAYS;
+use actingcommand_runtime_database::merge_log;
 use std::time::SystemTime;
 
 const SWAP_SCHEMA: &str = "actingcommand.ledger-reclaim-swap-request.v1";
@@ -90,6 +102,46 @@ impl Stage {
     fn new() -> Self {
         let instance = instance_id();
         Self::of(root_of_five_starts_with(instance), instance)
+    }
+
+    /// The same of a root on which a person paused everything and one instance and changed a setting, and
+    /// which has a record of capped episodes: a start finds each of them and records it again.
+    fn held() -> Self {
+        let instance = instance_id();
+        let root = root_of_five_starts_with(instance);
+        let host = started_with_a_setting(&root, instance);
+        let mut client = TestClient::connect(&host);
+        client.set_receipt_read_timeout();
+        let of_one = SchedulingPauseScope::Instance {
+            instance_alias: "node.a".to_owned(),
+        };
+        for scope in [SchedulingPauseScope::Global, of_one] {
+            let pause = RuntimeOperation::PauseScheduling {
+                scope,
+                pause_reason: SchedulingPauseReason::new("gate_check").expect("a pause reason"),
+                drain_timeout_ms: 1_000,
+                pause_mode: SchedulingPauseMode::Stand,
+                expires_at_unix_ms: None,
+            };
+            carried_out(&mut client, pause);
+        }
+        carried_out(&mut client, set_to(30));
+        drop(client);
+        // Of a start that is long gone, which the next one says and drops.
+        host.record_runtime_fact_for_test(RuntimeFactRecord {
+            scope: RuntimeFactScope::Runtime,
+            key: "host.capped_episodes".to_owned(),
+            value: ContractFactValue::RecordList(vec![BTreeMap::from([(
+                "start_anchor".to_owned(),
+                FactScalar::Integer(1),
+            )])]),
+            observed_at_unix_ms: 1_000,
+            source: OriginModule::Runtime,
+            ttl_ms: None,
+        })
+        .expect("a record of capped episodes");
+        host.close().expect("the Runtime closes");
+        Self::of(root, instance)
     }
 
     fn of(root: TempDir, instance: InstanceId) -> Self {
@@ -257,11 +309,23 @@ fn others(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 /// A fact of the fixture's server, newer than those `root_of_five_starts` published.
 fn published(host: &RuntimeHost, observation: u64) {
+    let scope = FactScope::Server {
+        server_id: "fixture-server".to_owned(),
+    };
+    let named = ("env.reclaim_fixture", "detector.fixture");
+    published_as(host, scope, named, observation);
+}
+
+/// A fact `key` from the source `detector`.
+fn published_as(
+    host: &RuntimeHost,
+    scope: FactScope,
+    (key, detector): (&str, &str),
+    observation: u64,
+) {
     host.publish_fact(FactRecord {
-        scope: FactScope::Server {
-            server_id: "fixture-server".to_owned(),
-        },
-        key: "env.reclaim_fixture".to_owned(),
+        scope,
+        key: key.to_owned(),
         content: FactContent::Inline {
             value: ContractFactValue::Boolean(true),
         },
@@ -269,13 +333,59 @@ fn published(host: &RuntimeHost, observation: u64) {
         expires_at_unix_ms: None,
         ttl_policy: None,
         confidence_milli: 1_000,
-        source_detector: "detector.fixture".to_owned(),
+        source_detector: detector.to_owned(),
         source_snapshot_id: format!("snapshot:reclaim-{observation}"),
         schema_version: "fact.v1".to_owned(),
         resource_bundle_hash: "a".repeat(64),
         invalidate_on: Vec::new(),
     })
     .expect("publish a fact");
+}
+
+/// A Runtime on `root` as `started` starts one, with a setting an instruction may change.
+fn started_with_a_setting(root: &TempDir, instance: InstanceId) -> RuntimeHost {
+    let mut parameters = vec![ConfigParameter {
+        key: EVIDENCE_MAX_AGE_DAYS.to_owned(),
+        value: FactScalar::Integer(15),
+        source: ConfigParameterSource::Default,
+        settable: false,
+    }];
+    actingcommand_runtime_config::annotate_settable(&mut parameters)
+        .expect("the key is in the key table");
+    RuntimeHost::start(
+        config(root).with_config_manifest(RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        }),
+        Arc::new(FakeProvider::one(
+            "node.a",
+            instance,
+            Arc::new(FakeState::default()),
+        )),
+    )
+    .expect("runtime host")
+}
+
+/// The instruction that sets that setting to `days`.
+fn set_to(days: i64) -> RuntimeOperation {
+    RuntimeOperation::ConfigureSettings {
+        changes: vec![ConfigSettingChange {
+            key: EVIDENCE_MAX_AGE_DAYS.to_owned(),
+            value: Some(days.into()),
+        }],
+        expected_version: None,
+    }
+}
+
+/// Asks for `operation` and has it.
+fn carried_out(client: &mut TestClient, operation: RuntimeOperation) {
+    let request = client.request(operation);
+    let receipt = client.send(&request);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{receipt:?}"
+    );
 }
 
 #[test]
@@ -588,6 +698,29 @@ fn r5_h4_a_log_that_holds_something_is_merged_once_and_only_when_asked() {
             assert_eq!(noted(&stage, &folder), 1, "what was in the log alone");
         }
     }
+
+    // Cut while it was copied: pages of the log are in the file, and the log, which is emptied last, is
+    // whole.
+    let stage = Stage::of(root_with_a_log(), instance_id());
+    let (old, held) = (
+        database(stage.root.path()),
+        fs::read(log(stage.root.path())).expect("its log"),
+    );
+    assert!(merge_log(stage.root.path(), OPERATION).expect("its log is copied"));
+    fs::write(log(stage.root.path()), &held).expect("the log before it was emptied");
+    assert!(
+        database(stage.root.path()) != old,
+        "pages of it are in the file"
+    );
+    let refusal = stage.swap().expect_err("it is another file");
+    assert_eq!(failed(&refusal), not_put("source"), "{refusal}");
+    let receipt = stage
+        .swap_by(&stage.with("merge_wal", true.into()), |_| false)
+        .expect("the same request copies it again");
+    assert!(receipt.activated && receipt.merged_wal, "{receipt:?}");
+    for folder in [stage.retired(), stage.root.path().to_path_buf()] {
+        assert_eq!(noted(&stage, &folder), 1, "what was in the log alone");
+    }
 }
 
 #[test]
@@ -606,6 +739,14 @@ fn r5_h5_after_a_start_the_old_database_is_put_back_and_starts_again() {
     assert_eq!(receipt.status, "reclaim-undo-sqlite");
     assert!(
         receipt.activated && receipt.records_since > Some(0),
+        "{receipt:?}"
+    );
+    assert_eq!(
+        (
+            receipt.types_since.get("runtime.started").copied(),
+            Some(receipt.types_since.values().sum::<u64>())
+        ),
+        (Some(1), receipt.records_since),
         "{receipt:?}"
     );
     assert_eq!(receipt.head_sequence, stage.record().head_sequence);
@@ -649,6 +790,12 @@ fn r5_h6_what_may_not_be_lost_keeps_the_new_database_and_is_listed() {
         ["fact.published"; 2],
         "{listed:?}"
     );
+    assert!(
+        listed
+            .iter()
+            .all(|record| record.fact_key.as_deref() == Some("env.reclaim_fixture")),
+        "{listed:?}"
+    );
     let value = |name: &str| refusal.outcome().value(name).cloned();
     assert_eq!(
         (value("count"), value("ledger_sequence")),
@@ -668,6 +815,89 @@ fn r5_h6_what_may_not_be_lost_keeps_the_new_database_and_is_listed() {
             .expect_err("it is out of its range");
         let member = format!("/{name}");
         assert_eq!(refused(&refusal), arguments(&member), "{refusal}");
+    }
+}
+
+#[test]
+fn r5_h10_a_start_with_everything_paused_leaves_the_way_back() {
+    let stage = Stage::held();
+    let old = database(stage.root.path());
+    stage.swap().expect("it passed");
+    // The new one is looked at: started, every pause held, and closed. And the Runtime says itself that an
+    // instance is out of use, as it does of one whose device it has not looked at yet.
+    let host = started_with_a_setting(&stage.root, stage.instance);
+    let elsewhere = FactScope::Instance {
+        instance_id: "node.elsewhere".to_owned(),
+    };
+    let own = ("session.instance.available", "runtime.backend-selfcheck");
+    published_as(&host, elsewhere, own, 1);
+    host.close().expect("the Runtime closes");
+
+    let receipt = stage.undo().expect("it says nothing the old one does not");
+    assert!(receipt.activated, "{receipt:?}");
+    assert_eq!(receipt.types_since.get("fact.published"), Some(&1));
+    assert!(
+        receipt.types_since.contains_key("runtime.failed"),
+        "the start said that it dropped the capped episodes: {receipt:?}"
+    );
+    assert_eq!(stage.databases(), BEFORE);
+    assert!(database(stage.root.path()) == old, "byte for byte");
+    // Each of them was recorded again by that start, or this gate would show nothing.
+    let head = (stage.record().head_sequence ^ (1 << 63)) as i64;
+    for key in [
+        "host.scheduling_pause",
+        "host.config_overrides",
+        "host.capped_episodes",
+    ] {
+        let recorded = read_new(
+            stage.root.path(),
+            stage.new.path(),
+            &format!(
+                "SELECT COUNT(*) FROM ledger_events WHERE event_type='runtime.fact_recorded' AND sequence>{head} AND CAST(canonical_record AS TEXT) LIKE '%\"{key}\"%'"
+            ),
+        );
+        assert_eq!(recorded, 1, "{key}");
+    }
+    // The old one starts as it was, and finds the same again.
+    started_with_a_setting(&stage.root, stage.instance)
+        .close()
+        .expect("a Runtime starts on it and closes");
+    stage.verifies();
+}
+
+#[test]
+fn r5_h11_a_pause_or_a_setting_that_was_changed_since_keeps_the_new_database() {
+    let lifted = RuntimeOperation::ResumeScheduling {
+        scope: SchedulingPauseScope::Global,
+        expected: None,
+        person_dealt_with: false,
+    };
+    for (key, change) in [
+        ("host.scheduling_pause", lifted),
+        ("host.config_overrides", set_to(20)),
+    ] {
+        let stage = Stage::held();
+        stage.swap().expect("it passed");
+        let host = started_with_a_setting(&stage.root, stage.instance);
+        let mut client = TestClient::connect(&host);
+        client.set_receipt_read_timeout();
+        carried_out(&mut client, change);
+        drop(client);
+        host.close().expect("the Runtime closes");
+
+        let refusal = stage.undo().expect_err("somebody changed it since");
+        assert_eq!(
+            shape(&refusal).0,
+            "ledger_reclaim_undo_refused",
+            "{refusal}"
+        );
+        let facts = refusal
+            .records_not_to_be_lost()
+            .iter()
+            .filter_map(|record| record.fact_key.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(facts, [key], "the one that was changed: {refusal}");
+        assert_eq!(stage.databases(), AFTER);
     }
 }
 

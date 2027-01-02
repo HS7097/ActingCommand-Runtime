@@ -219,6 +219,8 @@ mod emulator_status;
 mod emulator_watch;
 mod evidence_export;
 mod facts;
+// Workflow #285 R5: `reclaim-undo` tells the facts a Runtime publishes of its own instances by these.
+pub(crate) use facts::POLICY_INSTANCE_FACT_DETECTORS;
 // IDLE-1 (Alice's ruling 41): the idle action of an instance with no task soon, and its wake.
 mod idle;
 // #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
@@ -415,6 +417,8 @@ pub(crate) use unavailable_probe::UnavailableForTest;
 mod schedule_explanation_read;
 // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own start.
 mod scheduling_pause;
+// Workflow #285 R5: `reclaim-undo` holds the pauses a start recorded again against the old ledger's.
+pub(crate) use scheduling_pause::{PAUSE_ROW_RESTORED_FROM, SCHEDULING_PAUSE_FACT_KEY};
 // PAUSE-EXPIRY: a tool's instance hold with a deadline, lifted by the lease sweep once it comes.
 mod pause_expiry;
 // Workflow #453 S2: an entry that declares `start_paused` is held at the first start that sees it,

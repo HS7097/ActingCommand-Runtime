@@ -22,22 +22,46 @@ use super::super::{LedgerMaintenanceFailure, Result, failure, hold};
 use super::build::{LedgerReclaimBuildRecord, LedgerReclaimRoot, SourceFiles, file_of};
 use super::{
     COPY_RECORD_FILE, DEFAULT_PROGRESS_INTERVAL_MS, MAX_RECORD_BYTES, admit_interval, dump_waits,
-    interrupted, read_json, refused, refused_io,
+    interrupted, read_json, reader_of, refused, refused_io, row_of, runtime_fact,
 };
 use crate::RuntimeClock;
+use crate::fact_store::{
+    POLICY_INSTANCE_AVAILABLE_KEY, POLICY_INSTANCE_CAPABILITIES_KEY,
+    POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+};
+use crate::host::{
+    PAUSE_ROW_RESTORED_FROM, POLICY_INSTANCE_FACT_DETECTORS, SCHEDULING_PAUSE_FACT_KEY,
+};
+use actingcommand_contract::CONFIG_OVERRIDES_FACT_KEY;
 use actingcommand_contract::outcome::IoOp;
 use actingcommand_ledger::{
-    LedgerCode, LedgerLocation, LedgerMaintenance, LedgerReclaimCheck, LedgerReclaimPass,
-    LedgerReclaimProgress, LedgerReclaimStanding, LedgerReclaimStep, LedgerReclaimWatch,
+    LedgerCode, LedgerLocation, LedgerMaintenance, LedgerReclaimCheck, LedgerReclaimOwn,
+    LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimRestated, LedgerReclaimSince,
+    LedgerReclaimStanding, LedgerReclaimStep, LedgerReclaimWatch,
 };
 use actingcommand_runtime_database::{
     DATABASE_FILE, DatabaseFilesIn, MaintenanceLimits, RuntimeDatabase, admit_moves, merge_log,
     move_database_file, move_empty_sidecars, require_disjoint, resolve_maintenance_destination,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The facts of what was set before that every start which finds them records again, each with the members
+/// of its rows that name only that start: the pauses, and the settings an instruction changed. A start
+/// that does not restore one of them as it was records the others alone, which is no longer the same.
+const RESTATED: [(&str, &[&str]); 2] = [
+    (SCHEDULING_PAUSE_FACT_KEY, &[PAUSE_ROW_RESTORED_FROM]),
+    (CONFIG_OVERRIDES_FACT_KEY, &[]),
+];
+/// The facts a Runtime publishes about its own instances.
+const PUBLISHED_KEYS: [&str; 3] = [
+    POLICY_INSTANCE_AVAILABLE_KEY,
+    POLICY_INSTANCE_CAPABILITIES_KEY,
+    POLICY_INSTANCE_PREFERRED_TASKS_KEY,
+];
 
 /// The schemas of the two request files.
 const SWAP_REQUEST_SCHEMA: &str = "actingcommand.ledger-reclaim-swap-request.v1";
@@ -145,6 +169,9 @@ pub struct LedgerReclaimPlaceReceipt {
     /// state root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub records_since: Option<u64>,
+    /// The same by event type.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub types_since: BTreeMap<String, u64>,
     /// How long the command was in each of its passes and in all.
     pub steps: Vec<LedgerReclaimStep>,
     pub elapsed_ms: u64,
@@ -210,6 +237,14 @@ impl Places {
             new: of(&self.new)?,
             retired: of(&self.retired)?,
         })
+    }
+
+    /// The nearest folder to the old database's own that is there: that one is made last of all.
+    fn beside_the_retired(&self) -> &Path {
+        self.retired
+            .ancestors()
+            .find(|folder| folder.is_dir())
+            .unwrap_or(&self.retired)
     }
 }
 
@@ -335,6 +370,8 @@ impl Work<'_> {
                 self.admit_no_dump()?;
                 let merges = self.admit_log(seen)?;
                 self.admit_old(&places.root)?;
+                // Folders on two volumes are told before the new file is read whole, which takes long.
+                self.admit_moves(&[&places.new, &places.root, places.beside_the_retired()])?;
                 self.admit_file()?;
                 fs::create_dir_all(&places.retired)
                     .map_err(|error| refused_io("/retired_dir", IoOp::CreateDir, &error))?;
@@ -353,8 +390,8 @@ impl Work<'_> {
                 self.admit_source(&places.retired)?;
                 self.admit_new()?;
                 self.admit_old(&places.retired)?;
-                self.admit_file()?;
                 self.admit_moves(&[&places.new, &places.root])?;
+                self.admit_file()?;
                 self.go_on()?;
                 self.move_into_the_root(&places.new, &places.retired)?;
                 false
@@ -364,7 +401,7 @@ impl Work<'_> {
                 if !self.is_the_new_one(&now) {
                     return Err(self.unexpected(seen));
                 }
-                return Ok(self.receipt(("reclaim-swap-sqlite", false), &now, (false, None)));
+                return Ok(self.receipt(("reclaim-swap-sqlite", false), &now, false, None));
             }
             _ => return Err(self.unexpected(seen)),
         };
@@ -372,13 +409,13 @@ impl Work<'_> {
         if !self.is_the_new_one(&now) {
             return Err(self.unexpected(places.seen(self.asked.operation)?));
         }
-        Ok(self.receipt(("reclaim-swap-sqlite", true), &now, (merged_wal, None)))
+        Ok(self.receipt(("reclaim-swap-sqlite", true), &now, merged_wal, None))
     }
 
     fn undo(&self) -> Result<LedgerReclaimPlaceReceipt> {
         let places = self.places;
         let seen = places.seen(self.asked.operation)?;
-        let (merged_wal, records_since) = match seen.databases() {
+        let (merged_wal, since) = match seen.databases() {
             (true, false, true) => {
                 let now = self.standing(&places.root)?;
                 if !self.is_the_new_one(&now) {
@@ -386,9 +423,10 @@ impl Work<'_> {
                 }
                 self.admit_no_dump()?;
                 let merges = self.admit_log(seen)?;
-                let since = self.since(&places.root)?;
+                // The old one first: what the new one was given since is held against what it has.
                 self.admit_source(&places.retired)?;
                 self.admit_old(&places.retired)?;
+                let since = self.since(&places.root)?;
                 self.admit_moves(&[&places.retired, &places.root, &places.new])?;
                 if merges {
                     self.merge()?;
@@ -406,9 +444,9 @@ impl Work<'_> {
                 if !self.is_the_new_one(&new) {
                     return Err(self.unexpected(seen));
                 }
-                let since = self.since(&places.new)?;
                 self.admit_source(&places.retired)?;
                 self.admit_old(&places.retired)?;
+                let since = self.since(&places.new)?;
                 self.admit_moves(&[&places.retired, &places.root])?;
                 self.go_on()?;
                 self.move_into_the_root(&places.retired, &places.new)?;
@@ -419,7 +457,7 @@ impl Work<'_> {
                 if self.is_the_new_one(&now) {
                     return Err(self.unexpected(seen));
                 }
-                return Ok(self.receipt(("reclaim-undo-sqlite", false), &now, (false, None)));
+                return Ok(self.receipt(("reclaim-undo-sqlite", false), &now, false, None));
             }
             _ => return Err(self.unexpected(seen)),
         };
@@ -427,11 +465,7 @@ impl Work<'_> {
         if self.is_the_new_one(&now) {
             return Err(self.unexpected(places.seen(self.asked.operation)?));
         }
-        Ok(self.receipt(
-            ("reclaim-undo-sqlite", true),
-            &now,
-            (merged_wal, Some(records_since)),
-        ))
+        Ok(self.receipt(("reclaim-undo-sqlite", true), &now, merged_wal, Some(since)))
     }
 
     /// `build.json` names every check a database to use has to pass, and a stopped root as what it was
@@ -452,17 +486,22 @@ impl Work<'_> {
     }
 
     /// The old database in `folder` is, as a file, what it was when the new one was made from it: of the
-    /// same length, last written then, and with the same log. The one change that is let through is that
-    /// a log that held something holds nothing now: then it was copied into the file, by this command
-    /// before it was cut or by whoever opened the file, and the head says whether anything else was
-    /// written ([`Self::admit_old`]).
+    /// same length, last written then, and with the same log. Two changes are let through, each of a log
+    /// that held something, and the head says whether anything else was written ([`Self::admit_old`]).
+    /// - The log holds nothing now: it was copied into the file, by this command before it was cut or by
+    ///   whoever opened the file.
+    /// - The file is another one and the log the same, byte for byte, and the request copies it: the
+    ///   copying was cut. The log is cut to nothing last, so the two still are the whole ledger, and
+    ///   nobody wrote to it, which would have changed the log. It is copied again.
     fn admit_source(&self, folder: &Path) -> Result<()> {
         let now = SourceFiles::of(folder, self.watch)
             .map_err(|error| self.or_stopped(error))?
             .told(None);
         let then = &self.places.record.source;
-        let merged = then.log.byte_count > 0 && now.log.byte_count == 0;
-        if now == *then || merged {
+        let held = then.log.byte_count > 0;
+        let merged = held && now.log.byte_count == 0;
+        let half_merged = held && now.log == then.log && self.asked.merge_wal;
+        if now == *then || merged || half_merged {
             return Ok(());
         }
         Err(self.refused(
@@ -575,12 +614,8 @@ impl Work<'_> {
         ))
     }
 
-    fn admit_moves(&self, folders: &[&PathBuf]) -> Result<()> {
-        let folders = folders
-            .iter()
-            .map(|folder| folder.as_path())
-            .collect::<Vec<_>>();
-        Ok(admit_moves(&folders, self.asked.operation.location())?)
+    fn admit_moves(&self, folders: &[&Path]) -> Result<()> {
+        Ok(admit_moves(folders, self.asked.operation.location())?)
     }
 
     /// Copies the log of the root's database into its file, once.
@@ -592,26 +627,46 @@ impl Work<'_> {
         Err(self.refused("log", "it still holds something after it was copied"))
     }
 
-    /// What the new database in `folder` was given since it was made, all of which may be lost; how many
-    /// records that is.
-    fn since(&self, folder: &Path) -> Result<u64> {
+    /// What the new database in `folder` was given since it was made, all of which may be lost: the next
+    /// start on the old one writes it again by itself, or the old one says the same already.
+    fn since(&self, folder: &Path) -> Result<LedgerReclaimSince> {
         let operation = self.asked.operation.location();
+        let restated = self.restated()?;
+        let own = LedgerReclaimOwn {
+            restated: &restated,
+            published_keys: &PUBLISHED_KEYS,
+            published_by: &POLICY_INSTANCE_FACT_DETECTORS,
+        };
         let database = RuntimeDatabase::open_with_key_of(&self.places.root, folder, operation)?;
+        let asked = (self.places.record.head_sequence, self.asked.listed_records);
         let since = self
             .maintenance
-            .reclaim_since(
-                &database,
-                self.places.record.head_sequence,
-                self.asked.listed_records,
-                self.watch,
-            )?
+            .reclaim_since(&database, asked, &own, self.watch)?
             .ok_or_else(|| self.stopped())?;
         if let Some(refusal) = since.refusal() {
             let mut refused = LedgerMaintenanceFailure::from(refusal);
             refused.records = since.first;
             return Err(refused);
         }
-        Ok(since.records)
+        Ok(since)
+    }
+
+    /// What the old database in its folder has, by its latest record of each, of the facts a start records
+    /// again as it finds them.
+    fn restated(&self) -> Result<Vec<LedgerReclaimRestated>> {
+        let places = self.places;
+        let operation = self.asked.operation.location();
+        let old = RuntimeDatabase::open_with_key_of(&places.root, &places.retired, operation)?;
+        let reader = reader_of(&Arc::new(old), &RESTATED.map(|(key, _)| row_of(key)))?;
+        let mut restated = Vec::with_capacity(RESTATED.len());
+        for (key, of_the_start) in RESTATED {
+            restated.push(LedgerReclaimRestated {
+                key,
+                value: runtime_fact(&reader, &row_of(key))?,
+                of_the_start,
+            });
+        }
+        Ok(restated)
     }
 
     /// What the database in `folder` says of itself, read with the key of the root. It is closed when
@@ -687,7 +742,8 @@ impl Work<'_> {
         &self,
         (status, activated): (&'static str, bool),
         now: &LedgerReclaimStanding,
-        (merged_wal, records_since): (bool, Option<u64>),
+        merged_wal: bool,
+        since: Option<LedgerReclaimSince>,
     ) -> LedgerReclaimPlaceReceipt {
         LedgerReclaimPlaceReceipt {
             status,
@@ -696,7 +752,8 @@ impl Work<'_> {
             head_sequence: now.head_sequence,
             retired: self.places.record.built_at_unix_ms.to_string(),
             merged_wal,
-            records_since,
+            records_since: since.as_ref().map(|since| since.records),
+            types_since: since.map(|since| since.types).unwrap_or_default(),
             steps: self.watch.steps(),
             elapsed_ms: self.watch.elapsed_ms(),
         }
@@ -741,8 +798,16 @@ impl Work<'_> {
         error: actingcommand_runtime_database::RuntimeDatabaseError,
     ) -> LedgerMaintenanceFailure {
         let mut cut = self.told_where(error.into());
-        cut.cause
-            .push_str("; the same request goes on from there, and until then no Runtime starts on a root without a database");
+        cut.cause.push_str("; the same request goes on from there");
+        // Where the first move failed the root still has the database it had, and a Runtime starts on it.
+        let without = self
+            .places
+            .seen(self.asked.operation)
+            .is_ok_and(|seen| seen.root.database_bytes.is_none());
+        if without {
+            cut.cause
+                .push_str(", and until then no Runtime starts on a root without a database");
+        }
         cut
     }
 
