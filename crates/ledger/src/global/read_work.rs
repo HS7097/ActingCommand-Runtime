@@ -6,7 +6,10 @@
 //! reached. A page then answers incomplete from that row on (`LedgerPageLimit::ReadBudget`);
 //! every other read answers `ledger_read_budget_exceeded`. The appends that waited meanwhile
 //! commit before the writer's next command. A read without a budget (an offline reader, or a
-//! writer opened without one) never stops.
+//! writer opened without one) never stops. Since 0.12.206 neither does the one load of the tagged
+//! state a start makes (`GlobalLedger::tagged_state`), which says as soon as it is past the budget
+//! that it goes on, and at its end how far past it went ([`LedgerReadOverrun`]); and the index reads
+//! (`GlobalLedger::index_records`) are commands of fewer rows than lie between two looks.
 //!
 //! #422 LN-WS (R1; the production stop of 2026-10-26 19:12:43): a read that serves a Runtime
 //! request (a view page, a subscription's replay page) is bounded inside its SQLite statements
@@ -18,7 +21,7 @@
 //! of its own. A read ends within its budget and one check interval, also inside a step.
 
 use super::GlobalLedgerError;
-use super::write_failure::LedgerMonotonicClock;
+use super::write_failure::{LedgerMonotonicClock, LedgerReadOverrunReport};
 use crate::codes::LedgerCode;
 use actingcommand_contract::outcome::{IoKind, Location};
 use std::cell::Cell;
@@ -34,6 +37,20 @@ pub(in crate::global) const DEFAULT_READ_CHECK_VM_STEPS: u32 = 10_000;
 /// #422 LN-WS (R1): the largest `ledger_observer.read_check_vm_steps`.
 pub(in crate::global) const MAX_READ_CHECK_VM_STEPS: u32 = 1_000_000;
 
+/// How long a read took that no budget stopped, or has taken so far, when that was the read budget
+/// (`ledger_observer.read_budget_ms`) or longer, on the writer's clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerReadOverrun {
+    pub budget_ms: u64,
+    pub elapsed_ms: u64,
+}
+
+/// Of a read that goes on past its budget: who hears that it did, and whether that was said.
+struct PastBudget {
+    report: Option<LedgerReadOverrunReport>,
+    said: Cell<bool>,
+}
+
 /// One read's budget on the writer's clock (milliseconds) and the rows it visited.
 pub(in crate::global) struct ReadWork {
     clock: Option<LedgerMonotonicClock>,
@@ -43,6 +60,8 @@ pub(in crate::global) struct ReadWork {
     spent: Cell<bool>,
     /// #422 LN-WS (R1): the bound inside the statements of a read that serves a Runtime request.
     statements: Option<Arc<StatementBound>>,
+    /// Since 0.12.206: the read goes on past its budget ([`Self::going_on_past_budget`]).
+    past_budget: Option<PastBudget>,
 }
 
 /// #422 LN-WS (R1): what the progress handler of one read knows: the read's budget on the
@@ -101,6 +120,7 @@ impl ReadWork {
             visited: Cell::new(0),
             spent: Cell::new(false),
             statements: None,
+            past_budget: None,
         }
     }
 
@@ -121,6 +141,34 @@ impl ReadWork {
             visited: Cell::new(0),
             spent: Cell::new(false),
             statements: None,
+            past_budget: None,
+        }
+    }
+
+    /// Since 0.12.206: this read goes on past its budget, whatever it visits. `report` hears once how
+    /// long it has taken, at the first step ([`Self::went_on`]) that finds the budget spent.
+    pub(in crate::global) fn going_on_past_budget(
+        mut self,
+        report: Option<LedgerReadOverrunReport>,
+    ) -> Self {
+        self.past_budget = Some(PastBudget {
+            report,
+            said: Cell::new(false),
+        });
+        self
+    }
+
+    /// A step of the read is done. One that goes on past its budget looks at the clock and says it the
+    /// first time the budget is spent; any other read looks where it visits a row ([`Self::visit`]).
+    pub(in crate::global) fn went_on(&self) {
+        let Some(past) = self.past_budget.as_ref().filter(|past| !past.said.get()) else {
+            return;
+        };
+        if let Some(overrun) = self.overrun() {
+            past.said.set(true);
+            if let Some(report) = &past.report {
+                report(&overrun);
+            }
         }
     }
 
@@ -165,7 +213,7 @@ impl ReadWork {
 
     /// Counts one visited row. After every `READ_BUDGET_CHECK_ROWS` rows it looks at the clock:
     /// `false` once the budget is spent, and from then on (LN-WS: also once its statement bound
-    /// saw it spent).
+    /// saw it spent). `true` at every row of a read that goes on past its budget.
     pub(in crate::global) fn visit(&self) -> bool {
         if self.is_spent() {
             return false;
@@ -175,7 +223,7 @@ impl ReadWork {
         let Some(clock) = self.clock.as_ref() else {
             return true;
         };
-        if !visited.is_multiple_of(READ_BUDGET_CHECK_ROWS) {
+        if self.past_budget.is_some() || !visited.is_multiple_of(READ_BUDGET_CHECK_ROWS) {
             return true;
         }
         if clock().saturating_sub(self.started_ms) >= self.budget_ms {
@@ -233,6 +281,18 @@ impl ReadWork {
     /// statements or its statement bound saw it), without another look at the clock.
     pub(in crate::global) fn was_spent(&self) -> bool {
         self.is_spent()
+    }
+
+    /// What has gone by since a read that goes on past its budget began, once that is the budget or
+    /// more; `None` before, without a budget, and for a read its budget stops.
+    pub(in crate::global) fn overrun(&self) -> Option<LedgerReadOverrun> {
+        self.past_budget.as_ref()?;
+        let clock = self.clock.as_ref()?;
+        let elapsed_ms = clock().saturating_sub(self.started_ms);
+        (elapsed_ms >= self.budget_ms).then_some(LedgerReadOverrun {
+            budget_ms: self.budget_ms,
+            elapsed_ms,
+        })
     }
 
     /// The rows visited so far.

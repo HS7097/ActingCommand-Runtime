@@ -2711,7 +2711,7 @@
       "common_causes": "The read covered more records than its limit allows, or a slow or busy disk used up its time. The limits are ledger_observer.open_timeout_ms for the ledger open of a start, ledger_observer.read_budget_ms for most reads after that open, in the start's recovery as on a running Runtime, and separate limits for each offline command.",
       "handling": "At start, the ledger's verification and its retention read share one deadline, and reaching it refuses the start: read the phase times in the ledger_open_measured note, relieve the disk, raise ledger_observer.open_timeout_ms again if it was lowered (600000 is the most), then start again. A start refused without that note stopped in a recovery read after the open, with this code on top or as the cause of ledger_failure: its limit is ledger_observer.read_budget_ms, so relieve the disk or raise that key (9999 is the most), then start again. On a running Runtime the request or background step usually fails alone and the next one reads again; narrow or page the query. If host_halted is true there, or this code is the cause under ledger_failure, that Runtime stopped because it could not skip that read, for example a run's settlement; after the restart check how that run was settled. An offline command fails alone, and its detail, when present, names the limit or phase. Never take the missing answer for an absent record."
     },
-    "ledger_reclaimed_unreadable": {
+    "ledger_reclaimed_segment_unreadable": {
       "category": "warning",
       "ladder_class": "none",
       "owner": "ledger",
@@ -2763,8 +2763,8 @@
       "status": "active",
       "since": "0.12.206",
       "description": "ledger-maintenance reclaim-build judged the ledger as it is now, and too little of the approved plan goes: count of its records, where limit_count at least have to by the request's max_spared_percent, and one at least whatever that says. ledger_sequence is the start line as it is now: every record from there on stays, and at 1 none goes. No new database was written and the folder is still empty. The state root was only read.",
-      "common_causes": "A dump of records the ledger never took waits for the next start, or one of the four places the start line is the least of is not known: then the line is 1. Or a Runtime ran since the plan, and marks, facts or frames of today keep what the plan let go. The developer line has the numbers of the plan and of now, the four places and whether a dump waits.",
-      "handling": "Read the developer line first. With dump_waits true or a place that is unknown, start a Runtime on the root and let it close cleanly, which takes the dump in and records the places; then run the same request again. Otherwise make a new plan of the ledger as it is now and have that one approved. Raise max_spared_percent only to carry the plan out although less goes."
+      "common_causes": "A dump of records the ledger never took waits for the next start, one of the four places the start line is the least of is not known, or the frame index does not cover every record: then the line is 1. Or a Runtime ran since the plan, and marks, facts or frames of today keep what the plan let go. The developer line has the numbers of the plan and of now, the four places, whether the frame index is whole and whether a dump waits.",
+      "handling": "Read the developer line first. With dump_waits true or a place that is unknown, start a Runtime on the root and let it close cleanly, which takes the dump in and records the places. With frame_index_whole false start one too, let it run until its log no longer says frame_retention pass skipped=frame_refs_incomplete, and close it then. After that run the same request again. Otherwise make a new plan of the ledger as it is now and have that one approved. Raise max_spared_percent only to carry the plan out although less goes."
     },
     "ledger_reclaim_plan_mismatch": {
       "category": "error",
@@ -2779,9 +2779,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "ledger-maintenance reclaim-build cannot carry out the plan it was given: field is the member of plan.json that does not fit. Either the three files are not as they were written, or this build judges by other rules (/plan/rule_version), or the ledger is not the one the plan was made of (/plan/head_sequence, /plan/head_sha256). No new database was written by it. When the files themselves were refused it is the cause of maintenance_arguments_invalid with field /plan_dir.",
+      "description": "ledger-maintenance reclaim-build cannot carry out the plan it was given: field is the member of plan.json that does not fit. Either plan.json or plan.bits is not as it was written (plan.md is not looked at), or this build judges by other rules (/plan/rule_version), or the ledger is not the one the plan was made of (/plan/head_sequence, /plan/head_sha256). No new database was written by it. When the files themselves were refused it is the cause of maintenance_arguments_invalid with field /plan_dir.",
       "common_causes": "The plan was made by another version of the Runtime, a file of it was edited or not copied whole, the request names the plan of another state root, or records of this ledger were reclaimed before.",
-      "handling": "Run reclaim-plan again with this build on this root, have the new plan approved, and name it with its own digest. Do not edit a plan."
+      "handling": "Run reclaim-plan again with this build on this root, have the new plan approved, and name it with its own digest. Where the developer line says that records of this ledger were reclaimed before, a new plan does not help: this build reclaims a ledger once. Do not edit a plan."
     },
     "ledger_reclaimed_run_unreadable": {
       "category": "warning",
@@ -2794,7 +2794,7 @@
       "status": "active",
       "since": "0.12.206",
       "description": "The ledger has a row that says what was reclaimed of a run's records, that is taken out because their look-back is over, and the row does not read. Whether a step the run lacks, or what one of its steps recognized, was taken out or never recorded is therefore not known. It is the unread_code of the run's answer in runs, run show, run evidence, QueryRuns or ReclaimedRuns, never a record; the rest of the answer is whole.",
-      "common_causes": "The row was written by a build this one does not know, changed by something other than the ledger, or damaged on the disk: its class or its state is no word this build has, or its count is none.",
+      "common_causes": "The row was written by a build this one does not know, changed by something other than the ledger, or damaged on the disk: its class or its state is no word this build has, or its count is no whole number from 0 up.",
       "handling": "Read the run's answer as it is. Keep the database, and look whether the ledger's background check found anything, which may point to the disk. Nothing repairs the row, and no other part of the answer goes by it."
     },
     "ledger_record_mismatch": {

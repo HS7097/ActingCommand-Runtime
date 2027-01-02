@@ -25,7 +25,8 @@
 //!   whose terminal is gone for one that was cut, and records a cancellation that never was.
 //! - `perf.summary`: the first of each start. It is the first record that names the new owner, so the
 //!   ledger reads from it where the owner before it ended; where a sealed end then reads otherwise, the
-//!   start is refused.
+//!   start is refused. Also those the next start's open reads on its way back to the owners it needs:
+//!   the start finds the same owners without them, but it reads them.
 //! - `capture.completed`: the last of each pair's latest failed run. The pair's next failure is compared
 //!   with the frame it names; without it the two count as the same problem.
 //! - `capture.completed` of a frame that belongs to no run: for as long as the frame is stored.

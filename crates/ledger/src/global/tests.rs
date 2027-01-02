@@ -3380,3 +3380,7 @@ mod gate_scrub_1227;
 // own, waits for the log between two tables and goes on with the tables left.
 #[path = "tests/gate_scrub_tables_1228.rs"]
 mod gate_scrub_tables_1228;
+// Since 0.12.206: a start's index reads are a listing and batches no read budget stops, told as of the
+// listing; the one load that goes on past the budget says so while it does.
+#[path = "tests/gate_index_read.rs"]
+mod gate_index_read;

@@ -35,8 +35,12 @@
 //!   reading of another key stands before each of the two `fact.invalidated`: the one before the
 //!   adjusted reading's goes; the other the start of a Runtime on a copy of the root reads, so it stays,
 //!   by the plan's rule for that alone, and with that start's log the new database passes, which has it.
+//!   Of a reading whose `fact.invalidated` follows what ended it at once the plan keeps nothing that a
+//!   start looks at, for there is nothing there: the step goes and so does the replaced reading of
+//!   another key before it. The new database's start then looks at the publication of the ended reading
+//!   itself, and has the same facts, that one not among them.
 
-use super::super::gate_285_r3::{ONE, TWO, ends, loaded, published, snapshots, told};
+use super::super::gate_285_r3::{ONE, TWO, ends, published, snapshots, told};
 use super::super::gate_285_r6::{change, changed, lab};
 use super::super::gate_422_ln2::{BASE_MS, Fixture, loaded_reading};
 use super::*;
@@ -736,17 +740,34 @@ fn r4_h8_a_root_that_keeps_everything_now_is_told_first_and_nothing_is_written()
 fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told() {
     let mut fixture = Fixture::formal();
     let (one, two) = ((ONE, fixture.instance()), (TWO, fixture.instance()));
+    // A reading that ends and whose `fact.invalidated` is written at once. Nothing is published between
+    // what ended it and that, so a start looks at nothing there. The step goes, and with it a replaced
+    // reading of another key and the one before it of its own: on the new database a start looks at the
+    // last publication there is before that `fact.invalidated`, which is the ended reading itself.
+    let theta = ["env.theta"];
+    let mut gone = vec![published(&fixture, 11, one, &theta, "theta-0", Vec::new())];
+    let over = published(&fixture, 13, one, &theta, "theta-1", ends());
+    gone.push(published(
+        &fixture,
+        15,
+        two,
+        &["env.gamma"],
+        "gamma-0",
+        Vec::new(),
+    ));
+    gone.push(fixture.step_finished(16, one.1).sequence());
+    fixture.persist_pending(17, &theta);
     // A snapshot published, replaced and published again: the mark keeps the first publication, which
     // then stands right before the last one of its snapshot.
     let marked = published(&fixture, 20, one, &["env.alpha"], "seed", Vec::new());
-    let mut gone = vec![published(
+    gone.push(published(
         &fixture,
         30,
         one,
         &["env.alpha"],
         "other",
         Vec::new(),
-    )];
+    ));
     published(&fixture, 40, one, &["env.alpha"], "seed", Vec::new());
     // A new reading between what ended the old one and its `fact.invalidated`, and a step of another
     // application between those two.
@@ -838,6 +859,12 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
     assert!(
         read.contains(&looked_at) && gone.iter().all(|sequence| !read.contains(sequence)),
         "what the start read of {gone:?} and of {looked_at}: {read:?}"
+    );
+    assert!(
+        load.active
+            .iter()
+            .all(|active| active.record.key != theta[0]),
+        "the reading that ended is over: {load:?}"
     );
     let at_the_watermark = ["seed", "beta-2", "delta-2", "gamma-1"];
     assert_eq!(snapshots(&source, kept_from), at_the_watermark);
@@ -941,8 +968,14 @@ fn r4_h9_from_the_watermark_on_the_new_database_tells_the_facts_the_old_one_told
         assert_eq!(after, before, "at {position}");
     }
     // And so does a start, which has no step here to look for a newer reading after: it looks at the last
-    // publication before each `fact.invalidated` that is there.
-    assert_eq!(loaded(&rebuilt), load);
+    // publication before each `fact.invalidated` that is there. Of the reading that ended at once that is
+    // the very one that ended, and it stays over.
+    let (reloaded, read_again) = loaded_reading(&rebuilt);
+    assert_eq!(reloaded, load);
+    assert!(
+        read_again.contains(&over) && !read.contains(&over),
+        "the new database's start alone looks at {over}: {read_again:?} and before {read:?}"
+    );
     let refused = told(&rebuilt, kept_from - 1).expect_err("before the watermark nothing is told");
     assert_eq!(refused.code(), "fact_history_reclaimed");
     rebuilt.ledger.close().expect("close the new ledger");

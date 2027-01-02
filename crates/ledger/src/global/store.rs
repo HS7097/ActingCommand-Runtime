@@ -126,14 +126,20 @@ pub(super) trait LedgerStore: Send + 'static {
         operation: Location,
     ) -> GlobalLedgerResult<Vec<PersistedEvent>>;
     fn latest_sequence(&self) -> u64;
-    /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5 steps 1 to 3): the checked
-    /// records the index rows of `role` with a key starting with one of `prefixes` name.
-    fn index_records(
+    /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5 step 1): the index rows of `role`
+    /// with a key starting with one of `prefixes`, and the head they are listed at.
+    fn index_list(
         &self,
         role: super::LedgerIndexRole,
         prefixes: &[String],
+    ) -> GlobalLedgerResult<super::index_read::LedgerIndexList>;
+    /// Workflow #422 LN-4 (§11.5 steps 2 and 3): the checked records `rows` of `role` name.
+    fn index_records(
+        &self,
+        role: super::LedgerIndexRole,
+        rows: Vec<super::index_read::StoredIndexRow>,
         work: &ReadWork,
-    ) -> GlobalLedgerResult<super::LedgerIndexRecords>;
+    ) -> GlobalLedgerResult<Vec<super::LedgerIndexRecord>>;
     /// Workflow #422 LN-2 (`contracts/ledger-observer.md` §11.5): the tagged keys under
     /// `prefixes` with their checked latest records.
     fn tagged_state(
@@ -326,13 +332,21 @@ impl<B: DurableStorage> LedgerStore for EventStore<B> {
         Self::latest_sequence(self)
     }
 
-    fn index_records(
+    fn index_list(
         &self,
         role: super::LedgerIndexRole,
         prefixes: &[String],
+    ) -> GlobalLedgerResult<super::index_read::LedgerIndexList> {
+        Self::index_list(self, role, prefixes)
+    }
+
+    fn index_records(
+        &self,
+        role: super::LedgerIndexRole,
+        rows: Vec<super::index_read::StoredIndexRow>,
         work: &ReadWork,
-    ) -> GlobalLedgerResult<super::LedgerIndexRecords> {
-        Self::index_records(self, role, prefixes, work)
+    ) -> GlobalLedgerResult<Vec<super::LedgerIndexRecord>> {
+        Self::index_records(self, role, rows, work)
     }
 
     fn tagged_state(

@@ -10138,9 +10138,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan or reclaim-build request, whose refused member is field (empty: the request file itself). No file of a plan and no new database was written. Most of a request is refused before the state root is touched; no_frames_in, holds_file, temp_dir, an observations_before_unix_ms later than the newest record and, with compare, out_dir are refused once the root is held, so that a stopped root's owner journal then has the open and close records of the pass. A cause, when there is one, says more: for plan_dir it is ledger_reclaim_plan_mismatch.",
+      "description": "Ledger maintenance rejected an invalid operation and argument combination, a frame query against a nonformal root, or (since 0.12.206) a reclaim-plan or reclaim-build request, whose refused member is field (empty: the request file itself). No file of a plan and no new database was written. Most of a request is refused before the state root is touched; no_frames_in, holds_file, temp_dir, an observations_before_unix_ms later than the newest record and, with compare, out_dir and a plan_sha256 the folder was not written by are refused once the root is held, so that a stopped root's owner journal then has the open and close records of the pass. A cause, when there is one, says more: for plan_dir it is ledger_reclaim_plan_mismatch, or ledger_io where plan.json or plan.bits cannot be read.",
       "common_causes": "Backup, target or artifact paths did not match the operation, verification options were misplaced, the root did not support frame queries, or the archive-plan range was empty, reversed or longer than 4096 records. For reclaim-plan: the request cannot be read or holds an unknown member, it names both a profile and cutoffs or neither, the cutoffs are out of order or later than the ledger's newest record, out_dir is not an empty folder, files_list is missing for a copy, given for a stopped root or no list of files, no_frames_in does not name a frame folder the command is given no frame of, or names one it is given frames of, or holds_file is no exported list of holds. holds_file is refused too when a mark in the ledger itself says neither a run nor a range. For reclaim-build also: plan_dir holds no whole plan of this build's rules, plan_sha256 is another plan's, start_read_log names no record, a number is outside what the contract lets it be, or with compare out_dir holds neither a build.json that is whole and fits the database beside it nor, without one, a written.json.",
-      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records. For reclaim-plan and reclaim-build correct the member field names and run it again with an empty out_dir. Name a folder in no_frames_in only after looking that it holds no frame: a folder that is missing and a list that is not whole look the same to the command, which then lets go what the frames would keep. A folder that compare refuses holds no database to use: build again into an empty one."
+      "handling": "Check the operation's required paths and verification options. Use frame queries only on a formal root. For archive-plan choose an explicit (after, through] range of 1 to 4096 records. For reclaim-plan and reclaim-build correct the member field names and run it again with an empty out_dir. Where field is /holds_file and the request names no such file, or a sound one, a mark in the ledger itself is meant, which no request mends: start a Runtime on the root, release that hold, or release it and make it again, close the Runtime and run the command again; of a copy, mend the mark on the root it was copied from and take a new copy after that. Name a folder in no_frames_in only after looking that it holds no frame: a folder that is missing and a list that is not whole look the same to the command, which then lets go what the frames would keep. A folder that compare refuses holds no database to use: build again into an empty one."
     },
     "maintenance_check_interrupted": {
       "category": "error",
@@ -28435,7 +28435,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Another ledger hold has the name. The host wrote nothing; of an import, none of its holds was taken in.",
+      "description": "Another ledger hold has the name. The host wrote nothing; of an import, none of its holds was taken in. A request whose source is ui is told the name only with detail full.",
       "common_causes": "A new hold was given a name in use, or an exported list has a hold of that name whose contents are not those of the one there.",
       "handling": "List the holds and compare the one of that name. Give the new hold another name, or release the one there first if it is not needed any more."
     },
@@ -28499,7 +28499,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The ledger has no record of the run a hold is to keep. The host wrote nothing; of an import, none of its holds was taken in.",
+      "description": "The ledger has no record of the run a hold is to keep. The host wrote nothing; of an import, none of its holds was taken in. A request whose source is ui is told the name only with detail full.",
       "common_causes": "The run_id is of another Runtime's ledger or misspelt.",
       "handling": "Take the run_id from a run of this Runtime. An import comes from an export of this same ledger."
     },
@@ -28524,7 +28524,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "The ledger has not recorded the time a hold is to keep; hold_range_problem says what of it. The host wrote nothing; of an import, none of its holds was taken in.",
+      "description": "The ledger has not recorded the time a hold is to keep; hold_range_problem says what of it. The host wrote nothing; of an import, none of its holds was taken in. A request whose source is ui is told the name only with detail full.",
       "common_causes": "The time is not over yet, lies before the ledger's first record or has no record in it, each with the end it is about in at_unix_ms; or an exported one begins after the ledger's last record, with the two sequences.",
       "handling": "Go by hold_range_problem: give a time that is over and recorded, or hold the run itself by its run_id. An import comes from an export of this same ledger."
     },
@@ -32255,7 +32255,7 @@
       "since": "0.12.206",
       "description": "Reading the mark ledger-copy.json of a copied state root and comparing it with the database files beside it, before ledger-maintenance reclaim-plan or reclaim-build reads the copy without asking whether its writer closed."
     },
-    "write_ledger_reclaim_build": {
+    "write_ledger_reclaim_build_record": {
       "owner": "runtime-host",
       "layer": "host",
       "review": "pending",

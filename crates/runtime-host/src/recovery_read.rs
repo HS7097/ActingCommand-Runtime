@@ -3,7 +3,7 @@
 //! Bounded startup reads (Workflow #381 R4a). Every writer command waits at most the Ledger's
 //! reply bound, so a startup read is split into pages pinned to one ledger position: no single
 //! command grows with the whole Ledger, and the events read are the ones one query at that
-//! position would have returned, in the same order.
+//! position would have returned, in the same order. Every paged read here is a [`LedgerPages`].
 
 use actingcommand_contract::{EventQuery, EventType};
 use actingcommand_ledger::{
@@ -24,7 +24,10 @@ pub(crate) fn read_pages(
     read_pages_after(ledger, query, 0, through, page_events)
 }
 
-/// Workflow #422 LN-4: [`read_pages`] of the sequences after `after` through `through`.
+/// Workflow #422 LN-4: [`read_pages`] of the sequences after `after` through `through`. Since
+/// 0.12.206 a page the writer's read budget stopped is read again with half as many events
+/// ([`LedgerPages`]): a page of more events than a read visits between two looks at its clock
+/// (`ledger_observer.history_page_rows` above 256) makes the read slower, not failed.
 pub(crate) fn read_pages_after(
     ledger: &GlobalLedger,
     query: &EventQuery,
@@ -32,22 +35,7 @@ pub(crate) fn read_pages_after(
     through: u64,
     page_events: usize,
 ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
-    let mut events = Vec::new();
-    let mut after = after;
-    if after >= through {
-        return Ok(events);
-    }
-    loop {
-        let page = ledger.query_page(query.clone(), after, through, page_events)?;
-        let exhausted = page.len() < page_events;
-        if let Some(last) = page.last() {
-            after = last.sequence();
-        }
-        events.extend(page);
-        if exhausted {
-            return Ok(events);
-        }
-    }
+    LedgerPages::new(ledger, query.clone(), after, through, page_events).read_all()
 }
 
 /// The events of `event_types` with a sequence in `1..=through`, in ledger order. Each type

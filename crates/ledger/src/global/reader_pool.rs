@@ -702,7 +702,6 @@ impl Reader {
                     self.statistics.record_writer_command(
                         LedgerWriterCommandKind::ProjectViewPage,
                         elapsed,
-                        0,
                         false,
                     );
                     // #422 W1-8 (P29): and in the pool's own pages, which the Runtime shows
@@ -716,7 +715,6 @@ impl Reader {
                     self.statistics.record_writer_command(
                         LedgerWriterCommandKind::ResolveArtifact,
                         started.elapsed(),
-                        0,
                         false,
                     );
                     end.answer_resolution(resolved);

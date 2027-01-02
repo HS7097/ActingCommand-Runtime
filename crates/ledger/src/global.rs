@@ -42,6 +42,7 @@ pub use index::instance_fact_state_key;
 pub use index_read::{LedgerIndexRecord, LedgerIndexRecords, LedgerIndexRole};
 // #411 A51 (R2): the work budget of one read on the writer thread.
 mod read_work;
+pub use read_work::LedgerReadOverrun;
 // Workflow #422 LN-2: the tagged state a start loads (`contracts/ledger-observer.md` §11.5).
 mod tagged;
 pub use capture::{
@@ -105,7 +106,8 @@ pub use sqlite::{
 };
 pub use write_failure::{
     LEDGER_DUMP_FILE_NAME, LEDGER_DUMP_VERSION, LedgerFailurePlan, LedgerFailureSink,
-    LedgerMonotonicClock, LedgerOwnerReadReport, LedgerWritePolicy, fallback_dump_path,
+    LedgerMonotonicClock, LedgerOwnerReadReport, LedgerReadOverrunReport, LedgerWritePolicy,
+    fallback_dump_path,
 };
 
 pub(crate) use projection::query_matches;
@@ -1605,12 +1607,19 @@ enum WriterCommand {
     LatestSequence {
         response: SyncSender<GlobalLedgerResult<u64>>,
     },
-    /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5): the checked records of the
-    /// index rows of `role` whose key starts with one of `prefixes`.
-    IndexRecords {
+    /// Workflow #422 LN-4 (`contracts/ledger-observer.md` §11.5): the index rows of `role` whose key
+    /// starts with one of `prefixes`; no record is read.
+    IndexList {
         role: LedgerIndexRole,
         prefixes: Vec<String>,
-        response: SyncSender<GlobalLedgerResult<LedgerIndexRecords>>,
+        response: SyncSender<GlobalLedgerResult<index_read::LedgerIndexList>>,
+    },
+    /// Workflow #422 LN-4 (§11.5): the checked records of `rows`, some of the rows of `role` an
+    /// [`Self::IndexList`] answered (`index_read::INDEX_BATCH_ROWS` at most).
+    IndexRecords {
+        role: LedgerIndexRole,
+        rows: Vec<index_read::StoredIndexRow>,
+        response: SyncSender<GlobalLedgerResult<Vec<LedgerIndexRecord>>>,
     },
     Subscribe {
         cursor: SubscriptionCursor,
@@ -1896,6 +1905,8 @@ struct WriterContext {
     /// #422 LN-WS (R1): how often a request's read looks at the clock inside its statements
     /// (`ledger_observer.read_check_vm_steps`).
     read_check_vm_steps: u32,
+    /// Since 0.12.206: who hears that a start's load of the tagged state is past the read budget.
+    read_overrun_report: Option<LedgerReadOverrunReport>,
     work: Arc<WriterWork>,
     /// #422 QR-1: where the writer publishes its committed point for the reader pool, after
     /// every commit and before the commit's replies; `None` for a writer without a pool.
@@ -2077,6 +2088,9 @@ fn refuse_command(command: WriterCommand, error: &GlobalLedgerError) {
         WriterCommand::LatestSequence { response } => {
             let _ = response.send(Err(refused));
         }
+        WriterCommand::IndexList { response, .. } => {
+            let _ = response.send(Err(refused));
+        }
         WriterCommand::IndexRecords { response, .. } => {
             let _ = response.send(Err(refused));
         }
@@ -2169,7 +2183,6 @@ impl CommitStatistics {
         &self,
         command: LedgerWriterCommandKind,
         elapsed: Duration,
-        read_events: usize,
         whole_ledger_query: bool,
     ) {
         let mut peak = self
@@ -2180,12 +2193,21 @@ impl CommitStatistics {
         if peak.longest.is_none_or(|(_, longest)| elapsed > longest) {
             peak.longest = Some((command, elapsed));
         }
-        peak.largest_read_events = peak
-            .largest_read_events
-            .max(u64::try_from(read_events).unwrap_or(u64::MAX));
         if whole_ledger_query {
             peak.whole_ledger_queries = peak.whole_ledger_queries.saturating_add(1);
         }
+    }
+
+    /// Since 0.12.206: how many events a read hands its caller, recorded in the open peak window
+    /// before the caller has them, so a window its caller closes then holds that read.
+    fn record_read(&self, read_events: usize) {
+        let mut peak = self
+            .writer_peak
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        peak.largest_read_events = peak
+            .largest_read_events
+            .max(u64::try_from(read_events).unwrap_or(u64::MAX));
     }
 
     fn take_writer_peak(&self) -> LedgerWriterPeak {
@@ -3031,6 +3053,10 @@ impl GlobalLedger {
             clock: Arc::clone(&config.clock),
             read_budget: config.read_budget,
             read_check_vm_steps: config.read_check_vm_steps,
+            read_overrun_report: config
+                .write_failure
+                .as_ref()
+                .and_then(|state| state.plan().read_overrun_report().cloned()),
             work: Arc::clone(&writer_work),
             points: pool_settings
                 .as_ref()
@@ -3579,6 +3605,13 @@ impl GlobalLedger {
     /// more for a fact whose latest record is a `fact.invalidated`, whatever the ledger's length.
     /// Workflow #285: of such a fact it also has the newer reading that record stands after, if there is
     /// one ([`LedgerTaggedState::overtaken`]).
+    ///
+    /// Since 0.12.206 the first one of an opened ledger has no work budget. It is its start's load of
+    /// the facts, made before anything else waits for the writer, and a slow disk makes that late, not
+    /// failed; that it is past the budget is said while it goes on
+    /// ([`LedgerFailurePlan::with_read_overrun_report`]), whether it fails later or not, and how long it
+    /// took in the end is [`LedgerTaggedState::overrun`]. Every later one of that ledger stops at the
+    /// budget (`ledger_read_budget_exceeded`), so a running Runtime has none without it.
     pub fn tagged_state(&self, prefixes: &[&str]) -> GlobalLedgerResult<LedgerTaggedState> {
         let (response, receiver) = mpsc::sync_channel(1);
         let sender = self.sender.as_ref().ok_or_else(|| {
@@ -4545,8 +4578,9 @@ fn command_operation(command: &WriterCommand) -> Location {
         }
         WriterCommand::Query { .. } => LedgerLocation::QueryEvents.location(),
         WriterCommand::QueryPage { .. } => LedgerLocation::QueryEventPage.location(),
-        WriterCommand::IndexRecords { .. } => LedgerLocation::LedgerIndexRows.location(),
-        WriterCommand::TaggedState { .. } => LedgerLocation::LedgerIndexRows.location(),
+        WriterCommand::IndexList { .. }
+        | WriterCommand::IndexRecords { .. }
+        | WriterCommand::TaggedState { .. } => LedgerLocation::LedgerIndexRows.location(),
         WriterCommand::EvidenceTarget { .. }
         | WriterCommand::ArtifactRecords { .. }
         | WriterCommand::RunStarts { .. } => LedgerLocation::QueryEvents.location(),
@@ -4579,6 +4613,7 @@ const fn is_read_command(command: &WriterCommand) -> bool {
             | WriterCommand::RetentionCandidates { .. }
             | WriterCommand::Query { .. }
             | WriterCommand::QueryPage { .. }
+            | WriterCommand::IndexList { .. }
             | WriterCommand::IndexRecords { .. }
             | WriterCommand::TaggedState { .. }
             | WriterCommand::EvidenceTarget { .. }
@@ -4604,6 +4639,9 @@ fn writer_commands<S: LedgerStore>(
     let mut subscribers = Vec::new();
     let mut previous_writer_work = LedgerWriterWorkObservation::default();
     let statistics = store.commit_statistics();
+    // Since 0.12.206: whether the load of the tagged state a start makes is still to come
+    // (`GlobalLedger::tagged_state`). The writer keeps it itself, so no caller can have it back.
+    let mut start_load_due = true;
     #[cfg(any(test, feature = "test-hooks"))]
     let hook_root = store.hook_root();
     loop {
@@ -4637,11 +4675,10 @@ fn writer_commands<S: LedgerStore>(
                 .map_or(Duration::ZERO, |(finished, started)| {
                     finished.saturating_duration_since(started)
                 });
-            statistics.record_writer_command(LedgerWriterCommandKind::Append, elapsed, 0, false);
+            statistics.record_writer_command(LedgerWriterCommandKind::Append, elapsed, false);
             previous_writer_work = work;
         }
         let started = Instant::now();
-        let mut read_events = 0;
         let mut whole_ledger_query = false;
         let kind = match &command {
             WriterCommand::ResolveArtifact { .. } => LedgerWriterCommandKind::ResolveArtifact,
@@ -4676,7 +4713,9 @@ fn writer_commands<S: LedgerStore>(
             WriterCommand::QueryPage { .. } => LedgerWriterCommandKind::QueryPage,
             // Workflow #422 LN-4: the index read is a read; the set of command kinds that task
             // timing records name stays closed.
-            WriterCommand::IndexRecords { .. } => LedgerWriterCommandKind::Query,
+            WriterCommand::IndexList { .. } | WriterCommand::IndexRecords { .. } => {
+                LedgerWriterCommandKind::Query
+            }
             WriterCommand::ProjectViewPage { .. } => LedgerWriterCommandKind::ProjectViewPage,
             WriterCommand::ProjectSchedulingOutcomes { .. } => {
                 LedgerWriterCommandKind::ProjectSchedulingOutcomes
@@ -4722,6 +4761,12 @@ fn writer_commands<S: LedgerStore>(
                 | WriterCommand::EvidenceTarget { .. }
         ) {
             work.within_statements(context.read_check_vm_steps)
+        } else if matches!(command, WriterCommand::TaggedState { .. })
+            && std::mem::take(&mut start_load_due)
+        {
+            // The start's load goes on past the budget, says so when it is past it and how far once it
+            // ends; every later read of the kind stops there, as any other read does.
+            work.going_on_past_budget(context.read_overrun_report.clone())
         } else {
             work
         };
@@ -4949,7 +4994,7 @@ fn writer_commands<S: LedgerStore>(
                 whole_ledger_query = LedgerWriterPeak::scans_whole_ledger(&query);
                 let result =
                     store.query_within(&query, &work, LedgerLocation::QueryEvents.location());
-                read_events = result.as_ref().map_or(0, Vec::len);
+                statistics.record_read(result.as_ref().map_or(0, Vec::len));
                 command_succeeded = result.is_ok();
                 command_observation.replied(response.send(result).is_ok());
             }
@@ -4976,23 +5021,33 @@ fn writer_commands<S: LedgerStore>(
                         LedgerLocation::QueryEventPage.location(),
                     ))
                 };
-                read_events = result.as_ref().map_or(0, Vec::len);
+                statistics.record_read(result.as_ref().map_or(0, Vec::len));
+                command_succeeded = result.is_ok();
+                command_observation.replied(response.send(result).is_ok());
+            }
+            // Rows of the index table only; no record is read.
+            WriterCommand::IndexList {
+                role,
+                prefixes,
+                response,
+            } => {
+                let result = store.index_list(role, &prefixes);
                 command_succeeded = result.is_ok();
                 command_observation.replied(response.send(result).is_ok());
             }
             WriterCommand::IndexRecords {
                 role,
-                prefixes,
+                rows,
                 response,
             } => {
-                let result = store.index_records(role, &prefixes, &work);
-                read_events = result.as_ref().map_or(0, |read| read.records.len());
+                let result = store.index_records(role, rows, &work);
+                statistics.record_read(result.as_ref().map_or(0, Vec::len));
                 command_succeeded = result.is_ok();
                 command_observation.replied(response.send(result).is_ok());
             }
             WriterCommand::TaggedState { prefixes, response } => {
                 let result = store.tagged_state(&prefixes, &work);
-                read_events = result.as_ref().map_or(0, |state| state.records.len());
+                statistics.record_read(result.as_ref().map_or(0, |state| state.records.len()));
                 command_succeeded = result.is_ok();
                 command_observation.replied(response.send(result).is_ok());
             }
@@ -5018,11 +5073,11 @@ fn writer_commands<S: LedgerStore>(
                     &work,
                     LedgerLocation::QueryEvents.location(),
                 );
-                read_events = result.as_ref().map_or(0, Vec::len);
+                statistics.record_read(result.as_ref().map_or(0, Vec::len));
                 command_succeeded = result.is_ok();
                 command_observation.replied(response.send(result).is_ok());
             }
-            // Workflow #485 START-1: link rows only; no record is read, so `read_events` stays 0.
+            // Workflow #485 START-1: link rows only; no record is read.
             WriterCommand::RunStarts {
                 after,
                 through,
@@ -5304,7 +5359,6 @@ fn writer_commands<S: LedgerStore>(
         statistics.record_writer_command(
             kind,
             finished.saturating_duration_since(started),
-            read_events,
             whole_ledger_query,
         );
         #[cfg(any(test, feature = "test-hooks"))]
