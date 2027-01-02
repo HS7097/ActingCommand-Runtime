@@ -2456,6 +2456,8 @@ pub(super) struct RuntimeContainedTask<'a> {
     last_capture_input_action_id: Option<ActionId>,
     /// Backend acquisition span of the last successful capture, consumed by its `CaptureCompleted` trace.
     last_capture_acquire_us: Option<u64>,
+    /// The parts of that acquisition its backend measured, consumed with it.
+    last_capture_timing: Option<actingcommand_contract::CaptureTiming>,
     expected_stability_declaration: Option<StabilityTerminationDeclaration>,
     stability: Option<RuntimeContainedTaskStability>,
     expects_post_admission_ocr: bool,
@@ -6702,6 +6704,7 @@ impl RuntimeContainedTask<'_> {
                         self.last_frame_captured_at = Some(frame.captured_at);
                         self.last_capture_input_action_id = input_action_id;
                         self.last_capture_acquire_us = frame.capture_acquire_us();
+                        self.last_capture_timing = frame.capture_timing();
                         self.last_frame_sequence = frame.stream.map(|stamp| stamp.sequence);
                         if self.configuration_records > 0 && !self.configuration_capture_recorded {
                             let selection = frame.selection.as_ref().map(|selection| {
@@ -8417,6 +8420,7 @@ impl RuntimeContainedTask<'_> {
                     })?;
                     let input_action_id = self.last_capture_input_action_id.take();
                     let capture_acquire_us = self.last_capture_acquire_us.take();
+                    let capture_timing = self.last_capture_timing.take();
                     let links = RuntimeRunLinks::new(self.task_id, self.run_id)
                         .apply(self.host.events.request_links(
                             self.request,
@@ -8431,12 +8435,13 @@ impl RuntimeContainedTask<'_> {
                     self.append_run_record(
                         (EventSeverity::Info, source, module),
                         links.clone(),
-                        CapturePayloadDraft::completed_with_capture_acquire(
+                        CapturePayloadDraft::completed_with_timing(
                             EventAction::CaptureObserve,
                             EffectDisposition::NotPerformed,
                             width,
                             height,
                             capture_acquire_us,
+                            capture_timing,
                             AuditInput::new(),
                         ),
                         HostLocation::RecordContainedTaskCapture,
@@ -12495,6 +12500,7 @@ impl HostShared {
             last_frame_sequence: None,
             last_capture_input_action_id: None,
             last_capture_acquire_us: None,
+            last_capture_timing: None,
             expected_stability_declaration,
             stability: None,
             expects_post_admission_ocr,

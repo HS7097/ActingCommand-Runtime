@@ -255,6 +255,7 @@ impl HostShared {
             frame.width,
             frame.height,
             frame.capture_acquire_us(),
+            frame.capture_timing(),
         )?;
         self.check_live_control(control, token)?;
         if capture.producer.instance_id() != instance || !same_screen(&frame, backend) {

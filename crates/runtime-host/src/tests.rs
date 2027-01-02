@@ -950,6 +950,9 @@ mod gate_526_standby;
 // handset; an application of none of its members in front, or one somebody opened, is left alone; a
 // failed move is set aside, and the member it had stopped is started again once.
 mod gate_526_standby_here;
+// Workflow #531 (`ledger` 22): what a backend measured of a capture's parts is on that capture's own
+// `capture.completed`, a run's and an observation's; where none was measured the member is absent.
+mod gate_531_capture_timing;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;

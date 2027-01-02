@@ -27,6 +27,9 @@ pub use device_backend_switched::*;
 // The console's live view, S5 (ledger revision 20): `live_view_ended`.
 mod live_view_ended;
 pub use live_view_ended::*;
+// The parts of a frame's acquisition (ledger revision 22): `capture_timing`.
+mod capture_timing;
+pub use capture_timing::*;
 mod task_selection;
 pub use task_selection::*;
 // Workflow #383 SH-1 (register §1.1, §1.2, §1.4): the v0.12.0 shapes of the ledger observer,
@@ -2783,6 +2786,9 @@ pub struct ObservationResultPayload {
     /// Microseconds spent acquiring the frame from the backend; only `capture.completed` may carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture_acquire_us: Option<u64>,
+    /// Ledger revision 22: the parts of that acquisition; only `capture.completed` may carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture_timing: Option<Box<CaptureTiming>>,
     audit: SanitizedAudit,
 }
 
@@ -6771,6 +6777,9 @@ trait PayloadDetail {
     fn capture_acquire_us(&self) -> Option<u64> {
         None
     }
+    fn capture_timing(&self) -> Option<&CaptureTiming> {
+        None
+    }
     fn action(&self) -> EventAction;
     fn diagnostic_code(&self) -> Option<DiagnosticCode>;
     fn effect_disposition(&self) -> Option<EffectDisposition>;
@@ -7282,6 +7291,11 @@ impl ObservationResultPayload {
     pub const fn capture_acquire_us(&self) -> Option<u64> {
         self.capture_acquire_us
     }
+
+    /// Ledger revision 22: the parts of the acquisition, when its backend measured any.
+    pub fn capture_timing(&self) -> Option<&CaptureTiming> {
+        self.capture_timing.as_deref()
+    }
 }
 
 impl CapturePressurePayload {
@@ -7555,6 +7569,9 @@ impl PayloadDetail for MonitorRecoveryCoordinationPayload {
 impl PayloadDetail for ObservationResultPayload {
     fn capture_acquire_us(&self) -> Option<u64> {
         self.capture_acquire_us
+    }
+    fn capture_timing(&self) -> Option<&CaptureTiming> {
+        self.capture_timing.as_deref()
     }
     fn action(&self) -> EventAction {
         self.action
@@ -8018,6 +8035,7 @@ struct ObservationResultDraft {
     frame_height: u32,
     recognition_verdict: Option<RecognitionVerdict>,
     capture_acquire_us: Option<u64>,
+    capture_timing: Option<Box<CaptureTiming>>,
     audit: AuditInput,
 }
 
@@ -9983,6 +10001,7 @@ impl ObservationResultDraft {
             frame_height,
             recognition_verdict,
             capture_acquire_us,
+            capture_timing: None,
             audit,
         }
     }
@@ -10004,6 +10023,7 @@ impl ObservationResultDraft {
             frame_height: self.frame_height,
             recognition_verdict: self.recognition_verdict,
             capture_acquire_us: self.capture_acquire_us,
+            capture_timing: self.capture_timing,
             audit: self.audit.sanitize(fingerprinter)?,
         })
     }
@@ -11271,6 +11291,32 @@ impl CapturePayloadDraft {
             capture_acquire_us,
             audit,
         )))
+    }
+
+    /// Ledger revision 22: [`Self::completed_with_capture_acquire`] with the parts of that
+    /// acquisition. Without one measured it is that record, byte for byte.
+    pub fn completed_with_timing(
+        action: EventAction,
+        effect: EffectDisposition,
+        frame_width: u32,
+        frame_height: u32,
+        capture_acquire_us: Option<u64>,
+        capture_timing: Option<CaptureTiming>,
+        audit: AuditInput,
+    ) -> Self {
+        let mut draft = ObservationResultDraft::new(
+            action,
+            effect,
+            frame_width,
+            frame_height,
+            None,
+            capture_acquire_us,
+            audit,
+        );
+        draft.capture_timing = capture_timing
+            .filter(|timing| !timing.is_empty())
+            .map(Box::new);
+        Self(CaptureDraftKind::Completed(draft))
     }
 
     pub fn failed(
@@ -13748,6 +13794,17 @@ impl EventPayload {
                 SanitizationCode::InvalidCaptureAcquireScope,
                 "capture_acquire_us",
             ));
+        }
+        // Ledger revision 22: the parts of an acquisition belong to its completion too, and one
+        // that names none is none.
+        if let Some(timing) = detail.capture_timing() {
+            if !matches!(self, Self::Capture(CapturePayload::Completed(_))) {
+                return Err(SanitizationError::new(
+                    SanitizationCode::InvalidSanitizedPayload,
+                    "capture_timing",
+                ));
+            }
+            timing.validate()?;
         }
         // Ledger revision 14 (Workflow #501 L-1, LD5): only a frame request and an application
         // intent name the step they were made for.

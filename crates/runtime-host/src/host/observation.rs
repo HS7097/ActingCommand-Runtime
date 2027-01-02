@@ -768,6 +768,7 @@ impl HostShared {
             frame.backend_name,
             frame.capture_acquire_us(),
         );
+        let capture_timing = frame.capture_timing();
         // Workflow #522 S5: kept before the frame moves into the pipeline.
         let producer_geometry = frame.geometry.clone();
         let reference = pipeline
@@ -839,6 +840,7 @@ impl HostShared {
             observation.width(),
             observation.height(),
             capture_acquire_us,
+            capture_timing,
         )?;
         let event = self.append_event(
             EventSeverity::Info,
@@ -996,6 +998,7 @@ impl HostShared {
         width: u32,
         height: u32,
         capture_acquire_us: Option<u64>,
+        capture_timing: Option<actingcommand_contract::CaptureTiming>,
     ) -> Result<PersistedEvent, RequestFailure> {
         self.append_event(
             EventSeverity::Info,
@@ -1003,12 +1006,13 @@ impl HostShared {
             OriginModule::Capture,
             EventActor::Runtime,
             links,
-            CapturePayloadDraft::completed_with_capture_acquire(
+            CapturePayloadDraft::completed_with_timing(
                 EventAction::CaptureObserve,
                 EffectDisposition::Performed,
                 width,
                 height,
                 capture_acquire_us,
+                capture_timing,
                 AuditInput::new(),
             ),
         )

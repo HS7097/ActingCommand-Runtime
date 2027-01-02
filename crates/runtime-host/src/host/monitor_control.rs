@@ -443,12 +443,13 @@ impl HostShared {
             OriginModule::Capture,
             EventActor::Runtime,
             links.clone(),
-            CapturePayloadDraft::completed_with_capture_acquire(
+            CapturePayloadDraft::completed_with_timing(
                 EventAction::CaptureObserve,
                 EffectDisposition::Performed,
                 frame.width,
                 frame.height,
                 frame.capture_acquire_us(),
+                frame.capture_timing(),
                 AuditInput::new(),
             ),
         )?;

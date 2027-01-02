@@ -4255,3 +4255,7 @@ mod gate_named_tap_read;
 // their closed shapes and their public projection.
 #[path = "gate_live_view_s5.rs"]
 mod gate_live_view_s5;
+// Workflow #531 (ledger revision 22): the parts of a frame's acquisition on its completion, their
+// round trips, their scope and their public projection.
+#[path = "gate_531_capture_timing.rs"]
+mod gate_531_capture_timing;
