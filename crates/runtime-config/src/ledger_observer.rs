@@ -29,7 +29,8 @@
 //! `actingd-config` revision 81 (0.12.205) adds how fast that check reads a table and when low memory
 //! makes it yield, which were fixed until then, whether it estimates before each table if the log
 //! holds out for it, and how often in a row a table is put off before that is said (all read when the
-//! ledger opens).
+//! ledger opens). `actingd-config` revision 87 (0.12.206) adds where the Runtime writes which ledger
+//! records it read, for the rehearsal of a reclaim; it has no default (read before the ledger opens).
 //!
 //! The section is read whole and checked whole (M387 §5.3): the tiers rise strictly within
 //! `(0, 1]`, the hysteresis lies within `(0, 1)` so each release line is below its activation
@@ -46,6 +47,7 @@ use crate::table::{
 use actingcommand_contract::FactScalar;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::PathBuf;
 
 /// The section's name: the first segment of its keys.
 pub const SECTION: &str = "ledger_observer";
@@ -199,6 +201,12 @@ pub const FRAME_QUERY_CHUNK_FRAMES: &str = "ledger_observer.frame_query_chunk_fr
 /// what a start replays, so a longer time writes less and leaves a start more single records to read.
 /// Settable: the host reads it at every performance tick.
 pub const FACT_SNAPSHOT_INTERVAL_MS: &str = "ledger_observer.fact_snapshot_interval_ms";
+
+/// Since 0.12.206 (Workflow #285 R4): the file in which the Runtime says which ledger records it read,
+/// one bit for each sequence, at the end of its start and again at the end of its close: for the
+/// rehearsal of a reclaim alone, which has to show that no start reads what is to go. An absolute path;
+/// no default, and without one nothing is kept and nothing written.
+pub const START_READ_LOG_PATH: &str = "ledger_observer.start_read_log_path";
 
 /// Since 0.12.205: the whole fact store is written at most once a minute, as often as before the key,
 /// and at least once an hour while it changes, which bounds what a start replays.
@@ -505,6 +513,11 @@ pub struct LedgerObserverFile {
     scrub_table_check_estimate_window_ms: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scrub_table_check_deferrals_warn: Option<Value>,
+    // Interface anchor `actingd-config` revision 87 (contracts/component-interfaces.md): a Runtime
+    // before 0.12.206 refuses a file that names it, because the section denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_read_log_path: Option<Value>,
 }
 
 /// The `buffer` member: the capture queue's tiers.
@@ -932,6 +945,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         ValueType::Integer,
         SCRUB_TABLE_CHECK_DEFERRALS_WARN_RANGE,
     ),
+    // Since 0.12.206: read before the ledger opens, whose own reads it is about. No default: a file
+    // that does not name it renders no row.
+    KeyRow {
+        name: KeyName::Exact(START_READ_LOG_PATH),
+        file_path: FilePath::Key,
+        value_type: ValueType::String,
+        range: KeyRange::Any,
+        default: DefaultSource::None,
+        settable: AT_OPEN,
+        reader: "#285 R4",
+        since: "0.12.206",
+    },
 ];
 
 /// A key of the scrub's check of a table (since 0.12.205), read when the ledger opens.
@@ -1060,6 +1085,8 @@ pub struct LedgerObserverConfig {
     /// Since 0.12.205: after how many deferrals of one table in a row that is said, and after how many
     /// for its estimate it is begun all the same.
     pub scrub_table_check_deferrals_warn: u64,
+    /// Since 0.12.206: where the Runtime says which ledger records it read; `None`: nowhere.
+    pub start_read_log_path: Option<PathBuf>,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -1141,6 +1168,22 @@ impl Reader<'_> {
                 _ => Err(invalid(key, ConfigValueProblem::WrongType)),
             })
             .collect()
+    }
+
+    /// An absolute path that may not be set.
+    fn path(&self, key: &str) -> Result<Option<PathBuf>, ConfigFailure> {
+        match (self.value)(key) {
+            None => Ok(None),
+            Some(FactScalar::String(text)) => {
+                let path = PathBuf::from(text);
+                if path.is_absolute() {
+                    Ok(Some(path))
+                } else {
+                    Err(invalid(key, ConfigValueProblem::SectionCheck))
+                }
+            }
+            Some(_) => Err(invalid(key, ConfigValueProblem::WrongType)),
+        }
     }
 }
 
@@ -1281,6 +1324,7 @@ impl LedgerObserverConfig {
                 .count(SCRUB_TABLE_CHECK_MEMORY_RESUME_MILLI)?,
             scrub_table_check_estimate_window_ms,
             scrub_table_check_deferrals_warn: reader.count(SCRUB_TABLE_CHECK_DEFERRALS_WARN)?,
+            start_read_log_path: reader.path(START_READ_LOG_PATH)?,
         })
     }
 }

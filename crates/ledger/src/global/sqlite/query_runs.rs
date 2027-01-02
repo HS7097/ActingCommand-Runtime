@@ -55,7 +55,8 @@
 //!   task's, refuse the page (`ledger_run_inconsistent`, as runtime-client's run list refuses it);
 //!   a scheduled run with no intent and a run by hand have none. `task_prefix` keeps only the runs
 //!   with such an id that starts with it, `package_prefix` the runs whose main package starts with
-//!   it, both byte for byte.
+//!   it, both byte for byte. Workflow #285 R9a: on a page asked `with_reclaimed` a row also says what
+//!   was reclaimed of its run's records, where the ledger says something of it (`reclaimed_runs`).
 //! - **Pages.** Newest first by order sequence, below the cursor's; `next` is the order sequence
 //!   of the last run examined. Of the runs met at or after the cursor (examined on an earlier
 //!   page), one met by its admission or an entry fact can be ordered before it only as its
@@ -65,6 +66,7 @@
 //!   past its cursor; once the budget is spent the page ends there with `next`: fewer rows, never
 //!   an error.
 
+use super::reclaimed_runs;
 use super::run_facts::{self, IndexedFact, IndexedKey, IndexedKind, KeyKind};
 use super::{
     EVENT_COLUMNS, HistorySelection, LedgerEventMetadata, LedgerEventRead, PolicyTaskRuns,
@@ -345,6 +347,7 @@ fn page_of(
         snapshot,
         from,
         page_rows: page_rows.max(1),
+        reclaimed: request.with_reclaimed && reclaimed_runs::kept(connection)?,
     };
     let low = window.max(from);
     let found = match keyed {
@@ -721,6 +724,9 @@ struct RunReader<'a> {
     from: u64,
     /// The rows of one statement (`ledger_observer.history_page_rows`).
     page_rows: usize,
+    /// Workflow #285 R9a: whether each row also says what was reclaimed of its run: the request asks
+    /// for it and the ledger has the table (`reclaimed_runs`).
+    reclaimed: bool,
 }
 
 impl RunReader<'_> {
@@ -1240,6 +1246,11 @@ impl RunReader<'_> {
         if !keeps(request.task_prefix.as_deref(), catalog_task_id.as_deref()) {
             return skipped;
         }
+        let reclaimed = if self.reclaimed {
+            reclaimed_runs::of_run(self.connection, &candidate.run)?
+        } else {
+            None
+        };
         Ok(Some(Examined {
             order,
             row: Some(QueryRunsRow {
@@ -1250,6 +1261,7 @@ impl RunReader<'_> {
                 first_fact_unix_ms,
                 settled: listing.settled(),
                 opened_in_window: listing.opened(),
+                reclaimed,
             }),
         }))
     }

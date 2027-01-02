@@ -70,8 +70,8 @@ use serde_json::{Value, json};
 
 // The fixture's times: the window is `SINCE..UNTIL`; a run before it starts at `T`.
 const T: u64 = 1_752_147_200_000;
-const SINCE: u64 = T + 100;
-const UNTIL: u64 = T + 10_000;
+pub(super) const SINCE: u64 = T + 100;
+pub(super) const UNTIL: u64 = T + 10_000;
 // The readers' now: after every record of the fixture, within a week of `SINCE`.
 const NOW: u64 = T + 30_000;
 // A neutral policy task id, package, task label and page, and prefixes of the first two.
@@ -91,17 +91,17 @@ const FAILED_CODE: &str = "capture_failed";
 // The alias `report export`'s listing names an instance by.
 const ALIAS: &str = "neutral.listed";
 // The window's runs by their place in `Fixture::runs`, newest first.
-const R6: usize = 0;
-const R5: usize = 1;
-const R4: usize = 2;
-const R3: usize = 3;
-const R2: usize = 4;
-const R1: usize = 5;
+pub(super) const R6: usize = 0;
+pub(super) const R5: usize = 1;
+pub(super) const R4: usize = 2;
+pub(super) const R3: usize = 3;
+pub(super) const R2: usize = 4;
+pub(super) const R1: usize = 5;
 
 /// One run of the fixture: its links.
 #[derive(Clone)]
-struct Run {
-    request: RequestId,
+pub(super) struct Run {
+    pub(super) request: RequestId,
     /// Its semantic facts': its instance and its whole identity.
     links: EventLinksDraft,
     /// Its request's alone: its origin record's.
@@ -113,8 +113,8 @@ struct Run {
 
 /// The fixture's records, appended one by one by a writer of the closed root, each a millisecond
 /// after the one before.
-struct Records {
-    ledger: GlobalLedger,
+pub(super) struct Records {
+    pub(super) ledger: GlobalLedger,
     ids: IdentifierIssuer,
     fingerprinter: Sha256SecretFingerprinter,
     /// The last record's time.
@@ -142,11 +142,11 @@ impl Records {
         self.clock = at;
     }
 
-    fn instance(&self) -> IssuedInstanceId {
+    pub(super) fn instance(&self) -> IssuedInstanceId {
         self.ids.mint_instance_id().expect("instance")
     }
 
-    fn run(&self, instance: IssuedInstanceId) -> Run {
+    pub(super) fn run(&self, instance: IssuedInstanceId) -> Run {
         let ids = &self.ids;
         let request = ids.mint_request_id().expect("request");
         let correlation = ids.mint_correlation_id().expect("correlation");
@@ -192,7 +192,7 @@ impl Records {
     }
 
     /// A command line's request of `run`: a run by hand's origin.
-    fn by_hand(&mut self, run: &Run) -> PersistedEvent {
+    pub(super) fn by_hand(&mut self, run: &Run) -> PersistedEvent {
         self.append(
             EventOrigin::new(EventSource::Cli, OriginModule::Actingctl, EventActor::Cli),
             run.request_only.clone(),
@@ -243,7 +243,7 @@ impl Records {
         )
     }
 
-    fn fact(&mut self, run: &Run, fact: TaskSemanticFact) -> PersistedEvent {
+    pub(super) fn fact(&mut self, run: &Run, fact: TaskSemanticFact) -> PersistedEvent {
         self.append(
             EventOrigin::new(
                 EventSource::Runtime,
@@ -269,7 +269,7 @@ impl Records {
     }
 
     /// `run`'s main admission of `MAIN`.
-    fn admitted(&mut self, run: &Run) -> PersistedEvent {
+    pub(super) fn admitted(&mut self, run: &Run) -> PersistedEvent {
         self.admitted_as(run, MAIN)
     }
 
@@ -289,7 +289,7 @@ impl Records {
 
     /// `run`'s terminal ending as `outcome`; a failure carries `FAILED_CODE` and a cancellation the
     /// Runtime's code of a cancelled task: a terminal that is no success names its code.
-    fn ended(&mut self, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
+    pub(super) fn ended(&mut self, run: &Run, outcome: TaskOutcome) -> PersistedEvent {
         let code = match outcome {
             TaskOutcome::Success => None,
             TaskOutcome::Failure => Some(Outcome::relayed(FAILED_CODE)),
@@ -314,8 +314,8 @@ impl Records {
 /// One run of the window as the fixture made it: its request, its order (the sequence of its first
 /// listing fact in the window) and what the two prefixes read of it.
 #[derive(Debug, Clone, Copy)]
-struct WindowRow {
-    request: RequestId,
+pub(super) struct WindowRow {
+    pub(super) request: RequestId,
     order: u64,
     /// Its main admission of `MAIN`: `package` keeps it.
     admitted: bool,
@@ -325,9 +325,9 @@ struct WindowRow {
 
 /// A closed formal root holding the fixture, its window's runs, newest first, and its two
 /// instances.
-struct Fixture {
-    root: TempDir,
-    runs: Vec<WindowRow>,
+pub(super) struct Fixture {
+    pub(super) root: TempDir,
+    pub(super) runs: Vec<WindowRow>,
     x: InstanceId,
     y: InstanceId,
 }
@@ -362,7 +362,7 @@ impl Fixture {
 ///
 /// Every dispatch intent pins the generation `published_generation` puts in the root's catalog
 /// store; the ledger holds the fixture's records alone.
-fn seeded_root() -> Fixture {
+pub(super) fn seeded_root() -> Fixture {
     let root = TempDir::new().expect("the state root");
     let (mut records, database) = open_records(&root);
     let x = records.instance();
@@ -438,7 +438,7 @@ fn seeded_root() -> Fixture {
 /// A writer of the formal root made in `root`, its dispatch intents pinning the generation
 /// `published_generation` puts in the root's catalog store, and the State database it writes; the
 /// fixture closes the writer and drops the database once its records are appended.
-fn open_records(root: &TempDir) -> (Records, Arc<RuntimeDatabase>) {
+pub(super) fn open_records(root: &TempDir) -> (Records, Arc<RuntimeDatabase>) {
     formal_root(root.path());
     let catalog = published_generation(root.path());
     let database =
@@ -519,12 +519,12 @@ fn published_generation(root: &Path) -> CatalogGeneration {
 }
 
 /// A sequence as the ledger's tables store it: its top bit flipped (the ledger's `encode`).
-fn stored(sequence: u64) -> i64 {
+pub(super) fn stored(sequence: u64) -> i64 {
     (sequence ^ (1_u64 << 63)) as i64
 }
 
 /// Runs `statements` on the closed root's database: the run index as a test leaves it.
-fn rewrite_run_index(root: &TempDir, statements: &[String]) {
+pub(super) fn rewrite_run_index(root: &TempDir, statements: &[String]) {
     let database = RuntimeDatabase::open_existing(root.path(), false).expect("the root's database");
     let connection = database
         .connection(DatabaseLocation::OpenExistingDatabase.location())
@@ -556,7 +556,7 @@ fn index_from(root: &TempDir, from: u64) {
 
 /// The closed root's run index made to cover nothing (no row, an extent that ends before its
 /// start): every page is `unavailable`.
-fn index_of_nothing(root: &TempDir) {
+pub(super) fn index_of_nothing(root: &TempDir) {
     rewrite_run_index(
         root,
         &[
@@ -582,7 +582,7 @@ fn unmatched_row(root: &TempDir, sequence: u64) {
 
 /// Holds the run index's fill of a writer opened on `root` from now on, so that the index stays as
 /// the test left it; dropped once the host is closed.
-fn hold_fill(root: &TempDir) -> LedgerRunFactsClockGate {
+pub(super) fn hold_fill(root: &TempDir) -> LedgerRunFactsClockGate {
     LedgerRunFactsClockGate::arm(
         root.path(),
         SteppingScrubClock::new() as Arc<dyn LedgerScrubClock>,
@@ -591,7 +591,7 @@ fn hold_fill(root: &TempDir) -> LedgerRunFactsClockGate {
 }
 
 /// The Runtime host on `root`, the tests' shared configuration changed by `configure`.
-fn start(
+pub(super) fn start(
     root: &TempDir,
     configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
 ) -> RuntimeHost {
@@ -607,7 +607,7 @@ fn start(
 }
 
 /// A Lab client of the Runtime on `root`.
-fn connect_lab(root: &TempDir) -> RuntimeClient {
+pub(super) fn connect_lab(root: &TempDir) -> RuntimeClient {
     RuntimeClient::connect(RuntimeClientConfig::new(
         root.path(),
         RuntimeChannel::Lab,
@@ -618,7 +618,7 @@ fn connect_lab(root: &TempDir) -> RuntimeClient {
 }
 
 /// A client of the Runtime on `root` bound to the console's entry, `ui`.
-fn connect_ui(root: &TempDir) -> RuntimeClient {
+pub(super) fn connect_ui(root: &TempDir) -> RuntimeClient {
     RuntimeClient::connect(RuntimeClientConfig::new(
         root.path(),
         RuntimeChannel::Ui,
@@ -629,7 +629,7 @@ fn connect_ui(root: &TempDir) -> RuntimeClient {
 }
 
 /// `runs` of the window on every instance, at most `limit` rows, nothing else asked.
-fn asked(limit: u64) -> RunsRequest {
+pub(super) fn asked(limit: u64) -> RunsRequest {
     RunsRequest {
         instance: None,
         since_unix_ms: Some(SINCE),
@@ -649,7 +649,7 @@ fn runs(client: &RuntimeClient, request: &RunsRequest) -> Result<RunsAnswer, run
 }
 
 /// `runs`' answer, which must be one.
-fn answered(client: &RuntimeClient, request: &RunsRequest) -> RunsAnswer {
+pub(super) fn answered(client: &RuntimeClient, request: &RunsRequest) -> RunsAnswer {
     runs(client, request).unwrap_or_else(|failure| panic!("the run list: {}", failure.outcome()))
 }
 
@@ -662,7 +662,7 @@ fn refused(client: &RuntimeClient, request: &RunsRequest) -> Outcome {
 }
 
 /// `runs`' answer rendered whole, as the command line prints it.
-fn whole(answer: &RunsAnswer) -> Value {
+pub(super) fn whole(answer: &RunsAnswer) -> Value {
     answer.render(answer.row_count())
 }
 
@@ -682,7 +682,7 @@ fn next_cursor(answer: &RunsAnswer) -> Option<String> {
 }
 
 /// The codes of `warnings`, in order.
-fn codes(warnings: &[Outcome]) -> Vec<&str> {
+pub(super) fn codes(warnings: &[Outcome]) -> Vec<&str> {
     warnings
         .iter()
         .map(|warning| warning.code().as_str())

@@ -1326,6 +1326,17 @@ tests = [
 ]
 incident = ["#285 R2"]
 
+# Workflow #285 R9a, what was reclaimed of a run's records (0.12.206; contracts/ledger-observer.md section 11.12), on real formal roots, read by the run and beside the rows of a QueryRuns page that asks: each of the three states with its class, time and the count of what is gone, 0 of a class only marked and an earlier round's of one marked again, steps first, and the runs of the same page without a row say nothing; a page that does not ask is the same page without the member (a); a row no build writes is ledger_reclaimed_run_unreadable of its run alone, beside the class that reads, a table that cannot be read its failure's code in every run asked about, and every page is answered whole (b); on a ledger of format 2, which has no such table, nothing is said and a page that asks is byte for byte the one that does not (c); the statement seeks the table's key (d)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_a_a_run_is_answered_with_what_was_reclaimed_of_it_and_the_others_without",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_b_a_row_that_does_not_read_is_said_of_its_run_and_fails_no_read",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_c_a_ledger_of_format_2_is_not_read_for_what_it_does_not_have",
+    "actingcommand-ledger::lib::global::sqlite::gate_285_r9a::r9a_d_the_statement_seeks_the_tables_key",
+]
+incident = ["#285 R9a"]
+
 # Workflow #468 S2a (contracts/ledger-observer.md section 11.9; no interface range moves, no configuration key): the run index's background fill on the Runtime's writer, at the scrub's rate, on a stepping clock of its own. An older root with many records and no run index is created after the head at the open, reading no record and saying nothing, and filled down to 1 with exactly each record's rows, one building and one complete line; the writer appends while the fill backfills and every batch commits and writes its rows; a fill closed half way goes on from its kept extent at the next start with no row twice; a gap an older build left is kept at the open without a line and filled up to the head; a batch whose index statement fails commits and is one stalled line with its code and operation for the stop, the fill's page fails too with one finding and is tried again after a wait that doubles, and once the fault is gone the gap is filled and the batches extend the extent; an untrusted extent is reset at the open with its line and filled back from the head; a record that fails its authentication stops the fill right before it with one non-fatal finding while the writer goes on; the close stops the fill inside its page, which is not written; the records looked at are exactly one page each page's pace and a new rate takes effect at the next page; every statement the fill adds passes the plan rule; a stall wakes the idle fill, whose gap page held while the writer appends moves the extent only to the head its snapshot saw, the lines being stalled, building, complete and the batches then extending the extent; a close whose writer is held in a commit while the fill waits for the shared connection ends at one bound and leaves the fill behind, which writes nothing; a stall is handed out only once its batch committed, not for an attempt whose commit failed; a read that fails in a record's authentication is tried again and stops no direction; a finding is said once per cause in each direction, again after that direction wrote a page
 [[gate]]
 coverage = "Y"
@@ -1561,3 +1572,57 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::gate_285_r6::r6_d_every_statement_of_the_point_reads_passes_the_plan_rule",
 ]
 incident = ["#285"]
+
+# Workflow #285 R4, the database file (0.12.206; contracts/runtime-database.md, "A new file gives its free pages back", "A database written anew"): the file of a new root gives ten of the pages its deleted rows left back and is ten pages shorter, opened again by a start too, and the file of a root an earlier build made keeps its mode and every byte through both opens; a file written anew is one file, with no journal, no log and no copy of the key while it is filled and after it, is never written over, and is then in write-ahead log mode, gives its pages back and is read, and only read, with the key of the database it was made from; an index eight times as long as the memory it is given is sorted in files of the folder its caller names, with and without more threads to sort with, which are gone afterwards, and gives the rows in order
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-database::gate::new_files::gate_a_new_roots_file_gives_its_free_pages_back_and_an_older_one_stays_as_it_was_made",
+    "actingcommand-runtime-database::gate::new_files::gate_a_file_written_anew_has_no_log_and_no_key_and_is_read_with_the_key_it_was_made_by",
+    "actingcommand-runtime-database::gate::new_files::gate_what_does_not_fit_in_memory_is_sorted_in_the_folder_the_caller_names",
+]
+incident = ["#285 R4"]
+
+# Workflow #285 R4, what the judgment of a reclaim plan was missing (rule version 2; contracts/ledger-maintenance.md, "What a reclaim would let go"): a mark as the Runtime keeps it, of a run or of a range with an application, keeps the record alone in it and the whole run that reaches into it, by its sequences or its times, and nothing of another application; where the clock was set back after a gap as long as the look-back, the line stands right after the latest record before the gap, so none of the old times written later goes; and a run whose every press without an end recorded the input it made stays whole and is counted apart from one whose press may not have been made
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_what_a_mark_of_the_runtime_holds_stays",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_old_times_after_a_gap_as_long_as_the_look_back_have_outlived_none",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_a_run_whose_every_open_press_was_made_is_kept_and_counted_apart",
+]
+incident = ["#285 R4"]
+
+# Workflow #285 R4 (contracts/ledger-maintenance.md, "A database without the reclaimed records"): a database written anew without a plan's records, on formal roots whose columns the test sets. It has every record but those, told as reclaimed by segment, type and run, with the plan's own watermark of the facts, passes every check, compared again too, and neither the old file nor its log has one byte changed (a); a Runtime's writer opens it, appends to it and verifies it (b); never more goes than both the plan and a judgment of the ledger as it is now let go: records written after the plan, one a later mark holds and one the plan kept for a mark that is gone stay, and the plan's records that stayed are counted (c); stopped in any of its passes it leaves no file, one without the format's number, or one whose mode no comparison passes, and the next one is whole (d); each check but the three of the files is failed by the one thing done to a sound database that it is there for, and the refusal names the first and counts them (e); a plan of another ledger, one changed since it was written, one whose files do not agree and one of other rules are refused with the member before a file is made, and a record that stays and is damaged ends the writing (f)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_a_a_new_database_has_everything_but_the_plans_records_and_passes_every_check",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_b_a_runtimes_writer_opens_the_new_database_and_goes_on_in_it",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_c_only_less_than_the_plan_goes",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_d_a_stop_in_any_pass_leaves_nothing_that_is_a_ledger_or_passes",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_e_each_check_finds_what_it_is_there_for",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_f_a_plan_of_another_ledger_or_a_damaged_record_ends_it",
+]
+incident = ["#285 R4"]
+
+# Workflow #285 R4, what the rehearsal of `reclaim-build` needs (contracts/ledger-maintenance.md, "A database without the reclaimed records"): what of the plan goes now is told with the start line and its four places before a file is made, and where more of it stays than the request lets, or all of it (a place of the line not known, a dump that waits), it is ledger_reclaim_shortfall and no file is made, while a plan that lets nothing go is carried out (g); the usage tally of the new database has of every segment, type and side of warning what its own rows and ledger_reclaimed_counts come to together, also of a segment the old one had not counted or not whole, a count the old one had of a whole segment that its records do not come to is found, and an old ledger without the tally gives one without it (h); the frame cleaner's check names the first file and both answers, the start's check the run only one of the two relates to the Lab, and the check against a start's log how many records of each type are gone (i); the time of each pass is told once in the order they began, by a clock the test sets, and a watch beside another has passes of its own, one look and one stop (j)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_g_what_goes_now_is_told_first_and_too_little_of_the_plan_writes_nothing",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_h_the_usage_tally_has_of_every_segment_what_is_there_and_what_went",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_i_a_check_that_is_not_passed_names_the_file_the_run_and_the_types",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::gate_285_r4::r4_j_the_time_of_each_pass_is_told_and_a_watch_beside_has_its_own",
+]
+incident = ["#285 R4"]
+
+# Workflow #285 R4, which facts a reclaim plan keeps (rule version 3; contracts/ledger-maintenance.md, rule `fact`): of each key the latest publication and the latest invalidation through the watermark, so that a reading stays whose record comes before the late invalidation of the reading it replaced, and at most one record of a key more than before; of several publications and several invalidations of a key, in whatever order, the one of each kind with the greatest sequence stays and the earlier ones go; an older invalidation that the State projection names stays too; r1_k9's key that was dropped therefore keeps its last publication beside its invalidation
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_k9_a_publication_stays_before_the_late_invalidation_of_an_older_one",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r4_k9_of_several_of_each_kind_the_last_publication_and_the_last_invalidation_stay",
+    "actingcommand-ledger::lib::global::sqlite::reclaim::gate_285_r1::r1_k9_the_latest_fact_of_each_key_and_one_that_names_a_stored_file_stay",
+]
+incident = ["#285 R4"]

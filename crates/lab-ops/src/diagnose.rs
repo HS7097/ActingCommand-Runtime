@@ -967,6 +967,7 @@ fn window_runs(
         dispatch: None,
         task_prefix: None,
         package_prefix: None,
+        with_reclaimed: false,
     };
     match run_index::first_page(client, asked.clone()) {
         Ok(First::Covered(first)) => {

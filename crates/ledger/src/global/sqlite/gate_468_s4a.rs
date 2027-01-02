@@ -465,6 +465,7 @@ impl Want {
             terminal_unix_ms: self.end.as_ref().map(|end| end.at),
             settled: self.settled,
             opened_in_window: self.opened,
+            reclaimed: None,
         }
     }
 }
@@ -737,6 +738,7 @@ pub(super) fn request(limit: u16) -> QueryRunsRequest {
         dispatch: None,
         task_prefix: None,
         package_prefix: None,
+        with_reclaimed: false,
     }
 }
 

@@ -54,9 +54,9 @@ use crate::wait::{Waited, wait_at_most};
 use crate::{
     binding_apply, capability_gap, code_lookup, configure, devices, diagnose, emulators, events,
     evidence_read, fact_publish, facts, frames, ladder_drill, ledger_hold, live_view_probe,
-    material, material_export, observe_export, overview, packs, perf_preset, pools, remedy, report,
-    routine_summary, run_evidence, run_list, run_show, schedule, scheduling, shutdown, standby,
-    takeover, targets, task_lift, unresolved_readings, wait, wake_test,
+    material, material_export, observe_export, overview, packs, perf_preset, pools, reclaimed,
+    remedy, report, routine_summary, run_evidence, run_list, run_show, schedule, scheduling,
+    shutdown, standby, takeover, targets, task_lift, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -1470,7 +1470,11 @@ fn served(
             let status = run_show::read(client, key).map_err(|error| client_failed(&error))?;
             // Workflow #482 6a: an ended run's unresolved readings, from its diagnostic stream.
             let readings = unresolved_readings::read(client, &status);
-            completed(run_show::answer_with(&status, &readings))
+            let mut answered = run_show::answer_with(&status, &readings);
+            // Workflow #285 R9a: what was reclaimed of an ended run's records, asked last.
+            let ended = status.run_id.filter(|_| !run_show::may_change(&status));
+            reclaimed::read(client, ended).insert(&mut answered, ended);
+            completed(answered)
         }
         "material" => match material_read(params.map())? {
             MaterialRead::Text {

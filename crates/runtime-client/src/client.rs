@@ -2926,6 +2926,31 @@ impl RuntimeClient {
         }
     }
 
+    /// Of `runs` (1 to `MAX_RECLAIMED_RUNS`, each once), those the ledger says some records of were
+    /// reclaimed, with which class of them, how many and when (`ReclaimedRuns`, Workflow #285,
+    /// `runtime-client` 58), recording nothing. Ask it after the run was read: what is missing of a run
+    /// that is not in the answer was then never recorded. A Runtime that does not know the request drops
+    /// the connection, which this call reports as `runtime_operation_unsupported`; such a build is older
+    /// than any ledger with reclaimed records.
+    pub fn reclaimed_runs(
+        &self,
+        runs: &[actingcommand_contract::RunId],
+    ) -> RuntimeClientResult<actingcommand_contract::ReclaimedRunsView> {
+        const OPERATION: Location = ContractLocation::ReclaimedRuns.location();
+        match self.send_or_dropped(
+            OPERATION,
+            RuntimeOperation::ReclaimedRuns {
+                runs: runs.to_vec(),
+            },
+        )? {
+            SentOutcome::Answered(result) => match *result {
+                RuntimeResult::ReclaimedRunsRead { view } if view.answers(runs) => Ok(view),
+                _ => Err(self.unexpected_result(OPERATION)),
+            },
+            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+        }
+    }
+
     /// Sets or clears one value of `instance_alias`'s goal page by its name (`EditGoal`, Workflow
     /// #463 V3, register §1.383, `runtime-client` 9), only while the goal record's version is
     /// `expected_version` when one is given (absent from the request when `None`). Returns the

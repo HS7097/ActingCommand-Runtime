@@ -2,8 +2,10 @@
 
 //! Workflow #285, the reclaim (since 0.12.206; `contracts/ledger-maintenance.md`, "What a reclaim
 //! would let go"): which records of a stopped ledger, or of a marked copy of one, have outlived their
-//! look-back and may go, and which stay whatever their age. It only reads. Nothing deletes a record:
-//! the plan is what the owner decides by.
+//! look-back and may go, and which stay whatever their age. It only reads: the plan is what the owner
+//! decides by. Nothing deletes a record either way: a new database is written beside the old one
+//! without the records of an approved plan ([`mod@build`]), and compared with it ([`mod@compare`]), and
+//! the old one is only read.
 //!
 //! - **What may go** is told by the event type's class alone (`RetentionClass::of(type, false)`): the
 //!   steps and the observations. A summary never goes, at any severity: a failed task whose terminal
@@ -19,9 +21,20 @@
 //! - **No time limit.** Whoever asked is told how far it is every [`STEPS_PER_LOOK`] SQLite steps, and
 //!   can stop it there.
 
+mod build;
+mod compare;
 mod judge;
 mod plan;
 
+pub(in crate::global) use build::build;
+pub use build::{
+    LedgerReclaimApproval, LedgerReclaimBuildInputs, LedgerReclaimBuilt, LedgerReclaimJudged,
+};
+pub(in crate::global) use compare::compare;
+pub use compare::{
+    LedgerReclaimCheck, LedgerReclaimCheckResult, LedgerReclaimCompareInputs,
+    LedgerReclaimComparison, LedgerReclaimSide,
+};
 pub use plan::{
     LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimBits, LedgerReclaimClass,
     LedgerReclaimFileCounts, LedgerReclaimKept, LedgerReclaimKind, LedgerReclaimLines,
@@ -34,26 +47,36 @@ use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
 use actingcommand_artifact_store::{KEPT_DIRECTORY, list_kept_folders, list_live_objects};
 use actingcommand_contract::outcome::Code;
-use actingcommand_contract::{ArtifactId, InstanceId};
+use actingcommand_contract::{ArtifactId, LedgerHeld};
 use actingcommand_runtime_database::RuntimeDatabase;
 use rusqlite::{Connection, TransactionBehavior};
-use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 const PLAN: LedgerLocation = LedgerLocation::LedgerReclaimPlan;
 const WRITE: LedgerLocation = LedgerLocation::WriteLedgerReclaimPlan;
+const BUILD: LedgerLocation = LedgerLocation::LedgerReclaimBuild;
+const COMPARE: LedgerLocation = LedgerLocation::LedgerReclaimCompare;
 /// The steps between two looks: a small part of a second's work.
 const STEPS_PER_LOOK: i32 = 10_000;
+/// The time between two looks of work that SQLite and the disk do without a step
+/// ([`LedgerReclaimWatch::attend`]).
+const LOOK_INTERVAL: Duration = Duration::from_secs(1);
 /// The folder of the live objects, directly below the state root.
 const LIVE_DIRECTORY: &str = "artifacts";
 
 /// The times before which a record has outlived its look-back. A run's records count from when it was
 /// settled, any other from its own time. Nothing promises that the ledger's times only rise, so a
-/// record also has to stand before the first one of that time or a later one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// record also has to stand before the first one of that time or a later one, and not after the latest
+/// time before that one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LedgerReclaimCutoffs {
     /// Single frames, repeated observations and performance samples.
     pub observations_before_unix_ms: u64,
@@ -74,14 +97,14 @@ pub struct LedgerReclaimStarts {
     pub dump_waits: bool,
 }
 
-/// A stretch of the ledger a person wants kept: of one instance, or of every one. A record that names
-/// no instance is covered by both, and a run that has a record in the stretch is kept whole.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What a person marked to be kept ([`LedgerHeld`]): a run, or a stretch of the ledger by its records
+/// and by its time. A run that has a record in the stretch is kept whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LedgerReclaimHold {
-    pub name: String,
-    pub instance_id: Option<InstanceId>,
-    pub from_sequence: u64,
-    pub through_sequence: u64,
+    /// None: the mark does not read whole, and this is what it keeps as far as it reads.
+    pub name: Option<String>,
+    pub held: LedgerHeld,
 }
 
 /// The stored files, by the artifact ids their names hold.
@@ -106,12 +129,16 @@ impl LedgerReclaimFiles {
                 .with_detail(error.to_string())
         })?;
         let mut files = Self::default();
-        files
-            .live_frames
-            .extend(live.frames.iter().filter_map(|id| identifier(id)));
-        files
-            .live_documents
-            .extend(live.json.iter().filter_map(|id| identifier(id)));
+        files.live_frames.extend(
+            live.frames
+                .iter()
+                .filter_map(|id| identifier::<ArtifactId>(id)),
+        );
+        files.live_documents.extend(
+            live.json
+                .iter()
+                .filter_map(|id| identifier::<ArtifactId>(id)),
+        );
         files.kept_frames.extend(
             kept.iter()
                 .flat_map(|leaf| &leaf.files)
@@ -188,7 +215,7 @@ fn object(name: &str, extension: &str) -> Option<ArtifactId> {
     identifier(name.strip_suffix(extension)?)
 }
 
-fn identifier(text: &str) -> Option<ArtifactId> {
+fn identifier<T: DeserializeOwned>(text: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(text.to_owned())).ok()
 }
 
@@ -205,28 +232,79 @@ pub struct LedgerReclaimInputs {
     pub cut_run: Code,
 }
 
-/// What a running plan is at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a running plan, build or comparison is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LedgerReclaimPass {
     Runs,
     Named,
     Records,
+    /// The records that stay are written into the new database, each checked.
+    Copy,
+    /// The other tables are, of each its rows.
+    Tables,
+    /// The indexes and views are made.
+    Indexes,
+    /// The new database is closed and waited for until it is on the disk.
+    Finish,
+    /// The records of the two databases are read side by side.
+    Compare,
+    /// The two are asked what the frame cleaner asks, of each stored file.
+    Frames,
+    /// SQLite checks the structure of the new file, beside the two before.
+    Structure,
+    /// The digests of files are taken.
+    Digest,
+    /// The plan is read, the root is taken and its files are listed, and a database is opened and its
+    /// Runtime's own state read.
+    Open,
 }
 
 impl LedgerReclaimPass {
-    const ALL: [Self; 3] = [Self::Runs, Self::Named, Self::Records];
+    const ALL: [Self; 12] = [
+        Self::Runs,
+        Self::Named,
+        Self::Records,
+        Self::Copy,
+        Self::Tables,
+        Self::Indexes,
+        Self::Finish,
+        Self::Compare,
+        Self::Frames,
+        Self::Structure,
+        Self::Digest,
+        Self::Open,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Runs => "runs",
             Self::Named => "named",
             Self::Records => "records",
+            Self::Copy => "copy",
+            Self::Tables => "tables",
+            Self::Indexes => "indexes",
+            Self::Finish => "finish",
+            Self::Compare => "compare",
+            Self::Frames => "frames",
+            Self::Structure => "structure",
+            Self::Digest => "digest",
+            Self::Open => "open",
         }
     }
 }
 
-/// How far a running plan is: the pass, and the record it was at last. The first two passes go over
-/// the ledger more than once, a type at a time.
+/// How long a command was in a pass, in all the times it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerReclaimStep {
+    pub pass: LedgerReclaimPass,
+    pub elapsed_ms: u64,
+}
+
+/// How far it is: the pass, and the record it was at last, of how many. The first two passes go over
+/// the ledger more than once, a type at a time. A pass that goes over something else (rows, indexes,
+/// files, bytes) counts that, and one that does not tell has 0 of 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LedgerReclaimProgress {
     pub pass: LedgerReclaimPass,
@@ -242,25 +320,73 @@ pub enum LedgerReclaimAnswer {
 }
 
 type Look = Box<dyn FnMut(LedgerReclaimProgress) -> bool + Send>;
+type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
-/// Whoever asked for the plan, told how far it is.
-struct Watch {
-    look: Mutex<Look>,
+/// Whoever asked for the plan, the build or the comparison: told how far it is, and asked each time
+/// whether it goes on. One is enough for a build and everything that follows it; work that another
+/// thread does beside it has one of the same look ([`Self::beside`]).
+pub struct LedgerReclaimWatch {
+    asked: Arc<Asked>,
     pass: AtomicUsize,
     sequence: AtomicU64,
     head_sequence: AtomicU64,
-    stopped: AtomicBool,
+    /// The pass it is in, and when that began; none before the first.
+    under_way: Mutex<Option<(LedgerReclaimPass, u64)>>,
 }
 
-impl Watch {
-    fn new(look: Look) -> Self {
-        Self {
-            look: Mutex::new(look),
+/// What all the watches of one command have together.
+struct Asked {
+    look: Mutex<Look>,
+    /// Milliseconds since the command began.
+    clock: Clock,
+    stopped: AtomicBool,
+    /// The passes that began, in that order.
+    steps: Mutex<Vec<LedgerReclaimStep>>,
+}
+
+type Watch = LedgerReclaimWatch;
+
+/// What `mutex` holds, also after somebody who held it panicked: none of it is ever left half changed.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl LedgerReclaimWatch {
+    /// `look` is asked while the work runs; the first `true` stops it.
+    pub fn new(look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static) -> Arc<Self> {
+        let began = Instant::now();
+        Self::timed(look, move || {
+            u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// The same by `clock`, which tells the milliseconds since the command began.
+    pub(in crate::global) fn timed(
+        look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
+        clock: impl Fn() -> u64 + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Self::of(Arc::new(Asked {
+            look: Mutex::new(Box::new(look)),
+            clock: Box::new(clock),
+            stopped: AtomicBool::new(false),
+            steps: Mutex::new(Vec::new()),
+        }))
+    }
+
+    fn of(asked: Arc<Asked>) -> Arc<Self> {
+        Arc::new(Self {
+            asked,
             pass: AtomicUsize::new(0),
             sequence: AtomicU64::new(0),
             head_sequence: AtomicU64::new(0),
-            stopped: AtomicBool::new(false),
-        }
+            under_way: Mutex::new(None),
+        })
+    }
+
+    /// A watch for work done on another thread at the same time: asked by the same look and stopped
+    /// with this one, in passes of its own.
+    pub fn beside(&self) -> Arc<Self> {
+        Self::of(Arc::clone(&self.asked))
     }
 
     fn head(&self, head: u64) {
@@ -268,21 +394,82 @@ impl Watch {
     }
 
     fn enter(&self, pass: LedgerReclaimPass) {
+        self.leave();
+        *lock(&self.under_way) = Some((pass, self.elapsed_ms()));
+        {
+            let mut steps = lock(&self.asked.steps);
+            if steps.iter().all(|step| step.pass != pass) {
+                steps.push(LedgerReclaimStep {
+                    pass,
+                    elapsed_ms: 0,
+                });
+            }
+        }
         let at = LedgerReclaimPass::ALL.iter().position(|one| *one == pass);
         self.pass.store(at.unwrap_or(0), Ordering::Relaxed);
         self.at(0);
     }
 
-    fn at(&self, sequence: u64) {
+    /// Ends the pass it is in: what follows is none's before the next one begins.
+    pub fn leave(&self) {
+        let Some((pass, began)) = lock(&self.under_way).take() else {
+            return;
+        };
+        let took = self.elapsed_ms().saturating_sub(began);
+        if let Some(step) = lock(&self.asked.steps)
+            .iter_mut()
+            .find(|step| step.pass == pass)
+        {
+            step.elapsed_ms = step.elapsed_ms.saturating_add(took);
+        }
+    }
+
+    /// Begins `pass`, which goes over `of` things; 0 where nobody knows how many.
+    pub fn begin(&self, pass: LedgerReclaimPass, of: u64) {
+        self.head(of);
+        self.enter(pass);
+    }
+
+    /// How long the command was in each of its passes, in the order they first began. It ends the one
+    /// this watch is in. Passes of two watches ran at the same time.
+    pub fn steps(&self) -> Vec<LedgerReclaimStep> {
+        self.leave();
+        lock(&self.asked.steps).clone()
+    }
+
+    /// How long the command has run.
+    pub fn elapsed_ms(&self) -> u64 {
+        (self.asked.clock)()
+    }
+
+    /// How far the pass is.
+    pub fn at(&self, sequence: u64) {
         self.sequence.store(sequence, Ordering::Relaxed);
     }
 
-    fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::SeqCst)
+    /// Whether it was told to stop.
+    pub fn stopped(&self) -> bool {
+        self.asked.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Does `work`, with a look at least every second, also where SQLite sorts, a statement reads for
+    /// long or the disk is waited for and nothing else looks up.
+    pub fn attend<T>(&self, work: impl FnOnce() -> T) -> T {
+        let (working, over) = channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while over.recv_timeout(LOOK_INTERVAL) == Err(RecvTimeoutError::Timeout) {
+                    self.asks_to_stop();
+                }
+            });
+            let done = work();
+            drop(working);
+            done
+        })
     }
 
     /// Tells how far it is; whether it is to stop. Once it was told to stop, nobody is asked again.
-    fn asks_to_stop(&self) -> bool {
+    pub fn asks_to_stop(&self) -> bool {
         if self.stopped() {
             return true;
         }
@@ -295,9 +482,10 @@ impl Watch {
             sequence: self.sequence.load(Ordering::Relaxed),
             head_sequence: self.head_sequence.load(Ordering::Relaxed),
         };
-        let mut look = self.look.lock().unwrap_or_else(PoisonError::into_inner);
-        if (*look)(progress) {
-            self.stopped.store(true, Ordering::SeqCst);
+        let mut look = lock(&self.asked.look);
+        // Another thread may have been told meanwhile.
+        if !self.stopped() && (*look)(progress) {
+            self.asked.stopped.store(true, Ordering::SeqCst);
         }
         self.stopped()
     }
@@ -321,7 +509,7 @@ pub(in crate::global) fn plan(
     inputs: &LedgerReclaimInputs,
     look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
 ) -> GlobalLedgerResult<LedgerReclaimAnswer> {
-    let watch = Arc::new(Watch::new(Box::new(look)));
+    let watch = Watch::new(look);
     if watch.asks_to_stop() {
         return Ok(LedgerReclaimAnswer::Stopped);
     }

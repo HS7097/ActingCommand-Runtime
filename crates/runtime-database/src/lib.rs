@@ -17,6 +17,10 @@ mod maintenance;
 // #285 S2: what a thread opened and checked whole, for tests here and in other crates.
 #[cfg(any(test, feature = "test-hooks"))]
 mod open_count;
+// Workflow #285 R4: which ledger rows were read, for a rehearsal that asks for it.
+mod read_rows;
+// Workflow #285 R4: a database written anew from another one, in a folder of its own.
+mod rebuild;
 mod structure;
 mod table_reads;
 mod usage;
@@ -27,6 +31,7 @@ pub use codes::{DatabaseCode, DatabaseLocation};
 pub use error::{RuntimeDatabaseError, RuntimeDatabaseResult};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use open_count::{DatabaseOpenCounter, DatabaseOpens};
+pub use rebuild::{DatabaseRebuild, RebuildSettings};
 pub use structure::{StructureCheck, StructureDamage, StructureProgress};
 pub use usage::DatabaseFileUsage;
 pub use wal::{CommitCheckpoint, WalCheckpointer, WalCopy};
@@ -39,7 +44,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DATABASE_FILE: &str = "runtime-state.sqlite";
@@ -78,6 +83,8 @@ pub struct RuntimeDatabase {
     /// Workflow #381 R6: the longest `connection()` lock wait, in nanoseconds, since the last
     /// `take_connection_wait_peak`. Process-local, never persisted.
     connection_wait_peak_ns: AtomicU64,
+    /// Workflow #285 R4: the ledger rows read, once somebody asked for them (`keep_read_rows`).
+    read_rows: OnceLock<read_rows::ReadRows>,
 }
 
 /// Borrowed only for a trusted Runtime owner's work in the writer's transaction.
@@ -205,6 +212,19 @@ impl RuntimeDatabase {
                 ContractLocation::OpenRuntimeState.location(),
             )
         })?;
+        // Workflow #285 R4 (`contracts/runtime-database.md`, "A new file gives its free pages back"):
+        // only a file without a page takes this in, and the change to the log below writes the first.
+        // A file that was there stays as it was made.
+        if !database_existed {
+            connection
+                .pragma_update(None, "auto_vacuum", "INCREMENTAL")
+                .map_err(|_| {
+                    failure(
+                        DatabaseCode::StateDatabaseConfigFailed.code(),
+                        ContractLocation::OpenRuntimeState.location(),
+                    )
+                })?;
+        }
         connection
             .execute_batch(
                 "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;",
@@ -240,6 +260,7 @@ impl RuntimeDatabase {
             integrity_key,
             sync_relaxed: AtomicBool::new(false),
             connection_wait_peak_ns: AtomicU64::new(0),
+            read_rows: OnceLock::new(),
         })
     }
 
@@ -263,7 +284,8 @@ impl RuntimeDatabase {
     /// verify` without flags of a formal root (#422 LN-VERIFY), the stopped-root `usage` report
     /// (#285 D2a, authenticated head and sampled lengths only), `archive-plan` (#285 D2c,
     /// an authenticated bounded range), `reclaim-plan` (#285 R1, every record's columns once: an
-    /// answer for a person, which changes nothing), and `verify --structure`, which then
+    /// answer for a person, which changes nothing), `reclaim-build` (#285 R4, every record it copies
+    /// authenticated on its own), and `verify --structure`, which then
     /// runs that check itself (`check_structure`); `ledger-maintenance verify --full`
     /// opens through `open_existing`, which still runs the check, and the start through
     /// `open_existing_for_start` (LN-8). #285 S2: of a file too large to be read whole
@@ -388,6 +410,7 @@ impl RuntimeDatabase {
             integrity_key: integrity_key.into_boxed_slice(),
             sync_relaxed: AtomicBool::new(false),
             connection_wait_peak_ns: AtomicU64::new(0),
+            read_rows: OnceLock::new(),
         })
     }
 

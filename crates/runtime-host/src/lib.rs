@@ -62,11 +62,18 @@ pub use ledger_maintenance::{
     LedgerArchivePlanReceipt, LedgerMaintenanceFailure, LedgerMaintenanceOperation,
     LedgerMaintenanceReceipt, LedgerMaintenanceRequest, LedgerMaintenanceRestoredMaterial,
     LedgerUsageReceipt,
+    reclaim::build::{
+        LEDGER_RECLAIM_BUILD_FILE, LEDGER_RECLAIM_BUILD_SCHEMA, LEDGER_RECLAIM_WRITTEN_FILE,
+        LEDGER_RECLAIM_WRITTEN_SCHEMA, LedgerReclaimBuildReceipt, LedgerReclaimBuildRecord,
+        LedgerReclaimBuildRequest, LedgerReclaimBuildSource, LedgerReclaimRoot,
+    },
     reclaim::{LedgerReclaimPlanReceipt, LedgerReclaimPlanRequest},
     structure::LedgerStructureReceipt,
 };
-// `ledger-maintenance reclaim-plan`: how far the plan is.
-pub use actingcommand_ledger::{LedgerReclaimPass, LedgerReclaimProgress};
+// `ledger-maintenance reclaim-plan` and `reclaim-build`: how far they are, and what of a plan goes now.
+pub use actingcommand_ledger::{
+    LedgerReclaimJudged, LedgerReclaimPass, LedgerReclaimProgress, LedgerReclaimStartLine,
+};
 // `ledger-maintenance verify --structure`: how far the check is, and what it found.
 pub use actingcommand_runtime_database::{
     StructureDamage as LedgerStructureDamage, StructureProgress as LedgerStructureProgress,

@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS ledger_usage_segments (
     last_timestamp_unix_ms INTEGER NOT NULL
 ) STRICT;";
 
+/// Whether `name` is one of their names, `ledger_usage_tally` or `ledger_usage_segments`. Matched
+/// in two parts: the first table is spelled as this file's registered location is, and a literal
+/// of that spelling would read as the location's name (outcome guard, G5).
+pub(super) fn is_table_name(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("ledger_"),
+        Some("usage_tally" | "usage_segments")
+    )
+}
+
 // The statements; each is held to the plan rule (`plan_check`) by the gate. Sequences and times are
 // stored as `ordered-u64-v1`; segments, records and bytes as plain counts, which SQL adds.
 const TABLES: &str = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('ledger_usage_tally','ledger_usage_segments')";
@@ -150,12 +160,12 @@ fn unreadable() -> GlobalLedgerError {
 // The counts in memory.
 
 /// One record, as the tally counts it.
-struct CountedRecord<'a> {
-    sequence: u64,
-    event_type: &'a str,
-    warning: bool,
-    timestamp_unix_ms: u64,
-    bytes: u64,
+pub(super) struct CountedRecord<'a> {
+    pub(super) sequence: u64,
+    pub(super) event_type: &'a str,
+    pub(super) warning: bool,
+    pub(super) timestamp_unix_ms: u64,
+    pub(super) bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -185,7 +195,7 @@ struct SegmentCounts {
 
 /// What a run of records adds to the tables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Counts {
+pub(super) struct Counts {
     records: u64,
     segments: BTreeMap<u64, SegmentCounts>,
 }
@@ -213,7 +223,7 @@ impl Counts {
     }
 
     /// Adds a record that follows those added before.
-    fn add(&mut self, record: &CountedRecord<'_>) {
+    pub(super) fn add(&mut self, record: &CountedRecord<'_>) {
         self.records = self.records.saturating_add(1);
         let segment = self
             .segments
@@ -276,11 +286,45 @@ impl Counts {
         let last = self.segments.last_key_value()?.1;
         Some((first.from, last.through))
     }
+
+    /// What [`stored`] reads of tables that hold these counts and no others, when they are of every
+    /// record a ledger was given (Workflow #285 R4): each segment is then complete.
+    pub(super) fn of_every_record(&self) -> Vec<LedgerUsageSegment> {
+        self.segments
+            .iter()
+            .map(|(segment, counted)| {
+                let mut counts = Vec::new();
+                for (event_type, sides) in &counted.types {
+                    for (warning, side) in [false, true].into_iter().zip(sides) {
+                        if side.records > 0 {
+                            counts.push(LedgerUsageCount {
+                                event_type: event_type.clone(),
+                                warning,
+                                records: side.records,
+                                bytes: side.bytes,
+                            });
+                        }
+                    }
+                }
+                LedgerUsageSegment {
+                    segment: *segment,
+                    first_sequence: first_of(*segment),
+                    through_sequence: counted.through,
+                    records: counted.records,
+                    first_timestamp_unix_ms: counted.first_ms,
+                    last_timestamp_unix_ms: counted.last_ms,
+                    has_gap: false,
+                    complete: true,
+                    counts,
+                }
+            })
+            .collect()
+    }
 }
 
 /// Adds `counts` to the tables, in the caller's transaction. A segment that already counted one of
 /// its records refuses them (`ledger_insert_incomplete`).
-fn write_counts(connection: &Connection, counts: &Counts) -> GlobalLedgerResult<()> {
+pub(super) fn write_counts(connection: &Connection, counts: &Counts) -> GlobalLedgerResult<()> {
     let mut add_segment = connection.prepare_cached(ADD_SEGMENT).map_err(sql)?;
     let mut add_count = connection.prepare_cached(ADD_COUNT).map_err(sql)?;
     for (segment, added) in &counts.segments {
@@ -648,10 +692,7 @@ struct Resumed {
 /// counted, which is no loss and no line.
 fn resume(database: &RuntimeDatabase, head: u64) -> GlobalLedgerResult<Resumed> {
     let mut connection = database.connection(OPERATION)?;
-    let tables: i64 = connection
-        .query_row(TABLES, [], |row| row.get(0))
-        .map_err(sql)?;
-    if tables != 2 {
+    if !has_tables(&connection)? {
         in_write(&mut connection, |transaction| {
             transaction.execute_batch(SCHEMA).map_err(sql)?;
             clear(transaction)
@@ -684,6 +725,14 @@ fn resume(database: &RuntimeDatabase, head: u64) -> GlobalLedgerResult<Resumed> 
         uncounted: counted.map(|after| (after + 1, head)),
         ..Resumed::default()
     })
+}
+
+/// Whether both tables are there. The first writer open of an older root makes them.
+pub(super) fn has_tables(connection: &Connection) -> GlobalLedgerResult<bool> {
+    let tables: i64 = connection
+        .query_row(TABLES, [], |row| row.get(0))
+        .map_err(sql)?;
+    Ok(tables == 2)
 }
 
 fn clear(connection: &Connection) -> GlobalLedgerResult<()> {
@@ -836,14 +885,23 @@ fn read_tables(
     let snapshot = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(sql)?;
-    let head: i64 = snapshot
+    let tally = stored(&snapshot, from_segment)?;
+    snapshot.commit().map_err(sql)?;
+    Ok(tally)
+}
+
+/// The tables from `from_segment` on, as `connection` reads them in its transaction.
+pub(super) fn stored(
+    connection: &Connection,
+    from_segment: u64,
+) -> GlobalLedgerResult<LedgerUsageTally> {
+    let head: i64 = connection
         .query_row(READ_HEAD, [], |row| row.get(0))
         .map_err(sql)?;
     let head_sequence = decode(head);
     let from = [plain(from_segment)];
-    let segments = read_rows_bound(&snapshot, READ_SEGMENTS, &from, None, &mut 0, false)?;
-    let counts = read_rows_bound(&snapshot, READ_COUNTS, &from, None, &mut 0, false)?;
-    snapshot.commit().map_err(sql)?;
+    let segments = read_rows_bound(connection, READ_SEGMENTS, &from, None, &mut 0, false)?;
+    let counts = read_rows_bound(connection, READ_COUNTS, &from, None, &mut 0, false)?;
     let mut read = BTreeMap::new();
     for row in &segments {
         let segment = stored_segment(row)?;

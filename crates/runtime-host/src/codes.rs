@@ -1222,6 +1222,10 @@ actingcommand_contract::outcome_codes! {
         /// running Runtime's, and cannot be read as such a mark or does not match the root beside it
         /// (key `field`, the member; empty: the file itself).
         LedgerCopyRecordInvalid => "ledger_copy_record_invalid": error / none,
+        /// Error (Workflow #285 R4). The file `ledger_observer.start_read_log_path` names, which says
+        /// which ledger records this Runtime read, could not be written (its cause says why): at the
+        /// end of a start it fails the start, at the end of a close it is that close's failure.
+        LedgerStartReadsWriteFailed => "ledger_start_reads_write_failed": error / none,
         /// Info. The start released the previous owner, whose process had exited (keys
         /// `owner_pid`, `at_unix_ms`: when that owner started).
         OwnerReleased => "owner_released": info / none,
@@ -3348,6 +3352,12 @@ actingcommand_contract::outcome_locations! {
         WaitLabArrival => "wait_lab_arrival",
         WithholdPolicyInstanceAvailability => "withhold_policy_instance_availability",
         WriteCatalogState => "write_catalog_state",
+        /// Workflow #285 R4: writing build.json beside a ledger database written anew, the last thing
+        /// that is written of it, once it passed every check.
+        WriteLedgerReclaimBuild => "write_ledger_reclaim_build",
+        /// Workflow #285 R4: writing which ledger records this Runtime read, for a rehearsal that asks
+        /// for it (`ledger_observer.start_read_log_path`), at the end of the start and of the close.
+        WriteLedgerStartReads => "write_ledger_start_reads",
         WriteOwnerFile => "write_owner_file",
         // Workflow #378 A3: the stages of runtime lifecycle failures (`runtime.failed`), which
         // were the dotted tokens `runtime.lifecycle.*`; since A2-P also the detail's stage.

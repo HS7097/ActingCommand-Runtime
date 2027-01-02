@@ -10,7 +10,9 @@
 //! (Workflow #378 A5). Only a caller that passes a budget has steps cut (`truncated`, command
 //! table §2.2; Workflow #434 LAB-5D: [`Evidence::within_budget`]; MCP passes its output budget).
 //!
-//! The answer is `{request_id, run_id?, task_id?, steps, final, next_step?, overlay?}`. A step is
+//! The answer is `{request_id, run_id?, task_id?, steps, final, next_step?, overlay?, reclaimed?}`
+//! (`reclaimed` since 0.12.206, Workflow #285 R9a: what of the run's records was taken out of the
+//! ledger because its look-back is over; the module `reclaimed`). A step is
 //! `{step_index, page, targets, action?, frames}` in the order the run started its steps:
 //! - `page` is the page the step started from;
 //! - `targets` are the targets of the recognition the step decided on (the frame its input was
@@ -49,14 +51,14 @@ use crate::budget::{self, Budget};
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, RunState};
 use crate::front::Connection;
-use crate::material_export;
+use crate::{material_export, reclaimed};
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CodeStr, Outcome, RawSource};
 use actingcommand_contract::{
     ArtifactKind, ArtifactProducer, ArtifactRedactionState, EventPayload, EventQuery, EventType,
     ExternalProbeSummary, ExternalRunnerTag, FrameId, InputAction, InputSamplingEvidence,
     ProjectedArtifactReference, ProjectedEvent, ProjectionPayload, ProjectionProfile,
-    RecognizedTarget, RequestId, RunId, TaskPayload, TaskSemanticFact,
+    RecognizedTarget, RequestId, RunId, RunReclaimed, TaskPayload, TaskSemanticFact,
 };
 use actingcommand_runtime_client::{
     ContainedRunState, RunKey, RunStatusMode, RuntimeClient, RuntimeClientError,
@@ -224,6 +226,9 @@ pub struct Evidence {
     pub steps: Vec<StepEvidence>,
     pub final_: Value,
     pub overlay: Option<Value>,
+    /// Workflow #285 R9a: what was reclaimed of the run's records, once [`Evidence::told_reclaimed`]
+    /// asked; `None` when nothing was, or nobody asked.
+    pub reclaimed: Option<RunReclaimed>,
     pub from_step: usize,
     pub limit: usize,
     /// #411 A42: how each step of the page is answered.
@@ -239,6 +244,18 @@ pub enum Omit {
 }
 
 impl Evidence {
+    /// Workflow #285 R9a (`contracts/ledger-observer.md` §11.12): the evidence with what was reclaimed of
+    /// the run's records, asked through `client` now that the run is read ([`reclaimed::read`]).
+    pub fn told_reclaimed(mut self, client: &RuntimeClient) -> Self {
+        let run_id = self
+            .identity
+            .get("run_id")
+            .and_then(Value::as_str)
+            .and_then(parse_run_id);
+        self.reclaimed = reclaimed::read(client, run_id).of(run_id).cloned();
+        self
+    }
+
     /// How many steps the page asked for holds.
     pub fn page_len(&self) -> usize {
         self.steps
@@ -310,6 +327,9 @@ impl Evidence {
         }
         if let Some(overlay) = &self.overlay {
             result.insert("overlay".to_owned(), overlay.clone());
+        }
+        if let Some(said) = &self.reclaimed {
+            result.insert(reclaimed::MEMBER.to_owned(), json!(said));
         }
         if kept < page_len {
             result.insert("truncated".to_owned(), json!(true));
@@ -506,6 +526,7 @@ pub fn read(
         steps: assembled.steps,
         final_: assembled.final_,
         overlay: assembled.overlay,
+        reclaimed: None,
         from_step: usize::try_from(request.from_step).unwrap_or(usize::MAX),
         limit: usize::try_from(request.limit).unwrap_or(usize::MAX),
         detail: request.detail,
@@ -892,7 +913,8 @@ fn run(
     let client = connection
         .reach(state_root, identity)
         .map_err(Failure::Runtime)?;
-    let evidence = read(&client, &request, Instant::now() + CLI_READ_BUDGET)?;
+    let evidence =
+        read(&client, &request, Instant::now() + CLI_READ_BUDGET)?.told_reclaimed(&client);
     // Workflow #434 LAB-5G1b: every step of the page without a budget, as before; with one, cut.
     Ok(cli_line::members(evidence.within_budget(budget), ACTION))
 }

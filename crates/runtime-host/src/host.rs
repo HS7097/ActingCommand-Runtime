@@ -446,6 +446,8 @@ pub(crate) use standard_pack_schedule::{
 // Workflow #526 standby: an idle instance's standby package, judged as it is named and before each
 // run of it.
 mod standby;
+// Workflow #285 R4: which ledger records this Runtime read, for the rehearsal of a reclaim.
+mod start_read_log;
 mod startup_package;
 mod state_control;
 // #285 S12: how much the Runtime stores, how long the disk lasts and the two lines it warns at.
@@ -1877,6 +1879,8 @@ pub struct RuntimeHost {
     performance_probe_thread: Option<JoinHandle<RuntimeHostResult<()>>>,
     /// Workflow #386 SR-3: the task package admission after start.
     pack_admission_thread: Option<JoinHandle<RuntimeHostResult<()>>>,
+    /// Workflow #285 R4: the log of the ledger records read, when the configuration names a file.
+    start_read_log: Option<start_read_log::StartReadLog>,
     /// Workflow #381 R6: the timing this start printed as `actingd startup_recovery`.
     #[cfg(test)]
     startup_recovery: StartupRecoveryTiming,
@@ -1991,6 +1995,28 @@ impl RuntimeHost {
             config.clock,
             request,
             look,
+        )
+    }
+
+    /// Offline `actingd ledger-maintenance reclaim-build` (Workflow #285 R4): writes a new database
+    /// beside a stopped root, or a marked copy of one, without the records of an approved plan, and
+    /// compares the two; with the request's `compare` it only compares them again. The root is only
+    /// read, and the new database is put nowhere. `look` is asked while it runs, and stops it with
+    /// `true`; `judged` is told, before anything is written, what of the plan goes now; see
+    /// `contracts/ledger-maintenance.md`, "A database without the reclaimed records".
+    pub fn ledger_reclaim_build(
+        config: RuntimeHostConfig,
+        request: &crate::LedgerReclaimBuildRequest,
+        look: impl FnMut(crate::LedgerReclaimProgress) -> bool + Send + 'static,
+        judged: impl FnOnce(&crate::LedgerReclaimJudged),
+    ) -> Result<crate::LedgerReclaimBuildReceipt, crate::LedgerMaintenanceFailure> {
+        crate::ledger_maintenance::reclaim::build::run(
+            &config.state_root,
+            config.installation_root.as_deref(),
+            &config.secret_fingerprint_salt,
+            config.clock,
+            request,
+            (look, judged),
         )
     }
 
@@ -2243,6 +2269,9 @@ impl RuntimeHost {
         // Workflow #383 AO-1, P0-LO: the `ledger_observer` section in effect, read once; the
         // open's deadline and its warning line come from it, the writer's failure plan below too.
         let observer = ledger_observer_section(&config)?;
+        // Workflow #285 R4: nothing of the ledger was read before this.
+        let start_read_log =
+            start_read_log::StartReadLog::begin(&database, observer.start_read_log_path.as_deref());
         // At startup these limits bound only acquire, a fresh root's material listing and
         // the writer open's deadline, plus the deadlines FrameRetention and prior-epoch
         // recovery each take afresh; they never bound the length of the history. P0-LO: their
@@ -3060,6 +3089,7 @@ impl RuntimeHost {
             performance_thread: None,
             performance_probe_thread: None,
             pack_admission_thread: None,
+            start_read_log,
             #[cfg(test)]
             startup_recovery: StartupRecoveryTiming::default(),
             #[cfg(test)]
@@ -3689,6 +3719,10 @@ impl RuntimeHost {
             // Workflow #374 (since 0.12.205): the stages so far, for the first client that finds
             // the Runtime below; the last stage ends with what it finds it by.
             shared.note_start_stages(stages.times())?;
+            // Workflow #285 R4: what the start read, before a client's request reads anything.
+            if let Some(log) = &host.start_read_log {
+                log.write()?;
+            }
             publish_runtime_info(&host.info_path, &host.info)?;
             stages.end(StartStage::Publish);
             shared.note_start_stages(stages.times())?;
@@ -8212,6 +8246,10 @@ impl RuntimeHost {
                 );
                 shared.finish_device_diagnostics(&mut failure);
             }
+        }
+        // Workflow #285 R4: after the ledger's writer closed, the last that reads.
+        if let Some(log) = self.start_read_log.take() {
+            record_failure(&mut failure, log.write());
         }
         failure.map_or(Ok(()), Err)
     }

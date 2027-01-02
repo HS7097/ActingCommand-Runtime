@@ -458,6 +458,7 @@ fn search(
         let mut read = 0_usize;
         newest = in_read(connection, |connection| {
             let mut reader = RowReader::new(database, connection, None);
+            reader.noted = false;
             let rows = read_rows_bound(
                 connection,
                 &sql,
