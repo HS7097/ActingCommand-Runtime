@@ -126,7 +126,7 @@ fn s6_k1_by_default_a_window_has_the_device_as_long_as_it_had_and_records_what_i
 #[test]
 fn s6_k2_a_window_goes_by_the_settings_it_opened_with_for_each_takeover() {
     /// What the instruction sets.
-    const SET_HOLD_MS: u64 = 40_000;
+    const SET_HOLD_MS: u64 = 100_000;
     const SET_PICTURE_MS: u64 = 1_000;
 
     let managed = Managed::start_on(4_701, json!({}), true);
@@ -184,7 +184,8 @@ fn s6_k2_a_window_goes_by_the_settings_it_opened_with_for_each_takeover() {
     managed.clock.advance(SET_PICTURE_MS);
     assert_refused(&call(on_frame(frame, TAP)), "live_view_control_frame_stale");
     // Less than half of it is left: a refresh gives its picture and renews nothing, a gesture does.
-    managed.clock.advance(SET_HOLD_MS / 2);
+    let windows = [(managed.console, before.view_id), (owner, after.view_id)];
+    pass_with(&managed, &windows, SET_HOLD_MS / 2);
     let frame = refresh();
     assert_eq!(end(), Some(granted_until));
     managed.clock.advance(SET_PICTURE_MS - 1);

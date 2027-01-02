@@ -1163,6 +1163,41 @@ outcome_keys! {
     // ---- The pictures of a press on a window's live video (since 0.12.206): why one was not stored
     // (`live_view_press_after_absent`). ----
     live_view_picture_absence: vocab(live_view_picture_absence),
+    // ---- Control on a window's live video (since 0.12.206; contracts/live-view.md, "Control on the
+    // live video"): in what the screen was not the one a press was for
+    // (`live_view_control_geometry_changed`), what made it too late, beside `elapsed_ms` and
+    // `limit_ms` (`live_view_control_video_late`), and why the video is none to press on
+    // (`live_view_control_video_unusable`). ----
+    live_view_geometry_part: vocab(live_view_geometry_part),
+    live_view_late_cause: vocab(live_view_late_cause),
+    live_view_video_problem: vocab(live_view_video_problem),
+    // What a press was made on and where it went (`live_view_press_mapped`): the frame it named, by its
+    // number and its geometry's on the window and by the stream's own, and the frame its picture is
+    // of; the sizes of that frame, of the video's picture and of the device's screen, and how far into
+    // the screen the video begins; each point of the gesture on the frame and on the device; how late
+    // the frame came, for how long the screen had been another one, and how long ago the frame came;
+    // and what became of its picture.
+    live_view_press_picture: vocab(live_view_press_picture),
+    frame_seq: integer,
+    geometry_seq: integer,
+    source_seq: integer,
+    picture_frame_seq: integer,
+    image_width: integer,
+    image_height: integer,
+    video_width: integer,
+    video_height: integer,
+    screen_width: integer,
+    screen_height: integer,
+    crop_left: integer,
+    crop_top: integer,
+    image_x: integer,
+    image_y: integer,
+    device_x: integer,
+    device_y: integer,
+    press_points: records(image_x, image_y, device_x, device_y),
+    video_lag_ms: duration_ms,
+    superseded_ms: duration_ms,
+    frame_age_ms: duration_ms,
     // ---- The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of
     // 12-20 on the probe, item 12; contracts/lab-two-entries.md §9.3): the step at which the
     // probe could not map or read the surface of the view it opened

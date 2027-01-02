@@ -2714,9 +2714,10 @@ impl RuntimeClient {
         }
     }
 
-    /// Controls a video window opened on this very connection (`runtime-client` 48). A
-    /// completed `Waiting` is not a grant. Only `Held` permits a refresh; only the resulting
-    /// frame permits a single input. The full receipt preserves an input's action and terminal.
+    /// Controls a video window opened on this very connection (`runtime-client` 48; control on the
+    /// live video itself, 57). A completed `Waiting` is not a grant. Only `Held` permits a refresh;
+    /// only the resulting frame permits a single input. Held on the video, a press names a frame the
+    /// window showed. The full receipt preserves an input's action and terminal, a press's too.
     /// A lost or invalid reply latches the connection. Never reconnect or replay to settle it.
     pub fn live_view_control(
         &self,
@@ -8296,20 +8297,28 @@ pub(super) fn receipt_response_timeout(
         }
         RuntimeOperation::LiveViewControl { action, .. } => {
             use actingcommand_contract::{LiveViewControlAction as Action, LiveViewGesture};
+            let gesture_time = |gesture: &LiveViewGesture| match gesture {
+                LiveViewGesture::LongTap { duration_ms, .. }
+                | LiveViewGesture::Swipe { duration_ms, .. } => Duration::from_millis(*duration_ms),
+                LiveViewGesture::Tap { .. } | LiveViewGesture::Back {} => Duration::ZERO,
+            };
             // Refresh and input may open a backend and clean it up. These waits give the
             // client no additional frame, control or view lifetime.
             let extra = match action {
                 // Before its first capture a window may need an emulator identity check,
                 // a retained phone session closed or an iPhone looked at, never two of them.
                 // The client knows neither the binding nor which refresh will need the extra work.
-                Action::Refresh { .. } => EMULATOR_NAME_CHECK.max(backend_open_timeout),
-                Action::Input { gesture, .. } => match gesture {
-                    LiveViewGesture::LongTap { duration_ms, .. }
-                    | LiveViewGesture::Swipe { duration_ms, .. } => {
-                        Duration::from_millis(*duration_ms)
-                    }
-                    LiveViewGesture::Tap { .. } | LiveViewGesture::Back {} => Duration::ZERO,
-                },
+                // Revision 57: control on the video makes that check as it is granted, at the
+                // takeover or at the poll that finds the grant, and opens the touch then. Which kind
+                // of control a poll is of the client does not know either.
+                Action::Refresh { .. } | Action::TakeOverVideo {} | Action::Poll { .. } => {
+                    EMULATOR_NAME_CHECK.max(backend_open_timeout)
+                }
+                // A press whose session is gone makes the check and the open once more.
+                Action::Press { gesture, .. } => EMULATOR_NAME_CHECK
+                    .max(backend_open_timeout)
+                    .saturating_add(gesture_time(gesture)),
+                Action::Input { gesture, .. } => gesture_time(gesture),
                 Action::Release { .. } => {
                     return release_response_timeout(
                         io_timeout,
@@ -8317,7 +8326,7 @@ pub(super) fn receipt_response_timeout(
                         ContractLocation::LiveViewControl.location(),
                     );
                 }
-                Action::TakeOver {} | Action::Poll { .. } => {
+                Action::TakeOver {} | Action::Presence { .. } => {
                     return Ok(backend_open_timeout.max(io_timeout));
                 }
             };

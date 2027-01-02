@@ -694,7 +694,14 @@ impl ExecutionSession {
     ) -> ExecutionKernelResult<ExecutionInputOutcome> {
         let mut state =
             self.lock_state(ExecutionKernelCode::ExecutionSessionStatePoisoned.code())?;
-        ensure_open(&state)?;
+        if let Err(closed) = ensure_open(&state) {
+            return Err(match check {
+                // Since 0.12.206: closed after the kernel found it there. Nothing of a window's press
+                // was sent, which is told as where it was gone before.
+                InputChecks::Screen(..) => missing_screen_session(),
+                InputChecks::Native(_) | InputChecks::Window(_) => closed,
+            });
+        }
         let (response, receiver) = mpsc::sync_channel(1);
         let send_result = state
             .sender
@@ -2094,8 +2101,8 @@ pub(crate) fn missing_control_frame() -> ExecutionKernelError {
     ExecutionKernelError::device(ExecutionKernelCode::InputFrameNotCommitted.code(), &stopped)
 }
 
-/// Since 0.12.206: the session whose screen a window's press was named on is gone; nothing was
-/// pressed and no other session was opened for it.
+/// Since 0.12.206: the session whose screen a window's press was named on is gone, or closed just as
+/// the press came to it; nothing was pressed and no other session was opened for it.
 pub(crate) fn missing_screen_session() -> ExecutionKernelError {
     let stopped = DeviceError::transient("the session whose screen was read is closed")
         .with_input_unsupported();
