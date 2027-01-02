@@ -3,11 +3,42 @@
 //! Workflow #381 R6: the start's recovery timing, printed as one stdout line
 //! `actingd startup_recovery key=value …` after the last recovery step, or when the start
 //! fails during recovery (never a Ledger event). A step that did not run prints `-`; a step
-//! that failed prints the time until it failed, and `recovery_ms` stays `-`.
+//! that failed prints the time until it failed, and `recovery_ms` stays `-`. Since 0.12.206 its last
+//! member, `writer_largest_read_step`, names the step `writer_largest_read_events` was read in.
 
-use actingcommand_ledger::{LedgerReadOverrun, LedgerWriterPeak};
+use actingcommand_ledger::{GlobalLedger, LedgerReadOverrun, LedgerWriterPeak};
 use std::fmt;
 use std::time::{Duration, Instant};
+
+/// Since 0.12.206: the recovery step a read of `actingd startup_recovery` is one of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecoveryStep {
+    FactStore,
+    MonitorRegistry,
+    PolicyHost,
+    PolicyDispatches,
+    PolicyOutcomes,
+    Approvals,
+    RuntimeState,
+    /// Before the first step, between two or after the last: no step that has a member of its own.
+    Between,
+}
+
+impl RecoveryStep {
+    /// The step as `writer_largest_read_step` names it: its `_ms` member without that ending.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::FactStore => "fact_store",
+            Self::MonitorRegistry => "monitor_registry",
+            Self::PolicyHost => "policy_host",
+            Self::PolicyDispatches => "policy_dispatches",
+            Self::PolicyOutcomes => "policy_outcomes",
+            Self::Approvals => "approvals",
+            Self::RuntimeState => "runtime_state",
+            Self::Between => "between",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct StartupRecoveryTiming {
@@ -15,7 +46,8 @@ pub(crate) struct StartupRecoveryTiming {
     /// (Workflow #422 LN-2; before it, the whole-Ledger replay).
     pub(crate) fact_store_ms: Option<u64>,
     /// Since 0.12.206: how long that load's read of the facts took, when it was the ledger's read
-    /// budget or longer. A line of its own says it ([`fact_load_line`]), not this one.
+    /// budget or longer. Lines of their own say it ([`fact_load_going_on_line`], [`fact_load_line`]),
+    /// not this one.
     pub(crate) fact_load_overrun: Option<LedgerReadOverrun>,
     pub(crate) monitor_registry_ms: Option<u64>,
     pub(crate) policy_host_ms: Option<u64>,
@@ -37,6 +69,70 @@ pub(crate) struct StartupRecoveryTiming {
     /// The longest wait for the shared SQLite connection (the writer and the state store hold
     /// the same one) over the same window; set when the line is printed.
     pub(crate) connection_longest_wait_ms: Option<u64>,
+    /// Since 0.12.206: the step under way when `writer.largest_read_events` was read, the first when
+    /// several read as many; `None` while no read returned an event.
+    pub(crate) largest_read_step: Option<RecoveryStep>,
+}
+
+impl StartupRecoveryTiming {
+    /// Runs one recovery step and records its milliseconds, whether it succeeds or fails, and the
+    /// writer's work in it as that step's.
+    pub(crate) fn step<T, E>(
+        &mut self,
+        step: RecoveryStep,
+        ledger: &GlobalLedger,
+        run: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.take_writer_peak(RecoveryStep::Between, ledger);
+        let started = Instant::now();
+        let result = run();
+        let took = Some(elapsed_ms(started));
+        match step {
+            RecoveryStep::FactStore => self.fact_store_ms = took,
+            RecoveryStep::MonitorRegistry => self.monitor_registry_ms = took,
+            RecoveryStep::PolicyHost => self.policy_host_ms = took,
+            RecoveryStep::PolicyDispatches => self.policy_dispatches_ms = took,
+            RecoveryStep::PolicyOutcomes => self.policy_outcomes_ms = took,
+            RecoveryStep::Approvals => self.approvals_ms = took,
+            RecoveryStep::RuntimeState => self.runtime_state_ms = took,
+            RecoveryStep::Between => {}
+        }
+        self.take_writer_peak(step, ledger);
+        result
+    }
+
+    /// Adds the writer's work since the last time it was taken, which was `step`'s. The writer records
+    /// a read before it answers it, so each read of a step that ended is among that step's.
+    pub(crate) fn take_writer_peak(&mut self, step: RecoveryStep, ledger: &GlobalLedger) {
+        self.add_writer_peak(step, ledger.take_writer_peak());
+    }
+
+    fn add_writer_peak(&mut self, step: RecoveryStep, peak: LedgerWriterPeak) {
+        let writer = &mut self.writer;
+        writer.commands = writer.commands.saturating_add(peak.commands);
+        if let Some((command, took)) = peak.longest
+            && writer.longest.is_none_or(|(_, longest)| took > longest)
+        {
+            writer.longest = Some((command, took));
+        }
+        if peak.largest_read_events > writer.largest_read_events {
+            writer.largest_read_events = peak.largest_read_events;
+            self.largest_read_step = Some(step);
+        }
+        writer.whole_ledger_queries = writer
+            .whole_ledger_queries
+            .saturating_add(peak.whole_ledger_queries);
+    }
+}
+
+/// Since 0.12.206: the stdout line of a start whose read of the facts is past the ledger's read budget
+/// (`ledger_observer.read_budget_ms`) and goes on, printed when the read sees it, so that a start that
+/// takes long, or fails after it, has said so: how long the read has taken so far, and the budget.
+pub(crate) fn fact_load_going_on_line(overrun: &LedgerReadOverrun) -> String {
+    format!(
+        "actingd fact_store_load going_on read_ms={} read_budget_ms={}",
+        overrun.elapsed_ms, overrun.budget_ms,
+    )
 }
 
 /// Since 0.12.206: the stdout line of a start whose read of the facts took the ledger's read budget
@@ -49,17 +145,6 @@ pub(crate) fn fact_load_line(overrun: LedgerReadOverrun) -> String {
         overrun.budget_ms,
         overrun.elapsed_ms.saturating_sub(overrun.budget_ms),
     )
-}
-
-/// Runs one recovery step and records its milliseconds, whether it succeeds or fails.
-pub(crate) fn timed<T, E>(
-    slot: &mut Option<u64>,
-    step: impl FnOnce() -> Result<T, E>,
-) -> Result<T, E> {
-    let started = Instant::now();
-    let result = step();
-    *slot = Some(elapsed_ms(started));
-    result
 }
 
 pub(crate) fn elapsed_ms(started: Instant) -> u64 {
@@ -269,7 +354,7 @@ impl fmt::Display for StartupRecoveryTiming {
             .map_or_else(|| "-".to_owned(), |(command, _)| format!("{command:?}"));
         write!(
             formatter,
-            "fact_store_ms={} monitor_registry_ms={} policy_host_ms={} policy_dispatches_ms={} policy_outcomes_ms={} approvals_ms={} runtime_state_ms={} recovery_ms={} writer_commands={} writer_longest_ms={} writer_longest_command={} writer_largest_read_events={} writer_whole_ledger_queries={} connection_longest_wait_ms={}",
+            "fact_store_ms={} monitor_registry_ms={} policy_host_ms={} policy_dispatches_ms={} policy_outcomes_ms={} approvals_ms={} runtime_state_ms={} recovery_ms={} writer_commands={} writer_longest_ms={} writer_longest_command={} writer_largest_read_events={} writer_whole_ledger_queries={} connection_longest_wait_ms={} writer_largest_read_step={}",
             Millis(self.fact_store_ms),
             Millis(self.monitor_registry_ms),
             Millis(self.policy_host_ms),
@@ -284,6 +369,67 @@ impl fmt::Display for StartupRecoveryTiming {
             self.writer.largest_read_events,
             self.writer.whole_ledger_queries,
             Millis(self.connection_longest_wait_ms),
+            self.largest_read_step.map_or("-", RecoveryStep::name),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actingcommand_ledger::LedgerWriterCommandKind;
+
+    fn peak(commands: u64, longest_ms: u64, largest_read_events: u64) -> LedgerWriterPeak {
+        LedgerWriterPeak {
+            commands,
+            longest: Some((
+                LedgerWriterCommandKind::Query,
+                Duration::from_millis(longest_ms),
+            )),
+            largest_read_events,
+            whole_ledger_queries: 1,
+        }
+    }
+
+    /// The line's members of the whole window are what one window over all its parts has, and the
+    /// largest read is the step's whose part it came in; the first one's when another reads as many.
+    #[test]
+    fn the_largest_read_is_named_by_its_step_and_the_window_stays_whole() {
+        let mut timing = StartupRecoveryTiming::default();
+        timing.add_writer_peak(RecoveryStep::Between, peak(1, 3, 0));
+        assert!(
+            timing.to_string().ends_with(" writer_largest_read_step=-"),
+            "{timing}"
+        );
+        timing.add_writer_peak(RecoveryStep::FactStore, peak(1, 40, 300));
+        timing.add_writer_peak(RecoveryStep::Between, peak(2, 50, 12));
+        timing.add_writer_peak(RecoveryStep::PolicyHost, peak(6, 9, 300));
+        assert_eq!(
+            timing.writer,
+            LedgerWriterPeak {
+                whole_ledger_queries: 4,
+                ..peak(10, 50, 300)
+            }
+        );
+        assert_eq!(timing.largest_read_step, Some(RecoveryStep::FactStore));
+        let line = timing.to_string();
+        assert!(
+            line.contains(" writer_largest_read_events=300 ")
+                && line.ends_with(" writer_largest_read_step=fact_store"),
+            "{line}"
+        );
+        timing.add_writer_peak(RecoveryStep::RuntimeState, peak(1, 1, 301));
+        assert_eq!(timing.largest_read_step, Some(RecoveryStep::RuntimeState));
+    }
+
+    #[test]
+    fn a_load_past_the_budget_that_goes_on_has_a_line_of_its_own() {
+        assert_eq!(
+            fact_load_going_on_line(&LedgerReadOverrun {
+                budget_ms: 1_000,
+                elapsed_ms: 1_004,
+            }),
+            "actingd fact_store_load going_on read_ms=1004 read_budget_ms=1000"
+        );
     }
 }

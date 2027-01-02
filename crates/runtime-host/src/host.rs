@@ -486,7 +486,8 @@ mod unknown_screen;
 pub(crate) mod ui_gate;
 
 use crate::recovery_timing::{
-    StartStage, StartStages, StartupRecoveryTiming, duration_ms, elapsed_ms, fact_load_line, timed,
+    RecoveryStep, StartStage, StartStages, StartupRecoveryTiming, duration_ms, elapsed_ms,
+    fact_load_going_on_line, fact_load_line,
 };
 #[cfg(test)]
 pub(crate) use contained_task::{
@@ -2544,14 +2545,14 @@ impl RuntimeHost {
         // Workflow #513 A1: the frame cleaner always runs (only a test holds it).
         let frame_cleaner_runs = config.frame_cleaner_runs();
         let prepared = (|| {
-            let facts = timed(&mut startup_recovery.fact_store_ms, || {
-                InstanceFactStore::recover_timed(
-                    &ledger,
-                    Arc::clone(&state),
-                    &mut startup_recovery.fact_load_overrun,
-                )
+            let mut overrun = None;
+            let facts = startup_recovery.step(RecoveryStep::FactStore, &ledger, || {
+                InstanceFactStore::recover_timed(&ledger, Arc::clone(&state), &mut overrun)
             });
-            // Since 0.12.206: a read past the budget is said also when the load fails after it.
+            startup_recovery.fact_load_overrun = overrun;
+            // Since 0.12.206: how long a read past the budget took is said also when the load fails after
+            // it. That it is past the budget it said itself as it went on (`ledger_failure_plan`), also
+            // one that failed in the end.
             if let Some(overrun) = startup_recovery.fact_load_overrun {
                 println!("{}", fact_load_line(overrun));
             }
@@ -2593,7 +2594,7 @@ impl RuntimeHost {
             match prepared {
                 Ok(prepared) => prepared,
                 Err(original) => {
-                    startup_recovery.writer = ledger.take_writer_peak();
+                    startup_recovery.take_writer_peak(RecoveryStep::Between, &ledger);
                     startup_recovery.connection_longest_wait_ms =
                         Some(duration_ms(database.take_connection_wait_peak()));
                     println!("actingd startup_recovery {startup_recovery}");
@@ -3249,37 +3250,39 @@ impl RuntimeHost {
             // the recovery succeeds or fails.
             let recovery_started = Instant::now();
             let recovered = (|| {
-                let monitor_registry = timed(&mut startup_recovery.monitor_registry_ms, || {
-                    let aliases = registered_instances
-                        .values()
-                        .map(|instance| instance.instance_alias.clone());
-                    match tagged_start {
-                        TaggedStart::Load { .. } => MonitorRegistry::load(
+                let monitor_registry =
+                    startup_recovery.step(RecoveryStep::MonitorRegistry, &shared.ledger, || {
+                        let aliases = registered_instances
+                            .values()
+                            .map(|instance| instance.instance_alias.clone());
+                        match tagged_start {
+                            TaggedStart::Load { .. } => MonitorRegistry::load(
+                                &config.state_root,
+                                aliases,
+                                owner_epoch,
+                                &shared.ledger,
+                                &shared.events,
+                            ),
+                            TaggedStart::Seed => MonitorRegistry::open(
+                                &config.state_root,
+                                aliases,
+                                owner_epoch,
+                                &shared.ledger,
+                                &shared.events,
+                            ),
+                        }
+                    })?;
+                let mut policy =
+                    startup_recovery.step(RecoveryStep::PolicyHost, &shared.ledger, || {
+                        PolicyHost::open(
                             &config.state_root,
-                            aliases,
-                            owner_epoch,
+                            Arc::clone(&shared.state),
                             &shared.ledger,
+                            config.policy_cadence.clone(),
                             &shared.events,
-                        ),
-                        TaggedStart::Seed => MonitorRegistry::open(
-                            &config.state_root,
-                            aliases,
-                            owner_epoch,
-                            &shared.ledger,
-                            &shared.events,
-                        ),
-                    }
-                })?;
-                let mut policy = timed(&mut startup_recovery.policy_host_ms, || {
-                    PolicyHost::open(
-                        &config.state_root,
-                        Arc::clone(&shared.state),
-                        &shared.ledger,
-                        config.policy_cadence.clone(),
-                        &shared.events,
-                        tagged_start,
-                    )
-                })?;
+                            tagged_start,
+                        )
+                    })?;
                 // Workflow #427-B: every evaluation applies the configured limit of concurrent
                 // policy runs; Workflow #429 R-2: the configuration's value in effect when it
                 // carries the key, this one otherwise.
@@ -3316,8 +3319,10 @@ impl RuntimeHost {
                 } else {
                     config.scheduled_procedures.clone()
                 };
-                let unsettled_dispatches =
-                    timed(&mut startup_recovery.policy_dispatches_ms, || {
+                let unsettled_dispatches = startup_recovery.step(
+                    RecoveryStep::PolicyDispatches,
+                    &shared.ledger,
+                    || {
                         #[cfg(test)]
                         let _around = around_read_for_test(&AROUND_START_SETTLEMENT);
                         // Workflow #369 E3 (#670 review H-1): a cut run gets its missing release
@@ -3353,9 +3358,10 @@ impl RuntimeHost {
                         // recorded, never left silently.
                         shared.record_open_scheduled_dispatches(&policy, &scheduled_procedures)?;
                         Ok::<_, RuntimeHostError>(settlement.unsettled)
-                    })?;
+                    },
+                )?;
                 let authoritative_policy_outcomes =
-                    timed(&mut startup_recovery.policy_outcomes_ms, || {
+                    startup_recovery.step(RecoveryStep::PolicyOutcomes, &shared.ledger, || {
                         recover_authoritative_policy_outcomes(&policy, &shared.ledger)
                     })?;
                 // Workflow #442 REM-1 (register §1.326): in composer mode the procedure bindings of
@@ -3392,10 +3398,10 @@ impl RuntimeHost {
                         )
                     })
                     .collect::<BTreeMap<_, _>>();
-                timed(&mut startup_recovery.approvals_ms, || {
+                startup_recovery.step(RecoveryStep::Approvals, &shared.ledger, || {
                     ApprovalProjection::recover(&shared.ledger, Arc::clone(&shared.state))
                 })?;
-                timed(&mut startup_recovery.runtime_state_ms, || {
+                startup_recovery.step(RecoveryStep::RuntimeState, &shared.ledger, || {
                     reconcile_runtime_state(&shared.state, &shared.ledger, &shared.events)
                 })?;
                 // Workflow #513 A3: the agent dispatcher's step is retired; a ledger's `agent.*`
@@ -3411,7 +3417,7 @@ impl RuntimeHost {
             if recovered.is_ok() {
                 startup_recovery.recovery_ms = Some(elapsed_ms(recovery_started));
             }
-            startup_recovery.writer = shared.ledger.take_writer_peak();
+            startup_recovery.take_writer_peak(RecoveryStep::Between, &shared.ledger);
             startup_recovery.connection_longest_wait_ms =
                 Some(duration_ms(database.take_connection_wait_peak()));
             println!("actingd startup_recovery {startup_recovery}");
@@ -10680,6 +10686,13 @@ fn ledger_failure_plan(
     plan = plan.with_owner_read_report(Arc::new(
         |read: &actingcommand_ledger::LedgerOwnerReadLine| {
             println!("actingd ledger_open {}", read.line());
+        },
+    ));
+    // Since 0.12.206: so does the read of the facts once it is past the read budget, which does not
+    // stop it.
+    plan = plan.with_read_overrun_report(Arc::new(
+        |overrun: &actingcommand_ledger::LedgerReadOverrun| {
+            println!("{}", fact_load_going_on_line(overrun));
         },
     ));
     // #411 A51: a read on the writer stops at its budget, and the close waits at most its bound

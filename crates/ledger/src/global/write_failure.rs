@@ -12,7 +12,7 @@
 use super::storage::{DurableStorage, EventStore};
 use super::{
     GlobalLedgerError, GlobalLedgerResult, LedgerCapturePolicy, LedgerOwnerReadLine,
-    LedgerScrubPolicy, Sha256SecretFingerprinter,
+    LedgerReadOverrun, LedgerScrubPolicy, Sha256SecretFingerprinter,
 };
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation, PriorEpochRefusal};
@@ -133,6 +133,11 @@ pub type LedgerMonotonicClock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// how far it is ([`LedgerOwnerReadLine`]).
 pub type LedgerOwnerReadReport = Arc<dyn Fn(&LedgerOwnerReadLine) + Send + Sync>;
 
+/// Since 0.12.206: where the writer says that a start's load of the tagged state
+/// (`GlobalLedger::tagged_state`) is past the read budget and goes on, once, when it sees it: how long
+/// the load has taken so far. Called on the writer's thread, in the middle of that read.
+pub type LedgerReadOverrunReport = Arc<dyn Fn(&LedgerReadOverrun) + Send + Sync>;
+
 /// The process's monotonic clock in milliseconds since the plan was made.
 pub(super) fn process_clock() -> LedgerMonotonicClock {
     let origin = Instant::now();
@@ -184,6 +189,8 @@ pub struct LedgerFailurePlan {
     scrub: Option<LedgerScrubPolicy>,
     /// #422 LN-7c O: where the open says that it reads every owner record.
     owner_read_report: Option<LedgerOwnerReadReport>,
+    /// Since 0.12.206: where a start's load of the tagged state says that it is past the read budget.
+    read_overrun_report: Option<LedgerReadOverrunReport>,
     /// #422 QR-1 fix 1, tests: the reader pool's threads, when a test needs another number.
     #[cfg(test)]
     reader_threads: Option<usize>,
@@ -211,6 +218,7 @@ impl fmt::Debug for LedgerFailurePlan {
             .field("open_verify_tail_records", &self.open_verify_tail_records)
             .field("scrub", &self.scrub)
             .field("owner_read_report", &self.owner_read_report.is_some())
+            .field("read_overrun_report", &self.read_overrun_report.is_some())
             .finish()
     }
 }
@@ -250,6 +258,7 @@ impl LedgerFailurePlan {
             open_verify_tail_records: None,
             scrub: None,
             owner_read_report: None,
+            read_overrun_report: None,
             #[cfg(test)]
             reader_threads: None,
             #[cfg(test)]
@@ -351,6 +360,17 @@ impl LedgerFailurePlan {
 
     pub(super) fn owner_read_report(&self) -> Option<&LedgerOwnerReadReport> {
         self.owner_read_report.as_ref()
+    }
+
+    /// Since 0.12.206: a start's load of the tagged state says to `report` that it is past the read
+    /// budget and goes on, when it sees it (actingd's daemon lines).
+    pub fn with_read_overrun_report(mut self, report: LedgerReadOverrunReport) -> Self {
+        self.read_overrun_report = Some(report);
+        self
+    }
+
+    pub(super) fn read_overrun_report(&self) -> Option<&LedgerReadOverrunReport> {
+        self.read_overrun_report.as_ref()
     }
 
     pub(super) fn read_budget(&self) -> Option<Duration> {
