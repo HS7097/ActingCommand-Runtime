@@ -107,7 +107,30 @@ pub enum LedgerStorageStatus {
         /// otherwise, as in the status of a read that compares no prefix.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         prefix_reclaimed: bool,
+        /// Workflow #285 R2 (since 0.12.206): of how many segments the read found the row that says
+        /// which of their records are reclaimed and could not trust it. A record missing in one of
+        /// them is not told from a lost one and was let through. Left out when there is none.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        reclaimed_unreadable_segments: u64,
+        /// Workflow #285 R2 (since 0.12.206): why a complete read did not check the retention records
+        /// against the earlier records they go by. Left out when it did, and in the status of a read
+        /// that builds no retention state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retention_unchecked: Option<LedgerRetentionUnchecked>,
     },
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// Workflow #285 R2 (since 0.12.206, `contracts/ledger-observer.md` §11.12): why a complete read did
+/// not check a ledger's retention records against the earlier records they go by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerRetentionUnchecked {
+    /// Some of the ledger's records are reclaimed, and those they go by may be among them.
+    RecordsReclaimed,
 }
 
 /// Only the head is authenticated. These lengths do not verify records or measure all history.

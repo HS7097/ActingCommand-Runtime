@@ -2,7 +2,7 @@
 
 use super::history::{PriorRecords, RetentionHistory};
 use super::projection::{EventIndexes, LabKeys};
-use super::{GlobalLedgerError, GlobalLedgerResult};
+use super::{GlobalLedgerError, GlobalLedgerResult, LedgerRetentionUnchecked};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{FactValidationError, LedgerEventRead, StoredEventRecord};
 use crate::{ArtifactAvailability, PersistedEvent};
@@ -67,12 +67,23 @@ pub(super) enum ReplayedRecords {
 }
 
 impl ReplayedRecords {
-    /// Whether `events`, in ledger order from the ledger's first record, lack some of its records.
-    fn lack_some<E: LedgerEventRead>(self, events: &[E]) -> bool {
-        self == Self::Stored
-            && events
-                .last()
-                .is_some_and(|last| last.sequence() != events.len() as u64)
+    /// Why a full build from `events`, in ledger order from the ledger's first record, checks none of
+    /// them against the earlier ones; `None` when it checks them, for every record is there. The
+    /// build and the receipt of the read that made it both ask this.
+    ///
+    /// The build leaves out every check, not only those of a record that names a reclaimed one: others
+    /// go by which records there are, such as the first one of a scope
+    /// (`RetentionIndex::validate_prior_epoch`) and the last frames a scope saw (`recent`), and would
+    /// refuse a sound ledger. Each record was checked when it was written, and is authenticated as it
+    /// is read.
+    pub(super) fn unchecked<E: LedgerEventRead>(
+        self,
+        events: &[E],
+    ) -> Option<LedgerRetentionUnchecked> {
+        let some_missing = events
+            .last()
+            .is_some_and(|last| last.sequence() != events.len() as u64);
+        (self == Self::Stored && some_missing).then_some(LedgerRetentionUnchecked::RecordsReclaimed)
     }
 }
 
@@ -639,15 +650,15 @@ impl RetentionIndex {
     }
 
     /// Workflow #191 C: the full build, also returning the event indexes it derives. Workflow #285
-    /// R2: without some of the records (`ReplayedRecords::Stored`) the later ones cannot be checked
+    /// R2: without some of the records (`ReplayedRecords::unchecked`) the later ones cannot be checked
     /// against them, so each is applied as the writer's open applies the ones it selects
-    /// (`apply_selected`): it was checked when it was written and authenticated as it was read.
+    /// (`apply_selected`), and the read's receipt says so.
     pub(super) fn from_events_with_indexes_checked<E: LedgerEventRead>(
         events: &[E],
         records: ReplayedRecords,
         check: &mut impl FnMut(usize) -> GlobalLedgerResult<()>,
     ) -> GlobalLedgerResult<(Self, EventIndexes)> {
-        let reclaimed = records.lack_some(events);
+        let unchecked = records.unchecked(events).is_some();
         // #422 LN-7c Q: a full build keeps the frame facts of the view.
         let mut retained = Self {
             frame_view: true,
@@ -656,7 +667,7 @@ impl RetentionIndex {
         let mut indexes = EventIndexes::default();
         for (position, event) in events.iter().enumerate() {
             check(position + 1)?;
-            if reclaimed {
+            if unchecked {
                 retained.apply_selected(event);
                 retained.through_sequence = event.sequence();
                 indexes.insert(event, position);

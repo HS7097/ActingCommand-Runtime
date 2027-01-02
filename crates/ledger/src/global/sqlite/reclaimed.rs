@@ -15,8 +15,9 @@
 //!   format once, any other only when it misses a row; nothing else is read.
 //! - **A row that cannot be trusted** (its shape, its tag or its count) leaves its segment unknown:
 //!   a missing sequence there is not held against the ledger, for nothing tells the two kinds
-//!   apart. It stops no start. The background scrub says it, once a pass
-//!   ([`Reclaimed::take_unreadable`]).
+//!   apart. It stops no start. Every read notes such a row: the background scrub says it, once a pass
+//!   ([`Reclaimed::take_unreadable`]), and the receipt of a verification or of an evidence opening
+//!   says of how many segments nothing is known ([`Reclaimed::unreadable_through`]).
 //! - The bits are read in the read transaction of the rows they are held against, a segment at a
 //!   time, and no longer kept than that.
 
@@ -225,6 +226,7 @@ pub(super) struct Reclaimed<'a> {
     kept: Option<bool>,
     /// The latest row read, by its segment; of a snapshot, every row.
     held: BTreeMap<u64, Stored>,
+    /// The rows read that cannot be trusted, each segment once.
     unreadable: Vec<UnreadableSegment>,
 }
 
@@ -264,12 +266,22 @@ impl<'a> Reclaimed<'a> {
             snapshot.kept = Some(true);
             for row in read_rows_bound(connection, READ_SEGMENTS, &[], budget, bytes, false)? {
                 let segment = segment_number(&row)?;
-                snapshot
-                    .held
-                    .insert(segment, Stored::of(database, segment, row));
+                let stored = snapshot.stored(database, segment, row);
+                snapshot.held.insert(segment, stored);
             }
         }
         Ok(snapshot)
+    }
+
+    /// What `row`, the one of `segment`, holds; one that cannot be trusted is noted.
+    fn stored(&mut self, database: &RuntimeDatabase, segment: u64, row: SqlRow) -> Stored {
+        let stored = Stored::of(database, segment, row);
+        if let Stored::Unreadable(check) = stored
+            && self.unreadable.iter().all(|noted| noted.segment != segment)
+        {
+            self.unreadable.push(UnreadableSegment { segment, check });
+        }
+        stored
     }
 
     fn kept(&mut self) -> GlobalLedgerResult<bool> {
@@ -293,29 +305,21 @@ impl<'a> Reclaimed<'a> {
             )];
             let stored = read_rows_bound(connection, READ_SEGMENT, &key, None, &mut 0, false)?
                 .pop()
-                .map_or(Stored::Nothing, |row| Stored::of(database, segment, row));
-            if let Stored::Unreadable(check) = stored {
-                self.unreadable.push(UnreadableSegment { segment, check });
-            }
+                .map_or(Stored::Nothing, |row| self.stored(database, segment, row));
             self.held.clear();
             self.held.insert(segment, stored);
         }
         Ok(self.held.get(&segment))
     }
 
-    /// Every sequence of `from..=through`, none of which has its row, is recorded as reclaimed or
-    /// lies in a segment nothing is known of; otherwise `missing`, which is always the answer of a
-    /// ledger of format 2.
-    pub(super) fn require(
-        &mut self,
-        (from, through): (u64, u64),
-        missing: impl Fn() -> GlobalLedgerError,
-    ) -> GlobalLedgerResult<()> {
+    /// Whether every sequence of `from..=through`, none of which has its row, is recorded as
+    /// reclaimed or lies in a segment nothing is known of: in a ledger of format 2 none is.
+    pub(super) fn recorded(&mut self, (from, through): (u64, u64)) -> GlobalLedgerResult<bool> {
         if from > through {
-            return Ok(());
+            return Ok(true);
         }
         if !self.kept()? {
-            return Err(missing());
+            return Ok(false);
         }
         for segment in segment_of(from)..=segment_of(through) {
             let first = first_of(segment);
@@ -329,10 +333,24 @@ impl<'a> Reclaimed<'a> {
                 Some(Stored::Nothing) | None => false,
             };
             if !recorded {
-                return Err(missing());
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// Every sequence of `range`, none of which has its row, is [`Self::recorded`]; otherwise
+    /// `missing`.
+    pub(super) fn require(
+        &mut self,
+        range: (u64, u64),
+        missing: impl Fn() -> GlobalLedgerError,
+    ) -> GlobalLedgerResult<()> {
+        if self.recorded(range)? {
+            Ok(())
+        } else {
+            Err(missing())
+        }
     }
 
     /// [`Self::require`] of every sequence of `after < sequence <= through` that is none of
@@ -392,7 +410,7 @@ impl<'a> Reclaimed<'a> {
         let mut accounted = stored;
         for row in read_rows_bound(connection, READ_SEGMENTS, &[], budget, bytes, false)? {
             let segment = segment_number(&row)?;
-            let reclaimed = match Stored::of(database, segment, row) {
+            let reclaimed = match self.stored(database, segment, row) {
                 Stored::Nothing => 0,
                 Stored::Bits { records, .. } => records,
                 Stored::Unreadable(_) => {
@@ -415,6 +433,15 @@ impl<'a> Reclaimed<'a> {
     /// The rows read since the previous call that cannot be trusted.
     pub(super) fn take_unreadable(&mut self) -> Vec<UnreadableSegment> {
         std::mem::take(&mut self.unreadable)
+    }
+
+    /// Of how many of the segments that begin at or before `sequence` a row was read that cannot be
+    /// trusted: a record missing there is not told from a lost one.
+    pub(super) fn unreadable_through(&self, sequence: u64) -> u64 {
+        self.unreadable
+            .iter()
+            .filter(|noted| noted.sequences().0 <= sequence)
+            .count() as u64
     }
 }
 

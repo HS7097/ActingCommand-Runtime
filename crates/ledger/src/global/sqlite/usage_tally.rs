@@ -669,8 +669,14 @@ fn resume(database: &RuntimeDatabase, head: u64) -> GlobalLedgerResult<Resumed> 
         });
     }
     if head - after <= CATCH_UP_RECORDS {
+        // One snapshot: the rows, and what tells of the records without one (Workflow #285 R2).
+        let snapshot = connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(sql)?;
+        let tail = read_tail(database, &snapshot, after, head)?;
+        snapshot.commit().map_err(sql)?;
         return Ok(Resumed {
-            tail: read_tail(database, &connection, after, head)?,
+            tail,
             uncounted: None,
         });
     }

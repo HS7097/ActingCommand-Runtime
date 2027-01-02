@@ -2346,7 +2346,9 @@ impl LedgerSubscription {
         self.check_terminal()?;
         // Workflow #285 R2: the page goes on, its records ascend within what it saw, and a page
         // without any is one of reclaimed records. The writer, which reads the ledger, found each
-        // record missing between them reclaimed (`DurableStorage::replay_rows_within`).
+        // record missing between them reclaimed (`DurableStorage::replay_rows_within`), and its page
+        // goes no further than the records before one that is missing otherwise: the next does not go
+        // on, and is refused here.
         let ReplayedPage {
             events,
             seen_through,

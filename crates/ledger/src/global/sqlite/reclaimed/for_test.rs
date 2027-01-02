@@ -26,7 +26,7 @@ const AT_UNIX_MS: u64 = 1_752_147_200_000;
 pub enum ReclaimForTest {
     /// Their rows are gone and their sequences recorded, as a reclaimed record leaves it.
     Reclaimed,
-    /// Their rows are gone and nothing says so: damage.
+    /// Their rows are gone and nothing says so: damage. The ledger keeps the format it has.
     Lost,
     /// Their sequences are recorded and their rows are there all the same: damage.
     Kept,
@@ -36,10 +36,11 @@ fn sql(error: rusqlite::Error) -> GlobalLedgerError {
     sql_error(error, OPERATION)
 }
 
-/// Makes the formal ledger of `database` one of format 3, unless it is one, and does with the
-/// records at `sequences` as `outcome` says, in one transaction on the shared connection, between
-/// the writer's commits when it has one. A record goes with its link, artifact and frame index
-/// rows. One that is not there is `ledger_record_missing`.
+/// Does with the records at `sequences` of the formal ledger of `database` as `outcome` says, in one
+/// transaction on the shared connection, between the writer's commits when it has one. `Reclaimed` and
+/// `Kept` first make the ledger one of format 3, unless it is one, also when no sequence is named;
+/// `Lost` leaves it the format it has, as real damage does. A record goes with its link, artifact and
+/// frame index rows. One that is not there is `ledger_record_missing`.
 pub fn reclaim_for_test(
     database: &RuntimeDatabase,
     sequences: &[u64],
@@ -49,7 +50,7 @@ pub fn reclaim_for_test(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
-    if format_version(&transaction)? == FORMAL_FORMAT_VERSION {
+    if outcome != ReclaimForTest::Lost && format_version(&transaction)? == FORMAL_FORMAT_VERSION {
         transaction.execute_batch(SCHEMA).map_err(sql)?;
         transaction
             .execute(

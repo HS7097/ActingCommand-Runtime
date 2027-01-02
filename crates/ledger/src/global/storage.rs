@@ -232,9 +232,10 @@ pub(super) trait DurableStorage: Send + 'static {
 
     /// Workflow #285 R2: one read of a subscription's replay: the committed records after `range.0`
     /// through `range.1` (and the head), at most `rows`, read as a history page is, and how far the
-    /// read goes: to the last of them when there are `rows`, else to the range's end. A sequence up to
-    /// there without its record is a reclaimed one; any other is `subscription_replay_invalid`.
-    /// `None` when `work`'s bound stopped the read.
+    /// read goes: to the last of them when there are `rows`, else to the range's end, or, when a record
+    /// missing after the last of them is no reclaimed one, no further than that last one (`range.0`
+    /// when there is none). One missing between two of them is `subscription_replay_invalid` unless it
+    /// is a reclaimed one. `None` when `work`'s bound stopped the read.
     fn replay_rows_within(
         &self,
         range: (u64, u64),
@@ -335,7 +336,9 @@ pub(super) struct ReplayedPage {
     /// The records after the page's start, in ledger order.
     pub(super) events: Vec<PersistedEvent>,
     /// Every sequence after the page's start through this one is one of `events` or a reclaimed
-    /// record. The next page starts after it.
+    /// record. The next page starts after it. A page that ends before its range without being full
+    /// stands before a lost record: what was read before that one is handed out, and the next page goes
+    /// nowhere, which its subscriber refuses (`subscription_replay_invalid`).
     pub(super) seen_through: u64,
 }
 
@@ -2056,6 +2059,7 @@ impl<B: DurableStorage> EventStore<B> {
                     std::sync::atomic::Ordering::SeqCst,
                 );
             }
+            let full = page.events.len() >= rows;
             for mut event in page.events {
                 let going_on = work.visit();
                 self.retention.annotate_event(&mut event);
@@ -2065,6 +2069,10 @@ impl<B: DurableStorage> EventStore<B> {
                 }
             }
             replayed.seen_through = page.seen_through;
+            // The range has no record after these, whether the page went to its end or not.
+            if !full {
+                break;
+            }
         }
         Ok(replayed)
     }

@@ -42,8 +42,8 @@
 
 use super::{
     HistorySelection, RANGE_CHUNK_ROWS, ReadBudget, Reclaimed, RowReader, SnapshotMemo,
-    StatementGuard, TailOpen, ViewExtent, ViewReader, append_detail, read_history_rows,
-    read_rows_bound, sql_error, verify_published_extent, verify_tail, views,
+    StatementGuard, TailOpen, VerifiedTail, ViewExtent, ViewReader, append_detail,
+    read_history_rows, read_rows_bound, sql_error, verify_published_extent, verify_tail, views,
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
@@ -167,7 +167,12 @@ impl SqliteViewSnapshot {
         let work = deadline_work(budget.2, reads.read_check_vm_steps);
         let (marker_state, head, head_hash, time_index) =
             in_read(&mut connection, &work, (operation, "open"), |transaction| {
-                let (marker, head, hash) = verify_tail(
+                let VerifiedTail {
+                    marker,
+                    head,
+                    head_hash,
+                    ..
+                } = verify_tail(
                     &database,
                     transaction,
                     opening,
@@ -175,7 +180,8 @@ impl SqliteViewSnapshot {
                     (&mut None, &mut 0),
                 )?;
                 // A root no writer of the views opened has no time index (`ViewReader`).
-                Ok((marker.state, head, hash, views::installed(transaction)?))
+                let time_index = views::installed(transaction)?;
+                Ok((marker.state, head, head_hash, time_index))
             })?;
         let retention = in_read(
             &mut connection,

@@ -19,8 +19,8 @@ use actingcommand_ledger::{
     GlobalLedger, GlobalLedgerCorruptTail, GlobalLedgerError, GlobalLedgerEvidence,
     GlobalLedgerEvidenceConfig, GlobalLedgerRangeRequest, GlobalLedgerRepairRecord,
     GlobalLedgerStorageSnapshot, GlobalLedgerWriterMetadataObservation, LedgerIoKind,
-    PerformanceLedgerSample, PerformanceProcessOwnership, PerformanceProcessSummary,
-    PersistedEvent,
+    LedgerRetentionUnchecked, PerformanceLedgerSample, PerformanceProcessOwnership,
+    PerformanceProcessSummary, PersistedEvent,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -351,6 +351,14 @@ pub struct OpenReport {
     pub writer: WriterObservationReport,
     pub repair_count: Option<usize>,
     pub corrupt_tail: Option<CorruptTailReport>,
+    /// Workflow #285 R2 (since 0.12.206, `contracts/ledger-observer.md` §11.12): of how many segments
+    /// of records the row that says which are reclaimed cannot be trusted; left out when of none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reclaimed_unreadable_segments: Option<u64>,
+    /// Workflow #285 R2 (since 0.12.206): why the opening did not check the retention records against
+    /// the earlier records they go by; left out when it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retention_unchecked: Option<LedgerRetentionUnchecked>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1835,6 +1843,7 @@ fn eviction_proofs(
 }
 
 fn open_report(snapshot: &GlobalLedgerEvidence) -> OpenReport {
+    let extent = snapshot.read_extent();
     OpenReport {
         storage_backend: snapshot.backend(),
         read_complete: snapshot.read_complete(),
@@ -1861,6 +1870,9 @@ fn open_report(snapshot: &GlobalLedgerEvidence) -> OpenReport {
         writer: writer_report(snapshot.writer_metadata()),
         repair_count: snapshot.segment().map(|source| source.repairs().len()),
         corrupt_tail: snapshot.corrupt_tail().map(corrupt_tail_report),
+        reclaimed_unreadable_segments: Some(extent.reclaimed_unreadable_segments)
+            .filter(|segments| *segments > 0),
+        retention_unchecked: extent.retention_unchecked,
     }
 }
 
@@ -2013,6 +2025,16 @@ fn render_export(
             }
         )
         .expect("write String");
+    }
+    // Workflow #285 R2: what the open report leaves out, this leaves out.
+    if let Some(segments) = open.reclaimed_unreadable_segments {
+        writeln!(report, "reclaimed_unreadable_segments: {segments}").expect("write String");
+    }
+    if let Some(why) = open.retention_unchecked {
+        let why = match why {
+            LedgerRetentionUnchecked::RecordsReclaimed => "records_reclaimed",
+        };
+        writeln!(report, "retention_unchecked: {why}").expect("write String");
     }
     if repairs.is_none() {
         writeln!(report, "repairs: not_applicable").expect("write String");
