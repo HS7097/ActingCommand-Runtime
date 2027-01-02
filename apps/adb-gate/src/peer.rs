@@ -181,6 +181,8 @@ pub(crate) trait Machine: Send + Sync {
     /// adb's list of port forwards, asked of the server on `server_port` now; `None` when it does not
     /// come.
     fn forwards(&self, server_port: u16) -> Option<Vec<u8>>;
+    /// Its list of devices (`<serial>\t<state>` a row), asked and answered likewise.
+    fn devices(&self, server_port: u16) -> Option<Vec<u8>>;
     /// Every process that listens on a TCP port now, at whatever address. The error is the system's
     /// number.
     fn listening(&self) -> Result<Ports, u32>;
@@ -549,7 +551,11 @@ impl Machine for SystemMachine {
 
     // Why it did not come is told by what becomes of the request it was asked for.
     fn forwards(&self, server_port: u16) -> Option<Vec<u8>> {
-        loans::forwards(server_port).ok().flatten()
+        loans::list(server_port, loans::FORWARDS).ok().flatten()
+    }
+
+    fn devices(&self, server_port: u16) -> Option<Vec<u8>> {
+        loans::list(server_port, loans::DEVICES).ok().flatten()
     }
 
     fn listening(&self) -> Result<Ports, u32> {

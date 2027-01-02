@@ -157,6 +157,10 @@ impl Machine for FakeMachine {
         panic!("the port forwards were asked for");
     }
 
+    fn devices(&self, _server_port: u16) -> Option<Vec<u8>> {
+        panic!("the devices were asked for");
+    }
+
     fn listening(&self) -> Result<Ports, u32> {
         self.looks.fetch_add(1, Ordering::Relaxed);
         if let Some(error) = self.unsaid {

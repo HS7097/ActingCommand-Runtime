@@ -4551,6 +4551,22 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), the gate's side: it tells the Runtime of each target whether it may be a port of this machine, for a request that names the device, a choice of it and a service behind the choice. With a Runtime that decides nothing of such targets a plain serial passes, and the loopback address in each spelling, an emulator's console, an address elsewhere, a host's name and a device found on the network are refused with registry_unavailable
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::only_a_plain_serial_is_told_apart_from_a_port_of_this_machine",
+]
+incident = ["another program's adb stops the shared server"]
+
+# The adb gate, board #534 slice 1 (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Device registration"), the gate's side of a managed device's port under another name of a host: the gate tells the Runtime the digest of each target's port, and a program on no list is refused a host's name, a dotted one and an address of a network with that port at a request that names it, a choice, a connect, a disconnect and a service behind the choice. A host's name without a port is asked about by the whole name the server's list has of it too, and refused with target_unknown where that list does not come. A device on a port of its own, a phone's plain serial and a program on the gate's list pass
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::a_managed_devices_port_is_reached_under_no_other_name_of_a_host",
+]
+incident = ["another program's adb stops the shared server"]
+
 # The adb gate, S5 (since 0.12.198; contracts/runtime-config.md, "The adb gate", "Other programs' servers on other ports"), on a machine of the test's own and, for the last, the gate itself with programs of the test's own under adb's name on free ports, looking below the test's folder alone. Another program's adb server on another port than adb's own is ended under enforce and under observe and said with its port: started as an adb starts one or by a program itself, with the protected one's bytes elsewhere, on 5037 at another address, with a forward beside its port. With one of the pieces missing nothing is done or said: a client that listens, one whose command is given a server's words, a command that starts a server, a server that listens nowhere, a program that is no adb; and neither of the protected adb's by whatever way to its file, another installation's, or whoever has the real server's port. What cannot be told is left and said: an adb that cannot be opened, whose command line or file cannot be read, at an installation's place that cannot be read, any while the protected one's file is gone, a program of another name with a server's words, and a system that does not say who listens or who is named as adb is. All of it, the mode last, is looked at again while the process is held. Under off, and by a gate that is on another port and was told no folder, nobody is even asked who listens. A program's server that comes back is ended at every look that finds it, however often, several of one program at one look all of them, and said and to be recorded once, the further ones counted, for a thousand programs at most; a process the system does not let go is tried again after a minute and then after twice as long each time up to an hour, another one of its program at once, and that is said once a day; one that is gone when it is to be ended is neither ended nor refused, and nothing is said of it. A server of the protected adb on another port than the real one's is told with its process and its port and never ended. The gate itself ends the one that is there and one that comes later, which it only counts, while a server of the protected adb, another installation's and a client of the ended servers' own adb run on. No gate a test starts reaches further than its test: the one place that starts them fails before anything is started where adb's own port is asked for, for the gate or for the server behind it, gives each the test's temporary folder to look below, a second one being none of the gate's, and no test's file names the option of the port itself
 [[gate]]
 coverage = "Y"

@@ -6,7 +6,8 @@
 //! Every mode protects the shared server, admits only the installation's own adb and binds a program
 //! of an external step to its loan (`loans.rs`). Other direct clients may ask device-independent
 //! questions. For a particular device the gate checks the current list and, if needed, asks the
-//! Runtime whether it manages that device. Only an unlisted client's access to a known managed device
+//! Runtime whether it manages that device, and of a name without a port also whether it manages one of
+//! that host the server has. Only an unlisted client's access to a known managed device
 //! can pass as a would-be refusal under `observe`. An ambiguous target is never an unmanaged one.
 //!
 //! The mode says too whether another program's adb server is ended (`occupant.rs`, `elsewhere.rs`).
@@ -19,11 +20,12 @@ use crate::peer::{
 use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 pub(crate) use actingcommand_adb_gate_link::Mode;
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, Answer, ClosedProgram, ClosedServer, DeviceOwnership, Loan as Lent, News, Rules,
+    AdbGateRefusal, Answer, AskedDevice, ClosedProgram, ClosedServer, DeviceOwnership,
+    Loan as Lent, News, Rules,
 };
 use actingcommand_contract::adb_lent::STEP_JOBS;
 use actingcommand_contract::adb_request::{
-    AdbRequestClass, RequestTarget, device_token, request_class, request_target,
+    AdbRequestClass, RequestTarget, request_class, request_target,
 };
 use actingcommand_contract::external_adb::AdbRefusal;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -127,7 +129,7 @@ pub(crate) type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 pub(crate) type Notice = Box<dyn Fn(&Said) + Send + Sync>;
 
 /// One line to the Runtime, with at most one question in flight.
-type DeviceLine = Arc<Mutex<dyn FnMut([u8; 32]) -> DeviceOwnership + Send>>;
+type DeviceLine = Arc<Mutex<dyn FnMut(AskedDevice) -> DeviceOwnership + Send>>;
 /// Time for overlapping clients to share the line, apart from the pipe's own answer deadline.
 const QUEUE: Duration = Duration::from_millis(200);
 
@@ -227,7 +229,7 @@ impl Gate {
     /// Replacing a line need not wait for a question on the old one.
     pub(crate) fn register_devices(
         &self,
-        resolve: impl FnMut([u8; 32]) -> DeviceOwnership + Send + 'static,
+        resolve: impl FnMut(AskedDevice) -> DeviceOwnership + Send + 'static,
     ) {
         let line: DeviceLine = Arc::new(Mutex::new(resolve));
         let old = self
@@ -238,7 +240,7 @@ impl Gate {
         drop(old);
     }
 
-    fn ownership(&self, token: [u8; 32]) -> DeviceOwnership {
+    fn ownership(&self, asked: AskedDevice) -> DeviceOwnership {
         let current = || self.devices.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(line) = current().clone() else {
             return DeviceOwnership::Unknown;
@@ -263,7 +265,7 @@ impl Gate {
         if !active() {
             return DeviceOwnership::Unknown;
         }
-        let answer = resolve(token);
+        let answer = resolve(asked);
         if active() {
             answer
         } else {
@@ -456,8 +458,23 @@ impl Gate {
         {
             return Ok(());
         }
-        let token = device_token(name).ok_or(Refusal::TargetUnknown)?;
-        match self.ownership(token) {
+        self.unmanaged(name)?;
+        if name.contains(':') {
+            return Ok(());
+        }
+        // adb takes a name without a port for the device of that host too, whatever port it is on there.
+        let rows = self
+            .machine()
+            .devices(self.server_port)
+            .ok_or(Refusal::TargetUnknown)?;
+        let rows = String::from_utf8_lossy(&rows);
+        of_the_host(&rows, name).try_for_each(|device| self.unmanaged(device))
+    }
+
+    /// Passes where the Runtime says that it does not manage the device `name`.
+    fn unmanaged(&self, name: &str) -> Result<(), Refusal> {
+        let asked = AskedDevice::named(name).ok_or(Refusal::TargetUnknown)?;
+        match self.ownership(asked) {
             DeviceOwnership::Managed => Err(Refusal::NotListed),
             DeviceOwnership::Unmanaged => Ok(()),
             DeviceOwnership::Unknown => Err(Refusal::RegistryUnavailable),
@@ -546,9 +563,12 @@ impl Gate {
             Refusal::TargetUnknown => "the affected device could not be determined; name one \
                                       device explicitly and use only its own port forwards"
                 .to_owned(),
-            Refusal::RegistryUnavailable => "device registration could not be checked with the \
-                                             ActingCommand Runtime"
-                .to_owned(),
+            Refusal::RegistryUnavailable => format!(
+                "this device may be one managed by ActingCommand: it has the same port as a managed \
+                 device, which an unlisted client may not reach under another name, or the Runtime \
+                 did not answer or could not tell; a direct client must be on the gate's list by \
+                 path and SHA-256, or use {protected}"
+            ),
             Refusal::Untold(untold) => {
                 format!("the program that asks could not be told: {untold}")
             }
@@ -563,6 +583,15 @@ impl Gate {
             }
         }
     }
+}
+
+/// The devices of `rows`, adb's list of them, whose names are the host `name` with a port.
+fn of_the_host<'l>(rows: &'l str, name: &'l str) -> impl Iterator<Item = &'l str> {
+    rows.lines().filter_map(move |row| {
+        let device = row.split('\t').next()?;
+        let (host, _) = device.rsplit_once(':')?;
+        host.eq_ignore_ascii_case(name).then_some(device)
+    })
 }
 
 /// Whether `request`, of the class `class`, is for a device though the connection chose none.
