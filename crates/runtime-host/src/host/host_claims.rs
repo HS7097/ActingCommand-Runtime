@@ -881,7 +881,7 @@ impl HostShared {
         let connection_id = claim.connection_id;
         let instance_id = self.resolve_instance(claim.instance_alias)?.instance_id();
         lock(&self.host_claim_work, HostLocation::RegisterHostClaimWork)?.insert(request_id, work);
-        match self.request_host_claim(claim) {
+        match self.request_host_claim(claim, None) {
             Ok(super::lease::HostClaimAdmission::Granted(token)) => {
                 let work = lock(&self.host_claim_work, HostLocation::TakeHostClaimWork)?
                     .remove(&request_id);

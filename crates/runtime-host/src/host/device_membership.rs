@@ -27,11 +27,14 @@
 //!   0.12.205 of every change that gives an instance another registration: a phone bound anew, a group
 //!   moved, an emulator renumbered, an emulator given up for a phone or back. While its session closes a
 //!   request can still join the device's queue, and one can have named the instance and not have reached
-//!   the queue yet. The queue is looked at once more after the close, under the lock every request takes as
-//!   it queues or is granted there, and the registration of before is sealed under that same lock: a
-//!   person's or a client's request either waits there already and refuses the change, to be served on the
-//!   device it was asked for, or finds the registration it named sealed and is denied
-//!   (`HostShared::check_registration`). None is granted the device of after on the word of the one before.
+//!   the queue yet: a direct run or a Lab operation reads its package between the two, a command writes its
+//!   record. So each brings the registration it named its instance by to the queue. The queue is looked at
+//!   once more after the close, under the lock every request takes as it queues or is granted there, and the
+//!   registration of before is sealed under that same lock: a person's or a client's request either waits
+//!   there already and refuses the change, to be served on the device it was asked for, or finds the
+//!   registration it named sealed and is denied (`HostShared::check_registration`). None is granted the
+//!   device of after on the word of the one before. A claim of the Runtime's own names none: one that
+//!   comes after the change goes to the device of after.
 
 use super::failure_scope::Contained;
 use super::instance_remove::not_quiet;
@@ -354,8 +357,8 @@ pub(crate) enum MembershipPoint {
     /// A lease's end asks whether its session is kept (`HostShared::keeps_device_session`), about to
     /// resolve a registered instance.
     SessionKeptAsked,
-    /// A client's queued lease request named its instance, before it meets the device's admission guard or
-    /// its queue.
+    /// A person's or a client's request named its instance and made ready what it does, before it meets the
+    /// device's admission guard or its queue.
     LeaseAsked,
     /// The sessions of a change that gives its instances other registrations are closed, before the last
     /// look at the device's queue.

@@ -5274,7 +5274,7 @@ impl HostShared {
                 key.token.holder_id(),
             )
             .map_err(RequestFailure::poison_without_terminal)?;
-        match self.request_host_claim(HostClaim {
+        let continuation = HostClaim {
             request: &request,
             instance_alias: &pending.instance_alias,
             holder_id: key.token.holder_id(),
@@ -5282,7 +5282,8 @@ impl HostShared {
             kind: ClaimKind::LadderContinuation,
             priority: LeasePriority::High,
             lease_ttl_ms: pending.claim_ttl_ms(),
-        })? {
+        };
+        match self.request_host_claim(continuation, None)? {
             HostClaimAdmission::Queued { grant, .. } => Ok(LadderContinuation {
                 request_id: *request_id.transport(),
                 grant,

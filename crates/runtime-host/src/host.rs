@@ -6444,15 +6444,18 @@ impl RuntimeHost {
             )
         })?;
         let admission = shared
-            .request_host_claim(lease::HostClaim {
-                request: &request,
-                instance_alias,
-                holder_id,
-                connection_id,
-                kind,
-                priority: actingcommand_contract::LeasePriority::Normal,
-                lease_ttl_ms: 60_000,
-            })
+            .request_host_claim(
+                lease::HostClaim {
+                    request: &request,
+                    instance_alias,
+                    holder_id,
+                    connection_id,
+                    kind,
+                    priority: actingcommand_contract::LeasePriority::Normal,
+                    lease_ttl_ms: 60_000,
+                },
+                None,
+            )
             .map_err(|failure| *failure.error)?;
         let (granted, queued, grant) = match admission {
             lease::HostClaimAdmission::Granted(token) => (Some(token), None, None),

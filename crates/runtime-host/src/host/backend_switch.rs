@@ -57,10 +57,11 @@ pub(super) struct SwitchBackends {
 }
 
 /// The switch a checked `ConfigureSettings` makes (design HS-M §3.2 step 1): the registered
-/// instance and its backends before and after.
+/// instance, the registration it had as the switch was planned and its backends before and after.
 pub(super) struct BackendSwitchPlan {
     pub(super) instance_id: InstanceId,
     pub(super) instance_alias: String,
+    pub(super) named: RegisteredInstance,
     pub(super) from: SwitchBackends,
     pub(super) to: SwitchBackends,
 }
@@ -169,7 +170,7 @@ impl HostShared {
         // §3.2 step 2: the switch's claim, at most `CONNECTION_PREPARATION_CLAIM_WAIT_MS`.
         let token = match self.await_preparation_claim(
             original,
-            instance_alias,
+            &plan.named,
             connection_id,
             ClaimKind::BackendSwitch,
         ) {

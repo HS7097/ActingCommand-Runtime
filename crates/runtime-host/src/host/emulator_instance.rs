@@ -725,7 +725,7 @@ impl HostShared {
             self.place_emulator_host(resolved.instance_id(), instance_alias, false)
                 .map_err(RequestFailure::poison_without_terminal)?;
         }
-        let mut key = self.await_emulator_control_claim(original, instance_alias, connection_id)?;
+        let mut key = self.await_emulator_control_claim(original, &resolved, connection_id)?;
         // emu-watch (R3): a person's emulator control of the instance clears the restarts the
         // emulator watch made there, so a used-up bound holds the instance no longer. EMU-HANG H4:
         // only once its key is granted; a control refused before it did nothing.
@@ -783,11 +783,12 @@ impl HostShared {
     /// holder, the scheduler's default lease TTL, drain capacity, no bound-endpoint or
     /// performance-control check, so a stopped instance is granted too). It waits at most
     /// `EMULATOR_CONTROL_CLAIM_WAIT_MS` for its turn; not granted in time, the request is refused
-    /// `lease_queue_expired` and nothing is driven. A restart is one claim.
+    /// `lease_queue_expired` and nothing is driven. A restart is one claim. `named` is the
+    /// registration the control named its instance by.
     fn await_emulator_control_claim(
         &self,
         original: &RuntimeRequest,
-        instance_alias: &str,
+        named: &RegisteredInstance,
         connection_id: ConnectionId,
     ) -> Result<HostKey, RequestFailure> {
         let holder_id = *self
@@ -802,13 +803,14 @@ impl HostShared {
         let token = self.await_operator_claim(
             HostClaim {
                 request: original,
-                instance_alias,
+                instance_alias: &named.instance_alias,
                 holder_id,
                 connection_id,
                 kind: ClaimKind::EmulatorControl,
                 priority: actingcommand_contract::LeasePriority::Normal,
                 lease_ttl_ms,
             },
+            named,
             EMULATOR_CONTROL_CLAIM_WAIT_MS,
         )?;
         Ok(HostKey {

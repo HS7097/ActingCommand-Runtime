@@ -10882,6 +10882,7 @@ impl HostShared {
                 priority: actingcommand_contract::LeasePriority::Normal,
                 lease_ttl_ms,
             },
+            &resolved,
             cap_ms,
         )?;
         // RUN-SCOPE (0.12.149; H2, H3): a breach of the run under its lease is told once and ends
