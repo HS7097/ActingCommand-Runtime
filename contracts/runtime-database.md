@@ -66,6 +66,9 @@ every record in memory, asks it first, for no deadline stops that check:
 - `actingledger`'s `open`, `chain`, `tail`, `repairs`, `frames`, `signatures` (each of its two roots)
   and `export` without `--performance`: 4 GiB, unless `--whole-ledger` is given
   ([ledger-store.md](ledger-store.md));
+- the Lab's `recognition-regression` and `resource restore`, whose state root is the one a Runtime
+  recorded on: 4 GiB, with no switch around it ([recognition-regression.md](recognition-regression.md),
+  [resource-restore.md](resource-restore.md));
 - a signature match of the running Runtime: 512 MiB of its input root
   ([diagnostic-signatures.md](diagnostic-signatures.md)).
 

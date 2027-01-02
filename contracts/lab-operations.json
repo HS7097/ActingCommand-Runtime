@@ -3110,7 +3110,8 @@
       "requests": [],
       "source": ["actinglab resource restore"],
       "slice": "LAB-2",
-      "status": "planned"
+      "status": "planned",
+      "notes": "#285 S2 (0.12.205; contracts/resource-restore.md): it reads the state root's ledger whole, so one whose database files are longer than 4 GiB together is refused before it is opened (state_database_whole_read_too_large, with both sizes)"
     },
     {
       "name": "resource compile-maa",
@@ -3425,7 +3426,8 @@
       "requests": [],
       "source": ["actinglab recognition-regression"],
       "slice": "LAB-2",
-      "status": "planned"
+      "status": "planned",
+      "notes": "#285 S2 (0.12.205; contracts/recognition-regression.md): it reads the state root's ledger whole, so one whose database files are longer than 4 GiB together is refused before it is opened (state_database_whole_read_too_large, with both sizes)"
     },
     {
       "name": "replay",

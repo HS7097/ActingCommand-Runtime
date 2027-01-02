@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::state_roots::admit_whole_ledger;
 use crate::{CliError, CliOutcome, FlagArgs};
 use actingcommand_artifact_store::{read_projected_verified, verify_projected_read_only};
 use actingcommand_contract::{
@@ -10,7 +11,8 @@ use actingcommand_contract::{
     verify_lab_operation_evidence,
 };
 use actingcommand_ledger::{
-    GlobalLedger, GlobalLedgerEvidence, GlobalLedgerEvidenceConfig, project_subscription_event,
+    GlobalLedger, GlobalLedgerError, GlobalLedgerEvidence, GlobalLedgerEvidenceConfig,
+    WHOLE_READ_LIMIT_BYTES, project_subscription_event,
 };
 use actingcommand_pack_containment::{Containment, InstanceId};
 use actingcommand_resource_tooling::{
@@ -37,6 +39,11 @@ pub(crate) const RESTORE_FLAGS: [&str; 10] = [
 ];
 
 pub(super) fn run_resource_restore(args: &[String]) -> CliOutcome<Value> {
+    run_within(args, WHOLE_READ_LIMIT_BYTES)
+}
+
+/// [`run_resource_restore`] with `limit_bytes` in place of the limit of a ledger read whole.
+pub(super) fn run_within(args: &[String], limit_bytes: u64) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_values(args)?;
     flags.expect_positionals("resource restore", 0)?;
     for (name, values) in &flags.flags {
@@ -113,6 +120,11 @@ pub(super) fn run_resource_restore(args: &[String]) -> CliOutcome<Value> {
         .map(str::to_owned)
         .ok_or_else(|| restore_error("original package declares no package_id"))?;
 
+    // #285 S2: the opening below reads the ledger whole; a large one is refused before it.
+    let unreadable = |error: GlobalLedgerError| {
+        CliError::package_invalid(format!("resource restore ledger: {error}"))
+    };
+    admit_whole_ledger(&root, limit_bytes, unreadable)?;
     // Workflow #375 R5b: each artifact is verified separately. A file that does not exist (a
     // frame deleted by hand) skips its request, which is listed as a gap; any other artifact
     // failure still fails the restore.
@@ -128,7 +140,7 @@ pub(super) fn run_resource_restore(args: &[String]) -> CliOutcome<Value> {
             }
         },
     )
-    .map_err(|error| CliError::package_invalid(format!("resource restore ledger: {error}")))?;
+    .map_err(unreadable)?;
     if let Some(code) = artifact_failure {
         return Err(CliError::package_invalid(format!(
             "resource restore artifact verification: {code}"

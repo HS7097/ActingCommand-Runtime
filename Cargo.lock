@@ -65,6 +65,7 @@ dependencies = [
  "actingcommand-recognition-pack",
  "actingcommand-resource-tooling",
  "actingcommand-runtime-client",
+ "actingcommand-runtime-database",
  "actingcommand-runtime-host",
  "actingcommand-scheduler",
  "actingcommand-watchdog",
