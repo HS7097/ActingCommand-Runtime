@@ -1056,7 +1056,13 @@ ends at its next holding check. The rungs:
   registry's return-home package. Each actual run admits its own material. An ADB baseline probe
   failure, when the admitted actions need ADB, is `recovery_ladder_adb_not_ready`; admission
   refusals keep the loader's code; failures are recorded as `runtime.failed` with category
-  `recovery_ladder`.
+  `recovery_ladder`. Workflow #437 LADDER-FRONT (since 0.12.205): on a member of a device group of
+  several every run of the package, a rerun after a hold too, first renews the key to
+  `hold.claim_ttl_ms` and reads what is in front once, as a switch does; with the member's own
+  application not in front (on an iOS handset, no answer included) the package is not run, the rung
+  is recorded `skipped` with the outcome `recovery_rung_skipped_not_in_front` and no skip reason, and
+  the climb goes on, without a probe or a hold, to the next rung
+  ([device-group.md](device-group.md), "Where the switch runs").
 - `application_restart`: the assigned application is restarted (Workflow #369-2). The checks
   the startup package's run makes come first: a known unavailable capture or input channel its
   entry needs (`capture_unavailable` / `input_unavailable`), or an ADB baseline that does not
