@@ -2401,6 +2401,10 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // A pause lifted by hand (`runtime-client` 36): a general instruction that takes no origin
     // gate here; the channel decides at the door (the UI list holds it).
     "LiftTaskPause",
+    // Workflow #285 (`runtime-client` 56): a general instruction and a general read from memory, as
+    // LiftTaskPause and Status.
+    "LedgerHold",
+    "LedgerHoldView",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

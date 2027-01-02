@@ -271,6 +271,8 @@ holds `ui` to it (section 2.3 step 5); `lab_ops_ui_allows_is_the_tables_ui_kinds
 | `OpenLiveView`, `RenewLiveView`, `CloseLiveView`, `LiveViewStatus` | read | on the list since the console's live view, S0 (0.12.181; `runtime-client` 34; the coordinator's rulings of 12-20), before the console sends them: the four requests of a live view of a device ([live-view.md](live-view.md)); served since S2 (0.12.182), and since S5 (0.12.194) a view's open and its end are recorded, nothing else; since 0.12.183 the Lab's debugging row `live-view probe` sends them on the `lab` entry (section 9.3, "A live view probe"), and since 0.12.205 `live-view control` all but the status (there, "A probe of a window's control") |
 | `LiveViewControl` | write | `runtime-client` 48: an explicit takeover on the connection that opened the [video window](live-view.md), a poll, refresh, one gesture or release. Since 0.12.205 the Lab's debugging row `live-view control` sends it on the `lab` entry, one tap at the caller's point (section 9.3, "A probe of a window's control"); no other row does. The host keeps the lease. |
 | `LiftTaskPause` | write | on the list since a pause lifted by hand (0.12.183; `runtime-client` 36; the coordinator's rulings of 12-20 on lifting a pause by hand, item 11), before the console sends it: a person's lift of the pause that holds a task on an application, with a closed word of why ([policy-suspension.md](policy-suspension.md), "A lift by hand"); the Lab's row `task lift` sends it too (section 9.3) |
+| `LedgerHold` | write | on the list since Workflow #285 (0.12.206; `runtime-client` 56), before the console sends it: a ledger hold made, let go or taken in ([ledger-store.md](ledger-store.md), "Ledger holds"); the Lab's rows `ledger hold add`, `release` and `import` send it (section 9.3) |
+| `LedgerHoldView` | read | on the list since Workflow #285 (0.12.206; `runtime-client` 56), before the console reads it: every ledger hold, from memory, recording nothing; the Lab's rows `ledger hold list` and `export` send it |
 | `RunInstanceTask`, `EditResourceTarget`, `AcquirePlayerHold`, `ReleasePlayerHold` | write | on the list before they are built (#429 R-5, R-13c, R-7b); until then the Runtime answers them `not_implemented` |
 | `RecordClientAction` | write | transitional: the console's button trace, until UI-L1 ships; LAB-7 takes it off the list, since the G14 record's initiator replaces it |
 
@@ -1766,6 +1768,22 @@ hand"):
   `policy_task_pause_decision_mismatch`, `policy_task_pause_unidentified`), nothing written.
 - The lift is not a run: the task runs at its next due evaluation, and the same failure afterwards
   pauses it again.
+
+#### Ledger holds
+
+Workflow #285 (since 0.12.206; `runtime-client` 56). Five core rows, entries `lab` and `ui`, by which
+a person marks a run or a time to be left where it is ([ledger-store.md](ledger-store.md), "Ledger
+holds"): `ledger hold list`, `ledger hold add <name> --reason <words>` with `--run <id>` or with
+`--from-unix-ms <ms> --to-unix-ms <ms>` and, for one application alone, `--instance <inst>`, `ledger hold
+release <name>`, `ledger hold export --out <file>` and `ledger hold import <file>`.
+
+- What the words say wrong, and a file that does not read or is no export, is refused before the
+  Runtime is reached (`actingctl_usage_invalid`); so is every row where the install root's manifest does
+  not declare `runtime-client` 56 (`runtime_operation_unsupported`, operation `ledger_hold`).
+- The answer is the Runtime's beside `request_ledger_hold_completed` or
+  `request_ledger_hold_view_completed`; an export answers the file it wrote. Through MCP an answer over
+  the budget is written whole to the server's export directory, as the facts' is; a change whose answer
+  cannot be written there is answered by its numbers with that warning, since it is done.
 
 #### The standby package
 

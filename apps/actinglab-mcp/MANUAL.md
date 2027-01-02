@@ -468,6 +468,16 @@ naming this file.
   The answer names the dispatch, its `pause_cause`, its `failure_code`, the word and `recorded`
   (`false`: lifted before). The same failure afterwards pauses the task again. A Runtime whose
   root does not declare `runtime-client` 36 refuses it before anything is sent.
+- Ledger holds (Workflow #285, 0.12.206): what is still needed is marked before the cleaning gets to it.
+  `ac_ledger_hold_add` (`name`, `reason` required) keeps one run whole (`run`, a run_id) or everything
+  recorded from `from_unix_ms` to `to_unix_ms`, of one application (`instance`) or of all, with every run
+  that touches that time: its frames, its kept frames and its diagnostics are not deleted.
+  `ac_ledger_hold_list` shows every hold; `ac_ledger_hold_release` (`name`) lets one go, and what its age
+  had passed meanwhile the next cleaning may delete. `ac_ledger_hold_export` (`out`, a file) writes them
+  all to a file and `ac_ledger_hold_import` (`file`) takes such a file in, all of it or nothing
+  (`ledger_hold_name_taken`: a name in use by a hold of other contents). At most 256. A hold is in effect
+  a few seconds after its answer; it does not bring back what is deleted already. A Runtime whose root
+  does not declare `runtime-client` 56 refuses these tools before anything is sent.
 - `ac_standby` (`instance` optional; `all`) shows the package an idle application rests by, whether
   it ever `rests` under its `idle_action`, and in `packages` those it may name (Workflow #526 standby,
   0.12.193); `all` adds the registered ones that may not be one, each with its `standby_problem`.
