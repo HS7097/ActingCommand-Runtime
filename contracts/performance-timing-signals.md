@@ -79,7 +79,8 @@ it was, so the ledger's interface stays at revision 21. The summary is the info 
   two values the median is the lower one. Past 1,024 values they are of an even sample of them
   (every second one, then every fourth, and so on); the other three are of all.
 - A run has one record (`run`), at its end and under its links, before its terminal, whether it
-  succeeded or not. A run that ends with a failure that stops the Runtime has none.
+  succeeded or not. A run that ends with a severe failure has none: one that stops the Runtime, or a
+  fault of its device or backend that fences its instance.
 - The captures of no run are summed by application and purpose: the monitor's probes (`monitor`), the
   frames a control window acts on (`live_control`) and every other observation (`observation`). Each
   has one record a minute at most, written by the first performance tick a minute or more after the
@@ -107,7 +108,8 @@ The numbers:
     nothing: a picture 350 ms old can read 950 ms;
   - where a later version counts from another time, its values and these are not to be compared.
 - `stream_first_frame_us` (`acipb`): from the start of the stream's adb to its first whole frame, on
-  the first frame given of each stream alone, so its `count` is the number of cold starts. An open
+  the first frame given of each stream alone, so its `count` is the number of streams that gave a
+  frame (one that ended before it gave any is not in it). An open
   takes a frame of its own; where that frame is given up for a newer one, the number is on the newer
   one. A stream opened with no capture asked (an instance's resume, a start's preparation) is not
   counted.

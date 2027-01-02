@@ -89,10 +89,10 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `blackout_run_stopped` | error | planned_stop | 0.12.0 | active | settled | written | A run that the Runtime had started itself was still active when a blackout began and was stopped at its next checkpoint. |
 | `c4_client_source_unsupported` | error | none | 0.12.0 | active | settled | written | The host refused a client command because its request named the source adapter; the commands that the host records under the client that sent them are taken… |
 | `candidate_requires_explicit_disposition` | error | none | 0.12.0 | active | settled | written | Maintenance found a candidate ledger that needs an explicit disposition before ordinary processing can proceed. |
-| `capacity_days_low` | warning | none | 0.12.205 | active | pending | written | At the growth of the last day, the free space of the volume the state root lies on lasts for fewer days than the line. |
-| `capacity_days_recovered` | info | none | 0.12.205 | active | pending | written | In three readings in a row the free space of the volume the state root lies on lasted for at least half more days than the line, or the ledger's database and… |
-| `capacity_free_low` | warning | none | 0.12.205 | active | pending | written | The volume the state root lies on has less free space than the warning line. |
-| `capacity_free_recovered` | info | none | 0.12.205 | active | pending | written | The volume the state root lies on had at least a tenth more free space than the warning line in three readings in a row, or the line was set to 0 (limit_bytes),… |
+| `capacity_days_low` | warning | none | 0.12.205 | active | settled | written | At the growth of the last day, the free space of the volume the state root lies on lasts for fewer days than the line. |
+| `capacity_days_recovered` | info | none | 0.12.205 | active | settled | written | In three readings in a row the free space of the volume the state root lies on lasted for at least half more days than the line, or the ledger's database and… |
+| `capacity_free_low` | warning | none | 0.12.205 | active | settled | written | The volume the state root lies on has less free space than the warning line. |
+| `capacity_free_recovered` | info | none | 0.12.205 | active | settled | written | The volume the state root lies on had at least a tenth more free space than the warning line in three readings in a row, or the line was set to 0 (limit_bytes),… |
 | `capacity_gate_closed` | error | none | 0.12.198 | active | settled | written | The disk capacity gate closed: a volume the Runtime uses has less free space than the hard line, or its free space is not known. |
 | `capacity_gate_opened` | info | none | 0.12.198 | active | settled | written | The disk capacity gate opened again: every volume the Runtime uses has at least limit_bytes free, the hard line in effect. |
 | `capacity_installation_path_failed` | error | none | 0.12.0 | active | settled | written | Startup could not locate the installation directory needed for the host capacity check. |
@@ -100,7 +100,7 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `capacity_recorded_fact_missing` | error | none | 0.12.0 | active | settled | written | Capacity refresh requires an existing summary reference. |
 | `capacity_sample_unavailable` | error | none | 0.12.0 | active | settled | written | The capacity monitor could not measure available space for at least one volume. |
 | `capacity_summary_missing` | error | none | 0.12.0 | active | settled | written | The capacity sampler rejects a tick without exactly one summary. |
-| `capacity_usage_unreadable` | warning | none | 0.12.205 | active | pending | written | The Runtime could not read how large the ledger's database is. |
+| `capacity_usage_unreadable` | warning | none | 0.12.205 | active | settled | written | The Runtime could not read how large the ledger's database is. |
 | `capped_state_failed` | warning | none | 0.12.53 | active | settled | written | The host discarded some or all saved capped episodes on load, or could not save an update. |
 | `capture_frame_all_black` | error | none | 0.12.75 | active | settled | written | Capture rejected a picture whose converted pixel bytes were all zero. |
 | `capture_ios_failed` | error | environment_fault | 0.12.75 | active | settled | written | The iOS capture backend failed to supply a usable frame. |
@@ -113,7 +113,7 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `capture_summary_phase_conflict` | error | none | 0.12.0 | active | settled | written | The task recorded another completed effect before capture evidence had resolved the preceding post-input frame. |
 | `capture_summary_state_conflict` | error | none | 0.12.0 | active | settled | written | Task settlement found a capture summary with the wrong origin or content. |
 | `capture_summary_state_inconsistent` | error | none | 0.12.0 | active | settled | written | Task settlement found duplicate capture summaries or a summary with the wrong payload. |
-| `capture_timing_summarized` | info | none | 0.12.205 | active | pending | written | What captures of one application measured of their own parts, summed up. |
+| `capture_timing_summarized` | info | none | 0.12.205 | active | settled | written | What captures of one application measured of their own parts, summed up. |
 | `catalog_activation_not_newer` | error | none | 0.12.0 | active | settled | written | Ordinary activation refused a different catalog that was not a higher version of the active catalog ID. |
 | `catalog_active_generation_changed` | error | none | 0.12.0 | active | settled | written | The active catalog no longer matched the generation expected by a transition or dispatch. |
 | `catalog_active_source_mismatch` | fatal | none | 0.12.0 | active | settled | written | The active policy catalog generation in Runtime State differs from the generation projected from the ledger, including when only one exists. |
@@ -1073,7 +1073,7 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `realtime_declaration_invalid` | error | declaration_error | 0.12.181 | active | settled | written | The host could not use the real-time declaration or its referenced observer package. |
 | `realtime_hand_over_at_deadline` | info | none | 0.12.197 | active | settled | written | A realtime takeover reached its deadline due_at_unix_ms before anybody handed it over, and its battle was not seen over. |
 | `realtime_hand_over_unrecorded` | warning | none | 0.12.196 | active | settled | written | A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which… |
-| `realtime_hand_over_unresumed` | warning | none | 0.12.196 | active | pending | written | A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. |
+| `realtime_hand_over_unresumed` | warning | none | 0.12.196 | active | settled | written | A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. |
 | `realtime_hand_over_unwatched` | warning | none | 0.12.196 | active | settled | written | A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. |
 | `realtime_hold_missing` | error | none | 0.12.181 | active | settled | written | Real-time control could not verify the required timed instance pause. |
 | `realtime_not_pressed` | error | none | 0.12.182 | active | settled | written | A real-time judgment lacked evidence for a safe press. |
@@ -1144,7 +1144,7 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `request_terminal_event_missing` | error | none | 0.12.0 | active | settled | written | The host halted because a repeated queue request matched a stored context but had no matching queue record. |
 | `resource_book_drift` | warning | none | 0.12.182 | active | settled | written | A fresh resource reading fell outside the range expected from the active book. |
 | `resource_book_key_reserved` | error | none | 0.12.181 | active | settled | written | The host refused a publication that attempted to write its reserved resource book key. |
-| `resource_book_matched` | info | none | 0.12.205 | active | pending | written | A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected (match_exact true), or only lay… |
+| `resource_book_matched` | info | none | 0.12.205 | active | settled | written | A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected (match_exact true), or only lay… |
 | `resource_book_record_unreadable` | warning | none | 0.12.181 | active | settled | written | The host could not read the stored resource book and prepared its update without that history. |
 | `resource_book_underflow` | warning | none | 0.12.182 | active | settled | written | A proposed resource adjustment could not produce a valid nonnegative balance or representable total. |
 | `resource_book_unwritten` | warning | none | 0.12.182 | active | settled | written | The host could not account for all intended resource book changes. |
@@ -1222,8 +1222,8 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `runtime_shutdown_denied` | error | none | 0.12.0 | active | settled | written | The Runtime recorded a shutdown refusal without opening a settling window for this request. |
 | `runtime_shutdown_settling` | error | none | 0.12.83 | active | settled | written | Shutdown was denied for now because other threads still have work. |
 | `runtime_socket_mode_failed` | error | none | 0.12.0 | active | settled | written | The host could not switch the client socket into polling mode or back to blocking mode. |
-| `runtime_started_after_crash` | warning | none | 0.12.205 | active | pending | written | The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. |
-| `runtime_started_after_update` | info | none | 0.12.205 | active | pending | written | The Runtime is up with another build than the last start that looked, after one that had closed. |
+| `runtime_started_after_crash` | warning | none | 0.12.205 | active | settled | written | The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. |
+| `runtime_started_after_update` | info | none | 0.12.205 | active | settled | written | The Runtime is up with another build than the last start that looked, after one that had closed. |
 | `runtime_state_poisoned` | error | none | 0.12.0 | active | settled | written | The host could not use required shared state or complete a suspension lift check. |
 | `runtime_status_projection_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct valid instance or control-plane status and halted the Runtime. |
 | `runtime_status_queue_count_overflow` | error | none | 0.12.0 | active | settled | written | The host would halt if a queue count did not fit the 32-bit status field. |
@@ -1343,8 +1343,8 @@ hand. The [summary](README.md) says what each column means. 1352 codes.
 | `stuck_recovery_instance_unknown` | error | none | 0.12.0 | active | settled | written | Startup stopped because a stuck-recovery setting named an unregistered instance. |
 | `suspended_frame_missing` | info | none | 0.12.0 | active | settled | written | The suspension report could not compare two runs because at least one lacked a recorded error frame reference. |
 | `suspended_frame_unreadable` | warning | none | 0.12.0 | active | settled | written | The suspension report found both frame references but could not read and verify at least one artifact. |
-| `suspended_ledger_incomplete` | error | none | 0.12.0 | retired | pending | written | Retired in 0.12.205. |
-| `suspended_ledger_unavailable` | error | none | 0.12.0 | active | pending | written | The suspension reporter could not access the state directory or read the ledger evidence it needed. |
+| `suspended_ledger_incomplete` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.205. |
+| `suspended_ledger_unavailable` | error | none | 0.12.0 | active | settled | written | The suspension reporter could not access the state directory or read the ledger evidence it needed. |
 | `synthetic_request_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected an internal request for lease event links or a recovery observation. |
 | `system_clock_overflow` | error | none | 0.12.0 | active | settled | written | A system or capture timestamp exceeded the unsigned 64-bit Unix millisecond range. |
 | `task_held` | warning | none | 0.12.56 | active | settled | written | A task and instance stayed behind a reportable gate for at least the configured hold interval. |

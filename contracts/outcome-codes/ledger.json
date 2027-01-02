@@ -2022,7 +2022,7 @@
         "operation": "required",
         "check_table": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The ledger's background check could not estimate how long check_table takes to read, because a database statement of the estimate failed; the linked cause is that failure. The table is begun as without an estimate, and its own check says what is wrong with it, if anything is. Written once for a table in a round of the check, and again after a restart. It reports neither corruption nor incomplete work. Only with ledger_observer.scrub_table_check_estimate_window_ms set.",
@@ -2077,7 +2077,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.196",
       "description": "The ledger's background check has not completed a round for elapsed_ms. limit_ms is the greater of scrub_overdue_days in milliseconds and the whole-file check interval plus one day. check_missing is whole_file if a full pass over the records finished less than limit_ms ago, otherwise rows. The warning can recur daily until a round finishes. It does not report corruption.",
@@ -2112,7 +2112,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.196",
       "description": "Progress of the ledger's background check, including its search for saved progress at open. check_phase and check_position locate the pass; check_tables_left lists unfinished table checks when present, and check_deferrals how often in a row each of them was put off once one was. ledger_sequence identifies an unusable progress record that forced a fresh pass. With limit_bytes, the write-ahead log exceeded its ordinary limit during a table check; actual_bytes gives the measured length when available.",
@@ -2162,7 +2162,7 @@
         "limit_count": "required",
         "check_tables_left": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The ledger's background check put check_table off, or did not begin it, count times in a row without finding it sound. The linked cause is the latest of them, with its own values. limit_count is ledger_observer.scrub_table_check_deferrals_warn: the warning is written each time the count reaches another multiple of it, over restarts too, and the count ends once the table is found sound. It does not report corruption; what the table holds is not checked meanwhile.",
@@ -2197,7 +2197,7 @@
         "interrupted_at_unix_ms": "optional",
         "interrupted_by": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The ledger's background check did not begin check_table, because the write-ahead log was expected to pass the check's limit before the table was read: the log holds actual_bytes now and grows by wal_bytes_per_second, the table takes about check_read_ms for about check_read_bytes, so the log would hold expected_bytes, more than limit_bytes (ledger_observer.scrub_whole_file_check_wal_limit_bytes). No read snapshot was taken and nothing was found. The other tables are read, and this one is estimated again at the end of the next pass. check_not_begun counts how often in a row that kept each table from its check; once that is ledger_observer.scrub_table_check_deferrals_warn, the table is begun in its next turn whatever is estimated, and counted anew. Only with ledger_observer.scrub_table_check_estimate_window_ms set.",
@@ -3253,7 +3253,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.193",
       "description": "The background check deferred work because of the write-ahead log. If a table read was interrupted, elapsed_ms measures the attempt, limit_bytes is the table-check limit and the table moves to the end of check_tables_left. If the wait for a checkpoint timed out before a table began, elapsed_ms measures the wait, limit_bytes is the ordinary limit and the order stays the same. actual_bytes is omitted when the length could not be read. This reports incomplete work, not a failed integrity check.",
@@ -8337,7 +8337,7 @@
     "ledger_usage_tally": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "Counting the ledger's records and their bytes by event type: creating the counts' tables at the writer open and taking the counting up from the newest records' lengths, writing the counts with a ledger batch and at the close, and reading them. A count that cannot be written never fails a ledger write."

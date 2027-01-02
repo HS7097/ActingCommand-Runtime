@@ -43,7 +43,7 @@ column means. 158 codes.
 | `device_acib_missing` | warning | none | 0.12.75 | active | settled | written | Configuration checking could not find the required iOS bridge program for the declared handset configuration. |
 | `device_binding_file_invalid` | error | none | 0.12.0 | active | settled | written | actingd refused the private binding file \<state root>\private\device-bindings.json (#398 R1 RD-1b): it cannot be read, breaks its shape or schema, or binds an… |
 | `device_binding_ignored` | warning | none | 0.12.74 | active | settled | written | The startup configuration and a handset's saved private binding name different device systems. |
-| `device_binding_missing` | error | none | 0.12.0 | active | pending | written | The private binding file \<state root>\private\device-bindings.json binds no device to a handset instance (alias names it, #398 R1 RD-1b). |
+| `device_binding_missing` | error | none | 0.12.0 | active | settled | written | The private binding file \<state root>\private\device-bindings.json binds no device to a handset instance (alias names it, #398 R1 RD-1b). |
 | `device_binding_unused` | info | none | 0.12.0 | active | settled | written | The private binding file binds an alias (alias names it) that no handset instance of the configuration has (#398 R1 RD-1b). |
 | `device_config_invalid` | error | none | 0.12.0 | active | settled | written | An instance's device fields do not fit its device kind (#398 R1): for example a handset that names an endpoint, a serial or a discovery key, or selects a… |
 | `device_group_assembled` | info | none | 0.12.56 | active | settled | written | Provider startup reported a device group containing multiple registered aliases. |

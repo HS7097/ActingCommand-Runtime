@@ -2141,7 +2141,7 @@
       "values": {
         "alias": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The private binding file <state root>\\private\\device-bindings.json binds no device to a handset instance (alias names it, #398 R1 RD-1b). Since 0.12.205 check-config reports it as a note link of check_config_passed, one for each such instance, and refuses nothing; before, it refused the configuration at stage config_assemble. A start registers the instance unavailable, so nothing is scheduled on it, and runs every other instance.",

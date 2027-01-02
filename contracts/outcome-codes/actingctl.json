@@ -3178,7 +3178,7 @@
       "values": {
         "install_operation_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
       "description": "An unfinished installation can block the start check. Watchdog status and overview can also flag it for attention independently of the primary decision, even while the Runtime is alive or an installer holds the writer lock. An unfinished update, rollback, config_replace, new or vision_place blocks this check. So does pack_place unless the journal shows that only hold release remains. One config_replace does not keep the watchdog's own tick from starting the Runtime: a conditional handset binding or a hot-only addition or removal whose journal shows its file in place, its apply sent and either no answer or a success received. The tick names it as unsettled_operation. The Lab's restart goes on beside the one with a success and still refuses for the one with no answer. A release_stage, adopt, stop, start, release_hold or runner_host_place marker alone does not block this check.",

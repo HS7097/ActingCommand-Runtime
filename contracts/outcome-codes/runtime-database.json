@@ -374,7 +374,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A maintenance or startup checkpoint ran over its byte or file allowance or reached its deadline. Work already completed can remain on disk.",
@@ -837,7 +837,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "A read of the whole state database was refused before it began, because the main file and its write-ahead log together are longer than such a read may be. actual_bytes is their length and limit_bytes the limit. Only the lengths were looked at: no record was read, and the refusal says nothing about the health of the file.",

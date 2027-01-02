@@ -42,16 +42,16 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | `common_causes` and `handling` both written | 4148 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
-| `settled` | 4121 |
-| `pending` | 27 |
+| `settled` | 4142 |
+| `pending` | 6 |
 | all active codes | 4148 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 219 | 200 | 200 | 198 |
-| [actingd](actingd.md) | 158 | 144 | 144 | 143 |
+| [actingctl](actingctl.md) | 219 | 200 | 200 | 199 |
+| [actingd](actingd.md) | 158 | 144 | 144 | 144 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 46 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
@@ -63,7 +63,7 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 224 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 37 |
-| [ledger](ledger.md) | 306 | 305 | 305 | 299 |
+| [ledger](ledger.md) | 306 | 305 | 305 | 305 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 41 | 41 |
@@ -74,10 +74,10 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [resource-tooling](resource-tooling.md) | 121 | 118 | 118 | 118 |
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
-| [runtime-database](runtime-database.md) | 52 | 52 | 52 | 50 |
-| [runtime-host](runtime-host.md) | 1352 | 1262 | 1262 | 1246 |
+| [runtime-database](runtime-database.md) | 52 | 52 | 52 | 52 |
+| [runtime-host](runtime-host.md) | 1352 | 1262 | 1262 | 1257 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4363 | 4148 | 4148 | 4121 |
+| all | 4363 | 4148 | 4148 | 4142 |

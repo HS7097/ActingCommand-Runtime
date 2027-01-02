@@ -2840,7 +2840,7 @@
         "elapsed_ms": "required",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The volume the state root lies on has less free space than the warning line. Nothing is refused, stopped or deleted for it: new work is refused only below the hard line (capacity_gate_closed). free_bytes is the free space, limit_bytes the line (storage.free_warn_bytes) and elapsed_ms how long it has been low, 0 the first time. It is said once as it begins, again each storage.warn_repeat_ms while it lasts, and a restart does not say it sooner. Each is one runtime.lifecycle_observed record of severity warning and one WARN line of the daemon's log; an agent_wake rule of the kind storage_low sends it to a channel.",
@@ -2859,7 +2859,7 @@
         "free_bytes": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The volume the state root lies on had at least a tenth more free space than the warning line in three readings in a row, or the line was set to 0 (limit_bytes), which ends capacity_free_low. Readings before a stop of the Runtime of more than an hour or so are not in a row with those after it. elapsed_ms is how long capacity_free_low held; free_bytes is absent when the free space is not known. It is one runtime.lifecycle_observed record of severity info and one INFO line of the daemon's log.",
@@ -2880,7 +2880,7 @@
         "elapsed_ms": "required",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "At the growth of the last day, the free space of the volume the state root lies on lasts for fewer days than the line. Nothing is refused, stopped or deleted for it. days_left is free_bytes divided by growth_bytes_per_day, an estimate that other programs on the volume and a busier day shorten; days_left_limit is the line (storage.days_left_warn) and elapsed_ms how long it has been so, 0 the first time. It is said as capacity_free_low is: once as it begins and again each storage.warn_repeat_ms while it lasts.",
@@ -2899,7 +2899,7 @@
         "days_left": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "In three readings in a row the free space of the volume the state root lies on lasted for at least half more days than the line, or the ledger's database and the materials no longer grew (days_left is absent then); or the line was set to 0 (days_left_limit). That ends capacity_days_low. Time in which the Runtime stood still is in no growth, so a stop does not bring it about. elapsed_ms is how long capacity_days_low held.",
@@ -2915,7 +2915,7 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The Runtime could not read how large the ledger's database is. The block storage of the Lab's status then leaves the database's numbers and the growth out, and the days the disk lasts are not judged; the free space still is. The linked cause is the database's failure. It is said once until a reading goes through. The ledger itself is not touched by it.",
@@ -3195,10 +3195,10 @@
         "elapsed_ms": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
-      "description": "What captures of one application measured of their own parts, summed up. capture_measures has one record for each measure at least one frame gave: how many frames gave it, and its least, median, 95th percentile and greatest value. A run has one, at its end and under its links, whether it succeeded or not. Captures outside a run are summed by what they were taken for (capture_purpose), at most one record a minute for each, and elapsed_ms is the time it covers. Nothing is recorded where no frame measured anything, as through any other backend than acipb and acib_screen_capture. The record is an observation: no score, limit or decision reads it.",
+      "description": "What captures of one application measured of their own parts, summed up. capture_measures has one record for each measure at least one frame gave: how many frames gave it, and its least, median, 95th percentile and greatest value. A run has one, at its end and under its links, whether it succeeded or not, unless it ended with a severe failure: one that stops the Runtime, or a fault of its device or backend that fences its instance. Captures outside a run are summed by what they were taken for (capture_purpose), at most one record a minute for each, and elapsed_ms is the time it covers. Nothing is recorded where no frame measured anything, as through any other backend than acipb and acib_screen_capture. The record is an observation: no score, limit or decision reads it.",
       "common_causes": "The application's frames came through the backend acipb or acib_screen_capture, which measure parts of each acquisition while they take it.",
       "handling": "Nothing has to be done. Compare the numbers of runs on the same device and backend with each other, not with a fixed limit: what each measure counts and leaves out is in contracts/performance-timing-signals.md, \"The parts of an acquisition\"."
     },
@@ -20611,7 +20611,7 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.205",
@@ -20633,7 +20633,7 @@
         "request_id": "optional",
         "state_root": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "The suspension reporter could not access the state directory or read the ledger evidence it needed.",
@@ -24780,7 +24780,7 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The Runtime is up again after one that never closed: it was killed or crashed, the power went, or it ended without a clean close. A Runtime that met a fatal error of its own and then closed is none of these: the start after it does not have this code. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.takeover. No record of the ledger has it as its outcome.",
@@ -24796,7 +24796,7 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "The Runtime is up with another build than the last start that looked, after one that had closed. It is the code of the wake a rule that names runtime_started makes of such a start, in the wake's body and its row of host.agent_wake; the trigger it names is the start's own record, runtime.started. The build a start compares with is the runtime fact host.agent_wake_build, which only a start with such a rule writes. No record of the ledger has this code as its outcome.",
@@ -25726,7 +25726,7 @@
         "first_run_id": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.205",
       "description": "A real reading of fact_key that a run published was compared with the instance's resource book and was what the book expected (match_exact true), or only lay within the range it expected of a key that regenerates (match_exact false), which does not say that the booked amount is right. It is recorded whether scheduling.resource_book.enabled is on or off, once for each such key of the run, as one runtime.lifecycle_observed record of the phase device_state_observed under the run's links. It names no amount.",
@@ -27955,7 +27955,7 @@
         "alias": "required",
         "due_at_unix_ms": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.196",
       "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed. Since 0.12.205 it is also one runtime.lifecycle_observed record of severity warning under the instance and that request, unless the takeover's deadline replaced the holds first. Since 0.12.197 also of a takeover that its deadline handed over: there is no request then, so it is the cause of the application's realtime_hand_over_at_deadline and one line in the daemon's log.",
