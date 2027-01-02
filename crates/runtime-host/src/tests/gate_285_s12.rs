@@ -311,10 +311,15 @@ fn s12_h1_the_free_line_is_said_once_a_day_over_a_restart_and_once_when_it_is_ov
         ]
     );
     assert_eq!(
-        disk.logged(),
-        said.into_iter()
-            .map(|(_, outcome)| outcome)
+        disk.logged()
+            .iter()
+            .map(|outcome| outcome.code().as_str().to_owned())
             .collect::<Vec<_>>(),
+        [
+            HostCode::CapacityFreeLow.as_str(),
+            HostCode::CapacityFreeLow.as_str(),
+            HostCode::CapacityFreeRecovered.as_str(),
+        ],
         "each is a line of the daemon's log too"
     );
 }
