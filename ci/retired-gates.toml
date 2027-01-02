@@ -5067,3 +5067,12 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Conditional handset group binding (contracts/component-interfaces.md, runtime-client revision 52: ApplyInstanceChange.expected_group_binding)"
 reason = "Renamed for the declared range [18, 52] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so, in the same apps.toml row."
+
+# The parts of a frame's acquisition, Workflow #531 (0.12.205): host.toml, the row of #503 FACT-R
+# (ledger [3, 22]).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_21"
+ruling = "The coordinator's ruling of 2027-01-02 on the parts of a frame's acquisition (contracts/component-interfaces.md, the ledger row of revision 22: the member capture_timing of a capture.completed, declared [3, 22])"
+reason = "Renamed: the name gave the range [3, 21] the build declared since the record of the ledger's background check, while the test asserts the declaration [3, 22] (ledger max 22), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_22, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 22], the rows of revisions 11 to 21 still say theirs and the row of revision 22 [3, 22]."

@@ -59,6 +59,38 @@ separate slice). Existing `capture_latency_ms` semantics, derived from the
 `capture.requested` → `capture.completed` timestamps, are unchanged; the new
 fields are separate measurements.
 
+## The parts of an acquisition
+
+Since 0.12.205 (`ledger` 22) `capture.completed` carries beside `capture_acquire_us` the optional
+member `capture_timing` (`CaptureTiming`): what the backend measured while it took that frame, each
+number optional. It is read from what the capture does anyway: no frame is taken and no process
+started for it. A number is absent where the backend has no such part or could not measure it, and a
+measured 0 is 0; where none was measured the member is absent and the record is byte for byte the
+one before. The public projection does not expose it, no score reads it, and on any other record it
+is refused (`invalid_sanitized_payload`).
+
+- `frame_age_us` (`acipb`): how old the picture was when the backend gave the frame, decoding
+  included. It is counted from the earliest time the frame can have been taken at (the bound that
+  keeps a frame of before an input from passing for one of after it), which is early by about the
+  time the module takes to start, some half a second: the real age is at most this.
+- `stream_first_frame_us` (`acipb`): from the start of the stream's adb to its first whole frame, on
+  the first frame given of each stream alone, so a record that has it is of a cold start. An open
+  takes a frame of its own; where that frame is given up for a newer one, the number is on the newer
+  one. A stream opened with no capture asked (an instance's resume, a start's preparation) is told on
+  no record.
+- `decode_us` (`acipb`, `acib_screen_capture`): making the frame's pixels of the picture as it came,
+  the conversion of its colors included.
+- `acib_request_ms`, `acib_command_ms` (`acib_screen_capture`): what the `acib` child that gave the
+  picture answers of its own time (`elapsed_ms`), in whole milliseconds: the device's picture request
+  alone, and the whole command up to its answer. What `capture_acquire_us` has beyond the command is
+  the child's start, its picture's way through the pipe, its end, the decoding and the asks before.
+- `child_cpu_us` (`acib_screen_capture`): the CPU time, kernel and user, of every child this
+  acquisition started, a refused ask's included, as the system says it once the child ended. The
+  sampling behind `perf.summary` does not see a child that lives less than it. The system counts in
+  its clock's ticks (some 16 ms): sum it over many frames, one frame's is rough and can be 0. Not in
+  it: the Runtime's own CPU time, which the system's counter of its process has, and the children of
+  an input or of an `adb` capture.
+
 ## Performance context
 
 `PerformanceContext` gains `max_touch_response_us` and `max_capture_acquire_us`:
