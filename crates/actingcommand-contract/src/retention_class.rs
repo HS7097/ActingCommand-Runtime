@@ -28,6 +28,8 @@
 //!   start is refused.
 //! - `capture.completed`: the last of each pair's latest failed run. The pair's next failure is compared
 //!   with the frame it names; without it the two count as the same problem.
+//! - `capture.completed` of a frame that belongs to no run: for as long as the frame is stored.
+//!   Without it the frame counts as still being captured, and the frame cleaner never takes it.
 //! - `fact.published` and `fact.invalidated`: the latest of each key, without which a start is refused;
 //!   and a `fact.published` for as long as a frame or file it names is stored: the frame cleaner keeps
 //!   the frame of a resource reading longer than an ordinary one because of it.
