@@ -271,6 +271,7 @@ impl FakeRun {
             steps: self.steps.iter().map(StepSpec::evidence).collect(),
             final_: json!({"page": self.last_page, "frame_ref": self.last_frame}),
             overlay: Some(json!({"ref": self.stream})),
+            reclaimed: None,
             from_step: 0,
             limit: usize::MAX,
             detail: StepDetail::Full,

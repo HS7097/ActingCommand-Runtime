@@ -2729,6 +2729,20 @@
       "common_causes": "The row was changed by something other than the ledger, or damaged on the disk: its form, its length, its integrity tag or its own count does not fit.",
       "handling": "Keep the database and the plan the records were reclaimed by. The daemon's warning line names the segment and the check the row did not pass. Look for other findings of the same pass, which may point to the disk. Do not delete the row: without it every reclaimed record of the segment is reported as lost."
     },
+    "ledger_reclaimed_run_unreadable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {},
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The ledger has a row that says what was reclaimed of a run's records, that is taken out because their look-back is over, and the row does not read. Whether a step the run lacks, or what one of its steps recognized, was taken out or never recorded is therefore not known. It is the unread_code of the run's answer in runs, run show, run evidence, QueryRuns or ReclaimedRuns, never a record; the rest of the answer is whole.",
+      "common_causes": "The row was written by a build this one does not know, changed by something other than the ledger, or damaged on the disk: its class or its state is no word this build has, or its count is none.",
+      "handling": "Read the run's answer as it is. Keep the database, and look whether the ledger's background check found anything, which may point to the disk. Nothing repairs the row, and no other part of the answer goes by it."
+    },
     "ledger_record_mismatch": {
       "category": "error",
       "ladder_class": "none",
@@ -8454,7 +8468,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Find the sequence a time stands at, the first and last record of a run, from which position on the facts can be told, or on which side of a position a record lies that may be reclaimed, by a few reads of single rows on a read-only connection of its own."
+      "description": "Find the sequence a time stands at, the first and last record of a run, from which position on the facts can be told, on which side of a position a record lies that may be reclaimed, or what was reclaimed of some runs' records, by a few reads of single rows on a read-only connection of its own."
     }
   }
 }

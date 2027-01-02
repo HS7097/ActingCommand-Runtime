@@ -619,6 +619,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   slices'): [18, 55].
 ///   Only a client of 56 sends `LedgerHold` and `LedgerHoldView`: [18, 56].
 ///   Only a console of 57 sends the actions `take_over_video`, `press` and `presence`: [18, 57].
+///   Only a client of 58 sends `ReclaimedRuns` and `QueryRuns.with_reclaimed`: [18, 58].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -631,7 +632,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 60]),
-    ("runtime-client", [18, 57]),
+    ("runtime-client", [18, 58]),
     ("runtime-outcomes", [1, 1]),
 ];
 

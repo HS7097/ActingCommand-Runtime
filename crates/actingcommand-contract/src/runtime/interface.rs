@@ -475,6 +475,8 @@ runtime_operation_kinds! {
     // read.
     LedgerHold,
     LedgerHoldView,
+    // Workflow #285 (`runtime-client` 58): what was reclaimed of the records of some runs.
+    ReclaimedRuns,
 }
 
 impl RuntimeOperationKind {
@@ -529,7 +531,10 @@ impl RuntimeOperationKind {
             | Self::LiveViewStatus
             // Workflow #285: every ledger hold, a general read from memory that records nothing; on
             // the UI list.
-            | Self::LedgerHoldView => GENERAL_QUERY,
+            | Self::LedgerHoldView
+            // Workflow #285: what was reclaimed of some runs' records, a general read that records
+            // nothing; on the UI list.
+            | Self::ReclaimedRuns => GENERAL_QUERY,
             // General reads that record: looking at frames, instance discovery and (the console's
             // live view, S5, `ledger` 20) the open of a view, on the UI list.
             Self::ObserveReadonly
@@ -638,7 +643,8 @@ impl RuntimeOperationKind {
 /// lifted by hand (0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand):
 /// `LiftTaskPause` joins it before the console sends it. Workflow #285 (0.12.206): `LedgerHold` and
 /// `LedgerHoldView` join it before the console sends them, a ledger hold made or let go and every hold
-/// read.
+/// read; and `ReclaimedRuns`, which the operations `runs`, `run show` and `run evidence` send, so that
+/// each of them stays whole on this entry.
 pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
     use RuntimeOperationKind as Kind;
     matches!(
@@ -710,6 +716,10 @@ pub const fn ui_allows(kind: RuntimeOperationKind) -> bool {
             // write and its read, on the list before the console sends them.
             | Kind::LedgerHold
             | Kind::LedgerHoldView
+            // Workflow #285 (`runtime-client` 58): what was reclaimed of some runs' records, a read
+            // that records nothing, so that the operations `runs`, `run show` and `run evidence`,
+            // which send it, stay whole on this entry.
+            | Kind::ReclaimedRuns
             // Writes on the list before they are built.
             | Kind::RunInstanceTask
             | Kind::EditResourceTarget
@@ -855,6 +865,8 @@ impl RuntimeOperationKind {
             // Workflow #285 (`runtime-client` 56).
             Self::LedgerHold => Some(ReceiptCode::LedgerHoldCompleted.code()),
             Self::LedgerHoldView => Some(ReceiptCode::LedgerHoldViewCompleted.code()),
+            // Workflow #285 (`runtime-client` 58).
+            Self::ReclaimedRuns => Some(ReceiptCode::ReclaimedRunsCompleted.code()),
         }
     }
 }
@@ -964,6 +976,7 @@ impl RuntimeOperation {
             Self::LiftTaskPause { .. } => Kind::LiftTaskPause,
             Self::LedgerHold { .. } => Kind::LedgerHold,
             Self::LedgerHoldView => Kind::LedgerHoldView,
+            Self::ReclaimedRuns { .. } => Kind::ReclaimedRuns,
         }
     }
 
@@ -1154,6 +1167,9 @@ mod tests {
             // through G14, and their read, a general read from memory that records nothing.
             K::LedgerHold => (General, Some(Instruction), true),
             K::LedgerHoldView => (General, Some(Read), false),
+            // Workflow #285 (`runtime-client` 58): what was reclaimed of some runs' records, a general
+            // read that records nothing.
+            K::ReclaimedRuns => (General, Some(Read), false),
         }
     }
 

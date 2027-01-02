@@ -173,6 +173,10 @@ pub mod task_lift;
 // import`, what of the ledger and its files a person marked to be left, which `core_ops` serves.
 pub mod ledger_hold;
 
+// Workflow #285 R9a (since 0.12.206; `runtime-client` 58): what was reclaimed of a run's records, which
+// `runs`, `run show` and `run evidence` put beside what they read of it.
+pub mod reclaimed;
+
 // The console's live view, the Lab's probe (since 0.12.183; the coordinator's rulings of 12-20 on
 // the probe): `live-view probe`, one view of a device opened, its surface read for some seconds and
 // the view closed, answered in numbers and words only, which `core_ops` serves.
@@ -286,6 +290,10 @@ mod gate_526_standby_here;
 // answers of `runs`, `run show` and `run evidence`, and a native run's answers unchanged.
 #[cfg(test)]
 mod gate_501_l1;
+// Test-only: Workflow #285 R9a, what the Lab asks of the reclaiming of a run's records: of which
+// Runtime, and what an answer that fails leaves in the run's answer.
+#[cfg(test)]
+mod gate_285_r9a;
 // Test-only: since 0.12.200, an A/B installation, by the place of a program or by a root given, is
 // refused as the installer refuses it, never read as a single-location root or as no root.
 #[cfg(test)]

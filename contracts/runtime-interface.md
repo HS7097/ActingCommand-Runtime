@@ -2054,6 +2054,28 @@ holds"). Both are on the UI list.
 - A client sends them only to a Runtime whose manifest declares `runtime-client` 56 or later; one of 55 or
   lower ends the connection, which the client reports as `runtime_operation_unsupported`.
 
+### What was reclaimed of some runs
+
+Workflow #285 R9a (since 0.12.206; `runtime-client` revision 58; [ledger-observer.md](ledger-observer.md)
+§11.12): whether a step a run lacks, or what one of its steps recognized, was taken out of the ledger
+because its look-back is over, or was never recorded.
+
+- `reclaimed` of a run: `{classes: [{class, state, records, at_unix_ms}], unread_code?}`, `steps` before
+  `observations`. `class`: `steps`, how the run went step by step, or `observations`, what was read of
+  each single frame and the samples taken meanwhile. `state`, of the latest of the rounds a class is
+  taken out in: `marked`, chosen and being taken out, perhaps none of it gone yet; `done`, what was due is
+  taken out, and records of the class that are not due yet or are kept on purpose may be left; `partial`,
+  stopped after a part, and what is left is still there and may be taken out later. `records`: how many
+  of the class were taken out up to now, in all rounds and whatever the state; while it is `marked` it
+  can be 0. `at_unix_ms`: when this was last written. `unread_code`: the code of why it is not known of a
+  class that is not in `classes`. A run without `reclaimed` lost nothing so.
+- `ReclaimedRuns {runs}` (general, read, recording nothing, on the UI list): 1 to 100 run ids, each once. It
+  answers `reclaimed_runs_read {view}`: `runs`, each `{run_id, reclaimed}`, of those alone that have it, in
+  their order. Ask it after the run was read: nothing taken out meanwhile goes unsaid.
+- `QueryRuns` with `with_reclaimed` puts `reclaimed` into its rows, read with them at once.
+- A client sends either only to a Runtime whose manifest declares `runtime-client` 58 or later; one below
+  ends the connection, which the client reports as `runtime_operation_unsupported`.
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;

@@ -2407,6 +2407,9 @@ const RUNTIME_OPEN_ORIGIN_OPERATIONS: &[&str] = &[
     // LiftTaskPause and Status.
     "LedgerHold",
     "LedgerHoldView",
+    // Workflow #285 (`runtime-client` 58): what was reclaimed of some runs' records, a general read, as
+    // QueryRuns.
+    "ReclaimedRuns",
     // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general read from
     // memory like Status.
     "FactRefreshStatus",

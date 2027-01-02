@@ -14,7 +14,7 @@
 //! validate on their own; a refusal names the member it refuses ([`QueryRunsInvalid::member`])
 //! under one code, `invalid_query_runs`.
 
-use super::RuntimeContractError;
+use super::{RunReclaimed, RuntimeContractError};
 use crate::codes::RuntimeContractCode;
 use crate::outcome::Code;
 use crate::{ContainedRunState, InstanceId, RunBriefStatus, RunDispatch};
@@ -126,6 +126,12 @@ pub struct QueryRunsRequest {
     pub task_prefix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_prefix: Option<String>,
+    /// Workflow #285 (since 0.12.206; `runtime-client` 58): each row also says what was reclaimed of its
+    /// run's records ([`QueryRunsRow::reclaimed`]). Absent (false), the request serializes, and the page
+    /// answers, byte for byte as before. A Runtime of 57 or lower cannot decode a request that names it:
+    /// a client sends it only to a Runtime whose manifest declares `runtime-client` 58 or later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_reclaimed: bool,
 }
 
 impl QueryRunsRequest {
@@ -222,6 +228,11 @@ pub struct QueryRunsRow {
     pub settled: Option<ContainedRunState>,
     /// Whether the window holds the run's main admission (`task.requested`).
     pub opened_in_window: bool,
+    /// Workflow #285 (since 0.12.206; `runtime-client` 58): what was reclaimed of the run's records, only
+    /// on a page asked `with_reclaimed`, and only of a run the ledger says something of: a row of such a
+    /// page without it is of a run nothing was reclaimed of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reclaimed: Option<RunReclaimed>,
 }
 
 /// The answer of `QueryRuns`: its rows newest first, the snapshot they were read at, where the
@@ -245,8 +256,9 @@ impl QueryRunsPage {
     /// another snapshot; a row whose state is `not_found`; a terminal time without a terminal or
     /// a terminal without its time (the two times are not compared: they are the wall clock);
     /// `settled` other than `succeeded` or `cancelled`, or other than the row's state; a policy
-    /// task id on a run not dispatched by the scheduler, or an empty one; a `next` at another
-    /// snapshot, past its last row, or invalid as a cursor.
+    /// task id on a run not dispatched by the scheduler, or an empty one; a `reclaimed` that says
+    /// nothing, or a class twice; a `next` at another snapshot, past its last row, or invalid as a
+    /// cursor.
     pub fn validate(&self) -> Result<(), QueryRunsInvalid> {
         let snapshot = self.snapshot_ledger_position;
         if snapshot == 0 {
@@ -302,6 +314,13 @@ impl QueryRunsPage {
                 && (task.is_empty() || row.status.dispatch != RunDispatch::Scheduled)
             {
                 return Err(QueryRunsInvalid::at("rows.catalog_task_id"));
+            }
+            if row
+                .reclaimed
+                .as_ref()
+                .is_some_and(|reclaimed| !reclaimed.is_well_formed())
+            {
+                return Err(QueryRunsInvalid::at("rows.reclaimed"));
             }
         }
         // The next page holds runs ordered before its cursor: at or before the last row, never

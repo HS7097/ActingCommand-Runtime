@@ -559,6 +559,7 @@ pub(super) fn run(at: u64, runners: &[(&str, ExternalDeviceAccess)]) -> QueryRun
         terminal_unix_ms: None,
         settled: None,
         opened_in_window: true,
+        reclaimed: None,
     }
 }
 

@@ -662,6 +662,7 @@ impl Source for RuntimeSource<'_> {
             dispatch: None,
             task_prefix: None,
             package_prefix: None,
+            with_reclaimed: false,
         };
         match run_index::first_page(self.client, asked.clone()) {
             Ok(First::Covered(first)) => self.indexed_runs(instance, &asked, first, limit, until),
