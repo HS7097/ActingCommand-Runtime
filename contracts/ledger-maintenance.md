@@ -306,7 +306,8 @@ nothing**: it writes a plan for the owner to decide by. It has no time limit, sa
 stderr as `--structure` does, and the first Ctrl+C stops it (`maintenance_check_interrupted`, none of its
 files written).
 
-**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`.
+**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`, but an
+`out_dir` that is the state root, lies in it or holds it is `maintenance_paths_overlap`.
 
 | Member | |
 |---|---|
@@ -354,6 +355,7 @@ its run ended, from its own time. Of those, these stay, each counted under the f
 | `last_named` | The `perf.summary` that names another owner than the one before it, and the last `capture.completed` of a run that did not succeed. |
 | `fact` | Each key's last `fact.published` and its last `fact.invalidated` as of the steps' cutoff, each by its sequence and whatever follows it; every one after the cutoff; and one that names a stored file. What reads the facts afterwards relies on it ([ledger-observer.md](ledger-observer.md) §11.12, `facts_before_sequence`). Not the later of the two alone: the invalidation of an older reading can be written after the reading that replaced it. An older invalidation that a tombstone of the State names stays by `named_by_projection`. |
 | `looked_at_by_start` | Of each key whose last record is a `fact.invalidated` that a trigger led to, the one `fact.published` a start looks at for a newer reading of the key ([ledger-observer.md](ledger-observer.md) §11.5 step 2): the last one between the trigger and that record, or the last one before it where the trigger is gone. None beside an adjustment's, where a start looks at none. Mostly it is a replaced one of another key, and a start loads the same without it; it stays because a start reads it, so at most one a key. |
+| `read_back_by_start` | The `perf.summary` records before the start line that the next start's open reads on its way back to the owner epochs it needs ([ledger-store.md](ledger-store.md), "the open reads the owner records"). It reads each of those epochs back from its end, and the one the start before the latest began from that start, in chunks that double, and ends at the last owner record of the owner before it, past which its last chunk goes on. Where `from` is the record after the place it reads back from and `before` is that other record, no chunk begins before `from − 2 × (from − before − 1) − rows`, `rows` being those of a history page. The rule goes by the earliest such place of all those epochs, and by 4,096 rows, the most `ledger_observer.history_page_rows` takes, so that a plan holds under every setting. So it keeps at most about as much of the ledger's length as the longest of those epochs has, and of that the summaries alone. What is read there is not used: a start finds the same owners without it. Where the open cannot tell the owners so, it reads every owner record there is, and every `perf.summary` stays. |
 | `held` | What a person marked: every record of a run that is held or reaches into a range that is held, and every record of that range, by the Runtime's fact `host.ledger_holds` in the database and the request's `holds_file`. A mark that says neither a run nor a range refuses the plan. |
 | `first_entry` | The first `task.entry_preflight` of a run with neither a main admission nor a terminal. |
 
@@ -381,7 +383,7 @@ but the owners' of the latest starts and the head's place in the chain.
 version alone: a plan of another is refused (`ledger_reclaim_plan_mismatch`, `field` `/plan/rule_version`),
 so what an earlier build let go has to be planned again. 2: the line of `time_out_of_order` and the marks;
 3: `fact` keeps each key's last `fact.published` and its last `fact.invalidated`, not the later of the two
-alone; 4: `looked_at_by_start`.
+alone; 4: `looked_at_by_start`; 5: `read_back_by_start`.
 
 ## A database without the reclaimed records (since 0.12.206)
 
@@ -393,7 +395,8 @@ a stopped root, or a marked copy, as `reclaim-plan` does, and a running Runtime'
 no time limit, says at every `progress_interval_ms` how far it is, and the first Ctrl+C stops it
 (`maintenance_check_interrupted`).
 
-**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`.
+**The request** takes no other member; a wrong one is `maintenance_arguments_invalid` with `field`, but an
+`out_dir` or `temp_dir` that is the state root, lies in it or holds it is `maintenance_paths_overlap`.
 
 | Member | |
 |---|---|
@@ -408,7 +411,7 @@ no time limit, says at every `progress_interval_ms` how far it is, and the first
 | `sort_threads` | How many threads help SQLite sort the indexes, each with as much memory as the one they help; 4 by default, 0 to 8. What is sorted comes out the same. |
 | `progress_interval_ms` | How long it is silent at most; 30,000 by default, 1,000 to 3,600,000. |
 | `approved_by`, `approved_at_unix_ms` | Who approved the plan, up to 64 characters, and when, for the new ledger to say; left out by default. |
-| `start_read_log` | What a rehearsed start read (`ledger_observer.start_read_log_path`, [ledger-observer.md](ledger-observer.md) §15): none of it may be gone. Not checked by default. |
+| `start_read_log` | What a rehearsed start read (`ledger_observer.start_read_log_path`, [ledger-observer.md](ledger-observer.md) §15), as its start wrote it ("The log of a rehearsed start" below): none of it may be gone. Not checked by default. |
 
 **What goes** is never more than the plan: a record goes when the plan lets it go and the same rules, asked
 again of the ledger as it is now with the plan's own cutoffs, let it go too. So a mark made since, a fact
@@ -465,6 +468,36 @@ many did not pass as `count`; one that could not be made did not pass. The devel
 them found first: a row or a segment by its place; of `frames_same` the file and what the old and the new
 database answered about it; of the Lab relations the run only one of them has; of `start_reads_present`
 how many records of each type are gone. It also has how long each pass took.
+
+**The log of a rehearsed start** is the one its start wrote, and no other goes into `start_read_log`. As
+soon as `runtime-info.json` is there, save the file `start_read_log_path` names under another name, and
+give that one; until it is saved no client connects to the Runtime. The close writes the file again, with
+everything read between the start and the close, and the log of a Runtime that ran a task or was asked
+about an earlier position is not to be given: who asks for the facts at an earlier position has every fact
+record there is read, those that go among them, which no start reads. To show the same of the close, start
+once on another copy, connect nothing to it, close it cleanly at once, and give the file as the close left
+it.
+
+Two readers of a start could bring a record that goes into its log and ordinarily do not. No rule keeps
+what they would read, so where `start_reads_present` names one of their types, look here first:
+
+- `runtime.fact_snapshot`: the start looks for the newest complete image of the Runtime's facts from the
+  ledger's end back, in stretches that double, so it reads the images of about as long a stretch again
+  before that one. They are ordinarily minutes older than it, within their look-back: while its facts
+  change a Runtime writes an image every `ledger_observer.fact_snapshot_interval_ms`, ten minutes by
+  default. It reads one that goes only where the newest image stands further from the end than about half
+  of what was recorded within the look-back of the observations, as of a Runtime that had written none for
+  days when it stopped.
+- The records of a type that a fact in effect lists in `invalidate_on`: for each such fact the start reads
+  that type's records from the fact's publication on, until it finds one that ends the fact. The Runtime's
+  own facts and those of the resource packages list none, or `input.committed`, `input.failed` and
+  `runtime.takeover`, which never go. Once somebody publishes a fact that lists a type of the steps or the
+  observations, `task.step_finished` say, the log has every such record since, for as long as the fact is
+  in effect.
+
+A start whose standard output has `ledger_open owner_read=full` read every owner record there is
+([ledger-store.md](ledger-store.md)). The plan keeps every `perf.summary` then (`read_back_by_start`), so
+the check passes; but far less goes than could, so find out first why the open could not tell the owners.
 
 **What a rehearsal looks at besides.** No check starts a Runtime on the new database. So on a copy, before
 any database is put in the place of a root's own:

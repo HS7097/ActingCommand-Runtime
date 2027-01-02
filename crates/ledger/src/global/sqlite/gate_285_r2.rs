@@ -746,7 +746,7 @@ fn recorded(ledger: &GlobalLedger) -> Vec<PersistedEvent> {
         record
             .payload()
             .outcome()
-            .is_some_and(|outcome| outcome.is(LedgerCode::LedgerReclaimedUnreadable))
+            .is_some_and(|outcome| outcome.is(LedgerCode::LedgerReclaimedSegmentUnreadable))
     });
     records
 }
@@ -784,7 +784,11 @@ fn r2_j_an_unreadable_row_of_the_reclaimed_records_is_said_and_stops_nothing() {
             let said = ledger
                 .take_storage_reports()
                 .into_iter()
-                .filter(|report| report.outcome.is(LedgerCode::LedgerReclaimedUnreadable))
+                .filter(|report| {
+                    report
+                        .outcome
+                        .is(LedgerCode::LedgerReclaimedSegmentUnreadable)
+                })
                 .collect::<Vec<_>>();
             let [report] = said.as_slice() else {
                 panic!("{check}: once in pass {pass}: {said:?}");

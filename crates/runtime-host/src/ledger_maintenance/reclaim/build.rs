@@ -375,7 +375,11 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .open(path)
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
         .map_err(|error| {
-            super::super::io(HostLocation::WriteLedgerReclaimBuild, IoOp::Write, &error)
+            super::super::io(
+                HostLocation::WriteLedgerReclaimBuildRecord,
+                IoOp::Write,
+                &error,
+            )
         })
 }
 

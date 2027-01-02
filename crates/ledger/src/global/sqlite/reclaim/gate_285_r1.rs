@@ -24,6 +24,8 @@
 //   a run whose every press without an end was made is kept too, and counted apart.
 // - K12, of rule version 4: the one publication a start looks at beside a fact's latest record stays, and
 //   is exactly what the load of a start reads there. A plan by the rules before is refused.
+// - K13, of rule version 5, what the open reads back over before the start line to tell the owners: in
+//   `gate_285_r4`, with the new database; K8's old summaries go because they lie before that.
 //
 // Real formal SQLite roots. Their records are neutral ones written at their sequences
 // (`SyntheticAppender`); the columns the plan reads are then set by hand, since it authenticates only
@@ -34,6 +36,7 @@ use super::super::plan_check::check_plan;
 use super::judge::{Bits, STATEMENTS};
 use super::*;
 use crate::PersistedEvent;
+use crate::global::history::MAX_HISTORY_PAGE_ROWS;
 use crate::global::{
     LEDGER_DUMP_FILE_NAME, LedgerMaintenance, Sha256SecretFingerprinter, SyntheticAppender,
     fallback_dump_path,
@@ -43,9 +46,11 @@ use actingcommand_contract::{
     CommandPayloadDraft, EventAction, EventActor, EventDraft, EventId, EventLinksDraft,
     EventOrigin, EventPayloadDraft, EventSeverity, EventSource, EventType, FactContent,
     FactInvalidationEventData, FactPayloadDraft, FactRecord, FactScope, FactValue,
-    IdentifierIssuer, InstanceId, OriginModule, OwnerEpoch, PerformanceCapacitySample,
-    PerformanceContext, PerformancePayloadDraft, PerformanceSummaryEventData,
-    RuntimeLifecyclePhase, RuntimePayloadDraft,
+    IdentifierIssuer, InstanceId, OWNER_JOURNAL_SCHEMA, OriginModule, OwnerEpoch,
+    OwnerEpochCloseEvidence, PerformanceCapacitySample, PerformanceContext,
+    PerformancePayloadDraft, PerformanceSummaryEventData, PriorEpochCloseBasis,
+    PriorEpochCloseFact, PriorEpochOwnerImport, RuntimeLifecyclePhase, RuntimePayloadDraft,
+    UnprovenReason,
 };
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, digest};
 use actingcommand_runtime_state::RuntimeStateStore;
@@ -155,13 +160,23 @@ impl Book {
 
     /// A record as it is written.
     fn push(&mut self, at: u64, origin: EventOrigin, payload: EventPayloadDraft) -> u64 {
+        self.push_linked(at, origin, EventLinksDraft::default(), payload)
+    }
+
+    fn push_linked(
+        &mut self,
+        at: u64,
+        origin: EventOrigin,
+        links: EventLinksDraft,
+        payload: EventPayloadDraft,
+    ) -> u64 {
         let sequence = self.first + self.events.len() as u64;
         let draft = EventDraft::new(
             self.ids.mint_event_id().expect("event id"),
             at,
             EventSeverity::Info,
             origin,
-            EventLinksDraft::default(),
+            links,
             payload,
         )
         .sanitize(&self.fingerprinter)
@@ -177,6 +192,13 @@ impl Book {
             EventOrigin::new(EventSource::Cli, OriginModule::Actingctl, EventActor::User),
             CommandPayloadDraft::received(EventAction::RuntimeStart, AuditInput::new()).into(),
         )
+    }
+
+    /// As many old records that no rule is about.
+    fn quiet(&mut self, records: usize) {
+        for _ in 0..records {
+            self.neutral(AT_MS);
+        }
     }
 
     /// An old record of type `kind`, of `run` when it has one.
@@ -265,6 +287,43 @@ impl Book {
             AuditInput::new(),
         );
         self.push(at, runtime(), payload.into())
+    }
+
+    /// The import of `subject`, whose epoch ends at `through`, by the start of `writer`, which closes what
+    /// it left: a later start needs the epoch of `subject` too, for as long as it needs that of `writer`.
+    fn imported(&mut self, writer: OwnerEpoch, subject: OwnerEpoch, through: u64) -> u64 {
+        let import = PriorEpochOwnerImport {
+            evidence: OwnerEpochCloseEvidence {
+                schema_version: OWNER_JOURNAL_SCHEMA.to_owned(),
+                subject,
+                pid: 0,
+                started_at_unix_ms: 0,
+                first_revision: 0,
+                confirmed_revision: 0,
+                final_revision: 0,
+                journal_through_revision: 0,
+                journal_bytes: 0,
+                journal_sha256: "0".repeat(64),
+                suffix: Vec::new(),
+            },
+            basis: PriorEpochCloseBasis::Unproven {
+                reason: UnprovenReason::ProofMissing,
+            },
+            through_sequence: self.first + self.events.len() as u64 - 1,
+            scope_upper_sequence: through,
+        };
+        let links = EventLinksDraft::default()
+            .with_request_id(self.ids.mint_request_id().expect("request id"))
+            .with_correlation_id(self.ids.mint_correlation_id().expect("correlation id"))
+            .with_action_id(self.ids.mint_action_id().expect("action id"));
+        let origin = EventOrigin::new(
+            EventSource::Runtime,
+            OriginModule::GlobalLedger,
+            EventActor::Runtime,
+        );
+        let fact = PriorEpochCloseFact::OwnerImported(import);
+        let payload = RuntimePayloadDraft::prior_epoch_close(writer, fact);
+        self.push_linked(AT_MS, origin, links, payload.into())
     }
 
     /// A performance summary that names `owner`.
@@ -944,16 +1003,19 @@ fn r1_k8_the_first_summary_of_a_start_and_the_last_frame_of_a_failed_run_stay() 
         &[failed[0], succeeded],
     );
 
-    // Two starts long gone, and two the next one may still settle.
+    // Two starts long gone, and two the next one may still settle, so far after the summaries of the
+    // first two that its open does not read back over them.
     let mut book = Book::new();
     let (mut first, mut later) = (Vec::new(), Vec::new());
-    for _ in 0..2 {
-        let owner = book.owner();
+    let gone = [book.owner(), book.owner()];
+    for owner in gone {
         first.push(book.measured(owner));
         book.start(AT_MS);
         later.push(book.measured(owner));
         later.push(book.measured(owner));
     }
+    book.quiet(MAX_HISTORY_PAGE_ROWS + 8);
+    book.observed(gone[1], AT_MS);
     let owner = book.owner();
     let line = book.observed(owner, AT_MS);
     book.start(AT_MS);
@@ -1185,11 +1247,12 @@ fn r4_k12_the_publication_a_start_looks_at_beside_the_end_of_a_fact_stays() {
     let page = std::fs::read_to_string(out.path().join("plan.md")).expect("the owner's page");
     assert!(page.contains("启动时会看一眼的发布 2"), "{page}");
 
-    // By the rules before this one the two would go: a plan of theirs is carried out no more.
-    assert_eq!(plan.rule_version, 4);
+    // By rules before these something else goes than now, as the two did by those of version 3: a plan of
+    // the version before, or of any other, is carried out no more.
+    assert_eq!(plan.rule_version, 5);
     let before = tempfile::tempdir().expect("an empty folder");
     LedgerReclaimPlan {
-        rule_version: 3,
+        rule_version: 4,
         ..plan
     }
     .write(before.path())

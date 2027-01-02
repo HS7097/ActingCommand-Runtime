@@ -85,7 +85,7 @@
 //! - **Reclaimed records** (Workflow #285 R2, `contracts/ledger-observer.md` §11.12). A sequence
 //!   without its row is `sequence_discontinuity` unless the ledger records it as reclaimed, and one
 //!   recorded so whose row is there is `ledger_index_mismatch`. A row of that record the pass cannot
-//!   trust is `ledger_reclaimed_unreadable` (warning), once a pass, and no finding.
+//!   trust is `ledger_reclaimed_segment_unreadable` (warning), once a pass, and no finding.
 //! - **A finding** is the failure a full verification (`ledger-maintenance verify --full`, and the open
 //!   before LN-8) gives for the same damage, with its code and operation (`ledger_record_mismatch`,
 //!   `ledger_index_mismatch`, `sequence_discontinuity`, `ledger_meta_mismatch`, ...;
@@ -905,13 +905,13 @@ fn chunk(
     Ok(read - after)
 }
 
-/// `ledger_reclaimed_unreadable` (Workflow #285 R2, `contracts/ledger-observer.md` §11.12): the row of
-/// `ledger_reclaimed` for a segment cannot be trusted, so a record missing there cannot be told from a
-/// reclaimed one. It is said once a pass and stops nothing: the records the segment still has are
+/// `ledger_reclaimed_segment_unreadable` (Workflow #285 R2, `contracts/ledger-observer.md` §11.12): the
+/// row of `ledger_reclaimed` for a segment cannot be trusted, so a record missing there cannot be told
+/// from a reclaimed one. It is said once a pass and stops nothing: the records the segment still has are
 /// checked as ever, and the ledger takes new ones.
 fn say_reclaimed_unreadable(shared: &ScrubShared, unreadable: UnreadableSegment) {
     let (first, last) = unreadable.sequences();
-    let outcome = Outcome::new(LedgerCode::LedgerReclaimedUnreadable)
+    let outcome = Outcome::new(LedgerCode::LedgerReclaimedSegmentUnreadable)
         .operation(LedgerLocation::LedgerScrub)
         .ledger_sequence(first)
         .count(last.saturating_add(1).saturating_sub(first));
