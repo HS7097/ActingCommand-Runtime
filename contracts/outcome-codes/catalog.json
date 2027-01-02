@@ -3396,11 +3396,11 @@
     },
     "image_width": {
       "type": "integer",
-      "description": "The width of a live view's frame in its own pixels, on live_view_press_mapped (since 0.12.206)."
+      "description": "The width of a live view's frame in its own pixels, on live_view_press_mapped and, for a point that was not given for a picture of that size, on lab_live_view_tap_not_sent (since 0.12.206)."
     },
     "image_height": {
       "type": "integer",
-      "description": "The height of a live view's frame in its own pixels, on live_view_press_mapped (since 0.12.206)."
+      "description": "The height of a live view's frame in its own pixels, on live_view_press_mapped and, for a point that was not given for a picture of that size, on lab_live_view_tap_not_sent (since 0.12.206)."
     },
     "video_width": {
       "type": "integer",
@@ -13968,7 +13968,16 @@
           "description": "The window holds the device, and the capabilities the Runtime answered with the hold do not include a tap. No Runtime so far answers so: one without a usable pair of capture and input refuses the takeover with live_view_control_unsupported, which the row passes on."
         },
         "frame_not_shown": {
-          "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it. With on_video no refresh is asked for: the surface could not be read whole in many tries, so no frame was known to tap on."
+          "description": "The Runtime answered a refreshed frame, but the surface did not show a whole frame with the same frame_id, frame_seq and geometry_seq. The size of the picture is then unknown, so the point cannot be placed on it. With on_video no refresh is asked for: the surface showed no whole frame, within live_seconds before the device is asked for or in many tries just before a tap, so no frame was known to tap on."
+        },
+        "picture_not_given": {
+          "description": "With on_video: a point was given without picture, the size of the picture it is a pixel of. Many pixels of the device's screen are pixels of the window's smaller picture too, at another place, so the row does not guess which are meant. It asked for nothing of the device; image_width and image_height are the size of the window's picture."
+        },
+        "picture_differs": {
+          "description": "With on_video: the window's picture has another size than the one the point was given with. The row finds that before it asks for the device, or, where the picture was turned after that, on the frame the tap was to name, and then hands the device back without a tap. image_width and image_height are the size of the window's picture."
+        },
+        "picture_not_placed": {
+          "description": "With on_video and plan: the window's frame does not say which part of the device's screen it shows, or says what cannot be true of a picture of its size, so where a tap would land cannot be told. The Runtime refuses a press on such a frame too. The row asked for nothing of the device."
         }
       }
     },

@@ -924,6 +924,7 @@ fn live_view_control_line(
         );
     }
     let of_the_video = [
+        "picture",
         "inset_percent",
         "pause_ms",
         "live_seconds",
@@ -931,7 +932,11 @@ fn live_view_control_line(
     ]
     .into_iter()
     .find(|name| params.contains_key(name))
-    .or_else(|| switch(params, "corners").then_some("corners"));
+    .or_else(|| {
+        ["corners", "plan"]
+            .into_iter()
+            .find(|name| switch(params, name))
+    });
     if let Some(name) = of_the_video {
         return Err(usage(&flag_name(name), ArgumentProblem::Conflicting));
     }
@@ -959,13 +964,16 @@ fn live_view_control_line(
 
 /// Since 0.12.206: what `live-view control --on-video` is asked: the one point, a pixel of the
 /// window's picture, which the caller must give unless they ask for the `corners`, and the point given
-/// with them is `conflicting`; the corners' `inset_percent`, `conflicting` without them; and the row's
-/// times, each its own default ([`live_view_probe::control::video::Settings`]) when absent and
-/// `out_of_range` past its bound.
+/// with them is `conflicting`, as is the size of its `picture`; the corners' `inset_percent`,
+/// `conflicting` without them; and the row's times, each its own default
+/// ([`live_view_probe::control::video::Settings`]) when absent and `out_of_range` past its bound. A
+/// point off the picture given is `out_of_range`; one without a picture goes on, for only the window
+/// can say the size it has to come with. A `plan` takes none of what only a tap has: the wait for the
+/// device, the pause after a tap and the time to read its records are `conflicting` with it.
 fn live_view_video_asked(
     params: Params<'_>,
 ) -> Result<live_view_probe::control::video::Asked, Exit> {
-    use live_view_probe::control::{DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, video};
+    use live_view_probe::control::{DEFAULT_WAIT_SECONDS, MAX_COORDINATE, MAX_WAIT_SECONDS, video};
 
     let corners = switch(params, "corners");
     let taps = if corners {
@@ -975,20 +983,38 @@ fn live_view_video_asked(
         {
             return Err(usage(&format!("<{point}>"), ArgumentProblem::Conflicting));
         }
+        if params.contains_key("picture") {
+            return Err(usage("--picture", ArgumentProblem::Conflicting));
+        }
         video::Taps::Corners
     } else {
         if params.contains_key("inset_percent") {
             return Err(usage("--inset-percent", ArgumentProblem::Conflicting));
         }
+        let picture = live_view_picture(params)?;
+        let (right, bottom) = match picture {
+            Some((width, height)) => (width - 1, height - 1),
+            None => (MAX_COORDINATE, MAX_COORDINATE),
+        };
         video::Taps::At {
-            x: coordinate(params, "x")?,
-            y: coordinate(params, "y")?,
+            x: coordinate_to(params, "x", right)?,
+            y: coordinate_to(params, "y", bottom)?,
+            picture,
         }
     };
+    let plan = switch(params, "plan");
+    if plan
+        && let Some(name) = ["wait_seconds", "pause_ms", "records_seconds"]
+            .into_iter()
+            .find(|name| params.contains_key(name))
+    {
+        return Err(usage(&flag_name(name), ArgumentProblem::Conflicting));
+    }
     let wait = (0, MAX_WAIT_SECONDS);
     let default = video::Settings::default();
     Ok(video::Asked {
         taps,
+        plan,
         wait_seconds: within(params, "wait_seconds", wait, DEFAULT_WAIT_SECONDS)?,
         settings: video::Settings {
             live_seconds: within(
@@ -1019,10 +1045,37 @@ fn live_view_video_asked(
     })
 }
 
+/// Since 0.12.206: the size of the picture the point of `live-view control --on-video` is a pixel of,
+/// `<width>x<height>` in whole pixels from 1 to one past the largest coordinate; `None` when absent, any
+/// other text `not_recognised`.
+fn live_view_picture(params: Params<'_>) -> Result<Option<(u32, u32)>, Exit> {
+    const PICTURE: &str = "--picture";
+    let Some(value) = params.get("picture") else {
+        return Ok(None);
+    };
+    let text = value
+        .as_str()
+        .ok_or_else(|| usage(PICTURE, ArgumentProblem::WrongType))?;
+    let side = |digits: &str| {
+        let side = digits.parse::<u32>().ok()?;
+        let whole = digits.bytes().all(|byte| byte.is_ascii_digit());
+        let possible = 1..=live_view_probe::control::MAX_COORDINATE + 1;
+        (whole && possible.contains(&side)).then_some(side)
+    };
+    text.split_once('x')
+        .and_then(|(width, height)| side(width).zip(side(height)))
+        .map(Some)
+        .ok_or_else(|| usage(PICTURE, ArgumentProblem::NotRecognised))
+}
+
 /// The coordinate `name` of the one point of `live-view control`, a positional the caller must give.
 fn coordinate(params: Params<'_>, name: &str) -> Result<u32, Exit> {
+    coordinate_to(params, name, live_view_probe::control::MAX_COORDINATE)
+}
+
+/// The same, `most` the largest it may be.
+fn coordinate_to(params: Params<'_>, name: &str, most: u32) -> Result<u32, Exit> {
     let argument = format!("<{name}>");
-    let most = live_view_probe::control::MAX_COORDINATE;
     let value = params
         .get(name)
         .ok_or_else(|| usage(&argument, ArgumentProblem::Required))?

@@ -658,7 +658,7 @@ hand. The [summary](README.md) says what each column means. 1368 codes.
 | `live_view_control_geometry_changed` | error | none | 0.12.206 | active | pending | written | A press on a window's live video was for another screen than the device has now; live_view_geometry_part says in what. |
 | `live_view_control_gesture_too_long` | error | none | 0.12.206 | active | pending | written | The device's touch cannot make a gesture as long as this one, required_ms long, whatever the screen does; limit_ms is the longest it can. |
 | `live_view_control_invalid` | error | none | 0.12.203 | active | pending | written | The window and its control request do not identify the same live binding on this connection, or the request is none of the kind of control the window has. |
-| `live_view_control_lost` | error | none | 0.12.203 | active | settled | written | The scheduler no longer grants this window exclusive control of the device group. |
+| `live_view_control_lost` | error | none | 0.12.203 | active | pending | written | The scheduler no longer grants this window exclusive control of the device group. |
 | `live_view_control_other_display` | error | none | 0.12.206 | active | pending | written | The application's touches land on another display than the device's main one, which is the one the video shows, or on one the device did not name. |
 | `live_view_control_point_outside` | error | none | 0.12.203 | active | pending | written | A gesture point falls outside the image of the refreshed control frame or, for a press on the live video, of the frame it names. |
 | `live_view_control_unavailable` | error | none | 0.12.203 | active | pending | written | The host cannot serve this window control operation under current device or surface conditions. |

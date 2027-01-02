@@ -450,6 +450,18 @@ impl Window<'_> {
             LiveViewTapStop::FrameNotShown => {
                 "the surface did not show the frame the refresh answered; nothing was tapped"
             }
+            LiveViewTapStop::PictureNotGiven => {
+                "the point was given without the size of the picture it is a pixel of; nothing was \
+                 tapped"
+            }
+            LiveViewTapStop::PictureDiffers => {
+                "the point was given for a picture of another size than the window's; nothing was \
+                 tapped"
+            }
+            LiveViewTapStop::PictureNotPlaced => {
+                "the window's frame does not say which part of the device's screen it shows, so where \
+                 a tap would land is not known; nothing was tapped"
+            }
         };
         Failure {
             outcome: Outcome::new(ActingctlCode::LabLiveViewTapNotSent)

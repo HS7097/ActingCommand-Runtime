@@ -1944,11 +1944,18 @@ window, takes control, refreshes, taps once and hands the device back.
 
 ##### On the live video
 
-Since 0.12.206, `live-view control <instance> <x> <y> --on-video`, or `<instance> --on-video --corners`
-(`on_video`, `corners`), is the same row by control on the window's live video
-([live-view.md](live-view.md), "Control on the live video";
-`crates/lab-ops/src/live_view_probe/control/video.rs`). It shows, where no console runs, whether a tap on
-the video lands where the picture shows it. Without the switch the row sends and answers what it did.
+**Taps that are all `completed` are not yet taps that landed right.** The device's pixel in the answer is
+the one the Runtime worked out, and on a screen where a tap does nothing the two pictures show no finger.
+Proof of where a tap landed takes a screen that keeps a mark of it, as a drawing page does: there
+`after` has the mark at `made_on.on_pictures`, or it has not. An `after` that is `unchanged` proves
+nothing: take another screen.
+
+Since 0.12.206, `live-view control <instance> <x> <y> --picture <width>x<height> --on-video`, or
+`<instance> --on-video --corners` (`on_video`, `picture`, `corners`), is the same row by control on the
+window's live video ([live-view.md](live-view.md), "Control on the live video";
+`crates/lab-ops/src/live_view_probe/control/video.rs`). It is there to find out, where no console runs,
+whether a tap on the video lands where the picture shows it. With `--plan` it only says where the taps
+would land and taps nothing. Without `--on-video` the row sends and answers what it did.
 All that is said above of work that has the device, of pauses, of `wait_seconds` and of the application
 in front holds here too. Only a Runtime whose manifest declares `runtime-client` 57 is asked.
 
@@ -1956,17 +1963,34 @@ in front holds here too. Only a Runtime whose manifest declares `runtime-client`
   shows at that moment, and `presence` while the row pauses, as the contract asks it: only when less than
   half of the hold is left, and not after one that renewed nothing until the next tap. The Runtime
   judges, maps, presses and records each tap as it does a person's. A `take_over_video` that is refused
-  (an iPhone's window, an application on another display, another touch) ends the row with the Runtime's
-  code; `take_over` is not tried instead.
-- **The point is the picture's.** With the switch `x` and `y` are pixels of the window's picture, not of
-  the device: that is what a `press` takes, and the row converts nothing, so that the Runtime's mapping
-  is what is seen. `live-view probe --window` answers the picture's size (`sizes`), and each tap names
-  the one it was made on (`frame`).
+  (an application on another display, another touch) ends the row with the Runtime's code; `take_over` is
+  not tried instead. An iPhone has no video, and its window is not even opened: the row does not say that
+  it takes one without, so the open is refused (`live_view_unsupported`).
+- **The point is the picture's, and comes with its size.** With `--on-video` `x` and `y` are pixels of the
+  window's picture, not of the device: that is what a `press` takes, and the row converts nothing, so that
+  the Runtime's mapping is what is seen. The picture's longest edge is 1280 at most, so on a phone or a
+  larger emulator the device's pixels are others, and many of them are on the picture too: given by
+  mistake they would be pressed elsewhere without a word. So `--picture` gives the size of the picture the
+  point was read on, which a plan of the corners (below) answers, as `live-view probe --window` does
+  (`sizes`). Without it, or where the window's picture has another size, the row ends before it
+  asks for the device, nothing tapped: `lab_live_view_tap_not_sent` (`picture_not_given`,
+  `picture_differs`), which says the size there is (`image_width`, `image_height`, the answer's
+  `picture`). Read the point anew on such a picture then; the old one with the new size is the same
+  mistake again. The size is compared once more on the frame the tap names: a picture turned meanwhile
+  gets no tap. A point past the size given is refused (`out_of_range`) before the Runtime is reached.
+- **A plan** (`--plan`, `plan`), for the point or for the corners, opens the window, reads its first frame
+  and closes it. The answer's `plan` has the device's screen and, of each tap, the picture's pixel and the
+  device's it would be pressed at. The device is not asked for, so another work may have it meanwhile.
+  Nobody asks the Runtime either: the row goes by the rule of [live-view.md](live-view.md), "Where it
+  lands", on what the frame says of itself. So a plan shows that a point was given in the wrong pixels; a
+  mistake in that rule it cannot show. A frame that does not say which part of the screen it shows is
+  `picture_not_placed`. What only a tap has (`wait_seconds`, `pause_ms`, `records_seconds`) is refused
+  with it.
 - **The corners** are five taps one after another: top left, top right, bottom right, bottom left, then
   the centre, each worked out on the picture shown at that moment, the corners `inset_percent` of its
-  width and height inside. Nobody gets them unasked, and **all five press the device**: ask for them only
-  on a screen where a tap at each does nothing.
-- **The times are parameters**, each refused without the switch: `pause_ms` after each tap, the last one
+  width and height inside, so they take no `--picture`. Nobody gets them unasked, and **all five press the
+  device**: ask for them only on a screen where a tap at each does no harm.
+- **The times are parameters**, each refused without `--on-video`: `pause_ms` after each tap, the last one
   too (0 to 60 000, 2000 by default); `live_seconds` for the window to show its video (1 to 120, 20);
   `records_seconds` for the pictures to be stored once the device is back (0 to 60, 10). The inset is 0
   to 49, 10 by default.
@@ -1993,8 +2017,8 @@ in front holds here too. Only a Runtime whose manifest declares `runtime-client`
   them alike, and so does `orientation`. Whether what lies under the point did anything, beyond what the
   picture after it shows. Whether the device's own screen shows what the video does.
 - Success, `lab_operation_completed`, is every tap asked for committed, the window closed and the ledger
-  read. Taps that were made and whose records could not be read fail the row with the read's code, the
-  answer beside it: read them by their requests, do not tap again.
+  read, or the plan made and the window closed. Taps that were made and whose records could not be read
+  fail the row with the read's code, the answer beside it: read them by their requests, do not tap again.
 
 #### Comparing handset bindings
 

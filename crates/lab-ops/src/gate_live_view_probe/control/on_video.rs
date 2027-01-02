@@ -15,17 +15,29 @@
 // - v4: a tap whose receipt is lost is the last request: nothing after it, the records neither.
 // - v5: a takeover on the video the Runtime refuses is asked once, and not the other way instead.
 // - v6: what says how the tap on the video is made is refused without it, as are the point with the
-//   corners, a number out of its range and a Runtime of revision 56, before the Runtime is reached; the
-//   defaults are the code's one place.
+//   corners, a number out of its range, a point off the picture it is said to be on, what only a tap has
+//   with a plan, and a Runtime of revision 56, before the Runtime is reached; the defaults are the
+//   code's one place.
 // - v7: the corners and the centre of a picture on its side and of one standing up, inside by the
 //   hundredths given.
 // - v8: without the switch the requests are, member for member, what they were.
+// - v9: a point without the size of its picture, or with another than the window's, asks nothing of the
+//   device, and the failure says the size there is; where the picture turned while the takeover waited,
+//   the device is handed back without a press.
+// - v10: a plan answers where the corners, or the point, would land, on a video that leaves some of the
+//   screen out and on one that does not, and asks nothing of the device. Of a picture that does not say
+//   what it shows of the screen it says that.
+// - v11: taps that were made, and a close the Runtime refuses: the row fails with its code.
+// - v12: taps that were made, and a ledger that cannot be read: the row fails with that code, the device
+//   is back, and the answer has the taps.
 
 use super::*;
 use crate::live_view_probe::control::video::{self, Settings, Spot, Taps};
 use actingcommand_contract::{
-    LiveViewPressPicture, LiveViewPressUnpictured, RuntimeReceipt, TerminalEvent,
+    CaptureFrameCrop, CaptureFrameTransform, LiveViewPressPicture, LiveViewPressUnpictured,
+    RuntimeReceipt, TerminalEvent,
 };
+use actingcommand_live_view_surface::FrameGeometry;
 use actingcommand_runtime_client::test_support::ScriptedResponder;
 
 /// The window's picture of a device lying on its side, and of one standing up.
@@ -74,14 +86,58 @@ fn on_video(
     taps: Taps,
     pause_ms: u64,
 ) -> Result<Map<String, Value>, Failure> {
-    let client = RuntimeClient::connect(front::config(Front::Actinglab(Initiator::LabCli), state))
-        .expect("connect to the scripted Runtime");
     let asked = video::Asked {
         taps,
+        plan: false,
         wait_seconds: 0,
         settings: settings(pause_ms),
     };
+    asked_on_video(state, script, asked)
+}
+
+/// The row's steps as `asked`, on such a connection.
+fn asked_on_video(
+    state: &Path,
+    script: &Script,
+    asked: video::Asked,
+) -> Result<Map<String, Value>, Failure> {
+    let client = RuntimeClient::connect(front::config(Front::Actinglab(Initiator::LabCli), state))
+        .expect("connect to the scripted Runtime");
     video::control(&client, A, asked, script)
+}
+
+/// A plan of `taps`.
+fn plan(state: &Path, script: &Script, taps: Taps) -> Result<Map<String, Value>, Failure> {
+    let asked = video::Asked {
+        taps,
+        plan: true,
+        wait_seconds: 0,
+        settings: settings(PAUSE_MS),
+    };
+    asked_on_video(state, script, asked)
+}
+
+/// A point of a picture of `picture`.
+fn point_of(picture: Option<(u32, u32)>) -> Taps {
+    Taps::At {
+        x: 7,
+        y: 9,
+        picture,
+    }
+}
+
+/// The answer to a takeover on the video: the device is still somebody else's.
+fn waiting_on_video(request: &RuntimeRequest) -> ScriptedAnswer {
+    let (action, control_id) = instruction(request);
+    assert!(matches!(action, Action::TakeOverVideo {}), "{action:?}");
+    controlled(
+        request,
+        Answer::Waiting {
+            view_id: VIEW,
+            control_id,
+            expires_at_unix_ms: LATE,
+        },
+    )
 }
 
 /// The answer to a takeover on the video, or to a poll of it: the window holds the device until `until`.
@@ -351,7 +407,7 @@ fn probe_v2_presence_goes_with_less_than_half_of_the_hold_left_and_not_once_it_r
         ]
     });
 
-    let at = Taps::At { x: 7, y: 9 };
+    let at = point_of(Some(WIDE));
     let answer = on_video(temp.path(), &script, at, 100_000).expect("one tap");
     let record = runtime.finish();
 
@@ -593,6 +649,78 @@ fn probe_v6_what_is_only_the_videos_is_refused_without_it_and_out_of_its_range()
     let cases = [
         (json!({"corners": true}), "--corners", conflicting, None),
         (
+            json!({"x": 1, "y": 1, "picture": "60x40"}),
+            "--picture",
+            conflicting,
+            None,
+        ),
+        (
+            json!({"x": 1, "y": 1, "plan": true}),
+            "--plan",
+            conflicting,
+            None,
+        ),
+        (
+            json!({"on_video": true, "corners": true, "picture": "60x40"}),
+            "--picture",
+            conflicting,
+            None,
+        ),
+        (
+            json!({"on_video": true, "x": 1, "y": 1, "picture": "60"}),
+            "--picture",
+            "not_recognised",
+            None,
+        ),
+        (
+            json!({"on_video": true, "x": 1, "y": 1, "picture": "60x0"}),
+            "--picture",
+            "not_recognised",
+            None,
+        ),
+        (
+            json!({"on_video": true, "x": 1, "y": 1, "picture": "60x+40"}),
+            "--picture",
+            "not_recognised",
+            None,
+        ),
+        (
+            json!({"on_video": true, "x": 1, "y": 1, "picture": 60}),
+            "--picture",
+            "wrong_type",
+            None,
+        ),
+        (
+            json!({"on_video": true, "x": 60, "y": 1, "picture": "60x40"}),
+            "<x>",
+            "out_of_range",
+            Some((0, 59)),
+        ),
+        (
+            json!({"on_video": true, "x": 1, "y": 40, "picture": "60x40"}),
+            "<y>",
+            "out_of_range",
+            Some((0, 39)),
+        ),
+        (
+            json!({"on_video": true, "corners": true, "plan": true, "wait_seconds": 5}),
+            "--wait-seconds",
+            conflicting,
+            None,
+        ),
+        (
+            json!({"on_video": true, "corners": true, "plan": true, "pause_ms": 5}),
+            "--pause-ms",
+            conflicting,
+            None,
+        ),
+        (
+            json!({"on_video": true, "corners": true, "plan": true, "records_seconds": 5}),
+            "--records-seconds",
+            conflicting,
+            None,
+        ),
+        (
             json!({"x": 1, "y": 1, "pause_ms": 5}),
             "--pause-ms",
             conflicting,
@@ -788,4 +916,353 @@ fn probe_v8_without_the_switch_the_requests_are_what_they_were() {
             json!({"operation": "close_live_view", "view_id": VIEW}),
         ]
     );
+}
+
+/// A point that was not sent, and why: `stop`, and the window's picture of `width` × `height`, in the
+/// outcome's values, in the line for people and in the answer; the window closed.
+fn not_of_the_picture(
+    failure: Failure,
+    stop: &str,
+    (width, height): (u32, u32),
+) -> Map<String, Value> {
+    let outcome = envelope(&failure.outcome);
+    assert_eq!(outcome["code"], "lab_live_view_tap_not_sent", "{outcome}");
+    assert_eq!(
+        outcome["values"],
+        json!({
+            "live_view_tap_stop": stop, "alias": A, "image_width": width, "image_height": height,
+        }),
+        "{outcome}"
+    );
+    let text = failure.text.expect("the developer's line");
+    assert!(text.contains(&format!("{width}x{height}")), "{text}");
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        (
+            &answer["taps"],
+            &answer["taps_sent"],
+            &answer["handed_back"]
+        ),
+        (&json!([]), &json!(0), &json!(true))
+    );
+    answer
+}
+
+#[test]
+fn probe_v9_a_point_of_another_picture_than_the_windows_is_not_sent() {
+    for (given, stop) in [(None, "picture_not_given"), (Some(TALL), "picture_differs")] {
+        for planned in [false, true] {
+            let temp = state_root();
+            let (answer_open, script) = window(WIDE, Vec::new());
+            let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+                vec![
+                    ScriptedConnection::new()
+                        .request(status_of(epoch))
+                        .request(answer_open)
+                        .request(closed(1, 0)),
+                ]
+            });
+            let row = if planned {
+                plan(temp.path(), &script, point_of(given))
+            } else {
+                on_video(temp.path(), &script, point_of(given), PAUSE_MS)
+            };
+            let failure = row.expect_err("the point is not of this picture");
+            let record = runtime.finish();
+
+            assert_eq!(
+                kinds(one(&record)),
+                wire(&[Kind::Status, Kind::OpenLiveView, Kind::CloseLiveView]),
+                "nothing was asked of the device"
+            );
+            let answer = not_of_the_picture(failure, stop, WIDE);
+            assert_eq!(
+                answer["picture"],
+                json!({"width": WIDE.0, "height": WIDE.1})
+            );
+            assert_eq!(answer["takeover"]["state"], "not_asked");
+            assert!(answer.get("plan").is_none(), "{answer:?}");
+        }
+    }
+
+    // The picture was the one given when the device was asked for, and turned while that waited.
+    let temp = state_root();
+    let turned = LIVE_AT + POLL_EVERY_MS;
+    let (answer_open, script) = window(WIDE, vec![(turned, picture(TALL))]);
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(renewed)
+                .request(waiting_on_video)
+                .request(held_until(LATE))
+                .request(renewed)
+                .request(closed(2, 0)),
+        ]
+    });
+    let asked = video::Asked {
+        taps: point_of(Some(WIDE)),
+        plan: false,
+        wait_seconds: 5,
+        settings: settings(PAUSE_MS),
+    };
+    let failure = asked_on_video(temp.path(), &script, asked).expect_err("the picture was turned");
+    let record = runtime.finish();
+
+    let connection = one(&record);
+    assert_eq!(
+        kinds(connection),
+        sent(&[
+            Kind::LiveViewControl,
+            Kind::RenewLiveView,
+            Kind::CloseLiveView,
+        ])
+    );
+    let id = takeover(connection);
+    assert_eq!(
+        instructions(connection),
+        [Action::TakeOverVideo {}, Action::Poll { control_id: id }],
+        "held, and not pressed"
+    );
+    let answer = not_of_the_picture(failure, "picture_differs", TALL);
+    assert_eq!(answer["takeover"]["state"], "held");
+}
+
+/// A live window's surface with one picture of [`WIDE`], sampled from a video of twice its size that
+/// lies on the device's screen as `geometry` says.
+fn filmed(geometry: Option<FrameGeometry>) -> SurfaceWriter {
+    let mut surface = writer(ViewState::Live);
+    let meta = FrameMeta {
+        source: FrameSource::Stream,
+        source_seq: Some(1),
+        captured_at_unix_ms: 20_000,
+        written_at_unix_ms: 20_001,
+        device: extent(WIDE.0 * 2, WIDE.1 * 2),
+        image: extent(WIDE.0, WIDE.1),
+        scale: ImageScale { num: 2, den: 1 },
+        geometry,
+        session_alias: None,
+        run_id: None,
+        frame_id: None,
+    };
+    let pixels = vec![0_u8; (WIDE.0 * WIDE.1 * 4) as usize];
+    assert_eq!(surface.write_frame(&meta, &pixels), Ok(1));
+    surface
+}
+
+#[test]
+fn probe_v10_a_plan_says_where_the_taps_would_land_and_asks_nothing_of_the_device() {
+    // The video leaves three columns of the screen out on its left and four rows above it.
+    let cropped = FrameGeometry {
+        logical_display: extent(130, 88),
+        rotation: None,
+        transform: Some(CaptureFrameTransform::Crop(CaptureFrameCrop {
+            x: 3,
+            y: 4,
+            width: 120,
+            height: 80,
+        })),
+        safe_insets: None,
+    };
+    let whole = FrameGeometry {
+        logical_display: extent(120, 80),
+        transform: Some(CaptureFrameTransform::Identity),
+        ..cropped
+    };
+    // The whole of a screen it is not as large as.
+    let untrue = FrameGeometry {
+        logical_display: extent(130, 88),
+        ..whole
+    };
+    let planned = |geometry: Option<FrameGeometry>, taps: Taps| {
+        let temp = state_root();
+        let surface = filmed(geometry);
+        let answer_open = window_of(&surface);
+        let script = Script::new(Some(surface), Vec::new());
+        let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+            vec![
+                ScriptedConnection::new()
+                    .request(status_of(epoch))
+                    .request(answer_open)
+                    .request(closed(1, 0)),
+            ]
+        });
+        let row = plan(temp.path(), &script, taps);
+        let record = runtime.finish();
+        assert_eq!(
+            kinds(one(&record)),
+            wire(&[Kind::Status, Kind::OpenLiveView, Kind::CloseLiveView]),
+            "the window opened and closed, and nothing else"
+        );
+        row
+    };
+
+    let corners = json!({
+        "screen": {"width": 130, "height": 88},
+        "points": [
+            {"spot": "top_left", "image": {"x": 6, "y": 4}, "device": {"x": 15, "y": 12}},
+            {"spot": "top_right", "image": {"x": 53, "y": 4}, "device": {"x": 109, "y": 12}},
+            {"spot": "bottom_right", "image": {"x": 53, "y": 35}, "device": {"x": 109, "y": 74}},
+            {"spot": "bottom_left", "image": {"x": 6, "y": 35}, "device": {"x": 15, "y": 74}},
+            {"spot": "center", "image": {"x": 30, "y": 20}, "device": {"x": 63, "y": 44}},
+        ],
+    });
+    let point = json!({
+        "screen": {"width": 120, "height": 80},
+        "points": [{"image": {"x": 7, "y": 9}, "device": {"x": 14, "y": 18}}],
+    });
+    for (geometry, taps, told) in [
+        (cropped, Taps::Corners, corners),
+        (whole, point_of(Some(WIDE)), point),
+    ] {
+        let answer = planned(Some(geometry), taps).expect("a plan");
+        assert_eq!(answer["plan"], told);
+        assert_eq!(
+            answer["picture"],
+            json!({"width": WIDE.0, "height": WIDE.1})
+        );
+        assert_eq!(
+            (
+                &answer["takeover"]["state"],
+                &answer["taps"],
+                &answer["taps_sent"],
+                &answer["handed_back"],
+            ),
+            (&json!("not_asked"), &json!([]), &json!(0), &json!(true))
+        );
+    }
+
+    for geometry in [None, Some(untrue)] {
+        let failure = planned(geometry, Taps::Corners).expect_err("it lies nowhere known");
+        let outcome = envelope(&failure.outcome);
+        assert_eq!(outcome["code"], "lab_live_view_tap_not_sent", "{outcome}");
+        assert_eq!(
+            outcome["values"],
+            json!({"live_view_tap_stop": "picture_not_placed", "alias": A})
+        );
+        let answer = failure.answer.expect("what the row did");
+        assert!(answer.get("plan").is_none(), "{answer:?}");
+        assert_eq!(answer["handed_back"], true);
+    }
+}
+
+#[test]
+fn probe_v11_taps_that_were_made_and_a_hand_back_not_confirmed_fail_the_row() {
+    let temp = state_root();
+    let (answer_open, script) = window(WIDE, Vec::new());
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        vec![
+            ScriptedConnection::new()
+                .request(status_of(epoch))
+                .request(answer_open)
+                .request(renewed)
+                .request(held_until(LATE))
+                .request(renewed)
+                .request(pressed(LATE))
+                .request(gone)
+                .ledger(Vec::new()),
+        ]
+    });
+
+    let failure = on_video(temp.path(), &script, point_of(Some(WIDE)), PAUSE_MS)
+        .expect_err("the close is refused");
+    let record = runtime.finish();
+
+    assert_eq!(
+        kinds(one(&record)),
+        sent(&[
+            Kind::RenewLiveView,
+            Kind::LiveViewControl,
+            Kind::CloseLiveView,
+            Kind::QueryEvents,
+        ]),
+        "closed once, and the tap's records are read all the same"
+    );
+    let outcome = envelope(&failure.outcome);
+    assert_eq!(outcome["code"], "live_view_unknown", "{outcome}");
+    assert!(outcome.get("causes").is_none(), "{outcome}");
+    let text = failure.text.expect("the developer's line");
+    assert!(
+        text.contains("the taps were made") && text.contains("HAND-BACK WAS NOT CONFIRMED"),
+        "{text}"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        (
+            &answer["taps_sent"],
+            &answer["taps"][0]["state"],
+            &answer["handed_back"],
+            &answer["close_failed"]["code"],
+        ),
+        (
+            &json!(1),
+            &json!("completed"),
+            &json!(false),
+            &json!("live_view_unknown"),
+        )
+    );
+    assert!(answer.get("records_unread").is_none(), "{answer:?}");
+}
+
+#[test]
+fn probe_v12_taps_that_were_made_and_records_that_cannot_be_read_fail_the_row() {
+    const UNREAD: &str = "ledger_read_budget_exceeded";
+    let temp = state_root();
+    let (answer_open, script) = window(WIDE, Vec::new());
+    let runtime = ScriptedRuntime::start(temp.path(), move |epoch| {
+        let mut connection = ScriptedConnection::new()
+            .request(status_of(epoch))
+            .request(answer_open)
+            .request(renewed)
+            .request(held_until(LATE));
+        for _ in Spot::ALL {
+            connection = connection.request(renewed).request(pressed(LATE));
+        }
+        vec![connection.request(closed(1, 0)).request(|request| {
+            assert_eq!(request.operation().kind(), Kind::QueryEvents);
+            ScriptedAnswer::failed(
+                request,
+                RuntimeReceiptState::Denied,
+                RuntimeErrorProjection::new(RuntimeErrorCode::InvalidRequest, false)
+                    .with_receipt_values(Outcome::relayed(UNREAD)),
+            )
+        })]
+    });
+
+    let failure = on_video(temp.path(), &script, Taps::Corners, PAUSE_MS)
+        .expect_err("the records cannot be read");
+    let record = runtime.finish();
+
+    let mut then = [Kind::RenewLiveView, Kind::LiveViewControl].repeat(5);
+    then.extend([Kind::CloseLiveView, Kind::QueryEvents]);
+    assert_eq!(
+        kinds(one(&record)),
+        sent(&then),
+        "no tap again, and no other read after the one that failed"
+    );
+    assert_eq!(envelope(&failure.outcome)["code"], UNREAD);
+    let text = failure.text.expect("the developer's line");
+    assert!(
+        text.contains("the taps were made and the device is back"),
+        "{text}"
+    );
+    let answer = failure.answer.expect("what the row did");
+    assert_eq!(
+        (
+            &answer["taps_sent"],
+            &answer["handed_back"],
+            &answer["records_unread"]["code"],
+        ),
+        (&json!(5), &json!(true), &json!(UNREAD))
+    );
+    let taps = answer["taps"].as_array().expect("the taps");
+    assert_eq!(taps.len(), 5);
+    for tap in taps {
+        assert_eq!(tap["state"], "completed", "{tap}");
+        assert!(tap["request_id"].is_string(), "{tap}");
+        for absent in ["made_on", "before", "after"] {
+            assert!(tap.get(absent).is_none(), "{absent}: {tap}");
+        }
+    }
 }

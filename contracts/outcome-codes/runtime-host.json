@@ -27719,11 +27719,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.203",
       "description": "The scheduler no longer grants this window exclusive control of the device group.",
-      "common_causes": "The grant was preempted or revoked, or the scheduler no longer recognizes the window's private holder.",
+      "common_causes": "The grant was preempted or revoked, or the scheduler no longer recognizes the window's private holder. Or a gesture was on its way, and just before the finger came down no more time was left of the window's lease or of the hold than the gesture takes, as where the touch had to be opened first: nothing was pressed, and the Runtime ended the control.",
       "handling": "Disable input and discard the old frame. Check the device and the last action's terminal record before a new takeover. Do not replay an uncertain input."
     },
     "live_view_control_frame_stale": {

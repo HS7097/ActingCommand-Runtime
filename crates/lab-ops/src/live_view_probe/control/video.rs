@@ -2,16 +2,27 @@
 
 //! The same row on the window's live video (since 0.12.206; `contracts/lab-two-entries.md` §9.3, "A
 //! probe of a window's control", "On the live video"; `contracts/live-view.md`, "Control on the live
-//! video"): `live-view control <instance> <x> <y> --on-video`, or `--on-video --corners` in place of
-//! the point. It is how a person or an agent sees, where no console runs, that a tap on the video
-//! lands where the picture shows it: what each tap was made on, where the Runtime took it, and the two
-//! pictures the Runtime stored of it are in the answer.
+//! video"): `live-view control <instance> <x> <y> --picture <width>x<height> --on-video`, or
+//! `--on-video --corners` in place of the point. It is how a person or an agent sees, where no console
+//! runs, that a tap on the video lands where the picture shows it: what each tap was made on, where the
+//! Runtime took it, and the two pictures the Runtime stored of it are in the answer. That a tap was made
+//! proves nothing of where it landed: the pictures do, on a screen that keeps a mark of a tap.
 //!
 //! - **The console's own way.** One `take_over_video`, polled while it waits; then, for each tap, the
 //!   frame the surface shows now and one `press` that names it, at a pixel of that picture. The
 //!   Runtime judges, maps, presses and records each as a console's: there is no other way in here. The
 //!   row converts no point; `x` and `y` are the picture's pixels, which the surface's `width` and
 //!   `height` bound.
+//! - **A point comes with the size of its picture** ([`Taps::At`]). Many of the device's pixels are on
+//!   the smaller picture too: given by mistake they would be pressed elsewhere without a word. So
+//!   a point without that size, or with another than the window's picture has, is not sent
+//!   (`lab_live_view_tap_not_sent`, `picture_not_given` or `picture_differs`, with the size there is).
+//!   That is found before the device is asked for and, since the screen can turn meanwhile, looked at
+//!   again on the frame the tap is to name.
+//! - **A plan** ([`Asked::plan`]) opens the window, says where each tap would land on the device
+//!   ([`Plan`]), and closes it: nothing is asked of the device, which another work can have meanwhile.
+//!   The Runtime says where a tap goes only once it makes one, so the row works it out by the contract's
+//!   rule, from what the frame says of itself: it shows a point in the wrong pixels, not a wrong rule.
 //! - **Unlike a console** it taps whatever the window's state is, with the frame that stands on the
 //!   surface, so that the Runtime's refusal while the video is gone can be seen; each tap says what
 //!   the window showed.
@@ -34,7 +45,7 @@
 
 use super::{
     Counts, Ended, FRAME_BEAT_MS, FRAME_READS, Point, PressState, RENEW_EVERY_MS, Takeover, Video,
-    Window, closing, opened, shown_outcome, unexpected,
+    Window, closing, device_pixel, opened, shown_outcome, unexpected,
 };
 use crate::codes::{ActingctlCode, LiveViewTapStop};
 use crate::live_view_probe::surface::Surface;
@@ -102,7 +113,13 @@ impl Default for Settings {
 /// Where the row taps: the one point given, a pixel of the window's picture, or the corners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Taps {
-    At { x: u32, y: u32 },
+    At {
+        x: u32,
+        y: u32,
+        /// The width and height of the picture the caller read the point on. `None` where they did not
+        /// say it: nothing is tapped then, and the failure says the size of the window's.
+        picture: Option<(u32, u32)>,
+    },
     Corners,
 }
 
@@ -110,6 +127,8 @@ pub enum Taps {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asked {
     pub taps: Taps,
+    /// Only where the taps would land: nothing is asked of the device.
+    pub plan: bool,
     pub wait_seconds: u64,
     pub settings: Settings,
 }
@@ -151,21 +170,28 @@ impl Spot {
     }
 }
 
-/// Where one tap goes: the point the caller gave, or a spot, its corners so many hundredths inside.
+/// Where one tap goes: the point the caller gave, with the size of the picture they say it is on, or a
+/// spot, its corners so many hundredths inside.
 #[derive(Debug, Clone, Copy)]
 enum Place {
-    Given(Point),
+    Given(Point, Option<(u32, u32)>),
     Inside(Spot, u64),
 }
 
 impl Place {
-    /// The pixel of the picture of `frame`, and which spot it is.
-    fn on(self, frame: &FrameSeen) -> (Option<Spot>, Point) {
+    /// The pixel of the picture of `frame`, and which spot it is; a point that was not given for a
+    /// picture of that size is none of it.
+    fn on(self, frame: &FrameSeen) -> Result<(Option<Spot>, Point), LiveViewTapStop> {
+        let size = (frame.width, frame.height);
         match self {
-            Self::Given(point) => (None, point),
+            Self::Given(_, None) => Err(LiveViewTapStop::PictureNotGiven),
+            Self::Given(_, Some(picture)) if picture != size => {
+                Err(LiveViewTapStop::PictureDiffers)
+            }
+            Self::Given(point, Some(_)) => Ok((None, point)),
             Self::Inside(spot, inset_percent) => {
-                let (x, y) = spot.on((frame.width, frame.height), inset_percent);
-                (Some(spot), Point { x, y })
+                let (x, y) = spot.on(size, inset_percent);
+                Ok((Some(spot), Point { x, y }))
             }
         }
     }
@@ -220,7 +246,14 @@ pub fn control(
             },
         },
         (Ok(()), Err(error)) => Failure {
-            text: Some(not_handed_back("the taps were made", &error)),
+            text: Some(if asked.plan {
+                format!(
+                    "the plan is made, and nothing was asked of the device; that the window is closed \
+                     was not confirmed ({error})"
+                )
+            } else {
+                not_handed_back("the taps were made", &error)
+            }),
             ..Failure::runtime(&error)
         },
         (Err(failure), Ok(_)) => failure,
@@ -298,7 +331,28 @@ impl Window<'_> {
         let surface =
             Surface::open(self.surface).map_err(|failed| unreadable(self.alias, failed))?;
         let live_within_ms = settings.live_seconds.saturating_mul(MS_PER_SECOND);
+        let live_by = self.clock.now_ms().saturating_add(live_within_ms);
         self.wait_live(&surface, live_within_ms, &mut report.video)?;
+        let first = self.first_frame(&surface, live_by)?;
+        report.picture = Some(Size {
+            width: first.width,
+            height: first.height,
+        });
+        let places = match asked.taps {
+            Taps::At { x, y, picture } => vec![Place::Given(Point { x, y }, picture)],
+            Taps::Corners => Spot::ALL
+                .map(|spot| Place::Inside(spot, settings.inset_percent))
+                .to_vec(),
+        };
+        // A point of another picture ends the row here, before the device is asked for.
+        let points = places
+            .iter()
+            .map(|place| self.aimed(*place, &first))
+            .collect::<Result<Vec<_>, _>>()?;
+        if asked.plan {
+            report.plan = Some(self.planned(&first, points)?);
+            return Ok(());
+        }
         // The Runtime may open the touch before it answers, and nothing renews the window meanwhile.
         self.renew()?;
         let held = self.take_over(
@@ -309,12 +363,6 @@ impl Window<'_> {
         report.held_until_unix_ms = Some(held.expires_at_unix_ms);
         let now_unix_ms = self.header(&surface)?.heartbeat_unix_ms;
         let mut hold = Hold::given(held.expires_at_unix_ms, now_unix_ms);
-        let places = match asked.taps {
-            Taps::At { x, y } => vec![Place::Given(Point { x, y })],
-            Taps::Corners => Spot::ALL
-                .map(|spot| Place::Inside(spot, settings.inset_percent))
-                .to_vec(),
-        };
         for place in places {
             self.tap_on_frame(&surface, held.control_id, place, &mut hold, report)?;
             self.rest(
@@ -328,8 +376,85 @@ impl Window<'_> {
         Ok(())
     }
 
+    /// The first whole frame of the window, which shows `live` a moment before its picture is there:
+    /// read until `deadline`, the window renewed meanwhile.
+    fn first_frame(&self, surface: &Surface, deadline: u64) -> Result<FrameSeen, Failure> {
+        let mut renew_at = self.clock.now_ms().saturating_add(RENEW_EVERY_MS);
+        loop {
+            let latest = surface
+                .latest()
+                .map_err(|failed| unreadable(self.alias, failed))?;
+            if let FrameBeat::Read(frame) = latest {
+                return Ok(frame);
+            }
+            let now = self.clock.now_ms();
+            if now >= deadline {
+                return Err(self.no_frame());
+            }
+            if now >= renew_at {
+                self.renew()?;
+                renew_at = now.saturating_add(RENEW_EVERY_MS);
+            }
+            self.clock.pause(MAX_BEAT_MS.min(deadline - now));
+        }
+    }
+
+    /// The pixel a tap at `place` names on `frame`, and which spot it is. A point that is none of its
+    /// picture is not sent, and the failure says the size of the picture there is.
+    fn aimed(&self, place: Place, frame: &FrameSeen) -> Result<(Option<Spot>, Point), Failure> {
+        place.on(frame).map_err(|stop| {
+            let (width, height) = (frame.width, frame.height);
+            let Failure {
+                outcome,
+                text,
+                answer,
+            } = self.not_sent(stop);
+            Failure {
+                outcome: outcome.image_width(width).image_height(height),
+                text: text.map(|said| {
+                    format!(
+                        "{said}; the window's picture is {width}x{height} now: give x and y in its \
+                         pixels, not in the device's, and its size beside them (--picture \
+                         {width}x{height})"
+                    )
+                }),
+                answer,
+            }
+        })
+    }
+
+    /// Where taps at `points` of the picture of `frame` would land, by the rule the Runtime takes a
+    /// press to the device by (`contracts/live-view.md`, "Where it lands"): the pixel of the video's
+    /// picture the frame's was sampled from, and as far into the screen as that picture begins.
+    fn planned(
+        &self,
+        frame: &FrameSeen,
+        points: Vec<(Option<Spot>, Point)>,
+    ) -> Result<Plan, Failure> {
+        let Some(placed) = frame.placed else {
+            return Err(self.not_sent(LiveViewTapStop::PictureNotPlaced));
+        };
+        let (left, top) = placed.from;
+        let (width, height) = placed.screen;
+        let points = points
+            .into_iter()
+            .map(|(spot, image)| Landing {
+                spot,
+                image,
+                device: Point {
+                    x: device_pixel(image.x, frame.width, frame.device_width).saturating_add(left),
+                    y: device_pixel(image.y, frame.height, frame.device_height).saturating_add(top),
+                },
+            })
+            .collect();
+        Ok(Plan {
+            screen: Size { width, height },
+            points,
+        })
+    }
+
     /// One tap at `place` on the frame the surface shows now: sent once, whatever comes of it, and in
-    /// `report` with its end.
+    /// `report` with its end. Where the picture was turned under a point given, none is sent.
     fn tap_on_frame(
         &self,
         surface: &Surface,
@@ -342,7 +467,7 @@ impl Window<'_> {
         self.renew()?;
         let window = self.header(surface)?.shown;
         let frame = self.frame(surface)?;
-        let (spot, image) = place.on(&frame);
+        let (spot, image) = self.aimed(place, &frame)?;
         let began = self.clock.now_ms();
         report.taps_sent += 1;
         let sent = self.client.live_view_control(
@@ -765,6 +890,12 @@ struct Report {
     /// What the window showed last before the device was asked for, once its surface was read.
     #[serde(skip_serializing_if = "Option::is_none")]
     video: Option<Video>,
+    /// The size of the picture it showed then, whose pixels a point is given in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    picture: Option<Size>,
+    /// Where the taps would land, when only that was asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<Plan>,
     takeover: Takeover,
     /// The end of the hold as it was given.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -788,7 +919,7 @@ struct Report {
 impl Report {
     fn new(alias: &str, view_id: u64, asked: Asked) -> Self {
         let (point, inset_percent) = match asked.taps {
-            Taps::At { x, y } => (Some(Point { x, y }), None),
+            Taps::At { x, y, .. } => (Some(Point { x, y }), None),
             Taps::Corners => (None, Some(asked.settings.inset_percent)),
         };
         Self {
@@ -798,6 +929,8 @@ impl Report {
             point,
             inset_percent,
             video: None,
+            picture: None,
+            plan: None,
             takeover: Takeover::not_asked(),
             held_until_unix_ms: None,
             presences: Vec::new(),
@@ -809,6 +942,30 @@ impl Report {
             records_unread: None,
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+struct Size {
+    width: u32,
+    height: u32,
+}
+
+/// Where the taps would land on the device, as the frame the window showed first tells it.
+#[derive(Debug, Serialize)]
+struct Plan {
+    /// The device's screen, the way it was turned then.
+    screen: Size,
+    points: Vec<Landing>,
+}
+
+/// One tap of a plan.
+#[derive(Debug, Serialize)]
+struct Landing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spot: Option<Spot>,
+    /// The pixel of the picture, and the device's.
+    image: Point,
+    device: Point,
 }
 
 #[derive(Debug, Serialize)]

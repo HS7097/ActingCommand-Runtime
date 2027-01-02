@@ -249,6 +249,8 @@ pub static READ_HERE: [Reads; 54] = [
             "y",
             "wait_seconds",
             "on_video",
+            "picture",
+            "plan",
             "corners",
             "inset_percent",
             "pause_ms",

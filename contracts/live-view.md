@@ -261,10 +261,14 @@ Undo the window's zoom and padding first. For image size `w × h` and captured s
 the Runtime samples `(floor(x * W / w), floor(y * H / h))` for each point. It rejects points
 outside the picture and does not flip an already oriented image again.
 
-Keep only one control operation in flight. After input, check the original terminal outcome
-before requesting another picture. A committed receipt identifies the action; it does not
-by itself establish the physical effect. On a timeout, disconnect, mismatched receipt or
-unknown effect, lock input and reconcile the original action. Never resend a gesture.
+Keep only one control operation in flight. Until an `input` is answered send nothing at all on the
+connection, a renewal of the window included: just before the gesture the Runtime looks whether the
+client is still there, and the bytes of any other request hide that. The gesture is then not made
+(`live_view_control_invalid`) and the control is over. So renew first, then send the gesture.
+After input, check the original terminal outcome before requesting another picture. A committed
+receipt identifies the action; it does not by itself establish the physical effect. On a timeout,
+disconnect, mismatched receipt or unknown effect, lock input and reconcile the original action.
+Never resend a gesture.
 Before first contact the Runtime checks the original connection and whether the actual
 gesture plan fits the remaining control and window time. A confirmed ACIPB refusal during
 the initial input handshake or before Down executes is recorded as `not_performed`.
