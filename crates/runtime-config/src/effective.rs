@@ -811,7 +811,8 @@ impl EffectiveConfig {
     }
 
     /// The console's live view, S2: the `live_view` section in effect, checked whole; the host
-    /// reads it at each `OpenLiveView`.
+    /// reads it at each `OpenLiveView`. That `control.hold_ms` is a lease the scheduler takes is the
+    /// section check's, which knows the scheduler's bounds.
     pub fn live_view(&self) -> Result<LiveViewConfig, ConfigFailure> {
         LiveViewConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
@@ -1592,7 +1593,7 @@ impl EffectiveConfig {
             self.store_foreground()?;
         }
         if sections.contains(live_view::SECTION) {
-            self.live_view()?;
+            self.live_view()?.control.check(context)?;
         }
         if sections.contains(agent_wake::SECTION) {
             self.agent_wake()?;

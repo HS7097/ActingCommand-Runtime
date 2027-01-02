@@ -65,13 +65,16 @@ fn open_within(
 }
 
 /// The touch opened, its kept session answering `replies`, then the sessions `then`.
-fn kept(replies: Vec<Reply>, then: Vec<Script>) -> (Arc<ScriptedLauncher>, Box<dyn InputBackend>) {
+pub(super) fn kept(
+    replies: Vec<Reply>,
+    then: Vec<Script>,
+) -> (Arc<ScriptedLauncher>, Box<dyn InputBackend>) {
     open_within(bounds(), kept_session(replies), then)
 }
 
 /// A scheduler-shaped step witness, test-only like the device crate's other gates' own.
 #[cfg(test)]
-fn witness() -> FencedWrite {
+pub(super) fn witness() -> FencedWrite {
     let issuer = actingcommand_contract::IdentifierIssuer::new().expect("ids");
     actingcommand_contract::issue_fenced_write(
         actingcommand_contract::LeaseToken::new(
@@ -104,12 +107,12 @@ fn cause(error: &DeviceError) -> Option<AcipbProblem> {
 }
 
 /// The line of the `capabilities` under the id `r<id>`.
-fn capabilities_of(id: u64) -> String {
+pub(super) fn capabilities_of(id: u64) -> String {
     capabilities_line(&format!("r{id}"))
 }
 
 /// The down of a tap at `point` under the id `r<id>`, the session's `gesture`-th gesture.
-fn down_of(id: u64, gesture: u64, point: (i32, i32)) -> String {
+pub(super) fn down_of(id: u64, gesture: u64, point: (i32, i32)) -> String {
     frame_line(
         &format!("r{id}"),
         "down",
@@ -121,7 +124,7 @@ fn down_of(id: u64, gesture: u64, point: (i32, i32)) -> String {
 }
 
 /// The up of a tap at `point` under the id `r<id>`, the session's `gesture`-th gesture.
-fn up_of(id: u64, gesture: u64, point: (i32, i32)) -> String {
+pub(super) fn up_of(id: u64, gesture: u64, point: (i32, i32)) -> String {
     frame_line(
         &format!("r{id}"),
         "up",
@@ -133,13 +136,13 @@ fn up_of(id: u64, gesture: u64, point: (i32, i32)) -> String {
 }
 
 /// Lets `by` pass on the clock of `launcher`'s `index`-th child, between two inputs.
-fn pass(launcher: &ScriptedLauncher, index: usize, by: Duration) {
+pub(super) fn pass(launcher: &ScriptedLauncher, index: usize, by: Duration) {
     let state = launcher.state(index);
     lock(&state).now += by;
 }
 
 /// The answers of a tap done on the kept session: its screen, its down and its up.
-fn tapped() -> Vec<Reply> {
+pub(super) fn tapped() -> Vec<Reply> {
     vec![
         Reply::done(samples::SCREEN),
         Reply::done(samples::DOWN_DONE),

@@ -87,10 +87,11 @@ touches the phone by the existing screenshots and gestures of `acib`, under the 
   has lost the control, as an Android handset whose link went down has. The read of the interface's
   orientation and the gesture after it go over USB alone too (`--usb-only`): a phone unplugged in
   between is not pressed over the network.
-- **One picture, one gesture.** No finger lands on a picture more than 10 s old, its age counted
+- **One picture, one gesture.** No finger lands on a picture older than
+  `live_view.control.ios_picture_max_age_ms` (10 s by default, 4 to 60), its age counted
   from before its capture. Nothing calls a gesture's program back once it started, and it may take
-  3 s before its press, after which it presses nothing; so it starts only within 7 s of the capture
-  (3 s for the other devices), which is the `expires_at_unix_ms` of the refreshed picture. What the
+  3 s before its press, after which it presses nothing; so it starts only within that age less 3 s
+  (7 s by default), which is the `expires_at_unix_ms` of the refreshed picture. What the
   looks before it take counts. Too old is `live_view_control_frame_stale`, no gesture started, and
   the control stays: refresh. Which way the
   interface is turned is read once right before the gesture; a phone turned since its picture is
@@ -167,18 +168,24 @@ handoff, an expiring pause, a fence or a loan on a member can prevent control of
   the end of the window's own new lease, which can be sooner than the deadline shown before. The
   window waits behind runs alone: somebody else's control, a self-check, a reconnect or a recovery
   is still `live_view_control_busy` at the takeover.
-- *Holding the device.* The grant is the lease time (120 seconds). What a person does renews it to
-  120 seconds from then, but only once less than half of it is left: a `refresh`, or a gesture on a
-  current picture. So **the device comes back 60 to 120 seconds after the last thing a person did**:
+- *Holding the device.* The grant is the hold time, `live_view.control.hold_ms` (120 seconds by
+  default, 10 to 1 800). What a person does renews it to that time from then, but only once less than
+  half of it is left: a `refresh`, or a gesture on a current picture. So **the device comes back half
+  the hold time to the whole of it after the last thing a person did**, 60 to 120 seconds by default:
   an act 59 seconds into the grant renews nothing, and the grant ends at 120. A `poll`,
   `RenewLiveView` and a gesture refused as stale renew nothing. Poll for the new deadline.
-- *Refreshes alone* renew the grant for five minutes, counted from `held` or from the last gesture
+- *Refreshes alone* renew the grant for `live_view.control.refreshes_alone_ms` (five minutes by
+  default, 0 to an hour; 0: a refresh never renews), counted from `held` or from the last gesture
   on a current picture. After that a `refresh` still answers its picture while the grant lasts and
-  renews nothing: the grant ends at the deadline it has, at most a lease time after the five
-  minutes, and the next work goes on. A gesture on a current picture renews it as before and starts
-  the five minutes anew. The Runtime cannot tell a console's timer from a person, so **send
-  `refresh` only for what a person does** (the one after a gesture included): a console that
-  refreshes on a timer keeps the device from all other work for those minutes with nobody at it.
+  renews nothing: the grant ends at the deadline it has, at most a hold time after that, and the next
+  work goes on. A gesture on a current picture renews it as before and starts the time anew. The
+  Runtime cannot tell a console's timer from a person, so **send `refresh` only for what a person
+  does** (the one after a gesture included): a console that
+  refreshes on a timer keeps the device from all other work for that time with nobody at it.
+- *The settings.* Since 0.12.206 these times and a picture's greatest age (below) are keys of the
+  configuration ([runtime-config.md](runtime-config.md), "The `live_view` section"). A window keeps
+  the values it opened with for every takeover of it, so read each deadline off the answers, never
+  off a number here.
 
 **A battle that runs out** (since 0.12.205; [scheduling-pause.md](scheduling-pause.md)). One
 expiring pause does not prevent control: the Runtime's own `takeover.running_out`, under which
@@ -234,7 +241,10 @@ While held, only this window leaves the stream. Its status is `following_work`, 
 `work` frame from the [same surface](live-view-surface.md). Require its `frame_id`,
 `frame_seq` and `geometry_seq` to match the **same** successful answer. The frame is a capture
 made under the held lease, never a video picture. The Runtime checks its age, geometry,
-session and ownership again at input. A refresh invalidates the previous reference even if
+session and ownership again at input: a gesture starts only while the picture is younger than
+`live_view.control.picture_max_age_ms` (3 s by default, 0.5 to 30; an iPhone's has its own, above),
+counted from before its capture. That is the answer's `expires_at_unix_ms`, sooner where the grant
+or the window ends first. A refresh invalidates the previous reference even if
 the new capture fails. Use a frame once: after a stale reference or an out-of-bounds gesture
 the client must also refresh. A moving heartbeat or an unchanged picture does not renew it.
 
@@ -315,7 +325,8 @@ neither video nor a screenshot file.
   the mailbox at the end is counted in `frames_dropped`. Each view has one writer thread, which
   resamples the frame (nearest neighbour) to RGBA8 within the view's edge, never up, and writes it.
 - The configuration's `live_view` section bounds the views ([runtime-config.md](runtime-config.md),
-  "The `live_view` section"; fourteen keys, five of them the managed stream's): how many may be open
+  "The `live_view` section"; eighteen keys, five of them the managed stream's and four of them window
+  control's): how many may be open
   (`max_streams`), the most frames a second at each performance level (`fps_by_level`, whose
   `normal` is the everyday bound; there is no other, item 7), the original tier's longest edge. The cap is the request's `max_fps`, or the
   level's when lower (`performance_level`); the level is the highest directive level among the

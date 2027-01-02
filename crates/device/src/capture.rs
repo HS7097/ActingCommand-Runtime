@@ -2360,6 +2360,16 @@ enum NemuIpcCommand {
         context: InputExecutionContext,
         response: mpsc::Sender<DeviceResult<i32>>,
     },
+    /// Since 0.12.206: a gesture on the screen `screen` names, as the events its view planned, with
+    /// no frame (`nemu_input::perform_on_screen`).
+    InputOnScreen {
+        events: Vec<crate::SegmentedSwipeEvent>,
+        screen: crate::InputScreen,
+        context: InputExecutionContext,
+        response: mpsc::Sender<DeviceResult<()>>,
+    },
+    /// Since 0.12.206: the display the session addresses now and its size; nothing is pressed.
+    ReadScreen(mpsc::Sender<DeviceResult<crate::InputScreenState>>),
     InvalidateDisplay(mpsc::Sender<DeviceResult<()>>),
     Shutdown {
         authority: DeviceCloseAuthority,
@@ -2528,6 +2538,27 @@ impl NemuIpcWorker {
                             response
                                 .send(result)
                                 .map_err(|_| DeviceError::fatal("Nemu IPC input response lost"))?;
+                        }
+                        NemuIpcCommand::InputOnScreen {
+                            events,
+                            screen,
+                            context,
+                            response,
+                        } => {
+                            let result = worker_state_result(&mut state, |state| {
+                                state.input_on_screen(&events, screen, &context, &worker_poisoned)
+                            });
+                            drop(context);
+                            response
+                                .send(result)
+                                .map_err(|_| DeviceError::fatal("Nemu IPC input response lost"))?;
+                        }
+                        NemuIpcCommand::ReadScreen(response) => {
+                            response
+                                .send(worker_state_result(&mut state, |state| {
+                                    state.input_screen()
+                                }))
+                                .map_err(|_| DeviceError::fatal("Nemu IPC screen response lost"))?;
                         }
                         NemuIpcCommand::InvalidateDisplay(response) => {
                             response
