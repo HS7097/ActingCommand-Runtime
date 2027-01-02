@@ -108,9 +108,11 @@ fn told(out: &Path, number: u64) -> Vec<String> {
                 at.second,
                 brake.text()
             )),
-            Line::End { at, writing_ms } if at.process == number => {
-                Some(format!("ended, wrote {writing_ms} ms"))
-            }
+            Line::End {
+                at,
+                writing_ms,
+                sent,
+            } if at.process == number => Some(format!("ended, wrote {writing_ms} ms, sent {sent}")),
             _ => None,
         })
         .collect()
@@ -160,7 +162,8 @@ fn a_run_below_a_brake_stops_writing_ends_and_says_so() {
                 "second 2: available memory {} below {LEAST_MEMORY}",
                 LEAST_MEMORY - 1
             ),
-            "ended, wrote 2000 ms".to_owned(),
+            // The record due at the second of the brake was not sent any more.
+            "ended, wrote 2000 ms, sent 20".to_owned(),
         ]
     );
     let progress = Curve::read(&out.join(CURVE_FILE))
@@ -176,7 +179,7 @@ fn a_run_below_a_brake_stops_writing_ends_and_says_so() {
         told(&out, 2),
         [
             format!("second 2: free disk {} below {LEAST_DISK}", LEAST_DISK - 1),
-            "ended, wrote 0 ms".to_owned(),
+            "ended, wrote 0 ms, sent 0".to_owned(),
         ]
     );
     assert!(contents(&root) == before, "the copy was written to");

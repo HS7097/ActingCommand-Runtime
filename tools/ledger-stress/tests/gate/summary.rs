@@ -103,6 +103,7 @@ fn curve(second: impl Fn(&mut Sample)) -> Curve {
     lines.push(Line::End {
         at: at(1, 3),
         writing_ms: 3_000,
+        sent: 30,
     });
     Curve { lines, torn: 0 }
 }

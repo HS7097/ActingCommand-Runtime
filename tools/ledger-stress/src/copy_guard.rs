@@ -114,10 +114,12 @@ impl MarkedCopy {
 }
 
 /// Refuses an output directory that is, or lies in, a state root or an installation, a Runtime's own
-/// or a copy.
+/// or a copy. Both its path as written and the resolved one are followed up: a link may lead into a
+/// state root, and a folder of one may be a link out of it.
 pub fn check_output_place(output: &Path) -> Result<(), Refusal> {
+    let written = absolute(output)?;
     let resolved = resolved_part(output)?;
-    for directory in resolved.ancestors() {
+    for directory in written.ancestors().chain(resolved.ancestors()) {
         for parts in STATE_ROOT_SIGNS {
             let sign = directory.join(parts.iter().collect::<PathBuf>());
             match fs::symlink_metadata(&sign) {
@@ -135,10 +137,14 @@ pub fn check_output_place(output: &Path) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// `output` from the root of its volume on, its links as they are.
+fn absolute(output: &Path) -> Result<PathBuf, Refusal> {
+    std::path::absolute(output).map_err(|error| unreadable(output, error))
+}
+
 /// The part of `output` that exists, resolved: an output directory is made when a run begins.
 fn resolved_part(output: &Path) -> Result<PathBuf, Refusal> {
-    let absolute = std::path::absolute(output).map_err(|error| unreadable(output, error))?;
-    for part in absolute.ancestors() {
+    for part in absolute(output)?.ancestors() {
         match part.canonicalize() {
             Ok(resolved) => return Ok(resolved),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

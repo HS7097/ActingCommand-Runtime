@@ -301,6 +301,18 @@ fn a_copy_with_a_hard_linked_file_is_refused_and_the_other_directory_untouched()
     }
 }
 
+/// Makes `link` a junction to the folder `target`.
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let output = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .expect("mklink runs");
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// A folder of the copy that is a junction leads the writer's lock out of it.
 #[cfg(windows)]
 #[test]
@@ -308,13 +320,7 @@ fn a_copy_whose_ledger_folder_is_a_junction_is_refused_untouched() {
     let (home, root) = marked_copy();
     let elsewhere = home.path().join("elsewhere");
     fs::rename(root.join("ledger"), &elsewhere).expect("the folder of another state root");
-    let output = Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(root.join("ledger"))
-        .arg(&elsewhere)
-        .output()
-        .expect("mklink runs");
-    assert!(output.status.success(), "{output:?}");
+    junction(&root.join("ledger"), &elsewhere);
 
     let refusal = refused(&home, &root, None);
     assert!(
@@ -337,9 +343,8 @@ fn a_copy_that_is_none_any_more_once_its_lock_is_held_is_refused_untouched() {
         log_clock: None,
         said: Arc::new(WriterSaid::default()),
     };
-    let error = writer::open(&copy, &section, &parts, 1_752_147_200_000)
-        .err()
-        .expect("no ledger is opened");
+    let error =
+        writer::open(&copy, &section, &parts, 1_752_147_200_000).expect_err("no ledger is opened");
     assert!(
         matches!(
             error,
@@ -351,6 +356,35 @@ fn a_copy_that_is_none_any_more_once_its_lock_is_held_is_refused_untouched() {
     assert!(error.is_refusal());
     assert!(!error.to_string().contains("nothing written"), "{error}");
     assert!(contents(home.path()) == before, "a refusal changed a file");
+}
+
+/// That each command with an output directory refuses `out`, for it lies in a state root, and leaves
+/// everything in `home` as it was.
+fn output_refused(home: &TempDir, root: &Path, out: &Path) {
+    let before = contents(home.path());
+    let summary = [
+        "summary",
+        "--out",
+        out.to_str().expect("a path of this test"),
+    ];
+    for line in [
+        command_line("run", root, out, &LOAD),
+        command_line("segment", root, out, &LOAD),
+        summary.map(str::to_owned).to_vec(),
+    ] {
+        let answer = actingcommand_ledger_stress::run(&line);
+        assert!(
+            matches!(
+                answer,
+                Err(StressError::Refused(Refusal::OutputInStateRoot { .. }))
+            ),
+            "{line:?}: {answer:?}"
+        );
+    }
+    assert!(
+        contents(home.path()) == before,
+        "{out:?}: a refusal changed something"
+    );
 }
 
 #[test]
@@ -369,32 +403,33 @@ fn an_output_directory_in_any_state_root_is_refused_untouched() {
         let path = in_use.join(sign);
         fs::create_dir_all(path.parent().expect("its folder")).expect("its folder");
         fs::write(&path, "{}").expect("what the state root shows");
-        let before = contents(home.path());
         for out in [in_use.clone(), in_use.join("not yet").join("out")] {
-            let summary = [
-                "summary",
-                "--out",
-                out.to_str().expect("a path of this test"),
-            ];
-            for line in [
-                command_line("run", &root, &out, &LOAD),
-                command_line("segment", &root, &out, &LOAD),
-                summary.map(str::to_owned).to_vec(),
-            ] {
-                let answer = actingcommand_ledger_stress::run(&line);
-                assert!(
-                    matches!(
-                        answer,
-                        Err(StressError::Refused(Refusal::OutputInStateRoot { .. }))
-                    ),
-                    "{line:?}: {answer:?}"
-                );
-            }
+            output_refused(&home, &root, &out);
         }
-        assert!(
-            contents(home.path()) == before,
-            "{sign}: a refusal changed something"
-        );
+    }
+}
+
+/// Only the resolved path shows the state root a junction leads into, and only the path as written
+/// the one it leads out of.
+#[cfg(windows)]
+#[test]
+fn an_output_directory_a_junction_leads_into_or_out_of_a_state_root_is_refused_untouched() {
+    let (home, root) = marked_copy();
+    let in_use = home.path().join("in use");
+    let inside = in_use.join("inside");
+    fs::create_dir_all(&inside).expect("a folder of the state root in use");
+    fs::write(in_use.join("runtime-state.sqlite"), "{}").expect("what the state root shows");
+    let elsewhere = home.path().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("a folder in no state root");
+
+    let into = home.path().join("into");
+    junction(&into, &inside);
+    let out_of = in_use.join("out of");
+    junction(&out_of, &elsewhere);
+    for link in [into, out_of] {
+        for out in [link.clone(), link.join("not yet").join("out")] {
+            output_refused(&home, &root, &out);
+        }
     }
 }
 

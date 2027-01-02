@@ -151,6 +151,8 @@ pub enum Line {
     End {
         at: At,
         writing_ms: u64,
+        /// Every record it sent, those after its last sample included.
+        sent: u64,
     },
 }
 

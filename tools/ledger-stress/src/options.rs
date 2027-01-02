@@ -31,6 +31,13 @@ summary judges a curve once more, by other limits.
         available memory or the free space of the copy's volume, nothing more is written, the ledger
         is closed and the run ends, which its summary says. An open or a close under way is not cut
         short.
+        --stop-below-free-disk-bytes has to lie above the longest the write-ahead log can get, with
+        some to spare: the close copies what the log holds into the database, which grows by the
+        log's length at most. The longest is about the limit the check keeps, the key
+        ledger_observer.scrub_whole_file_check_wal_limit_bytes (16 GiB as shipped), or the log the
+        copy came with if that is longer; to spare is what is still written until the log is copied
+        back and the run has stopped. Take the longest and a quarter more, 20 GiB as shipped, and
+        more than that once the \"log, most\" of a run's summary comes near it.
 
 more:   --snapshot-bytes <n>              a whole fact store of this size, sealed again and again
         --snapshot-every-seconds <n>      60 unless given
@@ -77,6 +84,19 @@ impl Brake {
         match self {
             Self::AvailableMemory => "available memory",
             Self::FreeDisk => "free disk",
+        }
+    }
+
+    /// How to choose its line, to follow what is said of the one given; nothing for the memory's.
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::AvailableMemory => "",
+            Self::FreeDisk => {
+                ". This line has to lie above the longest the write-ahead log can get, with some to \
+                 spare, for the close copies the log into the database: take \
+                 ledger_observer.scrub_whole_file_check_wal_limit_bytes (16 GiB as shipped) and a \
+                 quarter more"
+            }
         }
     }
 }
@@ -167,8 +187,11 @@ fn parse_run(arguments: &[String]) -> Result<RunOptions, StressError> {
         out: given.required("--out")?.into(),
         limits: given.limits()?,
         brakes: Brakes {
-            available_memory_bytes: given.brake("--stop-below-available-memory-bytes")?,
-            free_disk_bytes: given.brake("--stop-below-free-disk-bytes")?,
+            available_memory_bytes: given.brake(
+                Brake::AvailableMemory,
+                "--stop-below-available-memory-bytes",
+            )?,
+            free_disk_bytes: given.brake(Brake::FreeDisk, "--stop-below-free-disk-bytes")?,
         },
         load: Load {
             state_root: String::new(),
@@ -236,8 +259,13 @@ impl Given {
     }
 
     /// A brake cannot be left out, nor be put where nothing pulls it.
-    fn brake(&mut self, name: &str) -> Result<u64, StressError> {
-        above_zero(name, &self.required(name)?)
+    fn brake(&mut self, brake: Brake, name: &str) -> Result<u64, StressError> {
+        self.required(name)
+            .and_then(|text| above_zero(name, &text))
+            .map_err(|error| match error {
+                StressError::Usage(text) => usage(format!("{text}{}", brake.advice())),
+                other => other,
+            })
     }
 
     fn limit(&mut self, name: &str) -> Result<Option<u64>, StressError> {

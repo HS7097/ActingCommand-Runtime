@@ -170,6 +170,7 @@ impl Segment<'_> {
         let line = Line::End {
             at: self.at(),
             writing_ms: self.sent.writing_ms,
+            sent: self.sent.records,
         };
         self.curve.write(&line)
     }
@@ -195,8 +196,9 @@ impl Segment<'_> {
             return Ok(false);
         };
         eprintln!(
-            "ERROR ledger-stress: stopped, {} is {measured} bytes and is to be at least {least}",
-            brake.text()
+            "ERROR ledger-stress: stopped, {} is {measured} bytes and is to be at least {least}{}",
+            brake.text(),
+            brake.advice()
         );
         let line = Line::Stopped {
             at: self.at(),
@@ -416,6 +418,7 @@ impl Segment<'_> {
             check_rows: check.map_or(0, |check| check.rows_checked),
             check_rows_total: check.map_or(0, |check| check.rows_total),
             available_memory_bytes: reading.available_memory_bytes,
+            free_disk_bytes: reading.free_disk_bytes,
             working_set_bytes: reading.working_set_bytes,
             private_bytes: reading.private_bytes,
             elapsed_ms: now - last_ms,
