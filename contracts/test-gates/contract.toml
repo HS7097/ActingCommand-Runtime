@@ -1629,7 +1629,7 @@ tests = [
 ]
 incident = ["the gate the scheduled task could not start, 12-28"]
 
-# The adb gate that comes too late (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Who starts it"), whoever asks for one: the gate WMI is asked for has its own options as they are and behind them --not-after, thirty seconds after it was asked for, in milliseconds of the Unix time, when nobody waits for WMI's answer any more. Red before: it was given no such moment
+# The adb gate that comes too late (since 0.12.205; contracts/runtime-config.md, "The adb gate", "Who starts it"), whoever asks for one: the gate WMI is asked for has its own options as they are and behind them --not-after, forty seconds after it was asked for, in milliseconds of the Unix time, when nobody waits for it any more: WMI has thirty to answer, and the gate is waited for ten after that. Red before: it was given no such moment
 [[gate]]
 coverage = "Y"
 tests = [

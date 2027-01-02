@@ -453,7 +453,9 @@ task's job as it does the Runtime ("Start") and, since 0.12.200, through WMI too
 breakaway (os error 5): until then the gate could not be started from such a task at all, which was said as
 `start_refused` with `os_error` 5 at every tick. WMI has thirty seconds to answer and creates the gate
 itself, without a `cmd` between, so `pid` of `adb_gate_started` is the gate's by either way; since 0.12.205
-a gate that WMI starts only after those thirty seconds ends at once and touches nothing. The tick waits
+a gate that comes later than forty seconds after WMI was asked for it, those thirty and the ten it is
+waited for after them, ends at once and touches nothing. Where WMI had answered, the tick says `silent` of
+such a gate, or `not_replaced` while an earlier one stands, and `adb-gate.log` has the reason. The tick waits
 ten seconds for the gate and asks once more at their end, so all of it takes about fourteen seconds at the
 worst, and about forty-five where WMI is asked: while WMI as a whole does not answer each tick turns to the
 Runtime half a minute later. That counts within the time a tick waits for a start, which begins with the

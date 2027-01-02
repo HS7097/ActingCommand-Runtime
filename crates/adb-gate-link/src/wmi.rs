@@ -10,10 +10,12 @@
 //! A hidden Windows PowerShell asks, with a script that is always the same: the command line and the
 //! folder travel in two variables of its environment.
 //!
-//! WMI may start the gate long after nobody waits for its answer any more. So the gate is told that moment
-//! (`--not-after`, since 0.12.205): one that comes past it ends by itself and touches nothing.
+//! WMI may start the gate long after nobody waits for it any more. So the gate is told up to when somebody
+//! may (`--not-after`, since 0.12.205): as long as WMI has to answer, and then as long as a gate that was
+//! started has to (`keep`). One that comes past that moment ends by itself and touches nothing.
 
 use crate::codes::AdbGateTrouble;
+use crate::keep::START;
 use crate::words::Trouble;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{CauseRelation, IoOp, Outcome, RawSource};
@@ -47,14 +49,14 @@ const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
 /// Has WMI start `program` with `arguments` in `folder`: its process id, or the outcome of a gate that
 /// does not stand for that.
 pub(crate) fn start(program: &Path, arguments: &[OsString], folder: &Path) -> Result<u32, Outcome> {
-    // Read before the asking begins, so that the gate's time is over no later than WMI's.
+    // Read before the asking begins, so that the gate's time is over no later than the longest wait for it.
     let line = command_line(program, &in_time(arguments, SystemTime::now()));
     process_id(program, &ask(program, &line, folder, ANSWER)?)
 }
 
 /// `arguments` of a gate that is asked for at `now`, and up to when it is to stand.
 fn in_time(arguments: &[OsString], now: SystemTime) -> Vec<OsString> {
-    let not_after = (now + ANSWER)
+    let not_after = (now + ANSWER + START)
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
     arguments
@@ -109,8 +111,8 @@ fn ask(program: &Path, line: &OsStr, folder: &Path, limit: Duration) -> Result<O
                     .map_err(|error| unanswered().caused_by(failure(&error, IoOp::Read)));
             }
             Ok(None) if Instant::now() < until => thread::sleep(LOOK),
-            // WMI may have started the gate all the same, and the next look finds it then; one it starts
-            // from here on does not stand.
+            // WMI may have started the gate all the same, or do so yet, and the next look finds it then;
+            // one that comes later than [`START`] from here does not stand.
             Ok(None) => {
                 let late = unanswered().timeout_ms(limit);
                 return Err(match asks.kill().and_then(|()| asks.wait()) {
@@ -229,15 +231,16 @@ mod tests {
         );
     }
 
-    // A gate that is asked for has its own options as they are, and behind them the moment the thirty seconds
-    // WMI has to answer are over, in milliseconds of the Unix time.
+    // A gate that is asked for has its own options as they are, and behind them the moment forty seconds
+    // later, in milliseconds of the Unix time: the thirty WMI has to answer, and the ten whoever asked then
+    // waits for the gate.
     #[test]
     fn a_gate_is_told_how_long_whoever_asked_waits() {
         let told = in_time(
             &["--mode", "off"].map(OsString::from),
             UNIX_EPOCH + Duration::from_millis(1_000_000),
         );
-        assert_eq!(told, ["--mode", "off", "--not-after", "1030000"]);
+        assert_eq!(told, ["--mode", "off", "--not-after", "1040000"]);
     }
 
     // What WMI answers is told apart: the process it started, a start it refused, by its number, and no
