@@ -492,6 +492,14 @@ tests = [
 ]
 incident = ["#429 R-0b2"]
 
+# Workflow #526 standby read (since 0.12.205; runtime-client 53; contracts/runtime-config.md, "Reading the standby state"; contracts/runtime-interface.md, the overview rows): an instance row carries standby as the status answered it and has no member where the status did not ask; whether it may be asked is the last runtime-client revision the program root's manifest declares, none without a root, without a manifest, with another schema or with none declared, and none with the one warning install_build_manifest_unreadable, unless the install block says it, for a manifest that does not read; it is asked from revision 53 on, for the instances block alone and never by a process that prints for the console, the pending move asked as before; an answer too long loses it before the row's run and says so; a status asked and without it leaves the overview incomplete with standby_unread as the status says it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::overview::tests::standby_read_an_overview_row_shows_the_standby_the_status_answered_and_asks_by_the_manifest",
+]
+incident = ["#526 standby read"]
+
 # Workflow #386 SR-6b, MCP-19b (brief-MCP19b requirements 3 and 4; register §1.144 M19B-3, M19B-4; no persisted ledger shape; plan-mcp19 §2, decisions Q4, Q8, Q9; key assigned by the coordinator): ac_overview and actingctl overview give each instance row whose alias has an entry in one ScheduleExplanation read without candidates that entry's not_running row verbatim (no member without an entry; a failed read is one warning, incomplete, and no row has the member; never cut); ac_diagnose and actingctl diagnose list under not_run, per entry in the answer's order, the candidate rows whose state is deferred, at most the value of scheduling.not_run.diagnose_rows in the config.parameters.scheduling record of the RuntimeFactSnapshot per instance, each with its instance_alias, with not_run_total when one was left out (0 gives an empty list); a failed read or a missing row is a warning, incomplete and no not_run; MCP cuts not_run after clock_slots and before errors_page
 [[gate]]
 key = "81"
@@ -713,10 +721,11 @@ incident = ["#429 R-15a"]
 # Status with handset bindings: revision 50 joins them; the refused row gives R* [18, 50].
 # Conditional handset binding: revision 51 joins them; the refused row gives R* [18, 51].
 # Conditional handset group binding: revision 52 joins them; the refused row gives R* [18, 52].
+# Status with the instances' standby: revision 53 joins them; the refused row gives R* [18, 53].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52",
+    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_53",
     "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused",
 ]
 incident = ["#429 R-0b"]
@@ -2539,10 +2548,11 @@ incident = ["#479 F-2"]
 # Status with handset bindings: the update from [18, 49] and rollback pass; the refused row gives I [18, 50].
 # Conditional handset binding: the update from [18, 50] and rollback pass; the refused row gives I [18, 51].
 # Conditional handset group binding: the update from [18, 51] and rollback pass; the refused row gives I [18, 52].
+# Status with the instances' standby: the update from [18, 52] and rollback pass; the refused row gives I [18, 53].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so",
+    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_53_and_its_rows_say_so",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets_next",
     "actingcommand-lab-ops::lib::gate_480_pg2e::pg2e_an_overview_row_passes_the_pauses_mode_and_what_is_in_its_way",

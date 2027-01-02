@@ -592,6 +592,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   Only a Status with `with_handset_bindings` gets the handset registry: [18, 50].
 ///   A conditional handset change adds only `ApplyInstanceChange.expected_binding`: [18, 51].
 ///   Only `expected_group_binding` asks to change an entire named group: [18, 52].
+///   Only a Status with `with_standby` gets how the instances' standby stands: [18, 53].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -604,7 +605,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [0, 0]),
     ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 52]),
+    ("runtime-client", [18, 53]),
     ("runtime-outcomes", [1, 1]),
 ];
 

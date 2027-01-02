@@ -318,7 +318,7 @@ use crate::idle_action::{
 use crate::schedule_explanation::IdleNotRun;
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::{Code, Outcome};
-use actingcommand_contract::{EmulatorRunningState, OwnerEpoch};
+use actingcommand_contract::{EmulatorRunningState, InstanceStandby, OwnerEpoch};
 use actingcommand_device::DeviceResourceQuiescence;
 use actingcommand_execution_kernel::{StandbyProblem, StandbyRefusal};
 use actingcommand_runtime_config::IdleAction;
@@ -328,6 +328,12 @@ const APPLICATIONS_FILE: &str = "applications.json";
 /// How often the lease sweep runs the idle check between policy cycles (a wake's timer). Every
 /// policy cycle runs it too.
 const IDLE_SWEEP_INTERVAL_MS: u64 = 1_000;
+/// Workflow #526 standby read: how long a status that asks for the standbys waits for the idle
+/// planner, which an idle check holds while it records: a tenth of the 5 s in which a client gives a
+/// request up (`RuntimeClientConfig`), so that a slow ledger costs it this member alone.
+const STANDBY_READ_WAIT: Duration = Duration::from_millis(500);
+/// How often it tries again meanwhile.
+const STANDBY_READ_POLL: Duration = Duration::from_millis(5);
 /// Workflow #526 standby: the `idle_action` of a rest on the standby package.
 const STANDBY_IDLE_ACTION: &str = "standby";
 /// Workflow #526 rest here: the `idle_action` of a device moved to the member it is told to rest on.
@@ -1110,8 +1116,10 @@ impl HostShared {
             // #526 rest here: the move of a device to the member it is told to rest on reads them so
             // too.
             let here = heres.get(&alias).copied();
-            let members_read = match member {
-                Some(check) if in_front || here.is_some() => check
+            // Workflow #526 standby read: every member reads its device so, for the plan a status
+            // shows (`plan_shown`); what is decided and recorded reads it where it did.
+            let device_read = match member {
+                Some(check) => check
                     .aliases
                     .iter()
                     .filter(|member_alias| {
@@ -1130,7 +1138,18 @@ impl HostShared {
                         )
                     })
                     .collect::<Vec<_>>(),
-                _ => Vec::new(),
+                None => Vec::new(),
+            };
+            let device_plans = device_read
+                .iter()
+                .map(|&(_, plan, uncounted)| (plan, uncounted))
+                .collect::<Vec<_>>();
+            let (device_plan, device_uncounted) = crate::idle_action::device_plan(&device_plans);
+            let plan_shown = if member.is_some() { device_plan } else { plan };
+            let members_read = if in_front || here.is_some() {
+                device_read
+            } else {
+                Vec::new()
             };
             // Workflow #526 rest quiet: whether the evaluation these plans come from selected work
             // on one of them, whose dispatch takes the device next.
@@ -1141,11 +1160,6 @@ impl HostShared {
             } else {
                 not_run_of(&alias).selected
             };
-            let device_plans = members_read
-                .iter()
-                .map(|&(_, plan, uncounted)| (plan, uncounted))
-                .collect::<Vec<_>>();
-            let (device_plan, device_uncounted) = crate::idle_action::device_plan(&device_plans);
             let (plan, run_uncounted) = if in_front {
                 (device_plan, device_uncounted)
             } else {
@@ -1195,6 +1209,8 @@ impl HostShared {
                 self.device_acts(instance_id)?,
                 now_unix_ms,
             );
+            // Workflow #526 standby read: the plan of its device, for a status alone.
+            planner.note_device_plan(&alias, plan_shown);
             // Workflow #526 rest here: whether the instance's device, told to rest on it, is moved to
             // it now, before the ordinary check, whose place a move takes. An instance nothing can be
             // dispatched on holds the device where it is.
@@ -2291,6 +2307,74 @@ impl HostShared {
             })
     }
 
+    /// Workflow #526 standby read (`runtime-client` 53; `contracts/runtime-config.md`, "Reading the
+    /// standby state"): how the standby of each of `instances` stands now, by instance id, for a
+    /// status that asks: what the idle planner holds of it ([`IdlePlanner::standby_shown`]) and the
+    /// member its device of several is told to rest on, by the configuration in effect. Read from
+    /// memory: nothing reaches a device, the ledger or the scheduler's policy. The planner's lock is
+    /// taken last and alone, and waited for [`STANDBY_READ_WAIT`] at most: an idle check holds it for
+    /// as long as its own records wait for the ledger, and no status waits for the ledger. None when it
+    /// stayed taken: the status says so (`StandbyUnread`) and is answered without them.
+    pub(super) fn standby_statuses(
+        &self,
+        instances: &[RuntimeInstanceStatus],
+    ) -> RuntimeHostResult<Option<BTreeMap<InstanceId, InstanceStandby>>> {
+        let mut rests_on = BTreeMap::new();
+        for instance in instances {
+            let instance_id = instance.instance_id();
+            if self.rest_here_in_effect(instance_id)?.is_some() {
+                rests_on.insert(
+                    self.device_key(instance_id),
+                    instance.instance_alias().to_owned(),
+                );
+            }
+        }
+        let read = instances
+            .iter()
+            .map(|instance| {
+                let instance_id = instance.instance_id();
+                let member = rests_on.get(&self.device_key(instance_id));
+                (instance_id, instance.instance_alias(), member)
+            })
+            .collect::<Vec<_>>();
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let Some(planner) = self.idle_planner_within(STANDBY_READ_WAIT)? else {
+            return Ok(None);
+        };
+        let shown = read
+            .into_iter()
+            .map(|(instance_id, alias, member)| {
+                let shown = planner.standby_shown(alias, member.map(String::as_str), now_unix_ms);
+                (instance_id, shown)
+            })
+            .collect();
+        Ok(Some(shown))
+    }
+
+    /// Workflow #526 standby read: the idle planner, waited for `wait` at most: none when it stayed
+    /// taken, which changes and records nothing.
+    fn idle_planner_within(
+        &self,
+        wait: Duration,
+    ) -> RuntimeHostResult<Option<MutexGuard<'_, IdlePlanner>>> {
+        let started = Instant::now();
+        loop {
+            match self.idle.try_lock() {
+                Ok(planner) => return Ok(Some(planner)),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(lock_poison_error(
+                        HostLocation::ProjectRuntimeControlPlaneStatus,
+                    ));
+                }
+            }
+            if started.elapsed() >= wait {
+                return Ok(None);
+            }
+            thread::sleep(STANDBY_READ_POLL);
+        }
+    }
+
     /// Workflow #526 rest here: what the host holds in front (`fronts`) of the device of
     /// `instance_id`, a member it is told to rest on, and so whether the device may be moved to it:
     /// not while nothing is known in front, a member is held by a player or fenced
@@ -2909,10 +2993,19 @@ impl HostShared {
             configured_return_home: None,
             standby: None,
         };
+        // Workflow #526 standby read: how often the device was acted on before the run, whose begin
+        // is the one more, as of a standby package's (`carry_out_standby`).
+        let acts = self.device_acts(pending.instance_id)?;
         // The run records its own failure (`runtime.failed`) and releases the key once.
         let ran = self.run_package_on_key(&package, &mut key, None);
         let released = self.release_host_key(&key);
-        let kept = self.end_idle_action(pending, |planner| planner.finished(alias, IdleEnd::Done));
+        // Workflow #526 standby read: whether the run got home, which a status says: not one that
+        // completed on a page its package marks `busy` (`BusyEnd`), an activity still in progress.
+        // The planner takes either end of a rest at home for the stretch's one rest.
+        let kept = self.end_idle_action(pending, |planner| match &ran {
+            Ok(Ok((_, None))) => planner.home_reached(alias, acts.saturating_add(1)),
+            _ => planner.finished(alias, IdleEnd::NotPerformed),
+        });
         let ended = self.contain_idle_ends(pending.instance_id, released, kept, Some(&links));
         match ran? {
             Err(_recorded) => ended.unwrap_or(Ok(())),
@@ -4682,6 +4775,17 @@ impl RuntimeHost {
         let shared = self.shared_ref(IdleLocation::Action)?;
         *lock(&shared.idle_rest_on_key_hook_for_test, IdleLocation::Action)? = Some(hook);
         Ok(())
+    }
+
+    /// Workflow #526 standby read, tests: what `meanwhile` answers while the idle planner is held, as
+    /// an idle check holds it for as long as one of its records waits for the ledger.
+    pub(crate) fn while_idle_planner_held_for_test<T>(
+        &self,
+        meanwhile: impl FnOnce() -> T,
+    ) -> RuntimeHostResult<T> {
+        let shared = self.shared_ref(IdleLocation::Check)?;
+        let _held = lock(&shared.idle, IdleLocation::Check)?;
+        Ok(meanwhile())
     }
 
     /// Workflow #526 rest here fix round 1, tests: runs `hook` once, on the worker, at the `step`-th

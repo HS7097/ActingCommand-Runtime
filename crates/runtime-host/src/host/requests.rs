@@ -330,11 +330,13 @@ impl HostShared {
                 with_pending_move,
                 with_pause_expiry,
                 with_handset_bindings,
+                with_standby,
             } => self.control_plane_status(
                 validated.channel(),
                 *with_pending_move,
                 *with_pause_expiry,
                 *with_handset_bindings,
+                *with_standby,
             ),
             RuntimeOperation::DiscoverInstances => self.discover_instances(validated),
             RuntimeOperation::ProjectInterface { request } => self.project_interface(request),
