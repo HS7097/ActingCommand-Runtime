@@ -2450,7 +2450,8 @@ impl HostShared {
         accept_name: Option<&str>,
         connection_id: ConnectionId,
     ) -> Result<OperationSuccess, RequestFailure> {
-        let instance_id = self.resolve_instance(instance_alias)?.instance_id();
+        let named = self.resolve_instance(instance_alias)?;
+        let instance_id = named.instance_id();
         // Workflow #479 F-2 fix round 2 (`contracts/device-binding.md`, "An iOS handset"): the
         // self-check of an instance whose device system has no backend in this build is refused
         // here, before its claim, its preparation or any open of its stand-in registration:
@@ -2465,12 +2466,8 @@ impl HostShared {
         // device-link watch again.
         self.device_link_rewatch(instance_id)
             .map_err(RequestFailure::poison_without_terminal)?;
-        let token = self.await_preparation_claim(
-            original,
-            instance_alias,
-            connection_id,
-            ClaimKind::SelfCheck,
-        )?;
+        let token =
+            self.await_preparation_claim(original, &named, connection_id, ClaimKind::SelfCheck)?;
         // Workflow #429 R-0b (register §1.238): the self-check shows from its grant, with the
         // person's request; its guard drops however the self-check returns.
         let _activity = self
@@ -2513,11 +2510,12 @@ impl HostShared {
     /// Workflow #369 Q-2, Q-2a, W-3: the claim of a self-check or of an instance resume's
     /// reconnect (`kind`): an operator claim with a minted holder, the scheduler's default lease
     /// TTL and drain capacity, which skips the bound-endpoint and performance-control checks. It
-    /// waits at most `CONNECTION_PREPARATION_CLAIM_WAIT_MS` for its turn.
+    /// waits at most `CONNECTION_PREPARATION_CLAIM_WAIT_MS` for its turn. `named` is the
+    /// registration the request named its instance by.
     pub(super) fn await_preparation_claim(
         &self,
         original: &RuntimeRequest,
-        instance_alias: &str,
+        named: &RegisteredInstance,
         connection_id: ConnectionId,
         kind: ClaimKind,
     ) -> Result<LeaseToken, RequestFailure> {
@@ -2533,13 +2531,14 @@ impl HostShared {
         self.await_operator_claim(
             HostClaim {
                 request: original,
-                instance_alias,
+                instance_alias: &named.instance_alias,
                 holder_id,
                 connection_id,
                 kind,
                 priority: actingcommand_contract::LeasePriority::Normal,
                 lease_ttl_ms,
             },
+            named,
             CONNECTION_PREPARATION_CLAIM_WAIT_MS,
         )
     }

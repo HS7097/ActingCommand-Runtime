@@ -1605,7 +1605,7 @@ impl HostShared {
             None,
         )?;
         let token =
-            self.await_input_lifecycle_claim(original, instance_alias, holder_id, connection_id)?;
+            self.await_input_lifecycle_claim(original, &resolved, holder_id, connection_id)?;
         let action = match self.input(
             request,
             &token,
@@ -1741,7 +1741,7 @@ impl HostShared {
             None,
         )?;
         let token =
-            self.await_input_lifecycle_claim(original, instance_alias, holder_id, connection_id)?;
+            self.await_input_lifecycle_claim(original, &resolved, holder_id, connection_id)?;
         // Workflow #437 MAPP-2b (`contracts/device-group.md`, "The switch before a run", "Where the
         // switch runs"): a `launch` or `restart` of a member of a device group of several stops
         // the member in front first (every other member with the front unknown), on the
@@ -1828,11 +1828,12 @@ impl HostShared {
 impl HostShared {
     /// Workflow #369 Q-2, W-3: the claim of a safe reset or an application lifecycle command
     /// (`InputLifecycle`, with the scheduler's default lease TTL) waits at most
-    /// `INPUT_LIFECYCLE_CLAIM_WAIT_MS` for its turn in the instance's queue.
+    /// `INPUT_LIFECYCLE_CLAIM_WAIT_MS` for its turn in the instance's queue. `named` is the
+    /// registration the command named its instance by.
     fn await_input_lifecycle_claim(
         &self,
         original: &RuntimeRequest,
-        instance_alias: &str,
+        named: &RegisteredInstance,
         holder_id: actingcommand_contract::HolderId,
         connection_id: ConnectionId,
     ) -> Result<LeaseToken, RequestFailure> {
@@ -1842,13 +1843,14 @@ impl HostShared {
         self.await_operator_claim(
             HostClaim {
                 request: original,
-                instance_alias,
+                instance_alias: &named.instance_alias,
                 holder_id,
                 connection_id,
                 kind: ClaimKind::InputLifecycle,
                 priority: actingcommand_contract::LeasePriority::Normal,
                 lease_ttl_ms,
             },
+            named,
             INPUT_LIFECYCLE_CLAIM_WAIT_MS,
         )
     }

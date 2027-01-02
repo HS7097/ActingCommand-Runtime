@@ -4304,6 +4304,7 @@ impl HostShared {
                             request: &validated,
                             request_id: request.request_id(),
                             instance_alias: &intent.instance_id,
+                            named: None,
                             holder_id,
                             connection_id,
                             run_links: Some(run_links),
@@ -6215,7 +6216,8 @@ impl HostShared {
                 failure_outcome: None,
             });
         };
-        let instance_id = self.resolve_instance(instance_alias)?.instance_id();
+        let named = self.resolve_instance(instance_alias)?;
+        let instance_id = named.instance_id();
         // Workflow #403: a fenced instance resumes even when it is not paused: the resume is a
         // person's re-proof of its close (the reconnect's preparation and self-check).
         let fenced = self.resource_fenced(instance_id)?;
@@ -6272,7 +6274,7 @@ impl HostShared {
         }
         let token = match self.await_preparation_claim(
             original,
-            instance_alias,
+            &named,
             connection_id,
             ClaimKind::ResumeReconnect,
         ) {

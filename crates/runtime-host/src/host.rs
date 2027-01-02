@@ -6448,15 +6448,18 @@ impl RuntimeHost {
             )
         })?;
         let admission = shared
-            .request_host_claim(lease::HostClaim {
-                request: &request,
-                instance_alias,
-                holder_id,
-                connection_id,
-                kind,
-                priority: actingcommand_contract::LeasePriority::Normal,
-                lease_ttl_ms: 60_000,
-            })
+            .request_host_claim(
+                lease::HostClaim {
+                    request: &request,
+                    instance_alias,
+                    holder_id,
+                    connection_id,
+                    kind,
+                    priority: actingcommand_contract::LeasePriority::Normal,
+                    lease_ttl_ms: 60_000,
+                },
+                None,
+            )
             .map_err(|failure| *failure.error)?;
         let (granted, queued, grant) = match admission {
             lease::HostClaimAdmission::Granted(token) => (Some(token), None, None),
@@ -8128,8 +8131,9 @@ impl Drop for RuntimeHost {
 struct RegisteredInstance {
     instance_alias: String,
     instance_id: InstanceId,
-    /// The registration pin shared by windows and requests. A guarded phone replacement
-    /// seals the old pin under queue order before publishing the new registration.
+    /// The registration pin shared by windows and requests. A change that gives the instance
+    /// another registration seals the old pin under queue order before publishing the new one
+    /// (`HostShared::seal_registrations`).
     window_registration: Arc<OnceLock<()>>,
     audit_endpoint: String,
     provenance: ExecutionBackendProvenance,

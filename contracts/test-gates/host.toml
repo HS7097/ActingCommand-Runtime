@@ -9177,6 +9177,37 @@ tests = [
 ]
 incident = ["#513"]
 
+# Workflow #513, the registration before a change takes no request (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), on the benches of the gates above, a client that taps once with the lease it is granted, the taps counted on the fake device: an application moved from an emulator to an Android phone and back (swap_h9), an emulator renumbered (renumber_h16) and a handset bound to another phone (hot6_b13). A request that joins the queue while the session closes for the change refuses it instance_not_quiet, the registry on the device before, no runtime.instance_bound, nothing adopted and a phone still watched; its turn comes and the one tap goes to the device before. One that named the instance before a completed change and meets the queue after it is denied runtime_instance_identity_mismatch (runtime_busy), leaves nothing waiting and taps nowhere; asked once more it taps on the new number (renumber_h16). Red without the slice: the change completes over the request that waits, and the late one is granted a lease and taps on the device after.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::swap::swap_h9_no_request_asked_for_one_device_taps_on_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h16_no_request_asked_for_one_number_taps_on_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::binding::hot6_b13_no_request_asked_for_one_phone_taps_on_the_other",
+]
+incident = ["#513"]
+
+# Workflow #513, a request brings the registration it named its instance by to the queue (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), each way a person or a client asks for one thing done at once, on an emulator renumbered: a direct run (h17), a step of the Lab by coordinates and by a declared operation (h18), a reset (h19), a launch and a stop of the application (h20), a start and a stop of the emulator (h21). Each names the instance and reads its package or writes its record while the session closes for the change, where the change's look at the queue and the lease finds nothing of it, and meets the queue once the change is made: refused runtime_instance_identity_mismatch (runtime_busy; the Lab's step in its own record, at its lease), no lease.granted of it, nothing left waiting, and on the fake device that stands for either emulator no input, no command of the application and no picture. Those that reach the queue while the session still closes refuse the change instance_not_quiet and have their turn on the number before (h22). Red without the slice: each is granted a lease by the registration of after and works on the new emulator.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h17_a_direct_run_reading_its_package_through_the_change_runs_on_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h18_a_lab_step_reading_its_package_through_the_change_taps_on_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h19_a_reset_named_before_the_change_resets_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h20_an_application_command_named_before_the_change_reaches_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h21_an_emulator_control_named_before_the_change_drives_neither_number",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h22_a_request_that_waits_as_the_session_closes_is_served_on_the_number_before",
+]
+incident = ["#513"]
+
+# Workflow #513, a request is denied for another registration alone, never for the same device at another port (since 0.12.205; contracts/runtime-interface.md, "A request that comes meanwhile"), on a fake emulator whose status is scripted: a direct run named the instance on one port and waits just before the queue while a person's self-check reads the emulator at another port and binds the instance to it in place; let go on, the run is granted its lease, sends its input and ends a success, the instance on the new port. Red when a port bound anew gives the instance a registration of its own: the run is then refused runtime_instance_identity_mismatch, as would be every request under way while an emulator comes back at another port.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::renumber::renumber_h23_a_run_whose_emulator_answers_at_another_port_meanwhile_still_runs",
+]
+incident = ["#513"]
+
 # The device-link watch under a Windows adb (since 0.12.197; contracts/runtime-config.md, "The device_link section"; production, 2026-12-28: every handset unwatched from each start on): the 121 bytes a Windows adb 37.0.1 wrote for six devices, its serials replaced, whose length counts each newline once while each is written as a carriage return and a newline, decode into the six at device whole, cut anywhere and a byte at a time, alike between other frames, an empty one and one written with newlines alone; a carriage return without its newline and a length that counts the carriage returns are refused
 [[gate]]
 coverage = "Y"

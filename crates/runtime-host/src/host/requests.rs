@@ -464,6 +464,7 @@ impl HostShared {
                     request: validated,
                     request_id: request.request_id(),
                     instance_alias,
+                    named: None,
                     holder_id: *holder_id,
                     connection_id,
                     run_links: None,
@@ -1049,17 +1050,21 @@ impl HostShared {
                 holder_id,
                 hold_reason,
                 action,
-            } => self.realtime_control(
-                super::realtime::RealtimeRequest {
-                    original: request,
-                    request: validated,
-                    holder_id: *holder_id,
-                    connection_id,
-                },
-                instance_alias,
-                hold_reason,
-                action,
-            ),
+            } => {
+                let named = self.resolve_instance(instance_alias)?;
+                self.realtime_control(
+                    super::realtime::RealtimeRequest {
+                        original: request,
+                        request: validated,
+                        named: Some(&named),
+                        holder_id: *holder_id,
+                        connection_id,
+                    },
+                    instance_alias,
+                    hold_reason,
+                    action,
+                )
+            }
             // The console's live view, S0 (`runtime-client` 34; the coordinator's rulings of
             // 12-20) gave the four requests of a view their wire shapes; S2 (`live_view.rs`) serves
             // them: general reads, a view owned by the request's connection, which alone renews and

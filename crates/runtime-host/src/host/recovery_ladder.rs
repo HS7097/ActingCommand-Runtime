@@ -2307,7 +2307,9 @@ impl HostShared {
     /// own tagged `drill`. A plan drill acts on nothing and changes nothing the ladder keeps; a
     /// device drill climbs its rungs on the instance under the same key, admission and fences.
     /// Stuck recovery off for the instance, a suppressed admission or a refused claim refuses
-    /// the request after its `command.rejected`. A direct task run still starts no ladder.
+    /// the request after its `command.rejected`; since 0.12.205 the claim of an instance that got
+    /// another registration since the request named it is refused so
+    /// (`HostShared::check_registration`). A direct task run still starts no ladder.
     pub(super) fn drill_recovery_ladder(
         &self,
         original: &RuntimeRequest,
@@ -2425,7 +2427,7 @@ impl HostShared {
         let claim = pending.claim.clone();
         let claim_alias = pending.instance_alias.clone();
         let lease_ttl_ms = pending.claim_ttl_ms();
-        if let Err(failure) = self.request_host_claim_work(
+        if let Err(failure) = self.request_named_host_claim_work(
             HostClaim {
                 request: &claim,
                 instance_alias: &claim_alias,
@@ -2435,6 +2437,7 @@ impl HostShared {
                 priority: LeasePriority::High,
                 lease_ttl_ms,
             },
+            Some(&resolved),
             HostClaimWork::RecoveryLadder(Box::new(pending)),
         ) {
             if failure.poison_runtime || failure.error.is_fatal() {
@@ -5374,7 +5377,7 @@ impl HostShared {
                 key.token.holder_id(),
             )
             .map_err(RequestFailure::poison_without_terminal)?;
-        match self.request_host_claim(HostClaim {
+        let continuation = HostClaim {
             request: &request,
             instance_alias: &pending.instance_alias,
             holder_id: key.token.holder_id(),
@@ -5382,7 +5385,8 @@ impl HostShared {
             kind: ClaimKind::LadderContinuation,
             priority: LeasePriority::High,
             lease_ttl_ms: pending.claim_ttl_ms(),
-        })? {
+        };
+        match self.request_host_claim(continuation, None)? {
             HostClaimAdmission::Queued { grant, .. } => Ok(LadderContinuation {
                 request_id: *request_id.transport(),
                 grant,

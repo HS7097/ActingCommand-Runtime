@@ -23,14 +23,42 @@
 //!   reaches the device; it opens again at that member's next turn, as in every group. A close that
 //!   leaves its resources unconfirmed refuses the join and fences that member, as any such close does:
 //!   the one thing a refused change may leave behind.
+//! - **The registration of before takes no request any more** ([`HostShared::seal_registrations`]), since
+//!   0.12.205 of every change that gives an instance another registration: a phone bound anew, a group
+//!   moved, an emulator renumbered, an emulator given up for a phone or back. While its session closes a
+//!   request can still join the device's queue, and one can have named the instance and not have reached
+//!   the queue yet: a direct run or a Lab operation reads its package between the two, a command writes its
+//!   record. So each brings the registration it named its instance by to the queue. The queue is looked at
+//!   once more after the close, under the lock every request takes as it queues or is granted there, and the
+//!   registration of before is sealed under that same lock: a person's or a client's request either waits
+//!   there already and refuses the change, to be served on the device it was asked for, or finds the
+//!   registration it named sealed and is denied (`HostShared::check_registration`). None is granted the
+//!   device of after on the word of the one before. A claim of the Runtime's own names none: one that
+//!   comes after the change goes to the device of after.
 
 use super::failure_scope::Contained;
 use super::instance_remove::not_quiet;
 use super::resource_close::RetainedClose;
 use super::switch::DeviceFront;
 use super::*;
+use crate::codes::InstanceChangeProblem;
 use crate::error::spelled;
 use actingcommand_execution_kernel::ExecutionKernelCode;
+
+/// What the last look before a seal asks beside a device nobody holds
+/// ([`HostShared::seal_registrations`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LastLook {
+    /// A binding a person confirmed: nothing at all waits for the device, no step of its phone is in hand,
+    /// and the members leave the phone's two machines with the seal.
+    Confirmed,
+    /// A phone given up for an emulator: its phone as [`Self::Confirmed`], its queue as
+    /// [`Self::Registration`].
+    LeavesPhone,
+    /// Every other change: nothing of the members waits but the routine entries the quiet of a change lets
+    /// wait (a ladder, a startup package). What becomes of a phone's machines is the change's own step.
+    Registration,
+}
 
 /// Whether `error` is met for want of its instance: the registered set, the backend table or the fact
 /// store holds it no more (the last is what a fact written late for it meets first). A step of a
@@ -184,6 +212,78 @@ impl HostShared {
         Ok(None)
     }
 
+    /// Module documentation ("The registration of before takes no request any more"): the last refusal of a
+    /// change of `alias` that gives `members`, applications of the device `device`, another registration,
+    /// and the seal of those they have, in one step under the device's queue-order lock. The caller holds
+    /// the device's admission guard and closed the members' sessions before: the close's lease is released
+    /// under that lock, so it is never taken here while a close is waited for. `Some`: the refusal
+    /// (`instance_not_quiet`), nothing sealed and every registration as it was. `None`: the members are
+    /// sealed together, or with `dry_run` could be, and the caller refuses nothing after it.
+    pub(super) fn seal_registrations(
+        &self,
+        device: InstanceId,
+        alias: &str,
+        members: &[InstanceId],
+        look: LastLook,
+        dry_run: bool,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let at = HostLocation::ApplyInstanceChange;
+        #[cfg(test)]
+        self.run_membership_hook_for_test(MembershipPoint::SessionClosed)?;
+        let pins = {
+            let registered = lock(&self.registered_instances, at)?;
+            members
+                .iter()
+                .map(|id| {
+                    registered
+                        .get(id)
+                        .map(|entry| Arc::clone(&entry.window_registration))
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let Some(pins) = pins else {
+            return Ok(Some(InstanceChangeRefusal::new(
+                InstanceChangeProblem::ChecksDisagree,
+            )));
+        };
+        let order_lock = self.queue_order_lock(device)?;
+        let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        {
+            let scheduler = lock(&self.scheduler, at)?;
+            let waited_for = match look {
+                LastLook::Confirmed => scheduler.queued_count(device) != 0,
+                LastLook::LeavesPhone | LastLook::Registration => {
+                    !members.iter().all(|id| scheduler.instance_is_quiet(*id))
+                }
+            };
+            if waited_for || scheduler.active_lease(device).is_some() {
+                return Ok(Some(not_quiet(alias)));
+            }
+        }
+        if pins.iter().any(|pin| pin.get().is_some())
+            || self.pending_phone_control(device)?
+            || (look != LastLook::Registration
+                && !self.phone_members_free_to_leave(members, !dry_run)?)
+        {
+            return Ok(Some(not_quiet(alias)));
+        }
+        if !dry_run {
+            // Window checks take the registry lock; requests take admission or queue order.
+            // Membership cannot change while this request holds the instance change gate.
+            let _registered = lock(&self.registered_instances, at)?;
+            for pin in pins {
+                pin.set(()).map_err(|_| {
+                    RuntimeHostError::fatal(
+                        HostCode::RuntimeInstanceIdentityMismatch,
+                        at,
+                        RuntimeErrorCode::RuntimeHalted,
+                    )
+                })?;
+            }
+        }
+        Ok(None)
+    }
+
     /// The registered members of `instance_id`'s device, itself among them, each with its alias, in id
     /// order.
     pub(super) fn members_on_device(
@@ -257,6 +357,12 @@ pub(crate) enum MembershipPoint {
     /// A lease's end asks whether its session is kept (`HostShared::keeps_device_session`), about to
     /// resolve a registered instance.
     SessionKeptAsked,
+    /// A person's or a client's request named its instance and made ready what it does, before it meets the
+    /// device's admission guard or its queue.
+    LeaseAsked,
+    /// The sessions of a change that gives its instances other registrations are closed, before the last
+    /// look at the device's queue.
+    SessionClosed,
 }
 
 /// Tests only: the hook armed for each point.

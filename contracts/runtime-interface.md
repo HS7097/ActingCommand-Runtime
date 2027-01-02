@@ -1477,7 +1477,9 @@ handset whose one member is `device_binding`. The apply leaves what a start of t
   configuration facts are recorded; its backend entry is replaced whole. The facts of the phone before
   (`device.link`, its screen, battery and thermal state, what was in front, the self-check) are dropped, as
   are the waits, counts and recoveries kept in memory of it, those of its tasks whose runs kept failing
-  among them. What is open on the phone before stays open: only the session is closed. An Android handset
+  among them. A startup package of it that waits goes with it to the new phone, as a start would queue it
+  again: no pause is asked for, so under none it runs there by itself once its turn comes. What is open on
+  the phone before stays open: only the session is closed. An Android handset
   leaves the device-link watch and the device-state sampler and, bound, joins both again: a watch that
   lists it replaces the running one, and the last one bound to none ends it. Its availability is
   `device_link:unbound`, or `backend_selfcheck:unchecked` until the self-check its link's restore makes
@@ -1607,7 +1609,13 @@ emulator the file names, for one renumbered in the vendor's tool; the emulator m
 follows the file alone: an emulator that got another number with the file unchanged, one an entry names by
 its name too, is not followed; what is under its old number then holds the instance
 ([provider-startup.md](provider-startup.md), "The emulator under a number"), which this change ends. Two
-emulators that exchanged their numbers are two entries changed (`not_single_instance`). An apply completes an entry bound by discovery as a start does,
+emulators that exchanged their numbers are two entries changed (`not_single_instance`); without a restart
+they are followed by one change at a time through a third number that no entry names: the first entry to
+it, the second to the number the first left, the first to the one the second left, both paused until the
+last is made. The vendor's tool must report an emulator under the number of each step, so the third is the
+number of a spare emulator that really is there, running or stopped, not one nobody has; with no spare,
+make one in the vendor's tool first or restart. An apply completes an entry bound by discovery as a start
+does,
 from one discovery of the Runtime's own (a dry run looks for nothing): a number or a name it does not
 find, a name several emulators have and a tool that does not answer are `discovery_failed`
 (`instance_discovery_no_match`, `instance_discovery_ambiguous`, `instance_discovery_unavailable` the
@@ -1681,6 +1689,24 @@ The apply leaves what a start of the two files would:
 - **Asleep.** One whose emulator the idle action had stopped still sleeps, and wakes on a phone by its startup
   package alone ([runtime-config.md](runtime-config.md), "What wakes an idle instance"). The emulator left is
   neither started nor stopped.
+
+**A request that comes meanwhile** (since 0.12.205; of a handset bound anew, of a changed emulator and of an
+emulator and a phone; no code is new). The close of the session takes time, and a request may join the
+device's queue in it. What waits is looked at once more after the close, the last question before anything
+is recorded. A person's or a client's request that waits by then refuses the change `instance_not_quiet`,
+and so does an entry of the Runtime's own that is neither a ladder nor a startup package: a self-check it
+queued (a fence's recheck, a probe of an unavailable instance, a link's restore) or an automatic start.
+Then the session is closed, everything else is as it was, and what waited is served on the device it was
+asked for; ask for the change again after it. With none waiting, no request is taken any more on the word
+of the registration before: one that had named the instance before the change and reaches the queue after
+that look, a direct run or a Lab operation that was reading its package meanwhile and a drill of the
+recovery ladder among them, is Denied `runtime_instance_identity_mismatch` (`runtime_busy`; a Lab operation
+says it as the failure of its stage `lease`, a switch of backends as the cause of its refusal), or, where
+the emulator of after is not running, `instance_not_running` for a direct run, a reset, a command of the
+application and a lease asked of the queue, which are asked that first. Nothing of it is sent to either
+device, and asked again it goes to the device of after. The same emulator bound at another port is no such
+change and denies nothing. The routine entries the quiet lets wait keep or lose their place as the change
+says.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

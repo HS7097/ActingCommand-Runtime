@@ -28,7 +28,11 @@
 //!   the display hold across replacement so neither an opening nor a retry can switch phones.
 //! - **The session** it keeps is closed under the guard, on a dedicated lease, as a changed application's
 //!   is (`HostShared::close_before_application`). A close lease refused, and a close that leaves its
-//!   resources unconfirmed, which fences the handset as the current rules say, refuse the change.
+//!   resources unconfirmed, which fences the handset as the current rules say, refuse the change. Since
+//!   0.12.205 what waits for the phone is looked at once more after the close, and the registration of the
+//!   phone before sealed with that look (`HostShared::seal_registrations`): a request that joined the queue
+//!   meanwhile refuses the change and is served on the phone before, its session opened again; one that
+//!   comes later on the word of the registration before is denied and never reaches the phone it has now.
 //! - **The records**: its `runtime.instance_bound`, then the configuration facts, as a start of the files
 //!   writes them. No record kind is new. From the first record on a failure is the Runtime's own (fatal):
 //!   it stops, and its next start reads the same two files, which were in place before the apply was
@@ -55,6 +59,7 @@
 mod group;
 mod guarded;
 
+use super::device_membership::LastLook;
 use super::display_stream::DisplayHold;
 use super::instance_change::{CheckedCandidate, instance_change};
 use super::instance_edit::EDIT_ADMISSION_WAIT;
@@ -209,10 +214,20 @@ impl HostShared {
                     return Err(refuse(refused));
                 }
             };
-        if let Some(expected) = expected
-            && let Some(refused) =
+        // The last look: what does not refuse here has the registration of the phone before sealed.
+        let waiting = match expected {
+            Some(expected) => {
                 self.finish_binding_checks(&plan, expected, links.is_none(), &admission)?
-        {
+            }
+            None => self.seal_registrations(
+                self.device_key(plan.instance_id),
+                &plan.alias,
+                &[plan.instance_id],
+                LastLook::Registration,
+                false,
+            )?,
+        };
+        if let Some(refused) = waiting {
             drop(config_gate);
             drop(admission);
             return Err(refuse(refused));

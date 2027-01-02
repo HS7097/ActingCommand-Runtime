@@ -35,6 +35,11 @@ pub(super) struct RuntimeLeaseAcquisition<'request, 'payload> {
     pub(super) request: &'request ValidatedRuntimeRequest<'payload>,
     pub(super) request_id: RequestId,
     pub(super) instance_alias: &'request str,
+    /// Since 0.12.205: the registration a client's request named its instance by as it began, when it
+    /// did something else (read a package) before it asks for the lease. `None`: it names the
+    /// instance only as it asks, or the Runtime asks on its own, for the device the instance has now
+    /// (`HostShared::check_registration`).
+    pub(super) named: Option<&'request RegisteredInstance>,
     pub(super) holder_id: actingcommand_contract::HolderId,
     pub(super) connection_id: ConnectionId,
     pub(super) run_links: Option<RuntimeRunLinks>,
@@ -204,6 +209,8 @@ impl HostShared {
         window: Option<&live_control::Control>,
     ) -> Result<OperationSuccess, RequestFailure> {
         let initial = self.resolve_instance(instance_alias)?;
+        #[cfg(test)]
+        self.run_membership_hook_for_test(super::device_membership::MembershipPoint::LeaseAsked)?;
         let instance_id = initial.instance_id();
         let instance_guard = self.instance_guard(instance_id)?;
         let admission = self.try_lock_admission(&instance_guard, instance_id)?;
@@ -239,7 +246,7 @@ impl HostShared {
         let gate = |member: InstanceId| gates.gate_of(member);
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
-        self.check_phone_registration(request, &initial)?;
+        self.check_registration(request, None, &initial)?;
         let outcome = {
             let mut scheduler = lock(&self.scheduler, ContractLocation::QueueLease)?;
             let now = self.monotonic_ms()?;
@@ -1250,6 +1257,8 @@ impl HostShared {
         &self,
         acquisition: RuntimeLeaseAcquisition<'_, '_>,
     ) -> Result<OperationSuccess, RequestFailure> {
+        #[cfg(test)]
+        self.run_membership_hook_for_test(super::device_membership::MembershipPoint::LeaseAsked)?;
         let initial = self.resolve_instance(acquisition.instance_alias)?;
         let instance_id = initial.instance_id();
         let instance_guard = self.instance_guard(instance_id)?;
@@ -1292,13 +1301,14 @@ impl HostShared {
             request,
             request_id,
             instance_alias,
+            named,
             holder_id,
             connection_id,
             run_links,
             lease_ttl_ms,
             kind,
         } = acquisition;
-        self.check_phone_registration(request, initial)?;
+        self.check_registration(request, named, initial)?;
         let instance_id = initial.instance_id();
         let resolved = self.resolve_instance(instance_alias)?;
         if resolved.instance_id() != instance_id {
@@ -3632,22 +3642,30 @@ impl HostShared {
         )
     }
 
-    /// A request can resolve before a phone changes and reach admission or queue order
-    /// afterwards. Its original pin, not another resolution of the alias, decides then.
-    fn check_phone_registration(
+    /// A request can resolve before its instance is given another device and reach admission or
+    /// queue order afterwards. Its original pin, not another resolution of the alias, decides then
+    /// (`HostShared::seal_registrations`): the one of `named`, the registration it named its instance
+    /// by as it began, when it did something else before it asks; else the one of `current`, which it
+    /// resolved as it asks. Sealed, or no longer the instance's (removed and added again meanwhile),
+    /// it is denied, with nothing queued or granted.
+    fn check_registration(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
-        initial: &RegisteredInstance,
+        named: Option<&RegisteredInstance>,
+        current: &RegisteredInstance,
     ) -> Result<(), RequestFailure> {
-        if initial.window_registration.get().is_none() {
+        let named = named.unwrap_or(current);
+        if named.window_registration.get().is_none()
+            && Arc::ptr_eq(&named.window_registration, &current.window_registration)
+        {
             return Ok(());
         }
-        self.append_lease_requested(request, initial)?;
+        self.append_lease_requested(request, named)?;
         Err(self.scheduler_denied_error(
             request,
-            Some(initial.instance_id()),
+            Some(named.instance_id()),
             None,
-            initial.audit_endpoint(),
+            named.audit_endpoint(),
             RuntimeHostError::request(
                 HostCode::RuntimeInstanceIdentityMismatch,
                 HostLocation::SchedulerAdmission,
@@ -4320,10 +4338,13 @@ impl HostShared {
     /// `lease.requested` + `scheduler.queued` and its context, all under the queue-order lock.
     /// The grant then reaches the claimant through the returned slot. A business claim that
     /// capacity refuses now is queued, and the pump grants it once capacity recovers (review
-    /// L5).
+    /// L5). Since 0.12.205 `named` is the registration the request behind the claim named its
+    /// instance by as it began; `None` for a claim of the Runtime's own, which goes to the device the
+    /// instance has now (`HostShared::check_registration`).
     pub(super) fn request_host_claim(
         &self,
         claim: HostClaim<'_>,
+        named: Option<&RegisteredInstance>,
     ) -> Result<HostClaimAdmission, RequestFailure> {
         let validated = claim.request.validate().map_err(|_| {
             RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
@@ -4417,7 +4438,7 @@ impl HostShared {
         let gate = |member: InstanceId| gates.gate_of(member);
         let order_lock = self.queue_order_lock(instance_id)?;
         let order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
-        self.check_phone_registration(&validated, &resolved)?;
+        self.check_registration(&validated, named, &resolved)?;
         if admission.is_some() && capacity_free && !awaits_release {
             let preparation = lock(&self.scheduler, HostLocation::PrepareHostClaim)?
                 .prepare_claim_acquire(request, gate, self.monotonic_ms()?);
@@ -4490,14 +4511,20 @@ impl HostShared {
     /// Denied `lease_queue_expired` with the tokens `timeout_ms=<cap>`,
     /// `holder_kind=<the holder's kind>` when the instance has a holder, and
     /// `queue_position=<the entry's position>`. When that removal finds the entry already
-    /// granted, the grant won and its token is returned: each request ends exactly once.
+    /// granted, the grant won and its token is returned: each request ends exactly once. Since
+    /// 0.12.205 the request says by which registration it named its instance as it began (`named`),
+    /// since it may have read a package or written a record before it asks: the device another
+    /// registration has by now is not the one it was asked for (`HostShared::check_registration`).
     pub(super) fn await_operator_claim(
         &self,
         claim: HostClaim<'_>,
+        named: &RegisteredInstance,
         cap_ms: u64,
     ) -> Result<LeaseToken, RequestFailure> {
+        #[cfg(test)]
+        self.run_membership_hook_for_test(super::device_membership::MembershipPoint::LeaseAsked)?;
         let connection_id = claim.connection_id;
-        let (status, grant) = match self.request_host_claim(claim)? {
+        let (status, grant) = match self.request_host_claim(claim, Some(named))? {
             HostClaimAdmission::Granted(token) => return Ok(token),
             HostClaimAdmission::Queued { status, grant } => (status, grant),
         };
