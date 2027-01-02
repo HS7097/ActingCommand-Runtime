@@ -1340,8 +1340,8 @@ hand. The [summary](README.md) says what each column means. 1349 codes.
 | `stuck_recovery_instance_unknown` | error | none | 0.12.0 | active | settled | written | Startup stopped because a stuck-recovery setting named an unregistered instance. |
 | `suspended_frame_missing` | info | none | 0.12.0 | active | settled | written | The suspension report could not compare two runs because at least one lacked a recorded error frame reference. |
 | `suspended_frame_unreadable` | warning | none | 0.12.0 | active | settled | written | The suspension report found both frame references but could not read and verify at least one artifact. |
-| `suspended_ledger_incomplete` | error | none | 0.12.0 | active | settled | written | The read-only suspension report (actingd suspended) could not read the state root's ledger to its end and gave no report. |
-| `suspended_ledger_unavailable` | error | none | 0.12.0 | active | settled | written | The suspension reporter could not access the state directory or read the ledger evidence it needed. |
+| `suspended_ledger_incomplete` | error | none | 0.12.0 | retired | pending | written | Retired in 0.12.205. |
+| `suspended_ledger_unavailable` | error | none | 0.12.0 | active | pending | written | The suspension reporter could not access the state directory or read the ledger evidence it needed. |
 | `synthetic_request_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected an internal request for lease event links or a recovery observation. |
 | `system_clock_overflow` | error | none | 0.12.0 | active | settled | written | A system or capture timestamp exceeded the unsigned 64-bit Unix millisecond range. |
 | `task_held` | warning | none | 0.12.56 | active | settled | written | A task and instance stayed behind a reportable gate for at least the configured hold interval. |

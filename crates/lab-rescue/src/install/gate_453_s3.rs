@@ -46,9 +46,9 @@
 //   step; `op resume` under an owner lock held is `owner_lock_held`, with an actingd under the root
 //   `runtime_running`, each with the root and the journal as they were; once stopped it is done;
 // - `s3_fix1_undo_of_a_cold_commit_applies_the_stopped_rule_and_restores_a_half_done_swap`: a cold
-//   add stopped between the swap's two renames (no live configuration); `undo` under an owner lock
-//   held and with an actingd under the root refuses the same way, nothing moved; once stopped it
-//   puts the kept file back byte for byte and sets the candidate aside, no part left;
+//   add stopped between the swap's two renames (the live configuration and its copy); `undo` under
+//   an owner lock held and with an actingd under the root refuses the same way, nothing moved; once
+//   stopped it leaves the file of before byte for byte and sets the candidate aside, no part left;
 // - `s3_fix1_an_added_pause_on_an_entry_without_the_member_still_fails_the_row`: the start after a
 //   cold add whose entry no longer declares `start_paused` (a person took the member out) holds the
 //   new instance with `instance.added`: the row `pauses` fails, names no `start_paused`, and the
@@ -767,9 +767,8 @@ fn s3_fix1_config_restore_with_no_runtime_applies_the_stopped_rule_then_swaps() 
 }
 
 // Build point 2 and the work order's crash test: a crash after each of the operation's two steps.
-// (A crash between the two renames of the swap leaves no live configuration, which `resume` cannot
-// load, a known limit of every `config_replace`; `undo` puts it back:
-// `s3_fix1_undo_of_a_cold_commit_applies_the_stopped_rule_and_restores_a_half_done_swap`.)
+// (Since 0.12.205 a crash between the two renames of the swap leaves the live configuration too:
+// `gate_453_midway` stops at every one.)
 #[test]
 fn s3_a_crash_after_each_step_resumes_to_the_same_tree() {
     let temp = TempDir::new().expect("tempdir");
@@ -1170,7 +1169,8 @@ fn s3_fix1_resume_of_a_cold_commit_applies_the_stopped_rule() {
 }
 
 // Fix 1 (the coordinator's answer 3): the undo of a cold commit applies the stopped rule first, and
-// puts back a swap stopped between its two renames, which left no live configuration.
+// takes back a swap stopped between its two renames, which (since 0.12.205) leaves the live
+// configuration as it was. The stop that leaves none is `gate_453_midway`'s.
 #[test]
 fn s3_fix1_undo_of_a_cold_commit_applies_the_stopped_rule_and_restores_a_half_done_swap() {
     let temp = TempDir::new().expect("tempdir");
@@ -1184,7 +1184,15 @@ fn s3_fix1_undo_of_a_cold_commit_applies_the_stopped_rule_and_restores_a_half_do
     } = interrupted_cold_add(temp.path(), "undo", &host, |host| {
         host.crash_between_renames.set(Some(2));
     });
-    assert!(!root.join("actingd.config.json").exists());
+    // Since 0.12.205 the live file is still there, its copy kept beside it.
+    let config = root.join("actingd.config.json");
+    let ms = operation_id.strip_prefix("op-").expect("the milliseconds");
+    for path in [
+        config.clone(),
+        config.with_file_name(format!("actingd.config.json.prev-{ms}")),
+    ] {
+        assert_eq!(fs::read(&path).expect("the configuration"), old);
+    }
     let halfway = tree(&root);
     let undo = json!({"op": operation_id});
 
@@ -1201,7 +1209,7 @@ fn s3_fix1_undo_of_a_cold_commit_applies_the_stopped_rule_and_restores_a_half_do
     assert_eq!(tree(&root), halfway, "runtime_running");
     host.processes.replace(Vec::new());
 
-    // Stopped: the kept file back in place byte for byte, the candidate set aside, no part.
+    // Stopped: the file of before in place byte for byte, the candidate set aside, no part.
     let (undone, exit) = rescue_at(&host, &located, "undo", undo);
     assert_eq!(exit, 0, "{undone}");
     assert_eq!(top_code(&undone), "install_command_done", "{undone}");

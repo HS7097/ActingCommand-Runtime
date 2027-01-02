@@ -738,11 +738,18 @@ pub(crate) fn locate_error_frame<E>(
         frame_id: Some(frame_id),
         ..EventQuery::default()
     })?;
-    Ok(verified
+    Ok(verified_capture_frame(&verified))
+}
+
+/// The capture frame artifact the `artifact.verified` records `verified` of one frame hold, if any.
+pub(crate) fn verified_capture_frame(
+    verified: &[PersistedEvent],
+) -> Option<LedgerArtifactReference> {
+    verified
         .iter()
         .flat_map(|event| event.artifacts().iter())
         .find(|artifact| artifact.kind() == ArtifactKind::CaptureFrame)
-        .cloned())
+        .cloned()
 }
 
 /// The canonical text of a typed identifier, as its records serialize it.

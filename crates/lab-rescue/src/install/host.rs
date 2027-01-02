@@ -189,8 +189,9 @@ pub(crate) trait Host {
         Ok(())
     }
     /// Called between the two renames of the swap step `step` of `operation_id` (the live file
-    /// renamed aside, the part not yet in its place). Production never fails here; a test
-    /// returns the failure of a crash at that point.
+    /// renamed aside, or, since 0.12.205, of a file that stays in its place, its copy kept; the part
+    /// not yet in its place). Production never fails here; a test returns the failure of a crash at
+    /// that point.
     fn between_renames(&self, _operation_id: &str, _step: usize) -> Result<(), Outcome> {
         Ok(())
     }

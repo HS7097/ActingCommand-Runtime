@@ -78,6 +78,9 @@ pub(crate) mod place;
 pub(crate) mod plan;
 pub(crate) mod postcheck;
 pub(crate) mod programs;
+// Since 0.12.205: the way on from an operation that stopped while the configuration or a build
+// manifest was not at its path, and what `op status` says of an unfinished operation.
+pub(crate) mod recover;
 pub(crate) mod release;
 // Workflow #429 RB-1: the plan's check that the target names every subsystem the schedules a start
 // of it would read require.
@@ -136,6 +139,10 @@ mod gate_453_s3;
 // device` with the private binding file put in place beside the configuration.
 #[cfg(test)]
 mod gate_479_inst_h;
+// Test-only: Workflow #453 P3, the startup and recognition packages `instance add` without `--like`
+// takes from the game's bundle: the asked server's own, and what the answer says of one undeclared.
+#[cfg(test)]
+mod gate_453_p3;
 // Test-only: Workflow #434 LAB-5G6, the register's named test of a running MCP server under a
 // deploy.
 #[cfg(test)]
@@ -266,6 +273,10 @@ mod gate_mcp_optional;
 // Test-only: Workflow #453 S9, the rescue row `vision place` on the fake host's actingd.
 #[cfg(test)]
 mod gate_453_s9;
+// Test-only: since 0.12.205, `vision place --provider` on a root whose configuration has no `vision`
+// section: the files and the section in one operation, all of it or none.
+#[cfg(test)]
+mod gate_453_p2;
 // Test-only: Workflow #463 S3-1, the packages the plan of `place` says enter or leave scheduling.
 #[cfg(test)]
 mod gate_463_s31;
@@ -404,6 +415,11 @@ mod gate_retire_ab_slots;
 // fails for one the command left so or did not mend, and every answer names it.
 #[cfg(test)]
 mod gate_unresolved_emulator;
+// Test-only: since 0.12.205, an update, a configuration's replacement, an undo and an automatic
+// rollback stopped before and after every rename of the configuration and the build manifests: the
+// root found from the program's place, the status, `op resume` and `undo`.
+#[cfg(test)]
+mod gate_453_midway;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.
@@ -413,12 +429,13 @@ use crate::cli_line::{self, Exit};
 use crate::codes::{
     ActingctlCode, ArgumentProblem, InstallCaveat, InstallLocation, InstallRefusal,
 };
-use actingcommand_contract::outcome::{Category, CauseRelation, Outcome};
+use actingcommand_contract::outcome::{Category, CauseRelation, Detail, Outcome};
 use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_watchdog::install_state::owes_only_its_end;
 use journal::Operation;
 use plan::PlanKind;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use state::{CurrentState, OperationKind, Paths};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -725,6 +742,8 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         CurrentState::None => return Err(unusable("--operation")),
     }
     let operation = Operation::load(host, &paths, operation_id, InstallLocation::Resume)?;
+    // Since 0.12.205: a file that stays in its place, away since the stop, is put back first.
+    recover::settle(&operation, InstallLocation::Resume)?;
     if instance_binding::is_binding(operation.journal()) {
         return instance_binding::recover(operation, None)
             .map(|answer| resumed(operation_id, answer));
@@ -770,6 +789,43 @@ fn resume(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome> {
         OperationKind::RunnerHostPlace => runner_host::resume(operation)?,
     };
     Ok(resumed(operation_id, answer))
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "Settling a change whose Runtime is gone"): what the
+/// start `command` does first with an unfinished conditional binding or hot-only change whose success
+/// is recorded: ends it as `op resume` does, which sends nothing and moves no file, and answers what it
+/// ended (`operation_id`, `applied`, `settled_by`, `outcome`; `applied` is null of one another change
+/// overtook). Only with no Runtime running, as the start itself. `None` for every other root: whatever
+/// else is unfinished stays for [`journal::refuse_unfinished`], and one that could not be ended is its
+/// refusal with what stood in the way.
+pub(crate) fn settle_answered(
+    host: &dyn Host,
+    paths: &Paths,
+    command: InstallLocation,
+) -> Result<Option<Value>, Outcome> {
+    let Some(Some(operation_id)) = unfinished_operation(&paths.root) else {
+        return Ok(None);
+    };
+    if !owes_only_its_end(&paths.root, &operation_id) {
+        return Ok(None);
+    }
+    let loaded = plan::load(paths, command)?;
+    launch::refuse_running(host, paths, &loaded.state_root, command)?;
+    let operation = Operation::load(host, paths, &operation_id, InstallLocation::Resume)?;
+    let answer = if instance_binding::is_binding(operation.journal()) {
+        instance_binding::recover(operation, None)?
+    } else {
+        instance_hot::recover(operation, None)?
+    };
+    journal::refuse_unfinished(command, paths)
+        .map_err(|refusal| refusal.joined(CauseRelation::CausedBy, answer.outcome.clone()))?;
+    let member = |name: &str| answer.members.get(name).cloned().unwrap_or(Value::Null);
+    Ok(Some(json!({
+        "operation_id": operation_id,
+        "applied": member("applied"),
+        "settled_by": member(instance_binding::SettledBy::MEMBER),
+        "outcome": answer.outcome.envelope(Detail::Codes),
+    })))
 }
 
 /// `install_command_done` of `install resume` over the resumed operation's own answer: its

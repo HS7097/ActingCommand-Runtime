@@ -802,7 +802,7 @@ fn archive_records(
 /// One short read transaction on the snapshot's connection, its statements under `work`'s
 /// statement bound: a statement the bound interrupts is `ledger_read_budget_exceeded` of
 /// `read.0`, and every `ledger_read_budget_exceeded` names its phase `read.1`.
-fn in_read<T>(
+pub(super) fn in_read<T>(
     connection: &mut Connection,
     work: &ReadWork,
     scope: (Location, &str),
@@ -880,7 +880,7 @@ fn read_transaction<T>(
 /// A read's work budget that is spent once `deadline` has passed (`crate::read_deadline_passed`,
 /// which a test's `LedgerReadClock` drives), looked at between statements, every
 /// `READ_BUDGET_CHECK_ROWS` rows and every `check_vm_steps` SQLite steps inside a statement.
-fn deadline_work(deadline: Instant, check_vm_steps: u32) -> ReadWork {
+pub(super) fn deadline_work(deadline: Instant, check_vm_steps: u32) -> ReadWork {
     let clock: LedgerMonotonicClock = Arc::new(move || {
         if crate::read_deadline_passed(deadline) {
             u64::MAX

@@ -906,11 +906,24 @@ tests = [
 ]
 incident = ["#411 RL-1c"]
 
-# ROUT-L RL-1c follow-up (#411 6444982862 L1; 0.12 wave 1 slice W1-9, fix round 1, review rd-1028/review-w1-9.md L1): a range read under a deadline (GlobalLedger::open_range_within) on a formal root, its range several chunks below the head: at every count of looks of the fake read clock below the whole read's, the read is ledger_read_budget_exceeded, not fatal, and keeps nothing; by the rows each stopped read had read, deadlines pass in the middle of its chunked rows, at the head row's statement after every chunk and its link rows, and after the head row was read (its authentication, its link and artifact rows)
+# ROUT-L RL-1c follow-up (#411 6444982862 L1; 0.12 wave 1 slice W1-9, fix round 1, review rd-1028/review-w1-9.md L1): the read of one run a report shows, under a deadline (since 0.12.205 LedgerReportReader::linked_records, until then GlobalLedger::open_range_within), on a formal root with another run's records in turn: at every count of looks of the fake read clock below the whole read's, the read answers that it was not read and keeps none of the run, and is no error; by the rows each stopped read had read, deadlines pass between the run's first record and its last; the whole read reads no record of the other run
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-ledger::lib::global::tests::gate_rl1c_follow::rl1c_follow_l1_a_range_read_stops_at_its_deadline_in_its_chunked_rows_and_at_its_head_row",
+    "actingcommand-ledger::lib::global::tests::gate_rl1c_follow::rl1c_follow_l1_a_runs_read_its_deadline_stops_anywhere_keeps_none_of_the_run",
+]
+incident = ["#411 RL-1c"]
+
+# A report's reads (since 0.12.205; contracts/ledger-store.md, "A report's reads"; LedgerReportReader, actingd suspended): every statement is driven by an index with a key or a sequence bound and none sorts what it selects (a); wherever the deadline passes, in the middle of a statement too, the next look stops the read, whole pages read before it stay and the read says it is not whole, and an opening it stops answers no reader and no error (b); four times the earlier runs of the same 288 pairs (dispatch intents, admissions, terminals, execution records, value records and planning signals) and four times the capture records after them cost the reads of a report at most half as many SQLite steps again, and the same rows (c); a reader stays at the head it pinned while the writer commits (d); a task's dispatches come from the run index, newest first, and say when it does not hold the whole history (e); an index that ends before the asked bound answers no dispatch, and one reset after the opening is not taken for a whole one (f)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_a_every_statement_is_an_index_read_without_a_sort",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_b_a_deadline_inside_a_statement_keeps_the_pages_before_it",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_c_the_steps_do_not_follow_the_history",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_d_a_reader_stays_at_the_head_it_pinned",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_e_a_tasks_dispatches_come_from_the_run_index_and_say_what_it_lacks",
+    "actingcommand-ledger::lib::global::sqlite::report_read::gate_report_read::report_read_f_an_index_that_ends_before_the_bound_answers_no_dispatch",
 ]
 incident = ["#411 RL-1c"]
 
@@ -1413,3 +1426,63 @@ tests = [
     "actingcommand-artifact-store::lib::kept::tests::a_size_that_cannot_be_read_costs_the_sum_one_file_and_the_walk_nothing",
 ]
 incident = ["#285"]
+
+# The ledger stress tool (Workflow #285; tools/ledger-stress) never runs on a state root a Runtime uses: a directory shaped like a production one, given to both commands that open a ledger, is refused with every name, byte and time of change in it and beside it as it was and no output directory made, when nobody marked it (also with a running owner in it; with an installation record too the refusal names that alone and not the marker's text), when its marker names another directory, when its marker is not the two lines, when its owner journal is locked, names a running process or cannot be read, when an installation record, one a hand-over kept, an `install` folder or an installation root above it is there, when its database, key or writer lock is missing, when its database, log, shared memory file, key, writer lock or owner journal is a hard link of another directory's file, which is as it was too, when its `ledger` folder is a junction, and when the output directory lies inside it; an output directory that is or lies in another directory with a database, a key, an owner journal, a writer lock or an installation record, or in an installation root, is refused by `run`, `segment` and `summary` with nothing made in it, one that a junction leads into a folder of such a directory too, and one behind a folder of it that is a junction out of it; a copy whose marker is gone once the ledger's lock is held is refused, unchanged, as a refusal by its exit code; a marked copy without an owner, with a closed one or with one whose process is gone is found, unchanged too; the program ends a refusal with exit code 2
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::refusals::a_directory_nobody_marked_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marker_of_another_directory_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marker_that_does_not_say_it_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_with_a_live_owner_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_with_an_installation_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_directory_that_is_no_whole_copy_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_copy_with_a_hard_linked_file_is_refused_and_the_other_directory_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_copy_whose_ledger_folder_is_a_junction_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_copy_that_is_none_any_more_once_its_lock_is_held_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_in_any_state_root_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_a_junction_leads_into_or_out_of_a_state_root_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::an_output_directory_inside_the_copy_is_refused_untouched",
+    "actingcommand-ledger-stress::gate::refusals::a_marked_copy_is_found_without_a_change_to_it",
+    "actingcommand-ledger-stress::gate::refusals::the_program_ends_a_refusal_with_its_own_exit_code",
+]
+incident = []
+
+# The ledger stress tool is in no release and no installation (Workflow #285): the release build names it once, to leave it out, and release.yml, the files shipped as they are and the installer's sources do not name it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::not_shipped::the_release_build_leaves_the_tool_out",
+    "actingcommand-ledger-stress::gate::not_shipped::no_shipped_file_and_no_installer_names_the_tool",
+]
+incident = []
+
+# The brakes of the ledger stress tool (Workflow #285), on the test's own clock and counters: with the available memory and the free disk at their lines a process goes on writing; with the memory one byte below at second 2 it sends nothing more, the record due then included, sees what it sent committed, closes its writer and ends with its writing time at 2 s; with the disk below from the start the next one opens no ledger and leaves the copy as it was; with enough left again the run goes on and becomes whole, and its page names both brakes as crossed all the same; the program below a brake ends with exit code 3, the copy as it was, and a command line that leaves a brake out is refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::brake::a_run_below_a_brake_stops_writing_ends_and_says_so",
+    "actingcommand-ledger-stress::gate::brake::the_program_below_a_brake_opens_no_ledger_and_ends_with_the_exit_code_of_a_crossed_limit",
+]
+incident = []
+
+# The ledger stress tool hands its writer what the Runtime hands its own (Workflow #285; `failure_plan` of tools/ledger-stress beside `ledger_failure_plan` of the host): the two functions read the same members of the `ledger_observer` section and set the same parts of the plan but for the build's commit, which the host alone sets, and without a setting the tool's section is that of a Runtime without a configuration file
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::same_plan::the_tool_hands_its_writer_the_values_the_runtime_hands_its_own",
+]
+incident = []
+
+# What the ledger stress tool measures (Workflow #285), on small ledgers: on a clock of the test's own one process sends exactly the records its rate and its fact store make due, sees them committed, has one line for every second, names the table the check reads while it is held in one and the writes go on, asks to be ended once at the kill point, and its page names ledger_events as read to its end; the program ends its own process at work and starts it cold on what that one left, every record the first saw committed is there for the second, the seconds and the curve go on, the same command again does nothing more and another load is refused; of each limit the page says within, crossed and where, or not measured, a run that stopped half way or missed a kill point is not within, and a line its process did not get to end is counted where its lines end and refused anywhere else
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger-stress::gate::walk::a_process_writes_at_its_rate_beside_the_check_with_a_line_a_second",
+    "actingcommand-ledger-stress::gate::restart::a_process_ended_at_work_is_followed_by_one_that_goes_on_where_it_was",
+    "actingcommand-ledger-stress::gate::summary::a_curve_at_every_limit_is_within",
+    "actingcommand-ledger-stress::gate::summary::each_limit_is_crossed_by_its_own_quantity_alone_and_says_where",
+    "actingcommand-ledger-stress::gate::summary::a_limit_nothing_was_measured_for_is_not_kept",
+    "actingcommand-ledger-stress::gate::summary::a_line_its_process_did_not_end_is_counted_and_any_other_is_refused",
+]
+incident = []

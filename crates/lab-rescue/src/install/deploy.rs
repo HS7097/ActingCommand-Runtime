@@ -97,6 +97,7 @@ use crate::codes::{
 use crate::watchdog::decide::CLOCK_SLACK_MS;
 use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_contract::outcome::{CauseRelation, Outcome, OutcomeEnvelope};
+use actingcommand_lab_ops::devices;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -108,6 +109,10 @@ const REPLACED_SHA256: &str = "replaced_sha256";
 /// LAB-DECOUPLE fix 1: the member of the answer of an update or a rollback that started the Runtime it
 /// closed again before it changed a file: what stayed ([`launch::BESIDE`] of its close).
 const BLOCKED_BY: &str = "blocked_by";
+/// Since 0.12.205: the member that names, by alias, the handsets of a configuration the private binding
+/// file binds no device to, absent when there are none: of an operation's answer ([`say_unbound`]) and
+/// of a commit's step `check_config` (`crate::rescue`).
+pub(crate) const UNBOUND_HANDSETS: &str = "unbound_handsets";
 
 /// How one INST-2 step ended.
 pub(crate) enum StepEnd {
@@ -117,7 +122,8 @@ pub(crate) enum StepEnd {
     Ends(Outcome, Map<String, Value>),
     /// Workflow #513 hot slice 5 fix round 1: the operation is not over, its two files left as another
     /// hand's change made them and not agreeing (`super::config_swap::stays_apart`): it stays for `op
-    /// resume`, `install_operation_interrupted` caused by this refusal, with these members.
+    /// resume`, `install_operation_interrupted` caused by this refusal, with these members. Since
+    /// 0.12.205 also a `vision place` whose configuration is another hand's (`super::vision`).
     Stays(Outcome, Map<String, Value>),
 }
 
@@ -283,6 +289,8 @@ pub(crate) fn step(
         StepKind::PackItem => super::place::item_step(operation, n, loaded, notes),
         // Workflow #453 S9: the rescue module's `vision place`.
         StepKind::VisionFile => super::vision::file_step(operation, n),
+        // Since 0.12.205: and the `vision` section it writes with `--provider`.
+        StepKind::VisionConfig => super::vision::config_step(operation, n, loaded),
         // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
         // Workflow #513 B1-3b: and of its `instance remove`, whose hand-back notes its failure.
         // Workflow #513 B1-4: and of a `config replace` that changes one instance's entry.
@@ -1163,6 +1171,54 @@ fn say_unresolved(
             .count(unresolved.len())
             .names(unresolved),
     );
+}
+
+/// Since 0.12.205 (`contracts/install-cli.md`, "A handset without a phone"): what the answer of
+/// `operation` says of the handsets the private binding file binds no device to, which check-config
+/// passes and the Runtime schedules nothing on: their aliases among the answer's `members`
+/// ([`UNBOUND_HANDSETS`]) and the caveat `handsets_unbound` in `notes`; nothing when there are none. Of a
+/// start, an update, a rollback and a whole file put in place ([`names_unbound`]). Read from the live
+/// files as they are now, so that a resumed operation says it too and a phone bound meanwhile is not
+/// named; files that cannot be read are noted, never taken for none.
+fn say_unbound(
+    operation: &Operation<'_>,
+    members: &mut Map<String, Value>,
+    notes: &mut Vec<Outcome>,
+) {
+    let journal = operation.journal();
+    if !names_unbound(journal) {
+        return;
+    }
+    match devices::unbound_handsets(&operation.paths().config(), None) {
+        Ok(unbound) if unbound.is_empty() => {}
+        Ok(unbound) => {
+            members.insert(UNBOUND_HANDSETS.to_owned(), json!(unbound));
+            notes.push(unbound_caveat(journal.kind.location(), &unbound));
+        }
+        Err(unread) => notes.push(unread),
+    }
+}
+
+/// Since 0.12.205: whether the answer of the operation `journal` names the handsets without a phone: a
+/// start's, an update's, a rollback's, and a `config_replace`'s whose file the caller gave whole (`config
+/// replace`, `config restore`). One that changes a single instance or an external runner says what it
+/// changed alone.
+fn names_unbound(journal: &journal::Journal) -> bool {
+    use super::config_swap::{ADDED_INPUT, DEVICE_INPUT, REMOVED_INPUT, RUNNER_INPUT};
+    match journal.kind {
+        OperationKind::Start | OperationKind::Update | OperationKind::Rollback => true,
+        OperationKind::ConfigReplace => [ADDED_INPUT, DEVICE_INPUT, REMOVED_INPUT, RUNNER_INPUT]
+            .iter()
+            .all(|input| journal.inputs.get(*input).is_none()),
+        _ => false,
+    }
+}
+
+/// Since 0.12.205: the caveat `handsets_unbound` of the command `operation`, naming `aliases`.
+pub(crate) fn unbound_caveat(operation: InstallLocation, aliases: &[String]) -> Outcome {
+    super::caveat(operation, InstallCaveat::HandsetsUnbound)
+        .count(aliases.len())
+        .names(aliases.to_vec())
 }
 
 fn post_check(
@@ -2408,6 +2464,15 @@ pub(crate) fn end(
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
     say_unresolved(operation.journal(), &mut members, &mut notes);
+    // Since 0.12.205: of an operation refused before it started a Runtime nothing runs on the file yet.
+    let started = operation
+        .journal()
+        .steps
+        .iter()
+        .any(|step| step.kind == StepKind::Start && step.state == StepState::Done);
+    if started {
+        say_unbound(&operation, &mut members, &mut notes);
+    }
     // The operation's id on the family's own refusal; a fatal cause that tops it (the
     // fatal-link rule) keeps its own values.
     let refusal = if refusal.is(crate::codes::ActingctlCode::InstallCommandRefused) {
@@ -2782,6 +2847,7 @@ pub(crate) fn finish(
     }
     super::instance_change::say_moved(&journal, &mut members);
     say_unresolved(&journal, &mut members, &mut notes);
+    say_unbound(&operation, &mut members, &mut notes);
     let outcome = plan::with_notes(outcome, &notes);
     operation.finish(&outcome)?;
     Ok(Answer {
@@ -3222,23 +3288,42 @@ pub(crate) static START_FLAGS: FlagLists = FlagLists {
     switches: &[],
 };
 
+/// The answer's member of a start with the change it ended first ([`super::settle_answered`]).
+const SETTLED_OPERATION: &str = "settled_operation";
+
 /// `install start --root <root> [--ack-guard <id>]...`. Workflow #434 LAB-3: the rescue module's
-/// `up` runs it with its face.
+/// `up` runs it with its face. Since 0.12.205 an unfinished change whose success is recorded is ended
+/// first and named in the answer, started or refused.
 pub(crate) fn start_command(
     words: &[&str],
     host: &dyn Host,
     face: super::Face,
 ) -> Result<Answer, Outcome> {
-    const START: InstallLocation = InstallLocation::Start;
     let flags = Flags::parse_by(words, &START_FLAGS)?;
     let paths = super::resolve_root(&flags)?;
     let acks = guards::parse_acks(&flags.list("--ack-guard"))?;
-    journal::refuse_unfinished(START, &paths)?;
-    let loaded = plan::load(&paths, START)?;
-    let _lock = WriterLock::take(&paths, loaded.settings.lock_wait_ms, START)?;
-    journal::refuse_unfinished(START, &paths)?;
-    let live = super::adopt::verify_live(START, &paths)?;
-    launch::refuse_running(host, &paths, &loaded.state_root, START)?;
+    let Some(settled) = super::settle_answered(host, &paths, InstallLocation::Start)? else {
+        return start_root(host, &paths, &acks, face);
+    };
+    start_root(host, &paths, &acks, face)
+        .unwrap_or_else(Answer::new)
+        .with(SETTLED_OPERATION, settled)
+}
+
+/// The start of `paths`'s Runtime with the acknowledged guards `acks`.
+fn start_root(
+    host: &dyn Host,
+    paths: &Paths,
+    acks: &[String],
+    face: super::Face,
+) -> Result<Answer, Outcome> {
+    const START: InstallLocation = InstallLocation::Start;
+    journal::refuse_unfinished(START, paths)?;
+    let loaded = plan::load(paths, START)?;
+    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, START)?;
+    journal::refuse_unfinished(START, paths)?;
+    let live = super::adopt::verify_live(START, paths)?;
+    launch::refuse_running(host, paths, &loaded.state_root, START)?;
     // The configuration passes the check-config of the build in `runtime\`.
     let checked = programs::check_config(
         host,
@@ -3258,11 +3343,11 @@ pub(crate) fn start_command(
             .commit_sha(live.commit.clone())
             .joined(CauseRelation::CausedBy, checked.received));
     }
-    let rows = vec![guards::adb(host, &paths, &loaded.config, &loaded.settings)];
-    if let Err(refusal) = guards::judge(face, START, &rows, &acks) {
+    let rows = vec![guards::adb(host, paths, &loaded.config, &loaded.settings)];
+    if let Err(refusal) = guards::judge(face, START, &rows, acks) {
         return Answer::new(refusal).with("guards", guards::values(&rows));
     }
-    let stopped = last_stop(host, &paths);
+    let stopped = last_stop(host, paths);
     let mut inputs = json!({
         "commit": live.commit,
         "s0_from": stopped.as_ref().map(|(id, _, _, _)| id),
@@ -3292,7 +3377,7 @@ pub(crate) fn start_command(
         },
     };
     let commit = live.commit.clone();
-    let mut operation = Operation::open(host, &paths, opening, |_| {
+    let mut operation = Operation::open(host, paths, opening, |_| {
         vec![
             (
                 StepKind::Start,
@@ -3307,7 +3392,7 @@ pub(crate) fn start_command(
         ]
     })?;
     operation
-        .record_guards(guards::values(&rows), &acks)
+        .record_guards(guards::values(&rows), acks)
         .map_err(|cause| operation.interrupted(cause))?;
     update::run(operation, &loaded, update::Entered::Continued)
 }

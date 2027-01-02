@@ -418,11 +418,12 @@ mod standard_pack_schedule;
 pub use standard_pack_schedule::{
     ConfiguredStandardPackSchedule, RootGoalTables, RootGoals, RootUnread, StandardPackGoalRoot,
     StandardPackGoalRoots, StandardPackSchedulePreview, compose_configured_standard_packs,
-    preview_standard_pack_schedule,
+    preview_standard_pack_schedule, standard_pack_schedule_in_use,
 };
 #[cfg(test)]
 pub(crate) use standard_pack_schedule::{
-    DECLARATION_METADATA_FAILS_FOR_TEST, REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
+    DECLARATION_METADATA_FAILS_FOR_TEST, DECLARATIONS_READ_FOR_TEST,
+    REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
 };
 // Workflow #526 standby: an idle instance's standby package, judged as it is named and before each
 // run of it.
@@ -10499,7 +10500,8 @@ pub(crate) fn table_check_limits(
 /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1-§9.3, §15): the writer's failure
 /// plan from the `ledger_observer` section in effect: its write policy, its dump file in the
 /// state root and in `%LOCALAPPDATA%\ActingCommand\ledger-dumps` when the variable is set, and
-/// the sink that stops the Runtime.
+/// the sink that stops the Runtime. Workflow #285: `failure_plan` of `tools/ledger-stress` hands
+/// its writer the same values; change it with this one (its gate `same_plan` compares the two).
 fn ledger_failure_plan(
     config: &RuntimeHostConfig,
     section: &actingcommand_runtime_config::LedgerObserverConfig,

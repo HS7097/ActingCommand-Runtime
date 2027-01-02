@@ -48,6 +48,10 @@ mod gate_503_halt1;
 // and what a run-out budget says.
 #[cfg(test)]
 mod gate_open_start;
+// Test-only: since 0.12.205, the one unfinished change a tick starts a Runtime beside, and every
+// state near it, where it stands aside (Workflow #513).
+#[cfg(test)]
+mod gate_513_unsettled;
 // Test-only: since 0.12.196, the adb gate a tick looks after once the adb server is on a port of its
 // own, and nothing of it before.
 #[cfg(test)]
@@ -108,6 +112,9 @@ pub(crate) const USAGE: &str = "usage: actingwatch [status|install|uninstall] (w
 /// The report's schema (model §7.5).
 pub(crate) const REPORT_SCHEMA: &str = "actingcommand.watchdog.report.v2";
 const RUN_LOCK: &str = "run.lock";
+/// Since 0.12.205: the member of a tick's report, and the field of its start's line, that names the
+/// installer's operation still to be settled (`Tick::unsettled`).
+const UNSETTLED: &str = "unsettled_operation";
 
 /// Where the watchdog's developer lines `<LEVEL> actingctl: <outcome>[ <text>]` go: the outcome
 /// and the developer English beside it. Workflow #434 LAB-4 fix 1: the program that runs a
@@ -436,6 +443,10 @@ struct Tick {
     runtime_info: Option<Value>,
     writer: Option<&'static str>,
     processes: Option<Vec<decide::RuntimeProcess>>,
+    /// Since 0.12.205: the installer's unfinished operation a start goes on beside, its files all in
+    /// place and only its answer or its end owed (`install_state::awaits_only_its_answer`,
+    /// `install_state::owes_only_its_end`).
+    unsettled: Option<String>,
     /// Since 0.12.196: how the adb gate stands; `None` while the adb server is on adb's own port, where
     /// there is no gate.
     adb_gate: Option<Kept>,
@@ -469,6 +480,7 @@ impl Tick {
             earlier_terminal: observed.earlier_terminal,
             writer: None,
             processes: None,
+            unsettled: None,
             adb_gate: None,
         })
     }
@@ -531,11 +543,19 @@ impl Tick {
             ));
         }
         // Row 7a″ (Workflow #421 INST-1): an unfinished installer operation; the OS released its
-        // writer lock when the installer ended, so only `install\current.json` tells.
-        if let Some(operation_id) =
-            crate::install_state::unfinished_operation(&self.installation.root)
-        {
-            return Err(Decision::InstallerUnfinished { operation_id });
+        // writer lock when the installer ended, so only `install\current.json` tells. Since 0.12.205
+        // one that owes only its Runtime's answer, or, its success recorded, only its end, is started
+        // beside, and the report names it.
+        let root = &self.installation.root;
+        match crate::install_state::unfinished_operation(root) {
+            None => {}
+            Some(Some(operation_id))
+                if crate::install_state::awaits_only_its_answer(root, &operation_id)
+                    || crate::install_state::owes_only_its_end(root, &operation_id) =>
+            {
+                self.unsettled = Some(operation_id);
+            }
+            Some(operation_id) => return Err(Decision::InstallerUnfinished { operation_id }),
         }
         let probe = seams
             .host_probe(&self.installation.root_plain)
@@ -1182,6 +1202,11 @@ fn start_runtime(
     fields.extend(log::outcome_fields(&outcome));
     fields.push(("previous_epoch", previous_epoch));
     fields.push(("previous_pid", previous_pid));
+    fields.extend(
+        tick.unsettled
+            .iter()
+            .map(|operation_id| (UNSETTLED, operation_id.clone())),
+    );
     fields.extend(end);
     log::append(directory, finished, level, code, &fields)?;
     Ok(decision)
@@ -1502,6 +1527,15 @@ fn report(tick: &Tick, decision: &Decision, state: &WatchdogState, directory: &P
     let mut report = Report::new(decision.outcome());
     report.data = cli_line::members(data, "data");
     report.insert("log", watchdog_log(directory));
+    if let Some(operation_id) = &tick.unsettled {
+        report.insert(
+            UNSETTLED,
+            json!({
+                "operation_id": operation_id,
+                "next": {"resume": ["op", "resume", operation_id]},
+            }),
+        );
+    }
     if let Some(gate) = &tick.adb_gate {
         let said = gate.said.iter().map(envelope).collect::<Vec<_>>();
         report.insert(
@@ -1938,6 +1972,7 @@ mod tests {
             runtime_info: None,
             writer: None,
             processes: None,
+            unsettled: None,
             adb_gate: None,
         };
         let decision = Decision::Alive {

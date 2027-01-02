@@ -10982,7 +10982,7 @@
     },
     "install_caveat": {
       "description": "A qualification reported by an installation or rescue command, as a note or the primary result. Consult the operation's outcome and records for what completed.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "release_unconfirmed": {
           "description": "The command verified a release without release facts or accepted a local build. It did not establish that the build matches the published release and tag."
@@ -11065,8 +11065,17 @@
         "emulators_unresolved": {
           "description": "The post-start check listed instances whose emulator binding could not be resolved or whose expected name did not match. count and names identify them. Check the emulators row and the operation result: an unresolved entry introduced by a configuration change can fail that check."
         },
+        "handsets_unbound": {
+          "description": "The configuration an operation started, updated under or put in place has handsets that the private binding file binds to no device. count and names identify their applications. The operation went on: the Runtime schedules nothing on them and sends nothing to a phone, and every other application runs as before. Bind each with the Lab's devices bind, or take its entry out of the configuration, and restart."
+        },
+        "pause_may_be_dropped": {
+          "description": "A removal of an instance with --hot-only that was never sent, or was refused, went back to the file from before, and since the Runtime it was asked of was gone a start on the file without the application had taken the state root without getting ready, as the owner journal and the start logs say (contracts/install-cli.md, \"Settling a change whose Runtime is gone\"). A start drops the pause of an application its file does not name, for good, so that start may have dropped this one's (names its alias). Result: the application is back in the configuration, perhaps without the pause somebody set. Operation: before it may run, look whether its pause is still there, and set it again if not. A note of the operation's outcome, refused or undone. (Workflow #513, since 0.12.205)"
+        },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"
+        },
+        "default_packages_undeclared": {
+          "description": "The Lab's rescue module's instance add without --like takes the startup and recognition packages the game's bundle.json declares for the server by its maintenance uses, and that server's declarations name none for one of them or both (contracts/install-cli.md, \"The packages its server declares\"): game, path that bundle.json, names the members of the entry left unwritten (startup_package, recognition_package). Result: the instance is added without them, and no other server's package was taken: without a startup package its application is not restarted by a recovery, without a recognition package its facts are not refreshed. A note under every answer of the command that names the instance as added. Operation: place a bundle that declares them, then write the two members into the entry (config replace), or add the instance --like one that has them. (Workflow #453 P3, since 0.12.205)"
         }
       }
     },
@@ -11189,7 +11198,7 @@
     },
     "install_operation_kind": {
       "description": "The kind of installation operation recorded in current.json or the operation history; this is not an individual journal step.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "release_stage": {
           "description": "The installer stages a release for later use."
@@ -11222,7 +11231,7 @@
           "description": "The Lab's rescue module's new: a fresh installation root built from a release folder or a kept build folder, with its first configuration, its empty state root and, when the template names no vision root of its own, its empty vision root; off the watchdog's pass list. (Workflow #453 S4, since 0.12.60)"
         },
         "vision_place": {
-          "description": "The Lab's rescue module's vision place: the files of the configured vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. (Workflow #453 S9, since 0.12.60)"
+          "description": "The Lab's rescue module's vision place: the files of the vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. Since 0.12.205, for a configuration without a vision section and with a provider given, also that section written into the configuration, in the same operation. (Workflow #453 S9, since 0.12.60)"
         },
         "runner_host_place": {
           "description": "The Lab's rescue module's external-runner host place: one version of a host of external runners placed in a new folder of the root, whether or not a Runtime runs; no program file, configuration or registration is changed, so it is on the watchdog's pass list. (External runners L3, since 0.12.198)"
@@ -11231,7 +11240,7 @@
     },
     "install_step_kind": {
       "description": "The work specified by one installer journal step. Read the enclosing operation separately, and check the step state to see whether the work finished.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/lab-rescue/src/install/journal.rs",
         "enum": "StepKind"
@@ -11293,6 +11302,9 @@
         },
         "vision_file": {
           "description": "Stage, check and install one vision file, preserving an existing file and checking the result."
+        },
+        "vision_config": {
+          "description": "Write the vision section into a configuration that has none, after the vision files are in place: prepare the configuration with the section beside the live one, check it with the live build's check-config, keep a copy of the version from before and replace the live file in one rename."
         },
         "apply_change": {
           "description": "Ask the running Runtime to apply the swapped configuration for an instance addition or removal without restarting, then check status and the configuration fact snapshot."
@@ -12866,8 +12878,8 @@
       }
     },
     "pairs_unread": {
-      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. The first two words hold for the whole answer and appear both in installation.pairs_unread, beside pairs_unread_outcome with the cause, and in every package's pairs; no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report that was read names no pair of that package, and when installation.report_warnings holds ledger_read_incomplete, that report may lack rows.",
-      "review": "settled",
+      "description": "With --installation, standard-pack status gives one of these words where it cannot list a package's pairs, each a task that runs the package and an instance the suspension report names. suspension_report_not_read, bindings_not_read and suspended_pairs_not_read hold for the whole answer and appear both in installation.pairs_unread and in every package's pairs; pairs_unread_outcome beside the first two gives the cause. no_task_bound appears only in a package's own pairs. An empty list is none of these words: the report read both tables the pairs come from and names no pair of that package.",
+      "review": "pending",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PairsUnread"
@@ -12881,6 +12893,9 @@
         },
         "no_task_bound": {
           "description": "The report and the bindings were read, but no bound task runs this package, so no report row can be matched to it. Examples are a package no composed rule runs, a game the composition left out, a composition refused as a whole and a configuration that binds its procedures itself."
+        },
+        "suspended_pairs_not_read": {
+          "description": "The report and the bindings were read, but the report did not read its table of suspended pairs or of break-ins whole: the table is null, or the report's unread names it, usually because its deadline passed. A suspended pair may be missing, so this does not say that nothing is suspended. No cause is given beside it; installation.report_warnings then holds ledger_read_incomplete. Ask again, or read the report itself with actingd suspended and a longer --deadline-ms."
         }
       }
     },
@@ -17216,6 +17231,7 @@
     "vision-ffi": "crates/vision-ffi",
     "ppocr-onnx-json-provider": "providers/ppocr-onnx-json",
     "actinglab-architecture": "tools/actinglab-architecture",
+    "ledger-stress": "tools/ledger-stress",
     "outcome-guard": "tools/outcome-guard",
     "display-adapter": "crates/display-adapter",
     "live-view-surface": "crates/live-view-surface",

@@ -750,7 +750,7 @@ tests = [
 ]
 incident = ["#385"]
 
-# A handset is bound to its device only by the private binding file: its targets use the bound serial and never adb connect, its binding records the device by fingerprint and no host or port, a broken file refuses the start, a missing binding fails check-config and leaves only that handset unavailable, device fields that do not fit are refused, fingerprints group a handset's instances beside the port map, emulator control refuses a handset, an emulator-only configuration is unchanged, and nothing that exports, archives or diagnoses reads the private file (Workflow #398 RD-1b)
+# A handset is bound to its device only by the private binding file: its targets use the bound serial and never adb connect, its binding records the device by fingerprint and no host or port, a broken file refuses the start, a missing binding is a note of check-config (since 0.12.205; it failed the check before) and leaves only that handset unavailable, device fields that do not fit are refused, fingerprints group a handset's instances beside the port map, emulator control refuses a handset, an emulator-only configuration is unchanged, and nothing that exports, archives or diagnoses reads the private file (Workflow #398 RD-1b)
 [[gate]]
 key = "56"
 coverage = "Y"
@@ -758,7 +758,7 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::config::device_binding::tests::rd1b_t1_a_bound_handset_targets_its_serial_and_never_connects",
     "actingcommand-runtime-host::lib::tests::gate_398_rd1b::rd1b_t2_a_handset_binding_records_its_device_by_fingerprint_without_host_or_port",
     "actingcommand-ledger::lib::global::tests::rd1b_t3_a_device_serial_fingerprint_follows_the_salt_and_never_is_the_serial",
-    "actingcommand-actingd::process::rd1b_t4_check_config_refuses_a_handset_without_a_binding",
+    "actingcommand-actingd::process::rd1b_t4_check_config_notes_a_handset_without_a_binding",
     "actingcommand-runtime-host::lib::tests::gate_398_rd1b::rd1b_t4_an_unbound_handset_is_unavailable_and_the_other_instance_runs",
     "actingcommand-actingd::bin:actingcommand-actingd::config::device_binding::tests::rd1b_t5_a_broken_private_binding_file_refuses_the_start",
     "actingcommand-actingd::bin:actingcommand-actingd::config::device_binding::tests::rd1b_t6_device_fields_that_do_not_fit_a_handset_are_refused",
@@ -4163,7 +4163,7 @@ tests = [
 ]
 incident = ["#411 RL-1c"]
 
-# ROUT-L RL-1c fix round 1 (#411; work order rd-1027/brief-rl1c-fix1.md, review H1 and M1): actingd suspended's ledger read is bounded: on a large fake ledger a report whose budget holds fewer records than the ledger's selected records answers incomplete (no rows, the warning ledger_read_incomplete) and never holds the whole ledger, and without that bound answers complete (H1); in composer mode a game whose schedule.json the composition refuses is the report's first warning standard_pack_root_invalid:<game>:sha256:<hex> of the refused file (M1)
+# ROUT-L RL-1c fix round 1 (#411; work order rd-1027/brief-rl1c-fix1.md, review H1 and M1): actingd suspended's ledger read is bounded: on a large fake ledger a report whose deadline has passed answers incomplete (since 0.12.205 every table null and named, the warning ledger_read_incomplete), and without that bound answers complete and reads fewer rows than a hundredth of the ledger's records (H1); in composer mode a game whose schedule.json the composition refuses is the report's first warning standard_pack_root_invalid:<game>:sha256:<hex> of the refused file (M1)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4172,23 +4172,35 @@ tests = [
 ]
 incident = ["#411 RL-1c"]
 
-# ROUT-L RL-1c fix round 2 (#411; work order rd-1027/brief-rl1c-fix2.md, re-review M2 and L3): actingd suspended reads no runtime.lifecycle_observed and of runtime.fact_recorded only the newest config.subsystems fact, newest first through the type index, so on a ledger with many fact rows it completes within a budget below them and answers as the old full read (M2); a deadline that passes during the main read (a fake read clock, no sleep) answers ledger_read_incomplete with every list empty and through_sequence null, and a run the budget leaves unread is listed with step null and its frames unavailable with ledger_read_budget_exceeded (L3)
+# ROUT-L RL-1c fix round 2 (#411; work order rd-1027/brief-rl1c-fix2.md, re-review M2 and L3): actingd suspended reads no runtime.fact_recorded row (since 0.12.205 not the newest config.subsystems fact either): on a ledger with many of them it reads fewer rows than they are, and its daemon start is the newest runtime.started record's, by the derived index (M2); a deadline that passes while the ledger is opened (a fake read clock, no sleep) answers ledger_read_incomplete with every table null and named and through_sequence null, and a run the deadline leaves unread is listed with step null and its frames unavailable with ledger_read_budget_exceeded (L3)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_a_deadline_passing_during_the_main_read_answers_incomplete",
     "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_a_run_left_unread_has_no_step_and_unavailable_frames",
-    "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_the_report_reads_only_the_newest_config_fact",
+    "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_the_daemon_start_is_read_by_the_index_and_no_fact_row_is",
 ]
 incident = ["#411 RL-1c"]
 
-# ROUT-L RL-1c follow-ups (#411 6444982862 L1, 6445846389 review 2 L1; 0.12 wave 1 slice W1-9, brief rd-1028/brief-wave1.md): actingd suspended reads each run it shows once and within the deadline, so a deadline that passes in a run's range read leaves the run unread (step null, frames unavailable, ledger_read_incomplete) with the rest answered (L1); the walk for the latest config.subsystems fact reads at most its most rows and is read last, so a walk that ends at its bound or at the deadline leaves daemon_started_at_unix_ms null with daemon_start_unknown and ledger_read_incomplete while the head and the paused pair answer, and with room for the rows it finds the latest start (review 2 L1)
+# ROUT-L RL-1c follow-up (#411 6444982862 L1; 0.12 wave 1 slice W1-9, brief rd-1028/brief-wave1.md): actingd suspended reads each run it shows once and within the deadline, so a deadline that passes in a run's read leaves the run unread (step null, frames unavailable, ledger_read_incomplete) with the rest answered (L1)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_rl1c_follow::rl1c_follow_l1_a_deadline_passing_in_a_runs_read_leaves_the_run_unread",
-    "actingcommand-runtime-host::lib::tests::gate_rl1c_follow::rl1c_follow_review2_l1_the_daemon_start_walk_stops_at_its_most_rows",
-    "actingcommand-runtime-host::lib::tests::gate_rl1c_follow::rl1c_follow_review2_l1_a_deadline_in_the_daemon_start_walk_keeps_the_rest",
+]
+incident = ["#411 RL-1c"]
+
+# actingd suspended ends in time on a long ledger with hundreds of pairs (since 0.12.205; contracts/policy-suspension.md, "actingd suspended"): its schedule is the generation the Runtime uses, read from the state root and checked against the ledger's newest activation, with no package read for it, the same report as the rules composed now give, and no warning for a game root broken since (a); without one the rules are composed now and the report says so and why: none active, no composition, not the one the ledger names (b); four times the earlier runs of the same 288 pairs (dispatch intents, admissions, execution records, value records and planning signals) and four times the capture records after them cost the report at most half as many SQLite steps again and the same rows (c); whatever look the deadline passes at, inside a statement too, a table not read whole is null, never an empty list, and named in unread, its rows that were read stay in read_in_part, and every other table is the whole report's; no table of the planning signals is read where the pauses were not, and some deadline passes between the two (d); a pair that last ran long before the range of the signals is listed by its latest counting run through its value record, with its own run before it through the run index, and the signals read are those since the latest start and of the last 48 h, which the report says (e); a run index that ends between two dispatches of a pair leaves suspended, lifted and repeating null and named, where the earlier dispatch it holds would show the paused pair as lifted, and a pair without a failure in a row leaves repeating alone unread (f); the rows of suspended, lifted and repeating are those of a read of every dispatch intent and execution record, for every history of three runs over six ends and of two over seven, late settlements written last, open dispatches, and executions after the latest value record among them; without a recorded start the report says so (g)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_a_the_report_is_judged_by_the_generation_in_use_and_reads_no_package_for_it",
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_b_without_a_generation_in_use_the_rules_are_composed_now_and_the_report_says_why",
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_c_the_reports_work_follows_its_pairs_and_not_the_ledgers_length",
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_d_a_deadline_leaves_an_unread_table_null_and_named_and_keeps_the_rows_read",
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_e_an_old_pair_is_found_by_the_indexes_and_old_signals_are_not_read",
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_f_a_lagging_run_index_tells_nothing_of_a_pair_and_never_shows_it_lifted",
+    "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_g_the_report_lists_the_rows_a_read_of_every_execution_gives",
 ]
 incident = ["#411 RL-1c"]
 
@@ -9380,3 +9392,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_531_capture_timing::ct_host_4_past_its_bound_a_number_keeps_an_even_half_of_its_values",
 ]
 incident = ["#531 capture timing"]
+
+# Workflow #513, a handset the private binding file binds no device to is reached by no way in (since 0.12.205; contracts/device-binding.md, "Unbound handset"), on the registry actingd registers it in and against a fake phone that counts: its adb a batch file that writes down each command, its port a listener that takes each connection. Every open, command and read of the backend table, for each pair of touch and capture a handset may name, is refused at device_endpoint_unbound or answers that there is nothing to reach (e1); a host of that handset alone, a new one per entry, starts, and the automatic emulator start, a self-check, a frame, a sequence of frames, a press under a lease, an application command, the read of what is in front, a live window, a preview and its control, and a pause with its resume end without it (e2); so do a drill of the recovery ladder on the device, its application rung having a package, which ends exhausted (e3), and a standby action due on a manual clock, its stretch given up (e4). No command and no connection after each; the same phone counts one of each when the same handset is bound. Red while any of them reaches the phone before the binding is asked. No device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e1_no_entry_of_the_backend_table_reaches_a_handset_nothing_binds",
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e2_no_request_reaches_a_handset_nothing_binds",
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e3_a_recovery_ladder_does_not_reach_a_handset_nothing_binds",
+    "actingcommand-runtime-host::lib::tests::gate_513_unbound_entries::s2_e4_a_standby_action_does_not_reach_a_handset_nothing_binds",
+]
+incident = ["#513 an unbound phone stopped every start of the Lab"]

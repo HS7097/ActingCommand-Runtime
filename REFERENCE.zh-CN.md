@@ -27,7 +27,7 @@ ActingCommand Runtime 是一个常驻的 Rust 运行时，用于在安卓模拟�
 | `actingcommand-runtime-<sha>.zip` | `distribution-v1` | `actingcommand-actingd.exe`、`actingctl.exe`、`actingd.config.example.json`、`actingd.config.first.json`（v0.12.60 起：首份配置的模板，Lab 的 `new` 填写它）、`actingd.defaults.json`（程序内嵌的默认值；配置里只写要改的键）、`INSTALL.md`、`RELEASE-NOTES.md` |
 | `actingcommand-tools-<sha>.zip` | `platform-tools-v3` | `actinglab.exe`、Lab 的 MCP 服务 `actinglab-mcp.exe`、两代 MCP 入口 `actingcommand-mcp-entry.exe` 与 `actingcommand-mcp-entry-g2.exe`、`actingledger.exe`、`actingcommand-vision-provider-check.exe`、看门狗 `actingwatch.exe`（v0.12.47 起自己跑看门狗的 tick），以及 `platform-tools/` 下 Google 官方 Android platform-tools 37.0.1（`adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`NOTICE.txt`、`source.properties`） |
 
-视觉模型与 ONNX Runtime 从不随发布：OCR/NN 引擎链接进 `actingcommand-actingd.exe`，模型从 `<vision root>\models\<model_ref>\` 读取；没有模型时，需要 OCR 的识别目标会明确失败。`actingcommand-actingd.exe` 还带着官方 scrcpy server 5.0.1 与 OpenH264，供真机截图后端使用；它们的许可声明在 RELEASE-NOTES.md 里。
+视觉模型与 ONNX Runtime 从不随发布：OCR/NN 引擎链接进 `actingcommand-actingd.exe`，模型从 `<vision root>\models\<model_ref>\` 读取；没有模型时，需要 OCR 的识别目标会明确失败。`actingcommand-actingd.exe` 还带着官方 scrcpy server 5.0.1 与 OpenH264，供真机截图后端使用。v0.12.205 起两个 zip 各带 `LICENSE` 和自己的一份 `THIRD-PARTY-NOTICES.txt`：逐个程序列出其中的第三方部分，附许可全文；Rust 标准库自带的包只指明那一版 Rust 自己的清单。
 
 v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]、`install-control` [0, 0]、`ledger` [3, 9]、`runtime-client` [12, 14]、`package` [3, 25]、`runtime-outcomes` [1, 1]。
 
@@ -187,11 +187,12 @@ v0.12.83 声明的接口：`actingd-config` [5, 35]、`install-selection` [1, 1]
 | --- | --- | --- | --- |
 | providers/ppocr-onnx-json | actingcommand-ppocr-onnx-json-provider | rlib | 由 actingd 链接的进程内 ONNX Runtime 视觉引擎：PP-OCR（`ppocr-ctc`）与 ONNX 分类（`onnx-classify`）模型，首次使用时从模型文件夹加载；不打包模型与运行时 DLL |
 
-### tools（2）
+### tools（3）
 
 | 路径 | 包 | 产物 | 职责 |
 | --- | --- | --- | --- |
 | tools/actinglab-architecture | actingcommand-actinglab-architecture | lib | 从源码推导的架构守卫；仅限开发，不链接进运行时二进制 |
+| tools/ledger-stress | actingcommand-ledger-stress | lib + bin `ledger-stress` | 在一份做了标记的隔离状态根副本上，一边让账本的后台检查照常跑，一边按固定速率写入合成记录，每秒记一行内存、读写、日志长度和延迟；别的目录一律拒绝；仅限开发，不进发布也不进安装 |
 | tools/outcome-guard | actingcommand-outcome-guard | lib + bin `outcome-guard` | `outcome-guard merge` 输出 `contracts/outcome-codes/` 下结果码分片合并后的码表（构建时嵌入的就是同一份内容，不提交进仓库）；`outcome-guard release` 是发版闸门 G10；仅限开发 |
 
 ## 设备与识别

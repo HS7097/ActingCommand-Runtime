@@ -2141,12 +2141,12 @@
       "values": {
         "alias": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The private binding file <state root>\\private\\device-bindings.json binds no device to a handset instance (alias names it, #398 R1 RD-1b). check-config refuses at stage config_assemble; a start registers the instance unavailable and goes on.",
+      "description": "The private binding file <state root>\\private\\device-bindings.json binds no device to a handset instance (alias names it, #398 R1 RD-1b). Since 0.12.205 check-config reports it as a note link of check_config_passed, one for each such instance, and refuses nothing; before, it refused the configuration at stage config_assemble. A start registers the instance unavailable, so nothing is scheduled on it, and runs every other instance.",
       "common_causes": "A handset instance added before its device was bound, or a binding removed.",
-      "handling": "Bind a discovered device to the instance through the console or the CLI, then run actingd check-config again."
+      "handling": "Bind a discovered device to the instance through the console or the CLI, or remove the instance. The other instances need nothing."
     },
     "device_binding_file_invalid": {
       "category": "error",

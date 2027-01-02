@@ -8,8 +8,7 @@ mod planning;
 pub use evidence::{
     GlobalLedgerEvidence, GlobalLedgerEvidenceConfig, GlobalLedgerMetadata, GlobalLedgerRangeRead,
     GlobalLedgerRangeRequest, GlobalLedgerReadExtent, GlobalLedgerReadPhases,
-    GlobalLedgerSelection, GlobalLedgerSelectionExtras, LedgerArtifactSelection,
-    ResolvedLedgerArtifact,
+    GlobalLedgerSelection, LedgerArtifactSelection, ResolvedLedgerArtifact,
 };
 pub use planning::{PlanningSignalRecoveryPage, verify_transaction_planning_page};
 mod projection;
@@ -69,6 +68,11 @@ pub use sqlite::scrub::{
 };
 // The background copy of the write-ahead log, and what the storage threads hand to actingd.
 pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};
+// Since 0.12.205: the reads of a report that answers by its deadline with what it read.
+pub use sqlite::report_read::{
+    DEFAULT_REPORT_CHECK_VM_STEPS, LedgerReportEnd, LedgerReportLink, LedgerReportOrder,
+    LedgerReportReader, LedgerReportRows, LedgerReportWalk, LedgerTaskDispatches,
+};
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
 pub use sqlite::run_facts::{LedgerRunFactsLine, LedgerRunFactsReport};
 // Workflow #468 S4b: the hold of the run index's fill, for a Runtime host's tests.

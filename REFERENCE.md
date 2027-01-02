@@ -27,7 +27,7 @@ The current release is **v0.12.83** (the 0.12 series is still a preview: see [De
 | `actingcommand-runtime-<sha>.zip` | `distribution-v1` | `actingcommand-actingd.exe`, `actingctl.exe`, `actingd.config.example.json`, `actingd.config.first.json` (from v0.12.60: the first configuration's template, which the Lab's `new` fills), `actingd.defaults.json` (the defaults the program embeds; a configuration names only the keys it changes), `INSTALL.md`, `RELEASE-NOTES.md` |
 | `actingcommand-tools-<sha>.zip` | `platform-tools-v3` | `actinglab.exe`, the Lab's MCP server `actinglab-mcp.exe`, the MCP entries of both generations `actingcommand-mcp-entry.exe` and `actingcommand-mcp-entry-g2.exe`, `actingledger.exe`, `actingcommand-vision-provider-check.exe`, the watchdog `actingwatch.exe` (from v0.12.47 it runs the watchdog's tick itself), and Google's official Android platform-tools 37.0.1 under `platform-tools/` (`adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `NOTICE.txt`, `source.properties`) |
 
-Vision models and the ONNX Runtime never ship with a release: the OCR/NN engine is linked into `actingcommand-actingd.exe` and reads its models from `<vision root>\models\<model_ref>\`; without them, a target that needs OCR fails explicitly. `actingcommand-actingd.exe` also carries the official scrcpy server 5.0.1 and OpenH264 for the real-device capture backend; their notices are in RELEASE-NOTES.md.
+Vision models and the ONNX Runtime never ship with a release: the OCR/NN engine is linked into `actingcommand-actingd.exe` and reads its models from `<vision root>\models\<model_ref>\`; without them, a target that needs OCR fails explicitly. `actingcommand-actingd.exe` also carries the official scrcpy server 5.0.1 and OpenH264 for the real-device capture backend. From v0.12.205 both zips also carry `LICENSE` and a `THIRD-PARTY-NOTICES.txt` of their own, which names the third-party parts of each program, with the license texts; for the packages inside the Rust standard library it points at that Rust release's own list.
 
 v0.12.83 declares the interfaces `actingd-config` [5, 35], `install-selection` [1, 1], `install-control` [0, 0], `ledger` [3, 9], `runtime-client` [12, 14], `package` [3, 25] and `runtime-outcomes` [1, 1].
 
@@ -187,11 +187,12 @@ The workspace declares 40 members, resolver `3`, a workspace-level edition of 20
 | --- | --- | --- | --- |
 | providers/ppocr-onnx-json | actingcommand-ppocr-onnx-json-provider | rlib | In-process ONNX Runtime vision engine linked by actingd: PP-OCR (`ppocr-ctc`) and ONNX classification (`onnx-classify`) models loaded from model folders on first use; ships no models or runtime DLLs |
 
-### tools (2)
+### tools (3)
 
 | Path | Package | Output | Responsibility |
 | --- | --- | --- | --- |
 | tools/actinglab-architecture | actingcommand-actinglab-architecture | lib | Source-derived architecture guards; development only, linked into no runtime binary |
+| tools/ledger-stress | actingcommand-ledger-stress | lib + bin `ledger-stress` | Writes synthetic records at a fixed rate into a marked, isolated copy of a state root while the ledger's background check runs, with a line a second of memory, reads and writes, log length and latency; refuses any other directory; development only, in no release and no installation |
 | tools/outcome-guard | actingcommand-outcome-guard | lib + bin `outcome-guard` | `outcome-guard merge` prints the merged result-code catalog of the fragments under `contracts/outcome-codes/` (the build embeds the same text; nothing commits it); `outcome-guard release` is the release gate G10; development only |
 
 ## Device and recognition

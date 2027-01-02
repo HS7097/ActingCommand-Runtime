@@ -77,6 +77,12 @@
 //! `config.parameters.instance.<instance id>` since Workflow #515 INSTANCE-FACTS), where its
 //! configuration sets one; a row without it is an instance without one.
 //!
+//! Since 0.12.205: the row of an Android handset carries `device`, `{kind: "handset", system:
+//! "android", bound}`, as an iOS handset's does since Workflow #479 F-2: `bound` is whether a phone is
+//! bound to it. It is read by a second Status that asks the bindings (`runtime-client` 50), only of a
+//! Runtime whose manifest declares that revision or later, and not for what a process the console
+//! started prints.
+//!
 //! Since 0.12.197: the block `adb_gate` is how the adb gate stands that the Runtime keeps, from the
 //! program fact `provider.adb_gate`: the fact's first row as the Runtime recorded it
 //! (`contracts/runtime-fact-store.md`), with the rows behind it, who was refused last, as `refused` and
@@ -103,7 +109,7 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
     ADB_GATE_FACT_KEY, APPLICATION_FOREGROUND_FACT_KEY, CONFIG_CATALOG_FACT_KEY,
-    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, FactScalar, FactValue, InstanceId,
+    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, DeviceSystem, FactScalar, FactValue, InstanceId,
     RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRefreshStatus, RuntimeFactScope,
     RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeMonitorInstanceStatus,
     RuntimePerformanceStatus, RuntimeScheduleExplanation, STORAGE_FACT_KEY,
@@ -133,6 +139,8 @@ const READ_RESERVE: Duration = Duration::from_secs(1);
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 /// An instance row's not-running row (Workflow #386 SR-6b, MCP-19b).
 const NOT_RUNNING: &str = "not_running";
+/// A handset's row: that it is one, its device system and whether a phone is bound to it.
+const HANDSET_DEVICE: &str = "device";
 
 /// The blocks `--sections` / `sections` names (command table §4.9). `daemon` and `incomplete`
 /// are always answered and are not among them; a slice that adds a block adds its name here and
@@ -376,8 +384,12 @@ pub fn read(
     };
     // FGBG-1: `emulator_host.pending_move` is asked only of a Runtime whose manifest declares it.
     let status = if sections.contains(Section::EmulatorHost)
-        && asks_pending_move(place, sections.contains(Section::Install), &mut warnings)
-    {
+        && runtime_declares(
+            place,
+            PENDING_MOVE_REVISION,
+            sections.contains(Section::Install),
+            &mut warnings,
+        ) {
         client.status_with_pending_move()
     } else {
         client.status()
@@ -574,6 +586,28 @@ pub fn read(
                     incomplete = true;
                 }
             }
+        }
+    }
+    // Since 0.12.205: whether an Android handset has a phone, which the Runtime records as no fact and
+    // answers a second Status that asks it, from `runtime-client` 50 on. The last read, so that a Runtime
+    // that refuses it costs no other block; not asked for what a process the console started prints.
+    let said = sections.contains(Section::Install) || sections.contains(Section::EmulatorHost);
+    if let Some(rows) = result.get_mut(Section::Instances.name())
+        && FOR_THE_CONSOLE.get().is_none()
+        && runtime_declares(place, HANDSET_BINDINGS_REVISION, said, &mut warnings)
+    {
+        if budget_spent(deadline) {
+            warnings.push(Warning::Outcome(
+                Outcome::new(ActingctlCode::CallBudgetExhausted).member(HANDSET_DEVICE),
+            ));
+            incomplete = true;
+        } else {
+            android_handset_rows(
+                rows,
+                client.status_with_handset_bindings(),
+                &mut warnings,
+                &mut incomplete,
+            );
         }
     }
     if incomplete {
@@ -1121,10 +1155,11 @@ fn instance_rows(
             row["backend_selfcheck"] = backend_selfcheck(facts, instance.instance_id());
         }
         // Workflow #479 F-2: an iOS handset's row says it is a handset, its device system and
-        // whether a phone is bound to it; every other row is as before.
+        // whether a phone is bound to it. Since 0.12.205 an Android handset's says the same, from
+        // another read (`android_handset_rows`); every other row is as before.
         if let Some(device) = facts.and_then(|facts| handset_device(facts, instance.instance_id()))
         {
-            row["device"] = device;
+            row[HANDSET_DEVICE] = device;
         }
         // #479 TPL-ALLOW: the instance's template allowance in effect, where its configuration
         // sets one; every other row is as before (no allowance).
@@ -1364,7 +1399,7 @@ const DEVICE_BOUND_FACT_KEY: &str = "device.bound";
 /// Workflow #479 F-2 (`contracts/device-binding.md`, "An iOS handset"): `{kind: "handset", system,
 /// bound}` of an instance whose program facts hold its device system (an iOS handset: the Runtime
 /// records it for no other instance), `bound` whether the private binding file binds a phone to
-/// it; `None` for every other instance, whose row stays as it was.
+/// it; `None` for every other instance, an Android handset among them ([`android_handset_rows`]).
 pub(crate) fn handset_device(
     facts: &RuntimeFactSnapshot,
     instance_id: InstanceId,
@@ -1388,6 +1423,45 @@ pub(crate) fn handset_device(
         device.insert("bound".to_owned(), json!(bound));
     }
     Some(Value::Object(device))
+}
+
+/// Since 0.12.205 (`contracts/device-binding.md`, "Unbound handset"): each row of `rows` whose instance
+/// `read` names as an Android handset gains what an iOS handset's row has ([`handset_device`]): `{kind:
+/// "handset", system: "android", bound}`, `bound` whether a phone is bound to it in the registration the
+/// Runtime runs with. Nothing of the phone is said, its key neither. Every other row stays as it was. A
+/// read that failed is one warning (the client's failure) and marks the overview incomplete, and no row
+/// gains the member.
+fn android_handset_rows(
+    rows: &mut Value,
+    read: Result<RuntimeControlPlaneStatus, RuntimeClientError>,
+    warnings: &mut Vec<Warning>,
+    incomplete: &mut bool,
+) {
+    let status = match read {
+        Ok(status) => status,
+        Err(error) => {
+            warnings.push(Warning::Runtime(error));
+            *incomplete = true;
+            return;
+        }
+    };
+    for handset in status.handset_bindings().unwrap_or_default() {
+        if handset.system != DeviceSystem::Android {
+            continue;
+        }
+        let row = rows
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .find(|row| row["alias"] == handset.instance_alias);
+        if let Some(row) = row {
+            row[HANDSET_DEVICE] = json!({
+                "kind": "handset",
+                "system": handset.system.as_str(),
+                "bound": handset.device_key.is_some(),
+            });
+        }
+    }
 }
 
 /// #479 TPL-ALLOW (`contracts/runtime-config.md`, "Template allowance"): the template allowance in
@@ -1551,17 +1625,26 @@ fn install_view(place: &Place<'_>, warnings: &mut Vec<Warning>) -> Value {
 /// FGBG-1: the `runtime-client` revision from which a Runtime answers `emulator_host.pending_move`
 /// to a `Status` that asks it (`with_pending_move`).
 const PENDING_MOVE_REVISION: u64 = 25;
+/// Since 0.12.205: the `runtime-client` revision from which a Runtime answers the phones its handsets
+/// are bound to, to a `Status` that asks them (`with_handset_bindings`).
+const HANDSET_BINDINGS_REVISION: u64 = 50;
 /// The schema of a component interface declaration (`contracts/component-interfaces.md`).
 const INTERFACES_SCHEMA: &str = "actingcommand.component-interfaces.v1";
 
 /// FGBG-1, as Workflow #392 reads a Runtime's revisions before it asks `DisplayRuleView` (the
 /// Runtime itself carries no revision a client could read): whether the Runtime of `place`
-/// answers `pending_move`, its program root's `runtime\BUILD-MANIFEST.json` declaring
-/// `runtime-client` [`PENDING_MOVE_REVISION`] or later under `interfaces`. Without a program root
+/// answers what `revision` added to a `Status` ([`PENDING_MOVE_REVISION`],
+/// [`HANDSET_BINDINGS_REVISION`]), its program root's `runtime\BUILD-MANIFEST.json` declaring
+/// `runtime-client` `revision` or later under `interfaces`. Without a program root
 /// or that manifest, no: the status is read as before. A manifest that cannot be read is taken as
-/// one that declares less, and is said (`install_build_manifest_unreadable`) unless the install
+/// one that declares less, and is said (`install_build_manifest_unreadable`) unless another
 /// block of the same overview says it already (`said`).
-fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>) -> bool {
+fn runtime_declares(
+    place: &Place<'_>,
+    revision: u64,
+    said: bool,
+    warnings: &mut Vec<Warning>,
+) -> bool {
     let Some(manifest) = place
         .root
         .map(|root| root.join("runtime").join("BUILD-MANIFEST.json"))
@@ -1587,7 +1670,7 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
                 && interfaces
                     .and_then(|interfaces| interfaces.pointer("/speaks/runtime-client/1"))
                     .and_then(Value::as_u64)
-                    .is_some_and(|max| max >= PENDING_MOVE_REVISION)
+                    .is_some_and(|max| max >= revision)
         }
         Err(cause) => {
             if !said {
@@ -1954,6 +2037,103 @@ mod tests {
                 Warning::Runtime(error) => panic!("a Runtime warning: {}", error.outcome()),
             })
             .collect()
+    }
+
+    // Since 0.12.205: the row of an Android handset says whether a phone is bound to it, as an iOS
+    // handset's row does, and nothing of the phone; every other row is as it was; a read that failed is a
+    // warning. Only a Runtime whose manifest declares `runtime-client` 50 is asked.
+    #[test]
+    fn s2_an_android_handsets_row_says_whether_a_phone_is_bound_to_it() {
+        use actingcommand_contract::{ExecutionBackendProvenance, RuntimeHandsetBinding};
+
+        const UNBOUND: &str = "neutral.unbound";
+        const BOUND: &str = "neutral.bound";
+        const TABLET: &str = "neutral.tablet";
+        const EMULATOR: &str = "neutral.emulator";
+        let ids = IdentifierIssuer::new().expect("issuer");
+        let key = |digit: &str| format!("sha256:{}", digit.repeat(64));
+        let mut instances = Vec::new();
+        let mut bindings = Vec::new();
+        for (alias, handset) in [
+            (BOUND, Some((DeviceSystem::Android, Some(key("a"))))),
+            (EMULATOR, None),
+            (TABLET, Some((DeviceSystem::Ios, Some(key("b"))))),
+            (UNBOUND, Some((DeviceSystem::Android, None))),
+        ] {
+            let instance_id = *ids.mint_instance_id().expect("instance id").transport();
+            instances.push(
+                RuntimeInstanceStatus::new(alias, instance_id, false, 0, false, false, false)
+                    .expect("instance status")
+                    .with_backend_metadata(ExecutionBackendProvenance::PhysicalDevice, None),
+            );
+            if let Some((system, device_key)) = handset {
+                bindings.push(RuntimeHandsetBinding {
+                    instance_id,
+                    instance_alias: alias.to_owned(),
+                    system,
+                    device_group: None,
+                    device_key,
+                });
+            }
+        }
+        let epoch = *ids.mint_owner_epoch().expect("owner epoch").transport();
+        let status = RuntimeControlPlaneStatus::new(epoch, instances)
+            .expect("status")
+            .with_handset_bindings(bindings)
+            .expect("the registered handsets");
+        let before = json!([
+            {"alias": BOUND},
+            {"alias": EMULATOR},
+            // As the facts have said it since Workflow #479 F-2.
+            {"alias": TABLET, "device": {"kind": "handset", "system": "ios", "bound": true}},
+            {"alias": UNBOUND},
+        ]);
+
+        let mut rows = before.clone();
+        let (mut warnings, mut incomplete) = (Vec::new(), false);
+        android_handset_rows(&mut rows, Ok(status), &mut warnings, &mut incomplete);
+        let mut expected = before.clone();
+        expected[0]["device"] = json!({"kind": "handset", "system": "android", "bound": true});
+        expected[3]["device"] = json!({"kind": "handset", "system": "android", "bound": false});
+        assert_eq!(rows, expected);
+        assert!(warnings.is_empty() && !incomplete);
+
+        let Err(failed) = RuntimeClient::connect(crate::front::client_config("")) else {
+            panic!("a client without a state root is refused before any I/O");
+        };
+        let mut rows = before.clone();
+        android_handset_rows(&mut rows, Err(failed), &mut warnings, &mut incomplete);
+        assert_eq!(rows, before);
+        assert!(incomplete);
+        assert!(matches!(warnings.as_slice(), [Warning::Runtime(_)]));
+
+        let temp = TempDir::new().expect("tempdir");
+        let asked = |max: Option<u64>| {
+            let root = temp.path().join(format!("root-{max:?}"));
+            fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
+            if let Some(max) = max {
+                fs::write(
+                    root.join("runtime").join("BUILD-MANIFEST.json"),
+                    json!({"interfaces": {
+                        "schema_version": INTERFACES_SCHEMA,
+                        "speaks": {"runtime-client": [18, max]},
+                    }})
+                    .to_string(),
+                )
+                .expect("a manifest");
+            }
+            let place = Place {
+                root: Some(&root),
+                install_root: None,
+                state_root: None,
+            };
+            let mut warnings = Vec::new();
+            let asked = runtime_declares(&place, HANDSET_BINDINGS_REVISION, false, &mut warnings);
+            assert!(warnings.is_empty(), "{max:?}");
+            asked
+        };
+        assert!(!asked(None) && !asked(Some(49)));
+        assert!(asked(Some(50)) && asked(Some(51)));
     }
 
     // Register A5: the catalog block is the active generation as `config.catalog` names it, its

@@ -5053,6 +5053,21 @@ ruling = "Conditional handset binding (contracts/component-interfaces.md, runtim
 reason = "Renamed for the declared range [18, 51] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_51_and_its_rows_say_so, in the same apps.toml row."
 
+# Workflow #513: a phone without a binding stops neither a start nor an update (0.12.205).
+[[retired]]
+fragment = "host"
+test = "actingcommand-actingd::process::rd1b_t4_check_config_refuses_a_handset_without_a_binding"
+ruling = "Workflow #513 (contracts/device-binding.md, \"Unbound handset\", since 0.12.205)"
+reason = "Renamed with its expectation: check-config passes such a configuration and notes the handset, where it refused the whole."
+covered_by = "actingcommand-actingd::process::rd1b_t4_check_config_notes_a_handset_without_a_binding, in the same host.toml row."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_398_db1::db1_t2_check_config_with_install_root_refuses_before_the_bind_and_passes_after"
+ruling = "Workflow #513 (contracts/device-binding.md, \"Unbound handset\", since 0.12.205)"
+reason = "Renamed with its expectation: before the bind check-config passes the candidate with the note of its handset, where it refused it."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_398_db1::db1_t2_check_config_with_install_root_notes_the_handset_before_the_bind_and_not_after, in the same apps.toml row."
+
 # Conditional handset group binding (runtime-client [18, 52]).
 [[retired]]
 fragment = "apps"
@@ -5067,3 +5082,32 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Conditional handset group binding (contracts/component-interfaces.md, runtime-client revision 52: ApplyInstanceChange.expected_group_binding)"
 reason = "Renamed for the declared range [18, 52] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so, in the same apps.toml row."
+
+# actingd suspended ends in time on a long ledger (0.12.205).
+[[retired]]
+fragment = "ledger"
+test = "actingcommand-ledger::lib::global::tests::gate_rl1c_follow::rl1c_follow_l1_a_range_read_stops_at_its_deadline_in_its_chunked_rows_and_at_its_head_row"
+ruling = "The coordinator's rulings of 2027-01-02 on actingd suspended's time (contracts/ledger-store.md, \"A report's reads\")"
+reason = "GlobalLedger::open_range_within is gone: the report reads a run by its link index (LedgerReportReader::linked_records), with no extent check and no head row after it."
+covered_by = "actingcommand-ledger::lib::global::tests::gate_rl1c_follow::rl1c_follow_l1_a_runs_read_its_deadline_stops_anywhere_keeps_none_of_the_run, in the same ledger.toml row."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_the_report_reads_only_the_newest_config_fact"
+ruling = "The coordinator's rulings of 2027-01-02 on actingd suspended's time (contracts/policy-suspension.md, \"actingd suspended\")"
+reason = "The report reads no config.subsystems fact: its daemon start is the newest runtime.started record, by the derived index."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_the_daemon_start_is_read_by_the_index_and_no_fact_row_is, in the same host.toml row."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_rl1c_follow::rl1c_follow_review2_l1_the_daemon_start_walk_stops_at_its_most_rows"
+ruling = "The coordinator's rulings of 2027-01-02 on actingd suspended's time (contracts/policy-suspension.md, \"actingd suspended\")"
+reason = "The walk for the latest config.subsystems fact and its most rows are gone with the fact's read."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_rl1c_fix2::rl1c_fix2_the_daemon_start_is_read_by_the_index_and_no_fact_row_is: the start is one record, read with the opening."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_rl1c_follow::rl1c_follow_review2_l1_a_deadline_in_the_daemon_start_walk_keeps_the_rest"
+ruling = "The coordinator's rulings of 2027-01-02 on actingd suspended's time (contracts/policy-suspension.md, \"actingd suspended\")"
+reason = "There is no walk for the daemon start to stop; what a deadline leaves out is told by table."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_diag_s2::diag_s2_d_a_deadline_leaves_an_unread_table_null_and_named_and_keeps_the_rows_read, at every look of the report."

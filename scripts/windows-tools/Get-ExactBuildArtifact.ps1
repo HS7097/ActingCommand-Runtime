@@ -461,6 +461,19 @@ try {
     Assert-ExactString -Object $manifest -Name 'configuration' -Expected $configuration -Context 'manifest'
     Assert-ExactString -Object $manifest -Name 'source_artifact_name' -Expected $artifactName -Context 'manifest'
 
+    # Workflow #441: a Runtime or a platform-tools-v3 Tools artifact built since 0.12.205 also
+    # carries this repository's LICENSE and the package's THIRD-PARTY-NOTICES.txt; earlier artifacts
+    # declare neither. A manifest that declares either requires both.
+    $licenseFiles = @('LICENSE', 'THIRD-PARTY-NOTICES.txt')
+    $declaredLicenseFiles = @(
+        if ($manifest.PSObject.Properties.Name -contains 'files') {
+            @($manifest.files) | Where-Object { $null -ne $_ } | ForEach-Object {
+                $path = $_.PSObject.Properties['path']
+                if ($null -ne $path -and $licenseFiles -ccontains [string]$path.Value) { [string]$path.Value }
+            }
+        }
+    )
+
     if ($manifest.PSObject.Properties.Name -contains 'runtime_payload_layout') {
         $layout = $manifest.PSObject.Properties['runtime_payload_layout']
         if (
@@ -506,6 +519,9 @@ try {
         )
         if ($declaresFirstConfig) {
             $expectedFiles += 'actingd.config.first.json'
+        }
+        if ($declaredLicenseFiles.Count -gt 0) {
+            $expectedFiles += $licenseFiles
         }
     }
 
@@ -590,6 +606,9 @@ try {
         )
         if ($layout.Value -ceq 'platform-tools-v3' -and $declaredAcibFiles.Count -gt 0) {
             $expectedFiles += $acibFiles
+        }
+        if ($layout.Value -ceq 'platform-tools-v3' -and $declaredLicenseFiles.Count -gt 0) {
+            $expectedFiles += $licenseFiles
         }
         $expectedFiles += @(
             'platform-tools/adb.exe',

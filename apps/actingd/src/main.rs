@@ -103,6 +103,10 @@ mod gate_453_s4;
 // temporary vision roots.
 #[cfg(test)]
 mod gate_453_s7;
+// Test-only: since 0.12.205, `actingd vision manifest --provider directml --adapters` on a fake
+// adapter source.
+#[cfg(test)]
+mod gate_453_p2;
 // Test-only: #398 DB-1, `devices bind --config` against a candidate configuration, read back by
 // the start's assembly and by check-config.
 #[cfg(test)]
@@ -132,6 +136,10 @@ mod gate_513_b1_1b;
 // backend table, on real files.
 #[cfg(test)]
 mod gate_513_b1_4;
+// Test-only: Workflow #513, a handset without a binding: check-config's note of it and the start of
+// the same file, on real files.
+#[cfg(test)]
+mod gate_513_unbound_boot;
 // #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
 mod policy_cycle_line;
 

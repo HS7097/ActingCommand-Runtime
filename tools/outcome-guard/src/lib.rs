@@ -796,6 +796,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: watchdog status reads who asked for the shutdown a formal close followed from the closed owner's daemon log, whose line names it by an info code of the runtime host (runtime_shutdown_accepted; contracts/runtime-interface.md, \"Who asked for an accepted shutdown\"), which the watchdog does not depend on outside its tests; this one function spells it",
     },
     AllowEntry {
+        path: "crates/watchdog/src/observe.rs",
+        item: Some("names_ready"),
+        checks: &[Check::G5],
+        reason: "standing: whether another Runtime ran on a change's file after the one it was asked of is read from the start logs, by the line actingd writes once it is ready (runtime_ready; contracts/install-cli.md, \"Settling a change whose Runtime is gone\"), a code of actingd, which the watchdog does not depend on; this one function spells it",
+    },
+    AllowEntry {
         path: "crates/actingcommand-contract/src/event/payload.rs",
         item: Some("RuntimeLifecyclePhase::kind_word"),
         checks: &[Check::G5],

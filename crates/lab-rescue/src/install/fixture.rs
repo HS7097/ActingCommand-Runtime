@@ -22,7 +22,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun, AliasRow, handset_in, row_of};
 use actingcommand_lab_ops::initiator;
-use actingcommand_runtime_client::{ClientCode, InstallInstanceWrite};
+use actingcommand_runtime_client::{ClientCode, HandsetBindingTerminal, InstallInstanceWrite};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -32,6 +32,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, UNIX_EPOCH};
 
 pub(super) const C1: &str = "1111111111111111111111111111111111111111";
 pub(super) const C2: &str = "2222222222222222222222222222222222222222";
@@ -279,6 +280,83 @@ pub(super) fn live_root(base: &Path, name: &str, build: &BuildSpec) -> PathBuf {
     root
 }
 
+/// How an owner of [`write_owners`] went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OwnerRun {
+    /// A Runtime that was ready, used a device and stopped in order.
+    Stopped,
+    /// A Runtime that was ready and whose process died: its journal ends open.
+    Died,
+    /// A start that took the state root, used a device and failed before it was ready.
+    Failed,
+    /// An offline command's: opened and closed, nothing between.
+    Offline,
+    /// An offline command's whose process was ended: opened, and nothing after.
+    Cut,
+}
+
+/// The owner journal of `root`'s state root: `owners`, each its epoch and how it went, one after the
+/// other, as the Runtime's owner guard writes them (`contracts/owner-journal.md`). And the log of each
+/// that was a start, with actingd's ready line where it was ready.
+pub(super) fn write_owners(root: &Path, owners: &[(&str, OwnerRun)]) {
+    let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+    let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+    let state_root = config["state_root"].as_str().expect("the state root");
+    let logs = root.join("watchdog");
+    fs::create_dir_all(&logs).expect("the log folder");
+    let mut lines: Vec<Value> = Vec::new();
+    let mut opened_at = 1_800_000_000_000_u64;
+    for (pid, (epoch, run)) in (7_000_u32..).zip(owners) {
+        if !matches!(run, OwnerRun::Offline | OwnerRun::Cut) {
+            let mut text = "actingd vendor_output stdout=file stderr=file sink=open\n".to_owned();
+            text.push_str(&start_lines(&[]));
+            if *run != OwnerRun::Failed {
+                let ready = json!({"schema_version": "actingcommand.outcome.v1",
+                    "code": "runtime_ready", "category": "success", "values": {"pid": pid}});
+                text.push_str(&format!("OUTCOME actingd: {ready}\n"));
+            }
+            let log = logs.join(format!("actingd-{opened_at}.log"));
+            fs::write(&log, text).expect("a start's log");
+            let written_at = UNIX_EPOCH + Duration::from_millis(opened_at + 30_000);
+            File::options()
+                .write(true)
+                .open(&log)
+                .and_then(|log| log.set_modified(written_at))
+                .expect("when the log was written");
+        }
+        let mut add = |closed_at: Option<u64>, disposition: &str| {
+            let revision = lines.len() + 1;
+            lines.push(json!({
+                "schema_version": "actingcommand.runtime-owner.v2",
+                "revision": revision,
+                "owner_epoch": epoch,
+                "pid": pid,
+                "started_at_unix_ms": opened_at,
+                "active": closed_at.is_none(),
+                "active_instances": [],
+                "closed_at_unix_ms": closed_at,
+                "resource_disposition": disposition,
+            }));
+        };
+        add(None, "none");
+        if !matches!(run, OwnerRun::Offline | OwnerRun::Cut) {
+            add(None, "in_use");
+        }
+        if matches!(run, OwnerRun::Stopped | OwnerRun::Failed) {
+            add(None, "confirmed_closed");
+        }
+        if !matches!(run, OwnerRun::Died | OwnerRun::Cut) {
+            add(Some(opened_at + 60_000), "none");
+        }
+        opened_at += 3_600_000;
+    }
+    let journal = lines
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    fs::write(Path::new(state_root).join("owner.lock"), journal).expect("the owner journal");
+}
+
 /// Every file below `dir` with its bytes, by its path relative to `dir` (`/` separators).
 pub(super) fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
@@ -388,6 +466,9 @@ pub(super) struct Visitor {
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
 pub(super) type AcibEnvironments = Vec<(Vec<(String, String)>, Vec<String>)>;
 
+/// Since 0.12.205: what `actingd vision <word>` exits with and prints, by its word.
+pub(super) type VisionAnswers = Rc<RefCell<BTreeMap<String, (i32, Value)>>>;
+
 /// How the fake programs answer.
 pub(super) struct Programs {
     /// The builds (`live`, or a commit) whose check-config refuses the configuration.
@@ -446,8 +527,9 @@ pub(super) struct Programs {
     /// word, with its deadline.
     pub(super) ended: RefCell<Vec<(String, u64)>>,
     /// Workflow #453 S7: the exit code and the line of `actingd vision <word>`, by its word
-    /// (`manifest`, `check`; none set: `null`, no report).
-    pub(super) vision: RefCell<BTreeMap<String, (i32, Value)>>,
+    /// (`manifest`, `check`; none set: `null`, no report). Since 0.12.205: shared, so that a test's step
+    /// hook can change what the next one answers.
+    pub(super) vision: VisionAnswers,
     /// Workflow #453 S7: the exit code and the line of the Tools' `standard-pack check --root
     /// <game root>`, by the game root as the command line names it (none set: a panic).
     pub(super) standard_pack_checks: RefCell<BTreeMap<String, (i32, Value)>>,
@@ -512,7 +594,7 @@ impl FakeHost {
                 deadlines: RefCell::new(Vec::new()),
                 discover: RefCell::new((0, Value::Null)),
                 ended: RefCell::new(Vec::new()),
-                vision: RefCell::new(BTreeMap::new()),
+                vision: Rc::new(RefCell::new(BTreeMap::new())),
                 standard_pack_checks: RefCell::new(BTreeMap::new()),
                 run_ms: Cell::new(0),
                 claim: RefCell::new((0, Value::Null)),
@@ -1401,6 +1483,10 @@ pub(super) struct FakeRuntime {
     pub(super) hot_selected_at: Cell<u64>,
     pub(super) hot_overrides_at: Cell<Option<u64>>,
     pub(super) hot_connection_failure: Cell<Option<super::journal::StepKind>>,
+    /// What the ledger holds of a hot-only apply whose reply was lost (none by default).
+    pub(super) hot_terminal: RefCell<Option<HandsetBindingTerminal>>,
+    /// That ledger cannot be read for it (unset by default).
+    pub(super) hot_terminal_fails: Cell<bool>,
     /// Workflow #513 B1-H2: the `device.link` facts the fact snapshot shows, the state by instance
     /// id (none by default), and whether an apply that registers its instance records its link
     /// `unwatched` (a handset whose watch could not start; unset by default).
@@ -1704,6 +1790,8 @@ impl FakeRuntime {
             hot_selected_at: Cell::new(1),
             hot_overrides_at: Cell::new(None),
             hot_connection_failure: Cell::new(None),
+            hot_terminal: RefCell::new(None),
+            hot_terminal_fails: Cell::new(false),
             links: RefCell::new(BTreeMap::new()),
             unwatches_added: Cell::new(false),
             instance_ids: RefCell::new(BTreeMap::new()),
@@ -1854,6 +1942,40 @@ impl FakeRuntime {
         if let Some(pause) = self.global_pause.borrow_mut().as_mut() {
             pause.revision = 1;
         }
+    }
+
+    /// The Runtime started by another hand on the configuration of `root` as it is now
+    /// ([`Self::restart_restored`]): it uses that file, registers the entries it names under their
+    /// ids and no other, and holds one it did not know whose entry starts paused.
+    pub(super) fn starts_on(&self, root: &Path) {
+        let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+        let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+        let entries = config["instances"].as_array().cloned().unwrap_or_default();
+        self.restart_restored();
+        self.instances.borrow_mut().retain(|instance| {
+            entries
+                .iter()
+                .any(|entry| entry["alias"] == instance.alias.as_str())
+        });
+        for entry in &entries {
+            let alias = entry["alias"].as_str().expect("an entry's alias");
+            let id = entry["instance_id"].as_str().expect("an entry's id");
+            let known = self
+                .instances
+                .borrow()
+                .iter()
+                .any(|instance| instance.alias == alias);
+            if !known {
+                self.register(alias);
+                if entry["start_paused"] == true {
+                    self.pause_as(alias, actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON);
+                }
+            }
+            self.instance_ids
+                .borrow_mut()
+                .insert(alias.to_owned(), id.to_owned());
+        }
+        *self.selection.borrow_mut() = Some(format!("sha256:{}", sha256_hex(&bytes)));
     }
 
     /// Workflow #513 B1-3b: `alias` removed by an `ApplyInstanceChange` of the file whose hash is
@@ -2309,6 +2431,18 @@ impl RuntimeLink for FakeRuntime {
                 }
             }
         }
+    }
+
+    fn hot_terminal(
+        &self,
+        _state_root: &Path,
+        _request: actingcommand_contract::RequestId,
+        _correlation: actingcommand_contract::CorrelationId,
+    ) -> Result<Option<HandsetBindingTerminal>, Outcome> {
+        if !self.running.get() || self.hot_terminal_fails.get() {
+            return Err(refused());
+        }
+        Ok(self.hot_terminal.borrow().clone())
     }
 
     fn binding_session(

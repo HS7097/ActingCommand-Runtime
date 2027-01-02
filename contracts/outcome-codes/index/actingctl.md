@@ -179,7 +179,7 @@ column means. 218 codes.
 | `watchdog_install_refused` | error | none | 0.12.0 | active | settled | written | The requested watchdog installation was refused on a separate recorded condition. |
 | `watchdog_installed` | success | none | 0.12.0 | active | settled | written | The watchdog task was registered and its definition was verified. |
 | `watchdog_installer_busy` | info | none | 0.12.0 | active | settled | written | The installer's writer lock is busy. |
-| `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | settled | written | An unfinished installation can block the start check. |
+| `watchdog_installer_unfinished` | warning | none | 0.12.12 | active | pending | written | An unfinished installation can block the start check. |
 | `watchdog_journal_unreadable` | error | none | 0.12.0 | active | settled | written | The watchdog could not obtain the owner journal needed to assess the installation. |
 | `watchdog_journal_unrecognised` | error | none | 0.12.0 | active | settled | written | The owner journal was read but its record format could not be recognized. |
 | `watchdog_last_start_failed` | warning | none | 0.12.0 | active | settled | written | The watchdog reports a previous unsuccessful start while no live answer supersedes that finding. |

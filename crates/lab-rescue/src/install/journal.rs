@@ -61,6 +61,11 @@ pub(crate) enum StepKind {
     // person gave to `.part`, a file in its place kept as `.old-<ms>`, the part renamed in, each
     // checked against the manifest's pin.
     VisionFile,
+    // Since 0.12.205 (`vision place --provider`): the `vision` section written into a configuration
+    // that has none, after the files: a part checked by the live build's check-config and renamed
+    // over the live file, whose version from before is copied aside first. Older readers refuse
+    // this journal at load, before they can move a file of it.
+    VisionConfig,
     // Workflow #513 B1-2: the running Runtime asked to apply the instance the rescue module's
     // `instance add` swapped in (`ApplyInstanceChange`), then checked (`super::instance_change`).
     ApplyChange,
@@ -466,6 +471,16 @@ impl<'h> Operation<'h> {
     pub(crate) fn close_with_end(&mut self, n: usize, evidence: Value) {
         let step = &mut self.journal.steps[n - 1];
         step.state = StepState::Done;
+        step.evidence = Some(evidence);
+    }
+
+    /// Since 0.12.205: records step `n` undone with its evidence for the write that ends the
+    /// operation, as [`close_with_end`](Self::close_with_end) records one done: the step whose
+    /// finding had the operation take back what it did, so that a crash before the end leaves it
+    /// `started`, for `resume` to go on with.
+    pub(crate) fn undone_with_end(&mut self, n: usize, evidence: Value) {
+        let step = &mut self.journal.steps[n - 1];
+        step.state = StepState::Undone;
         step.evidence = Some(evidence);
     }
 

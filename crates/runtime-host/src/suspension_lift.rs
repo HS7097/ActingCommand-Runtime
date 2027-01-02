@@ -42,8 +42,18 @@ const MAPPING_CHANGED: &str = "?";
 /// only when a scheduled failure is settled and by a lift check ([`LiftChecks::current`], which
 /// since Workflow #463 U1b a scheduled `linear_steps` run's preparation reads too).
 pub(crate) fn measure_package_hash(path: &str) -> Result<String, Option<Code>> {
+    measure_package_hash_by(path, None)
+}
+
+/// [`measure_package_hash`] that also ends at `deadline` (since 0.12.205, a report's own): a
+/// package it does not finish by then could not be measured.
+fn measure_package_hash_by(path: &str, deadline: Option<Instant>) -> Result<String, Option<Code>> {
+    let own = Instant::now() + MEASURE_BUDGET;
     Containment::new()
-        .measure_content_hash(Path::new(path), Instant::now() + MEASURE_BUDGET)
+        .measure_content_hash(
+            Path::new(path),
+            deadline.map_or(own, |deadline| deadline.min(own)),
+        )
         .map_err(|error| match error {
             ContainmentError::SourceTree { code } => Some(code),
             _ => None,
@@ -159,9 +169,20 @@ struct LiftCheckState {
 #[derive(Debug, Default)]
 pub(crate) struct LiftChecks {
     state: Mutex<LiftCheckState>,
+    /// Since 0.12.205: when a measurement ends at the latest, besides its own time
+    /// ([`MEASURE_BUDGET`]); `None` for the Runtime's own checks.
+    deadline: Option<Instant>,
 }
 
 impl LiftChecks {
+    /// Since 0.12.205: the checks of one report, whose measurements end at `deadline`.
+    pub(crate) fn until(deadline: Option<Instant>) -> Self {
+        Self {
+            deadline,
+            ..Self::default()
+        }
+    }
+
     fn state(&self) -> RuntimeHostResult<MutexGuard<'_, LiftCheckState>> {
         self.state.lock().map_err(|_| {
             RuntimeHostError::fatal(
@@ -187,7 +208,7 @@ impl LiftChecks {
         {
             return Ok(measured.hash.clone());
         }
-        let hash = measure_package_hash(path);
+        let hash = measure_package_hash_by(path, self.deadline);
         state.measured.insert(
             path.to_owned(),
             Measured {

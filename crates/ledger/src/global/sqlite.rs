@@ -68,6 +68,9 @@ pub(super) mod frame_query;
 pub(super) mod lab_relations;
 // #422 LN-OFF-1: the bounded offline snapshot of `GlobalLedger::open_metadata`.
 mod offline;
+// Since 0.12.205: the reads of a report that answers by its deadline with what it read
+// (`actingd suspended`).
+pub(super) mod report_read;
 mod tagged;
 mod views;
 pub(super) use offline::{OfflineReads, SqliteViewSnapshot, archive_segment, usage};
@@ -3913,31 +3916,16 @@ pub(super) struct SelectedRead {
     pub(super) events: Vec<LedgerEventMetadata>,
     /// The authenticated head of the keyed meta row.
     pub(super) head_sequence: u64,
-    /// ROUT-L RL-1c fix 2 (#411 M2): the head row's time; `None` for an empty ledger.
-    pub(super) head_time_unix_ms: Option<u64>,
-    /// The ledger's latest time when it was asked for (#411 A24): the maximum timestamp.
-    pub(super) latest_time_unix_ms: Option<u64>,
-    /// The newest matching row of each `newest` query, in their order.
-    pub(super) newest: Vec<Option<LedgerEventMetadata>>,
-    /// RL-1c follow-up (#411 review 2 L1, W1-9): false when a newest-first walk ended at its
-    /// most rows or at the deadline before it found its row or the type's oldest row.
-    pub(super) newest_complete: bool,
-    /// The deadline stopped a newest-first walk; every other row was read before it.
-    pub(super) deadline_passed: bool,
 }
 
 /// Workflow #375 R375-3: in one read transaction, the keyed meta row, the contiguity of the
 /// stored sequences (`1..=head`), the head row and the rows of `event_types`, each read and
 /// authenticated once on its own (decode, metadata, stored sequence, predecessor hash, tag and
 /// index columns) with its link and artifact rows. Rows of other types are never read, so this
-/// read does not establish their integrity; the migrated-prefix digest is not run. ROUT-L RL-1c
-/// fix 2 (#411 M2): in the same transaction and budget, `extras.newest` (each query's newest
-/// matching row, read newest first through the type index) and `extras.latest_time` (the row of
-/// the latest timestamp, through the time index).
+/// read does not establish their integrity; the migrated-prefix digest is not run.
 pub(super) fn read_selected(
     database: &RuntimeDatabase,
     event_types: &[EventType],
-    extras: &super::GlobalLedgerSelectionExtras,
     budget: ReadBudget,
 ) -> GlobalLedgerResult<SelectedRead> {
     check_read_budget(budget, 0, 0)?;
@@ -3945,7 +3933,7 @@ pub(super) fn read_selected(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
-    let read = read_selected_rows(database, &transaction, event_types, extras, budget)?;
+    let read = read_selected_rows(database, &transaction, event_types, budget)?;
     transaction
         .commit()
         .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()))?;
@@ -3956,12 +3944,8 @@ fn read_selected_rows(
     database: &RuntimeDatabase,
     connection: &Connection,
     event_types: &[EventType],
-    extras: &super::GlobalLedgerSelectionExtras,
     budget: ReadBudget,
 ) -> GlobalLedgerResult<SelectedRead> {
-    for query in &extras.newest {
-        super::evidence::check_newest_query(query)?;
-    }
     refuse_unsupported_format(connection)?;
     // A different view schema refuses; absent views leave the selection to a table scan.
     views::installed(connection)?;
@@ -4070,152 +4054,19 @@ fn read_selected_rows(
         ));
     }
     check_read_budget(budget, reader.bytes, metadata.len())?;
-    // RL-1c fix 2 (#411 M2): the head row is the last row read.
-    let head_time_unix_ms = metadata
-        .last()
-        .filter(|_| head != 0)
-        .map(LedgerEventMetadata::timestamp_unix_ms);
-    // Each further row is read by a reader of its own (the same row may be read again there),
-    // within the same budget; only the rows kept count among the rows held.
-    let mut bytes = reader.bytes;
-    let mut held = metadata.len();
-    // RL-1c follow-up (#411 review 2 L1, W1-9): the latest time is read before the newest-first
-    // walks, which are read last, so a walk its deadline stops leaves every other row read.
-    let latest_time_unix_ms = if extras.latest_time && head != 0 {
-        read_latest_time(database, connection, budget, &mut bytes, held)?
-    } else {
-        None
-    };
-    let mut newest = Vec::with_capacity(extras.newest.len());
-    let mut newest_complete = true;
-    let mut deadline_passed = false;
-    for query in &extras.newest {
-        if deadline_passed {
-            newest.push(None);
-            continue;
-        }
-        let mut walker = RowReader::new(database, connection, budget);
-        walker.bytes = bytes;
-        let walked = read_newest(&mut walker, query, head, held, extras.newest_max_rows);
-        bytes = walker.bytes;
-        match walked {
-            Ok(NewestRead::Found(found)) => {
-                held += 1;
-                newest.push(Some(*found));
-            }
-            Ok(NewestRead::Absent) => newest.push(None),
-            Ok(NewestRead::Stopped) => {
-                newest_complete = false;
-                newest.push(None);
-            }
-            // A walk its deadline stopped answers no row; the rows read before it stay read.
-            Err(error) if deadline_stopped(&error, budget) => {
-                newest_complete = false;
-                deadline_passed = true;
-                newest.push(None);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    // The deadline has passed once a walk stopped there; the rows and bytes held were checked
-    // as each was read.
-    if !deadline_passed {
-        check_read_budget(budget, bytes, held)?;
-    }
     metadata.truncate(selected_count);
     Ok(SelectedRead {
         events: metadata,
         head_sequence: head,
-        head_time_unix_ms,
-        latest_time_unix_ms,
-        newest,
-        newest_complete,
-        deadline_passed,
     })
-}
-
-/// RL-1c follow-up (#411 review 2 L1, W1-9): how one newest-first walk ended.
-enum NewestRead {
-    /// The newest matching row (boxed: the other variants carry nothing).
-    Found(Box<LedgerEventMetadata>),
-    /// No row of the type matches, down to its oldest row.
-    Absent,
-    /// The walk read its most rows (`newest_max_rows`) and none matched.
-    Stopped,
-}
-
-/// Whether `error` is a budget stop at `budget`'s deadline (a walk read past it), not at its
-/// most rows or bytes.
-fn deadline_stopped(error: &GlobalLedgerError, budget: ReadBudget) -> bool {
-    !error.is_fatal()
-        && error.code() == LedgerCode::LedgerReadBudgetExceeded.as_str()
-        && budget.is_some_and(|(_, _, deadline)| crate::read_deadline_passed(deadline))
 }
 
 /// Rows per statement of a newest-first read (RL-1c fix 2), as a range read's chunks.
 const NEWEST_CHUNK_ROWS: usize = RANGE_CHUNK_ROWS;
 
-/// ROUT-L RL-1c fix 2 (#411 M2): the newest row at or below `head` of `query`'s event type that
-/// matches `query`, read newest first through the type index (`ledger_view_index_type_v1`,
-/// `event_type, sequence`) in statements of `NEWEST_CHUNK_ROWS` rows, until one matches or the
-/// type has no older row. Each row read is authenticated on its own; the match alone is kept,
-/// with its link and artifact rows checked, so the rows read before it are never held together.
-/// `held` is the rows the read holds already; each row read counts as one more while it is read.
-/// `reader` is the walk's own, fresh for it. RL-1c follow-up (#411 review 2 L1, W1-9): the walk
-/// reads at most `max_rows` rows (`None`: every row of the type); having read them without a
-/// match it ends `Stopped`, not `Absent`.
-fn read_newest(
-    reader: &mut RowReader<'_>,
-    query: &EventQuery,
-    head: u64,
-    held: usize,
-    max_rows: Option<usize>,
-) -> GlobalLedgerResult<NewestRead> {
-    let Some(event_type) = query.event_type else {
-        return Ok(NewestRead::Absent);
-    };
-    let sql = newest_statement();
-    let event_type = SqlValue::Text(views::key(event_type)?);
-    let mut through = head;
-    let mut found = None;
-    let mut walked = 0_usize;
-    'chunks: while through > 0 {
-        let rows = read_rows_bound(
-            reader.connection,
-            &sql,
-            &[event_type.clone(), SqlValue::Integer(encode(through))],
-            reader.budget,
-            &mut reader.bytes,
-            false,
-        )?;
-        if rows.is_empty() {
-            break;
-        }
-        for row in rows {
-            if max_rows.is_some_and(|max_rows| walked >= max_rows) {
-                return Ok(NewestRead::Stopped);
-            }
-            walked += 1;
-            let (event, links, artifacts) = reader.authenticate(row, held + 1)?;
-            let sequence = event.sequence();
-            if super::projection::query_matches_fields(query, &event) {
-                found = Some((event, links, artifacts));
-                break 'chunks;
-            }
-            through = sequence.saturating_sub(1);
-        }
-    }
-    match found {
-        Some((event, links, artifacts)) => {
-            check_row_relations(reader, event.sequence(), links, artifacts)?;
-            Ok(NewestRead::Found(Box::new(event)))
-        }
-        None => Ok(NewestRead::Absent),
-    }
-}
-
-/// The statement of one chunk of [`read_newest`]: the rows of a type at or below a sequence,
-/// newest first, through the type index (`event_type=? AND sequence<?`, no sort).
+/// ROUT-L RL-1c fix 2 (#411 M2): the statement of one chunk of a newest-first read: the rows of a
+/// type at or below a sequence, newest first, through the type index (`ledger_view_index_type_v1`,
+/// `event_type=? AND sequence<?`, no sort).
 fn newest_statement() -> String {
     format!(
         "SELECT {EVENT_COLUMNS} FROM ledger_events WHERE event_type=? AND sequence<=? ORDER BY sequence DESC LIMIT {NEWEST_CHUNK_ROWS}"
@@ -4235,20 +4086,16 @@ fn latest_time_row_statement() -> String {
 }
 
 /// ROUT-L RL-1c fix 2 (#411 M2, A24): the ledger's latest time, the maximum `timestamp_unix_ms`
-/// of the rows of this read transaction, which `verify_sequence_extent` proved are `1..=head`.
-/// RL-1c fix 3 (#411 M1): both statements read through the time index
-/// (`ledger_view_index_time_v1`, `timestamp_unix_ms, sequence`): [`LATEST_TIME`], one index
-/// entry, then the newest row at that time, one row, authenticated on its own with its link and
-/// artifact rows. `held` as for [`read_newest`].
+/// of the rows of this read transaction. RL-1c fix 3 (#411 M1): both statements read through the
+/// time index (`ledger_view_index_time_v1`, `timestamp_unix_ms, sequence`): [`LATEST_TIME`], one
+/// index entry, then the newest row at that time, one row, authenticated on its own with its link
+/// and artifact rows.
 fn read_latest_time(
     database: &RuntimeDatabase,
     connection: &Connection,
     budget: ReadBudget,
-    bytes: &mut u64,
-    held: usize,
 ) -> GlobalLedgerResult<Option<u64>> {
     let mut reader = RowReader::new(database, connection, budget);
-    reader.bytes = *bytes;
     let maximum = read_rows(connection, LATEST_TIME, budget, &mut reader.bytes, false)?;
     let time = match maximum.as_slice() {
         [row] => match row.as_slice() {
@@ -4269,7 +4116,6 @@ fn read_latest_time(
         }
     };
     let Some(time) = time else {
-        *bytes = reader.bytes;
         return Ok(None);
     };
     let rows = read_rows_bound(
@@ -4287,10 +4133,9 @@ fn read_latest_time(
             LedgerLocation::ReadSqliteRow.location(),
         ));
     };
-    let (event, links, artifacts) = reader.authenticate(row, held + 1)?;
+    let (event, links, artifacts) = reader.authenticate(row, 1)?;
     let latest = event.timestamp_unix_ms();
     check_row_relations(&mut reader, event.sequence(), links, artifacts)?;
-    *bytes = reader.bytes;
     Ok(Some(latest))
 }
 
@@ -4626,20 +4471,16 @@ pub(super) struct RangeRead {
 /// are read too (selected by their type) and give the matching events their eviction proofs, each
 /// carrying this head. Every row is read and authenticated once, on its own, as `read_selected`
 /// reads its rows. Other rows are never read, so this read does not establish their integrity;
-/// there is no retention replay and no migrated-prefix digest. RL-1c follow-up (#411 L1, W1-9):
-/// with a `budget`, every statement of the read, the extent check and the head row included, is
-/// checked against it row by row, as `read_selected` checks its own.
+/// there is no retention replay and no migrated-prefix digest.
 pub(super) fn read_range(
     database: &RuntimeDatabase,
     request: &super::GlobalLedgerRangeRequest,
-    budget: ReadBudget,
 ) -> GlobalLedgerResult<RangeRead> {
-    check_read_budget(budget, 0, 0)?;
     let mut connection = database.connection(LedgerLocation::ReadSqliteSnapshot.location())?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(|error| sql_error(error, LedgerLocation::BeginSqliteSnapshot.location()))?;
-    let read = read_range_rows(database, &transaction, request, budget)?;
+    let read = read_range_rows(database, &transaction, request)?;
     transaction
         .commit()
         .map_err(|error| sql_error(error, LedgerLocation::CloseSqliteSnapshot.location()))?;
@@ -4650,14 +4491,13 @@ fn read_range_rows(
     database: &RuntimeDatabase,
     connection: &Connection,
     request: &super::GlobalLedgerRangeRequest,
-    budget: ReadBudget,
 ) -> GlobalLedgerResult<RangeRead> {
     refuse_unsupported_format(connection)?;
     // A different view schema refuses; absent views leave the eviction rows to a table scan.
     views::installed(connection)?;
     let (head, head_hash) = authenticated_head(database, connection)?;
-    let mut reader = RowReader::new(database, connection, budget);
-    verify_sequence_extent(connection, head, budget, &mut reader.bytes)?;
+    let mut reader = RowReader::new(database, connection, None);
+    verify_sequence_extent(connection, head, None, &mut reader.bytes)?;
     // Workflow #411 A4: a test may let a writer append here; this read stays at `head`.
     #[cfg(test)]
     crate::read_count::range_head_read();
@@ -4709,7 +4549,7 @@ fn read_range_rows(
             connection,
             &format!("SELECT {EVENT_COLUMNS} FROM ledger_events WHERE sequence=?"),
             &head_value,
-            budget,
+            None,
             &mut reader.bytes,
             true,
         )?;
@@ -4724,7 +4564,7 @@ fn read_range_rows(
             connection,
             &format!("SELECT {LINK_COLUMNS} FROM ledger_links WHERE sequence=?"),
             &head_value,
-            budget,
+            None,
             &mut reader.bytes,
             false,
         )?;
@@ -4734,7 +4574,7 @@ fn read_range_rows(
                 "SELECT {ARTIFACT_COLUMNS} FROM ledger_artifacts WHERE sequence=? ORDER BY ordinal"
             ),
             &head_value,
-            budget,
+            None,
             &mut reader.bytes,
             false,
         )?;
@@ -4827,8 +4667,31 @@ fn read_statement_records(
     sql: &str,
     values: &[SqlValue],
 ) -> GlobalLedgerResult<Vec<LedgerEventMetadata>> {
-    let mut reader = RowReader::new(database, connection, None);
-    let selected = read_rows_bound(connection, sql, values, None, &mut reader.bytes, true)?;
+    read_statement_records_within(database, connection, sql, values, None)
+}
+
+/// [`read_statement_records`] whose every row and column is checked against `budget` as it is
+/// read. A statement that selects its rows newest first has its records in ledger order here: the
+/// rows' links and artifacts are read in that order.
+fn read_statement_records_within(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    sql: &str,
+    values: &[SqlValue],
+    budget: ReadBudget,
+) -> GlobalLedgerResult<Vec<LedgerEventMetadata>> {
+    let mut reader = RowReader::new(database, connection, budget);
+    let mut selected = read_rows_bound(connection, sql, values, budget, &mut reader.bytes, true)?;
+    let newest_first = matches!(
+        (
+            selected.first().and_then(|row| row.first()),
+            selected.last().and_then(|row| row.first()),
+        ),
+        (Some(SqlValue::Integer(first)), Some(SqlValue::Integer(last))) if first > last
+    );
+    if newest_first {
+        selected.reverse();
+    }
     let mut sequences = Vec::with_capacity(selected.len());
     let mut events = Vec::with_capacity(selected.len());
     let mut expected_links = Vec::with_capacity(selected.len());
@@ -4856,7 +4719,7 @@ fn read_statement_records(
             "SELECT {LINK_COLUMNS} FROM ledger_links WHERE sequence IN ({placeholders}) ORDER BY sequence"
         ),
         &sequences,
-        None,
+        budget,
         &mut reader.bytes,
         false,
     )?;
@@ -4866,7 +4729,7 @@ fn read_statement_records(
             "SELECT {ARTIFACT_COLUMNS} FROM ledger_artifacts WHERE sequence IN ({placeholders}) ORDER BY sequence,ordinal"
         ),
         &sequences,
-        None,
+        budget,
         &mut reader.bytes,
         false,
     )?;

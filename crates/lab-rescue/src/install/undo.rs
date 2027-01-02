@@ -8,7 +8,9 @@
 //! rollback gate (register §1.242). Each started or done step is reversed from the last: a part
 //! renamed
 //! `<name>.abandoned-<ms2>`, a swapped file renamed `<dst>.rolledback-<ms2>` and its `.old-<ms>`
-//! put back, a placed build renamed aside, the previous state rewritten. Nothing is deleted.
+//! put back (since 0.12.205 the configuration and the build manifests, copied there instead and
+//! replaced in one rename, [`put_back_in_place`]), a placed build renamed aside, the previous state
+//! rewritten. Nothing is deleted.
 //!
 //! Workflow #463 S3-18 (`contracts/install-cli.md`, "The packages the undo of a placement makes
 //! enter or leave scheduling"): the undo of a `pack_place` operation computes, before its first
@@ -27,7 +29,7 @@ use super::journal::{self, Operation, StepKind, StepState};
 use super::lock::WriterLock;
 use super::place::{self, UndoneScheduling};
 use super::plan::{self, PlanInputs, PlanKind};
-use super::state::{self, CurrentState, OperationKind, Paths};
+use super::state::{self, CurrentState, KindLocation, OperationKind, Paths};
 use super::update::{self, SwapIntent};
 use super::{Answer, FlagLists, Flags};
 use crate::cli_line;
@@ -177,6 +179,11 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         CurrentState::None => {}
     }
     let mut operation = Operation::load(host, &paths, operation_id, UNDO)?;
+    // Since 0.12.205: a file every row finds the root by, away since the stop, is put back first; the
+    // plan form writes nothing.
+    if !plan_only {
+        super::recover::settle(&operation, UNDO)?;
+    }
     let kind = operation.journal().kind;
     // Workflow #463 S3-18: the plan form is a placement's only.
     if plan_only && kind != OperationKind::PackPlace {
@@ -353,6 +360,11 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             };
         }
     };
+    // Since 0.12.205: so does a `vision place` whose configuration another hand changed since: its
+    // files are not taken from under a `vision` section that stays.
+    if kind == OperationKind::VisionPlace {
+        super::vision::refuse_undo(&operation)?;
+    }
     // External runners L3: so does a placed host a registered runner uses.
     if kind == OperationKind::RunnerHostPlace {
         super::runner_host::refuse_in_use(&operation)?;
@@ -489,9 +501,12 @@ fn planned(
 /// the pauses the step set as its own after the undo (`super::deploy::owned_hold` reads its `drained`
 /// and `own_pauses`, the global pause's revision among them) and hands back the global pause and
 /// every instance pause; before, the record was replaced and that `release-hold` answered
-/// `hold_not_owned`.
+/// `hold_not_owned`. Since 0.12.205 a `close` step's alike: an undo starts no Runtime, and the next
+/// start reads from it that the Runtime it stopped was in its root's first epoch (`first_epoch`,
+/// `super::deploy::last_stop`); before, that start's seeding, which its design asks for, failed
+/// `no_seeding`.
 fn undone_record(step: &journal::Step, kept: &[String]) -> Value {
-    if step.kind != StepKind::Pause {
+    if !matches!(step.kind, StepKind::Pause | StepKind::Close) {
         return json!({ "kept": kept });
     }
     let mut record = step
@@ -536,9 +551,87 @@ fn refuse_kept_copy_gone(operation: &Operation<'_>) -> Result<(), Outcome> {
     Ok(())
 }
 
+/// Since 0.12.205 (`contracts/install-cli.md`, "Stopped while a file is replaced"): the swap of `dst`,
+/// a file that stays in its place (`super::update::stays_in_place`), put back the way it was made: a
+/// copy of the operation's version (`sha256`) kept as `<dst>.rolledback-<ms2>` first, whole before it
+/// has its name ([`files::write_copy`]), then the kept file `old` renamed over `dst` in one replacing
+/// rename, so that a stop anywhere leaves a file at `dst`: the operation's or the one from before. Run
+/// again after such a stop, the copy it kept is the copy. The path of that copy. Without `old`, or with
+/// another file at `dst` by then, nothing is renamed: `build_invalid` of `command` naming the file.
+fn put_back_in_place(
+    command: InstallLocation,
+    dst: &Path,
+    old: &Path,
+    sha256: &str,
+    ms2: u64,
+) -> Result<String, Outcome> {
+    let refused = |path: &Path| super::refusal(command, InstallRefusal::BuildInvalid).path(path);
+    if !old.exists() {
+        return Err(refused(old));
+    }
+    let bytes = files::read_all(dst)?;
+    if files::sha256_bytes(&bytes) != sha256 {
+        return Err(refused(dst));
+    }
+    let mut ms = ms2;
+    let aside = loop {
+        let aside = files::with_suffix(dst, &format!(".rolledback-{ms}"));
+        if !aside.exists() {
+            files::write_copy(&aside, &bytes)?;
+            break aside;
+        }
+        if files::read_all(&aside)? == bytes {
+            break aside;
+        }
+        ms += 1;
+    };
+    files::rename(old, dst)?;
+    Ok(files::plain(&aside))
+}
+
+/// Since 0.12.205: what an earlier run of this undo (`ms2` is the undo's own, the same in every run) kept
+/// of the operation's version (`sha256`) of `dst` as `<dst>.rolledback-<ms2>`, when it stopped once that
+/// was done and before the step was recorded undone: the run that finds nothing left to move names it in
+/// its answer and in the step's record all the same. `None` when there is none, as for an automatic
+/// rollback run again, whose `ms2` is a new one.
+fn kept_before(dst: &Path, sha256: &str, ms2: u64) -> Option<String> {
+    (ms2..)
+        .map(|ms| files::with_suffix(dst, &format!(".rolledback-{ms}")))
+        .take_while(|aside| aside.exists())
+        .find(|aside| files::sha256_file(aside).is_ok_and(|(actual, _)| actual == sha256))
+        .map(|aside| files::plain(&aside))
+}
+
+/// Since 0.12.205: whether an undo of `operation` holds the writer lock from before it begins to after
+/// it ends, so that a free lock says none runs (`op status`, `super::recover::stand`): the kinds
+/// [`undo`], and the undo of `new` and of a change that recovers itself, take it for. An undo of any
+/// other (a configuration replaced with a restart, a placement made while the Runtime ran, a host
+/// placed, a start) runs without it.
+pub(crate) fn holds_the_lock(operation: &Operation<'_>) -> bool {
+    let journal = operation.journal();
+    match journal.kind {
+        OperationKind::Update
+        | OperationKind::Rollback
+        | OperationKind::VisionPlace
+        | OperationKind::New => true,
+        OperationKind::PackPlace => place::is_cold(operation),
+        OperationKind::ConfigReplace => {
+            super::config_swap::is_cold(operation)
+                || super::config_swap::needs_binding_writer(journal)
+                || super::instance_change::is_hot(journal)
+                || super::runner_change::of_runner(journal)
+                || super::instance_hot::guarded(journal)
+                || super::instance_binding::is_binding(journal)
+        }
+        _ => false,
+    }
+}
+
 /// Reverses one started or done step of `operation` (`install undo`'s table, and an automatic
 /// rollback's reversal, Workflow #421 INST-2): the paths it set aside, each kept. `ms2` names
-/// what it moves aside.
+/// what it moves aside. Since 0.12.205 the configuration and the build manifests go back without
+/// leaving their path ([`put_back_in_place`]); one of them that is not at its path (a stop of a build
+/// before, another hand) is renamed back as every other file is.
 pub(crate) fn reverse_step(
     operation: &Operation<'_>,
     step: &journal::Step,
@@ -556,15 +649,26 @@ pub(crate) fn reverse_step(
             let swapped = files::sha256_file(&dst).is_ok_and(|(actual, _)| actual == intent.sha256)
                 || (!dst.exists() && intent.old.is_some());
             if swapped {
-                if let Some(aside) = set_aside(&dst, "rolledback", ms2)? {
-                    evidence.push(aside);
-                }
-                if let Some(old) = &intent.old {
-                    let old = paths.step(old);
-                    if old.exists() && !dst.exists() {
-                        files::rename(&old, &dst)?;
+                match intent.old.as_deref().map(|old| paths.step(old)) {
+                    Some(old) if dst.exists() && update::stays_in_place(&intent.dst) => {
+                        let command = operation.journal().kind.location();
+                        evidence.push(put_back_in_place(command, &dst, &old, &intent.sha256, ms2)?);
+                    }
+                    old => {
+                        if let Some(aside) = set_aside(&dst, "rolledback", ms2)? {
+                            evidence.push(aside);
+                        }
+                        if let Some(old) = old
+                            && old.exists()
+                            && !dst.exists()
+                        {
+                            files::rename(&old, &dst)?;
+                        }
                     }
                 }
+            }
+            if evidence.is_empty() {
+                evidence.extend(kept_before(&dst, &intent.sha256, ms2));
             }
             // The part, when the swap never took it in.
             if let Some(aside) = set_aside(&paths.step(&intent.part), "abandoned", ms2)? {
@@ -608,6 +712,8 @@ pub(crate) fn reverse_step(
         }
         // Workflow #453 S9: a file of the rescue module's `vision place`, reversed as a swap.
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
+        // Since 0.12.205: the configuration it wrote a `vision` section into, put back in one rename.
+        StepKind::VisionConfig => super::vision::reverse_config(operation, step, ms2)?,
         // External runners L3: a version of a runner's host the rescue module placed.
         StepKind::PlaceHost => super::runner_host::reverse(operation, step, ms2)?,
         // Only the original binding transaction may reverse its file, after reconciliation.

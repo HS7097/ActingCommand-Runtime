@@ -33,6 +33,10 @@
 // - `s315_fix1_the_composed_bindings_map_a_break_in_row_to_its_pack`: the bindings read from a
 //   composer-mode configuration, a break-in row mapped to its pack, `no_task_bound` for the pack
 //   no task runs.
+// Since 0.12.205 (`contracts/policy-suspension.md`, "`actingd suspended`"):
+// - `s315_a_report_that_did_not_read_its_pairs_answers_no_pack_as_without_any`: the report's
+//   `suspended` or `break_ins` `null`, named in its `unread`, or not there: every pack answers
+//   `suspended_pairs_not_read`, never an empty list, whatever rows `read_in_part` holds.
 // The installation is a made-up single-location root whose `pack_place` journals are written as
 // the rescue module's `place` writes them; the child is the installation's own `actingd
 // suspended`, started as `diagnose` starts it, which this root does not hold. No Runtime, no
@@ -943,6 +947,101 @@ fn s315_pairs_show_a_suspension_and_a_break_in_and_a_pack_without_pairs_is_empty
 }
 
 #[test]
+fn s315_a_report_that_did_not_read_its_pairs_answers_no_pack_as_without_any() {
+    let fixture = Fixture::write();
+    let suspended = json!({
+        "task_id": rule_id(PLACED),
+        "instance_id": NODE_A,
+        "pause_cause": "unrecorded_screen"
+    });
+    let tasks = [PLACED, TWICE, UNDONE, RUNS].map(|pack| (rule_id(pack), pack.to_owned()));
+    let status = |report: Value| {
+        fixture.status_with(&StatusInstallation {
+            journals: InstallationJournals::default(),
+            pairs: InstallationPairs::Read {
+                report,
+                bindings: Ok(ComposedBindings {
+                    tasks: BTreeMap::from(tasks.clone()),
+                    warnings: Vec::new(),
+                }),
+            },
+        })
+    };
+    let incomplete = json!(["ledger_read_incomplete"]);
+    for (case, report) in [
+        (
+            "the suspended pairs in part",
+            json!({
+                "suspended": null, "break_ins": [], "unread": ["suspended", "lifted"],
+                "read_in_part": {"suspended": [suspended]}, "warnings": incomplete
+            }),
+        ),
+        (
+            "nothing",
+            json!({
+                "suspended": null, "break_ins": null, "unread": ["suspended", "break_ins"],
+                "warnings": incomplete
+            }),
+        ),
+        (
+            "the break-ins not",
+            json!({
+                "suspended": [suspended], "break_ins": null, "unread": ["break_ins"],
+                "warnings": incomplete
+            }),
+        ),
+        (
+            "a list named as unread",
+            json!({
+                "suspended": [], "break_ins": [], "unread": ["suspended"], "warnings": incomplete
+            }),
+        ),
+        (
+            "no such list",
+            json!({"break_ins": [], "warnings": incomplete}),
+        ),
+    ] {
+        let answer = status(report);
+        let part = answer.installation.as_ref().expect("the root's part");
+        assert!(part.suspension_report_read, "{case}: {part:?}");
+        assert_eq!(
+            part.pairs_unread,
+            Some(PairsUnread::SuspendedPairsNotRead),
+            "{case}"
+        );
+        assert!(part.pairs_unread_outcome.is_none(), "{case}: {part:?}");
+        assert_eq!(
+            part.report_warnings,
+            vec!["ledger_read_incomplete".to_owned()],
+            "{case}"
+        );
+        for pack in &answer.packs {
+            assert_eq!(
+                serde_json::to_value(&pack.pairs).expect("the pairs"),
+                json!("suspended_pairs_not_read"),
+                "{case}: {}",
+                pack.package_id
+            );
+        }
+    }
+
+    // Another table left unread says nothing against the two: the pairs are answered.
+    let answer = status(json!({
+        "suspended": [suspended], "break_ins": [], "repeating": null, "unread": ["repeating"],
+        "warnings": incomplete
+    }));
+    assert_eq!(
+        serde_json::to_value(&row(&answer, PLACED).pairs).expect("the pairs"),
+        json!([{
+            "task_id": rule_id(PLACED),
+            "instance_id": NODE_A,
+            "suspended": {"pause_cause": "unrecorded_screen"}
+        }])
+    );
+    assert_eq!(row(&answer, TWICE).pairs, Some(PackPairs::Read(Vec::new())));
+}
+
+#[test]
 fn s315_a_report_not_read_leaves_the_word_the_outcome_and_the_authorization() {
     let _guard = env_lock();
     let fixture = Fixture::write();
@@ -1257,7 +1356,7 @@ fn s315_fix1_the_composed_bindings_map_a_break_in_row_to_its_pack() {
     let installation = StatusInstallation {
         journals: InstallationJournals::default(),
         pairs: InstallationPairs::Read {
-            report: json!({"break_ins": [row_of_report]}),
+            report: json!({"suspended": [], "break_ins": [row_of_report]}),
             bindings: Ok(bindings),
         },
     };

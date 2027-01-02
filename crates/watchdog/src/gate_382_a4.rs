@@ -207,8 +207,8 @@ fn gate_382_a4_g12_a_held_writer_lock_is_installer_busy_and_nothing_starts() {
 
 // --- the tick ---
 
-// Runs one task tick on `machine` and reads the state it saved.
-fn tick(root: &Path, machine: &FakeMachine) -> (Report, Value) {
+// Runs one task tick on `machine` and reads the state it saved (`gate_513_unsettled` too).
+pub(super) fn tick(root: &Path, machine: &FakeMachine) -> (Report, Value) {
     tick_as(root, machine, true)
 }
 
@@ -255,7 +255,7 @@ fn cause(report: &Report) -> &Outcome {
         .unwrap_or_else(|| panic!("the failure is linked: {}", describe(report)))
 }
 
-fn describe(report: &Report) -> String {
+pub(super) fn describe(report: &Report) -> String {
     report
         .line(Detail::Full)
         .map_or_else(|error| error.to_string(), |line| line.to_string())
@@ -307,7 +307,7 @@ pub(super) fn install_root(base: &Path) -> PathBuf {
 // --- the fake machine (APPS-I3) ---
 
 #[derive(Debug, Clone, Copy)]
-enum Behaviour {
+pub(super) enum Behaviour {
     // The started process exits with `exit_code` at its `check`-th state check.
     ExitsAt { check: u32, exit_code: i32 },
     // The started owner answers from the `poll`-th health poll on.
@@ -328,7 +328,7 @@ struct Spawn {
 
 // A machine with no Runtime process under the root, booted a day before the tick. Its clock
 // moves only when the readiness wait pauses.
-struct FakeMachine {
+pub(super) struct FakeMachine {
     behaviour: Behaviour,
     wall_unix_ms: Cell<u64>,
     elapsed: Cell<Duration>,
@@ -337,7 +337,7 @@ struct FakeMachine {
 }
 
 impl FakeMachine {
-    fn new(behaviour: Behaviour) -> Self {
+    pub(super) fn new(behaviour: Behaviour) -> Self {
         Self {
             behaviour,
             wall_unix_ms: Cell::new(T0),
@@ -345,6 +345,11 @@ impl FakeMachine {
             health_polls: Cell::new(0),
             spawns: RefCell::new(Vec::new()),
         }
+    }
+
+    // How many starts it was asked for.
+    pub(super) fn spawned(&self) -> usize {
+        self.spawns.borrow().len()
     }
 }
 

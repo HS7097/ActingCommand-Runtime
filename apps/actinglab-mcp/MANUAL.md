@@ -225,7 +225,8 @@ naming this file.
     you to do next: `composition_at_start`, or `composition_at_start_once_bound` when the
     configuration binds no instance to the game); `ac_undo` and `ac_op_resume`
     their `reverses` (`ac_undo` with `plan`) and their `schedule_changes`, where the answer
-    carries them; `ac_op_status` its `unfinished`, `last_operations` and, with `op`, `journal`;
+    carries them; `ac_op_status` its `unfinished`, `stopped_at`, `next`, `last_operations` and,
+    with `op`, `journal`;
     every other rescue tool, `ac_deploy` with `plan` among them, its outcome alone (with `plan`:
     `plan_id`, `commit_sha`). A part is kept whole while the header still fits; else
     `schedule_changes` without its rows `packages`, which `packages_total` counts, its four lists
@@ -445,6 +446,20 @@ naming this file.
   press failed at the device; the lease, the takeover or a capture was lost before the pause could be
   judged; or the Runtime gave no answer. `realtime.judgement` is then that one's, `realtime_outcome`
   its outcome where it fell short too.
+- `ac_diagnose` answers who is paused from the running Runtime (since 0.12.205): `suspended`, a row
+  for each pause. A local report adds its detail (why each pause still stands, and the lists `packs`,
+  `remedies`, `reruns`, `lift`, `repeating`, `report_warnings`, `clock_slots` and `held`); when it did
+  not come in time, `suspended_detail_incomplete` is `true` and `suspended_detail_missing` names the
+  lists it left out.
+  - A list named there was not read: its `[]` does not say that there is none. Look there before you
+    read `packs`, `remedies`, `reruns`, `held` or any other of them as empty.
+  - While `lift` is named there, a task listed in `suspended` may already be let go: its package was
+    changed since, and the Runtime, which measures no package, lists it until it next succeeds or
+    fails. Do not lift or report a task for that row alone: ask again until the report came, or look
+    whether the task has run since.
+  - `incomplete` is about the Runtime's own answers, never about those lists: absent, the Runtime
+    answered everything it was asked, and a list may still be unread. `suspended_incomplete` says that
+    who is paused is not all known.
 - `ac_task_lift` (`instance`, `task` required; `decision`, `reason` optional) lifts the pause that
   holds a task on an application, once a person checked it (a pause lifted by hand, 0.12.183).
   `reason` is one word: `checked` (the default), `screen_passed`, `person_dealt_with` or
@@ -1154,8 +1169,9 @@ naming this file.
   `not_recorded` with `no_journal_names_it` or `journals_unreadable`; each pack answers `pairs`
   (each task and instance the installation's one `actingd suspended` names: its `suspended`
   `pause_cause` and its `break_in` row, as the report names it), or in their place the word
-  `suspension_report_not_read` or `bindings_not_read`, or (fix round 1) for a pack no composed task
-  runs `no_task_bound`; the root answers `installation` (`operations_read`, `operations_unread`,
+  `suspension_report_not_read`, `bindings_not_read` or (since 0.12.205) `suspended_pairs_not_read`
+  (the report did not read every suspended pair, which is not that none is), or (fix round 1) for a
+  pack no composed task runs `no_task_bound`; the root answers `installation` (`operations_read`, `operations_unread`,
   `suspension_report_read`, `report_warnings`, the report's `ledger_read_incomplete` passed on, and
   the word's outcome, in the detail `ACTINGCOMMAND_DETAIL` sets) and, in `warnings`, outcomes
   only: the composition's warnings that concern the game. The child is started before the
@@ -1367,7 +1383,12 @@ naming this file.
   (`unfinished`, its `operation_id` among its members) while the detached run works, and the last
   operations (`last_operations`, each with its `operation_id`, `kind` and result) once it ended;
   with `op` set to an operation id it answers that operation's `journal`. Read it before you call
-  either tool again: a call made while an operation is unfinished is refused.
+  either tool again: a call made while an operation is unfinished is refused. Of an unfinished
+  operation it also says where it stands (`stopped_at`, its `step` the one it stands at, `running`
+  true while a command still works on it, false when none does, null with a `note` when that
+  cannot be told) and, only while `running` is false, what goes on from there (`next`: `op resume`,
+  `undo`, each only where it does): an operation that stopped never goes on by itself. Without a
+  `next`, run neither before you know that the command has ended.
 - **Who started it.** The detached run records `Lab-MCP` in its journal, as the rescue rows the
   server serves in its own process do: its start sets the initiator's variable and, beside it, a
   marker only that start sets, without which a Lab process refuses `Lab-MCP`

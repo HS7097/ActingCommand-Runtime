@@ -824,6 +824,8 @@ sentence fails that test.
 - The root is located from the program's own place; the state root comes from the root's
   configuration. Since 0.12.200 a program of a root of the A/B layout, or in one of its slots, is
   refused before anything it is asked ([install-cli.md](install-cli.md), "A root of the A/B layout").
+  Since 0.12.205 `undo`, `op resume` and `op status` also find the root of an operation that stopped
+  while one of the two files they look for was away (there, "Stopped while a file is replaced").
   No operation takes the
   installation's root or its state root as `--root` or `--state-root` (`new` names its new root).
   Four offline rows take options of those names that name something else, as their consumers pass
