@@ -28,6 +28,7 @@ use std::time::Instant;
 mod archive;
 #[cfg(test)]
 pub(crate) use archive::assert_round_trip_contract;
+pub(crate) mod reclaim;
 pub(crate) mod structure;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

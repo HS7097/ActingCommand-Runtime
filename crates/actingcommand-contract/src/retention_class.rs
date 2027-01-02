@@ -34,7 +34,18 @@
 //!   and a `fact.published` for as long as a frame or file it names is stored: the frame cleaner keeps
 //!   the frame of a resource reading longer than an ordinary one because of it.
 //! - `runtime.fact_snapshot`: the newest complete set; a start rebuilds the fact table from it.
+//! - `fact.invalidated`, and any other record an entry of the State projection names
+//!   (`projection_entries`): the entry is checked against the record it was written from.
+//! - Every record the Lab wrote (origin source `lab`), whatever its type: a frame and a run are known
+//!   as the Lab's by one in their request or correlation, and are then kept at any age.
+//! - `task.entry_preflight`: the first of a run that has neither a main admission (`task.requested`) nor
+//!   a terminal. A dispatched run a restart cut in its entry left no other trace that lists it: without
+//!   it a client is told that there was no such run.
 //! - Every record of a run that is not settled, whose look-back has not begun.
+//! - Every record of a run that did not finish what it began: a press whose step has no end, a dispatch
+//!   or an intent that is still open, or a run that was cut after it began a step. What was done in it
+//!   is told nowhere else. `task.step_started` and `task.step_finished` say so themselves, so a run is
+//!   judged before any of its records is removed.
 
 use crate::EventType;
 

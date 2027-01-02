@@ -59,6 +59,9 @@ pub use sqlite::after_release_baseline_head_for_test;
 // LN-1 (Workflow #422): the synthetic ledger's batch commit, for `crate::synthetic`.
 #[cfg(any(test, feature = "test-hooks"))]
 pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
+// Workflow #285 R2: a ledger with reclaimed records, made by hand for tests here and in other crates.
+#[cfg(any(test, feature = "test-hooks"))]
+pub use sqlite::reclaimed::for_test::{ReclaimForTest, reclaim_for_test};
 // LN-9 (#422, LEAN-L §6): the paced background scrub of the Runtime's writer.
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::scrub::SteppingScrubClock;
@@ -138,6 +141,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use storage::ReplayedPage;
 #[cfg(test)]
 use storage::SegmentStore;
 use store::LedgerStore;
@@ -1613,7 +1617,7 @@ enum WriterCommand {
         after_sequence: u64,
         through_sequence: u64,
         page_events: usize,
-        response: SyncSender<GlobalLedgerResult<Vec<PersistedEvent>>>,
+        response: SyncSender<GlobalLedgerResult<ReplayedPage>>,
     },
     Project {
         query: EventQuery,
@@ -2271,7 +2275,9 @@ impl LedgerSubscription {
             self.check_terminal()?;
             if let Some(event) = self.replay.pop_front() {
                 self.check_terminal()?;
-                return self.deliver(event);
+                // Workflow #285 R2: the writer accounted for the records between two of a replay.
+                let is_next = event.sequence() > self.last_delivered_sequence;
+                return self.deliver(event, is_next);
             }
             if self.replay_fetch_after_sequence < self.replay_through_sequence {
                 self.fetch_replay_page()?;
@@ -2280,7 +2286,15 @@ impl LedgerSubscription {
             let result = self.live.recv_timeout(timeout);
             self.check_terminal()?;
             return match result {
-                Ok(event) => self.deliver(event),
+                Ok(event) => {
+                    // The replay went through its last sequence, whether that one's record was
+                    // delivered or is reclaimed.
+                    let before = self
+                        .last_delivered_sequence
+                        .max(self.replay_through_sequence);
+                    let is_next = before.checked_add(1) == Some(event.sequence());
+                    self.deliver(event, is_next)
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => Err(GlobalLedgerError::request(
                     LedgerCode::SubscriptionTimeout.code(),
                     LedgerLocation::ReceiveSubscription.location(),
@@ -2332,45 +2346,44 @@ impl LedgerSubscription {
             }
         };
         self.check_terminal()?;
-        if page.is_empty() || page.len() > self.replay_page_events {
+        // Workflow #285 R2: the page goes on, its records ascend within what it saw, and a page
+        // without any is one of reclaimed records. The writer, which reads the ledger, found each
+        // record missing between them reclaimed (`DurableStorage::replay_rows_within`), and its page
+        // goes no further than the records before one that is missing otherwise: the next does not go
+        // on, and is refused here.
+        let ReplayedPage {
+            events,
+            seen_through,
+        } = page;
+        let mut last = after_sequence;
+        let ascend = events.iter().all(|event| {
+            let after_last = event.sequence() > last;
+            last = event.sequence();
+            after_last
+        });
+        if !ascend
+            || last > seen_through
+            || seen_through <= after_sequence
+            || seen_through > self.replay_through_sequence
+            || events.len() > self.replay_page_events
+        {
             return Err(self.latch_terminal(GlobalLedgerError::fatal(
                 LedgerCode::SubscriptionReplayInvalid.code(),
                 LedgerLocation::ValidateReplayPage.location(),
             )));
         }
-        let mut expected_sequence = after_sequence.checked_add(1).ok_or_else(|| {
-            self.latch_terminal(GlobalLedgerError::fatal(
-                LedgerCode::SubscriptionReplayInvalid.code(),
-                LedgerLocation::ValidateReplayPage.location(),
-            ))
-        })?;
-        for event in &page {
-            if event.sequence() != expected_sequence
-                || event.sequence() > self.replay_through_sequence
-            {
-                return Err(self.latch_terminal(GlobalLedgerError::fatal(
-                    LedgerCode::SubscriptionReplayInvalid.code(),
-                    LedgerLocation::ValidateReplayPage.location(),
-                )));
-            }
-            expected_sequence = expected_sequence.saturating_add(1);
-        }
-        self.replay_fetch_after_sequence = page
-            .last()
-            .expect("validated replay page is non-empty")
-            .sequence();
-        self.replay.extend(page);
+        self.replay_fetch_after_sequence = seen_through;
+        self.replay.extend(events);
         Ok(())
     }
 
-    fn deliver(&mut self, event: PersistedEvent) -> GlobalLedgerResult<PersistedEvent> {
-        let expected_sequence = self.last_delivered_sequence.checked_add(1).ok_or_else(|| {
-            self.latch_terminal(GlobalLedgerError::fatal(
-                LedgerCode::SubscriptionSequenceInvalid.code(),
-                LedgerLocation::DeliverSubscription.location(),
-            ))
-        })?;
-        if event.sequence() != expected_sequence {
+    /// Hands out `event` when it `is_next`: in a replay after the last one, later right after it.
+    fn deliver(
+        &mut self,
+        event: PersistedEvent,
+        is_next: bool,
+    ) -> GlobalLedgerResult<PersistedEvent> {
+        if !is_next {
             return Err(self.latch_terminal(GlobalLedgerError::fatal(
                 LedgerCode::SubscriptionSequenceInvalid.code(),
                 LedgerLocation::DeliverSubscription.location(),

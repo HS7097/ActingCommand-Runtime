@@ -5,7 +5,7 @@
 use super::capture::Captured;
 use super::flush::FlushReport;
 use super::read_work::ReadWork;
-use super::storage::{DurableStorage, EventStore};
+use super::storage::{DurableStorage, EventStore, ReplayedPage};
 use super::{CommitStatistics, GlobalLedgerResult, LedgerProjectViewObservation};
 use crate::PersistedEvent;
 use actingcommand_contract::outcome::Location;
@@ -175,14 +175,14 @@ pub(super) trait LedgerStore: Send + 'static {
         observation: &mut Option<LedgerProjectViewObservation>,
         work: &ReadWork,
     ) -> GlobalLedgerResult<RuntimeEventQueryPage>;
-    /// The replay page after `range.0` through `range.1`.
+    /// The replay page after `range.0` through `range.1`, and how far it goes.
     fn replay_page(
         &self,
         range: (u64, u64),
         page_events: usize,
         work: &ReadWork,
         operation: Location,
-    ) -> GlobalLedgerResult<Vec<PersistedEvent>>;
+    ) -> GlobalLedgerResult<ReplayedPage>;
     /// #411 A51: the root a test hook names this store by (its canonical state root).
     #[cfg(any(test, feature = "test-hooks"))]
     fn hook_root(&self) -> std::path::PathBuf;
@@ -391,7 +391,7 @@ impl<B: DurableStorage> LedgerStore for EventStore<B> {
         page_events: usize,
         work: &ReadWork,
         operation: Location,
-    ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
+    ) -> GlobalLedgerResult<ReplayedPage> {
         Self::replay_page_within(self, range, page_events, work, operation)
     }
 

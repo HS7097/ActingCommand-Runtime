@@ -2753,6 +2753,14 @@ tests = [
 ]
 incident = ["#285 S2"]
 
+# The OCR of a saved frame whose closed source ledger is without some records (#285 R2, since 0.12.206; contracts/ledger-observer.md section 11.12): with two records before the frame's and the one its declared prefix ends with reclaimed, the frame's three records are found by their sequences and the OCR completes; with the same records lost, in either format of the ledger, the source is refused with sequence_discontinuity and the host goes on
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_r2::r2_a_saved_frame_is_found_in_a_source_without_its_reclaimed_records",
+]
+incident = ["#285 R2"]
+
 # `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
 [[gate]]
 coverage = "Y"
@@ -2764,6 +2772,21 @@ tests = [
     "actingcommand-host-metrics::lib::console_interrupt::os::tests::the_first_interrupt_asks_to_stop_and_the_next_one_ends_the_process",
 ]
 incident = ["12-27 stop"]
+
+# `ledger-maintenance reclaim-plan` (Workflow #285 R1, since 0.12.206; contracts/ledger-maintenance.md, "What a reclaim would let go"), through RuntimeHost::ledger_reclaim_plan on roots real Runtimes wrote, no clock read: a stopped root after five starts gives the same three files twice with all four places of its start line known, the replaced observations of a fact among what goes, and no file of it but the owner journal changes (h1); a copy whose writer record says that the writer is at work is refused as source_writer_not_closed, with its mark it gives the plan of the root it was taken of and no file of it changes, and a mark that does not match it or the list of its files, or a request without that list, is refused with the member (h2); the folder of the answer is made when it is not there, and refused when it holds anything or lies in the state root (h3); a wrong request is refused with its member, before the root is touched where the ledger is not needed to tell (h4); while a Runtime runs on the root it is owner_conflict, and a plan stopped before it begins is maintenance_check_interrupted, writes no file and gives the root back (h5); a copy whose write-ahead log was not merged gives the same three files twice, those of the same copy once its log is merged, with what was in the log alone in them, and neither its database file nor its log changes (h6); a plan given no frame of a frame folder, because its list is empty or names one folder alone or because the folder is missing, is refused with no_frames_in unless the request names the folder, and refused too where it names one the plan is given frames of, and the plan says how many files it was given (h7); a dump left in the root lets nothing go (h8)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h1_a_stopped_root_gives_the_same_plan_twice_and_no_file_of_it_changes",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h2_a_marked_copy_is_planned_without_asking_its_writer",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h3_the_answer_goes_into_an_empty_folder_outside_the_root",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h4_a_wrong_request_is_refused_with_its_member",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h5_a_stopped_plan_says_so_and_a_running_runtime_refuses_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h6_a_copy_whose_log_was_not_merged_gives_the_plan_of_the_merged_one",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h7_a_plan_given_no_frame_is_refused_unless_the_request_says_there_is_none",
+    "actingcommand-runtime-host::lib::tests::gate_285_reclaim_plan::r1_h8_a_dump_that_waits_for_the_next_start_lets_nothing_go",
+]
+incident = ["#285 R1"]
 
 # Workflow #386 SR-4a3 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a3; frozen scheduling model v1.4.2 §5.2a, §5.3 rule 3, C-3, rows T17, T17b, T17c, T46; contracts/scheduling-blackout.md, "Complete silence"; register §1.189): inside a blackout the ladders of a task failure, a daemon-start preparation and a person's self-check are dropped, never queued (recovery_ladder_suppressed blackout until the end), and so is a ladder claim waiting for the key when it starts; the self-check itself runs; a climbing ladder starts no rung whose time limit plus quiet_margin_ms reaches the next blackout and ends with the same suppression, its key released; the startup package waits queued inside a blackout or when its deadline would reach the next one, and runs at the end; the monitor probe takes no frame and records nothing; an autostart claim inside a blackout gets no key and no Start, the same configuration outside one starts at once, and the first round after the end starts it once; a direct run and a Lab operation pass
 [[gate]]

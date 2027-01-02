@@ -617,7 +617,7 @@ fn newest_run_statement() -> String {
 }
 
 /// An authenticated record as the event a caller reads; no artifact material is looked at.
-fn restored(event: LedgerEventMetadata) -> GlobalLedgerResult<PersistedEvent> {
+pub(super) fn restored(event: LedgerEventMetadata) -> GlobalLedgerResult<PersistedEvent> {
     event
         .into_event_with_artifact_availability(&mut |_| Ok(None))
         .map_err(|error| {

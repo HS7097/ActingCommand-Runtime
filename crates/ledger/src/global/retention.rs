@@ -2,7 +2,7 @@
 
 use super::history::{PriorRecords, RetentionHistory};
 use super::projection::{EventIndexes, LabKeys};
-use super::{GlobalLedgerError, GlobalLedgerResult};
+use super::{GlobalLedgerError, GlobalLedgerResult, LedgerRetentionUnchecked};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{FactValidationError, LedgerEventRead, StoredEventRecord};
 use crate::{ArtifactAvailability, PersistedEvent};
@@ -41,6 +41,8 @@ pub(super) use owner_read::{
     OwnerState, full_owner_read_takes_for_test, read_every_owner_record_for_test,
     take_opened_owner_state_for_test,
 };
+// Workflow #285 R1: how far back a start still settles, for a plan made without a writer.
+pub(in crate::global) use owner_read::first_record_to_settle;
 pub(in crate::global) use proof_levels::ProofLevels;
 pub use resident::live_frame_ids;
 pub use view::{
@@ -55,6 +57,37 @@ pub(in crate::global) use view::{
 };
 // #422 LN-7c V: the reference of `ledger-maintenance verify`'s frame query check.
 pub(in crate::global) use view::full_frame_view;
+
+/// Workflow #285 R2: what a full build of the retention state is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReplayedRecords {
+    /// Every record from the first; one that is missing is `artifact_retention_snapshot_gap`.
+    Every,
+    /// Every record the SQLite ledger still has. Its reader already found each missing one recorded
+    /// as reclaimed (`sqlite/reclaimed.rs`), or refused the ledger.
+    Stored,
+}
+
+impl ReplayedRecords {
+    /// Why a full build from `events`, in ledger order from the ledger's first record, checks none of
+    /// them against the earlier ones; `None` when it checks them, for every record is there. The
+    /// build and the receipt of the read that made it both ask this.
+    ///
+    /// The build leaves out every check, not only those of a record that names a reclaimed one: others
+    /// go by which records there are, such as the first one of a scope
+    /// (`RetentionIndex::validate_prior_epoch`) and the last frames a scope saw (`recent`), and would
+    /// refuse a sound ledger. Each record was checked when it was written, and is authenticated as it
+    /// is read.
+    pub(super) fn unchecked<E: LedgerEventRead>(
+        self,
+        events: &[E],
+    ) -> Option<LedgerRetentionUnchecked> {
+        let some_missing = events
+            .last()
+            .is_some_and(|last| last.sequence() != events.len() as u64);
+        (self == Self::Stored && some_missing).then_some(LedgerRetentionUnchecked::RecordsReclaimed)
+    }
+}
 
 /// Derived only from the authenticated prefix, inside the original Ledger owner.
 #[derive(Default)]
@@ -607,21 +640,27 @@ impl RetentionIndex {
     /// The full build over `events`; LN-7: only the test media and tests build from every record.
     #[cfg(test)]
     pub(super) fn from_events<E: LedgerEventRead>(events: &[E]) -> GlobalLedgerResult<Self> {
-        Self::from_events_checked(events, &mut |_| Ok(()))
+        Self::from_events_checked(events, ReplayedRecords::Every, &mut |_| Ok(()))
     }
 
     pub(super) fn from_events_checked<E: LedgerEventRead>(
         events: &[E],
+        records: ReplayedRecords,
         check: &mut impl FnMut(usize) -> GlobalLedgerResult<()>,
     ) -> GlobalLedgerResult<Self> {
-        Self::from_events_with_indexes_checked(events, check).map(|(retained, _)| retained)
+        Self::from_events_with_indexes_checked(events, records, check).map(|(retained, _)| retained)
     }
 
-    /// Workflow #191 C: the full build, also returning the event indexes it derives.
+    /// Workflow #191 C: the full build, also returning the event indexes it derives. Workflow #285
+    /// R2: without some of the records (`ReplayedRecords::unchecked`) the later ones cannot be checked
+    /// against them, so each is applied as the writer's open applies the ones it selects
+    /// (`apply_selected`), and the read's receipt says so.
     pub(super) fn from_events_with_indexes_checked<E: LedgerEventRead>(
         events: &[E],
+        records: ReplayedRecords,
         check: &mut impl FnMut(usize) -> GlobalLedgerResult<()>,
     ) -> GlobalLedgerResult<(Self, EventIndexes)> {
+        let unchecked = records.unchecked(events).is_some();
         // #422 LN-7c Q: a full build keeps the frame facts of the view.
         let mut retained = Self {
             frame_view: true,
@@ -630,7 +669,13 @@ impl RetentionIndex {
         let mut indexes = EventIndexes::default();
         for (position, event) in events.iter().enumerate() {
             check(position + 1)?;
-            retained.step(&mut indexes, &events[..position], event)?;
+            if unchecked {
+                retained.apply_selected(event);
+                retained.through_sequence = event.sequence();
+                indexes.insert(event, position);
+            } else {
+                retained.step(&mut indexes, &events[..position], event)?;
+            }
         }
         Ok((retained, indexes))
     }
@@ -2022,9 +2067,10 @@ fn sealed() -> GlobalLedgerError {
 
 pub(super) fn annotate_metadata_checked(
     events: &mut [crate::fact::LedgerEventMetadata],
+    records: ReplayedRecords,
     mut check: impl FnMut(usize) -> GlobalLedgerResult<()>,
 ) -> GlobalLedgerResult<()> {
-    let retention = RetentionIndex::from_events_checked(events, &mut check)?;
+    let retention = RetentionIndex::from_events_checked(events, records, &mut check)?;
     for (position, event) in events.iter_mut().enumerate() {
         check(position + 1)?;
         event.apply_artifact_evictions(retention.event_proofs(event));
@@ -2035,6 +2081,7 @@ pub(super) fn annotate_metadata_checked(
 /// Authentication and typed proof derivation precede every material read in the same snapshot.
 pub(super) fn restore_records<F>(
     records: Vec<StoredEventRecord>,
+    replayed: ReplayedRecords,
     verifier: &mut Option<F>,
     mut check: impl FnMut(usize) -> GlobalLedgerResult<()>,
 ) -> GlobalLedgerResult<Vec<PersistedEvent>>
@@ -2051,7 +2098,7 @@ where
                 .map_err(|error| invalid(error.code()))?,
         );
     }
-    let retention = RetentionIndex::from_events_checked(&metadata, &mut check)?;
+    let retention = RetentionIndex::from_events_checked(&metadata, replayed, &mut check)?;
     restore_records_with(&retention, records, verifier, check)
 }
 

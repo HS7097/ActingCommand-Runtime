@@ -61,8 +61,12 @@ mod monitor;
 pub use ledger_maintenance::{
     LedgerArchivePlanReceipt, LedgerMaintenanceFailure, LedgerMaintenanceOperation,
     LedgerMaintenanceReceipt, LedgerMaintenanceRequest, LedgerMaintenanceRestoredMaterial,
-    LedgerUsageReceipt, structure::LedgerStructureReceipt,
+    LedgerUsageReceipt,
+    reclaim::{LedgerReclaimPlanReceipt, LedgerReclaimPlanRequest},
+    structure::LedgerStructureReceipt,
 };
+// `ledger-maintenance reclaim-plan`: how far the plan is.
+pub use actingcommand_ledger::{LedgerReclaimPass, LedgerReclaimProgress};
 // `ledger-maintenance verify --structure`: how far the check is, and what it found.
 pub use actingcommand_runtime_database::{
     StructureDamage as LedgerStructureDamage, StructureProgress as LedgerStructureProgress,

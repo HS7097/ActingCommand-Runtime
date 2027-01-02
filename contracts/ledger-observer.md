@@ -1403,7 +1403,74 @@ the tables' names, as in §11.9.
 - **Read** by `GlobalLedger::usage_tally`. A segment is `complete` only when as many records were
   counted as the ledger holds of it; that is worked out at the read and stored nowhere, so no
   writer can leave a segment that only looks complete. The newest segment trails the head by what
-  still waits in the writer's memory. A segment that is not listed is not known, never empty.
+  still waits in the writer's memory. A segment that is not listed is not known, never empty. The
+  counts are of what was written: `complete` says that every record of the segment was counted, not
+  that the ledger still has each of them (§11.12).
+
+### 11.12 Reclaimed records (Workflow #285 R2, since 0.12.206)
+
+A record whose look-back is over may one day be taken out of the ledger. Its sequence stays, and the
+ledger says that the record was reclaimed, so what is missing by plan is never taken for damage nor
+damage for it. **No code makes such a ledger yet**: this section is how one is read.
+
+- **The format.** Such a ledger is SQLite format 3 (`user_version` 3): format 2 with four more tables.
+  A ledger has the number and all four, or neither; anything else, and any later format, is
+  `ledger_schema_incomplete`, as an older build answers format 3. New roots stay format 2, where
+  nothing here is read and nothing changes. The ledger's interface revision
+  ([component-interfaces.md](component-interfaces.md)) is not raised for reading format 3. It is
+  raised at the latest in the version that can put a ledger of format 3 in the place of a Runtime's
+  own: from then on one may be in use, and the installer compares the revisions alone, never the
+  format, so nothing else keeps it from going back to a build that refuses it.
+  - `ledger_reclaimed`: a row for each segment of 65,536 sequences (§11.10) with reclaimed records:
+    one bit for each sequence, how many are set, the version of the rules that chose them, the time,
+    and a keyed tag over all of it.
+  - `ledger_reclaimed_counts`: by segment, event type and whether the severity is warning or above,
+    the records and bytes reclaimed.
+  - `ledger_reclaimed_runs`: by run and class of its records, whether their reclaiming is `marked`,
+    `done` or `partial`, with how many records and when.
+  - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
+    to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
+    one was made from.
+- **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
+  set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
+  were never recorded. No row and no bit: damage.
+- **The rules** of every reader that wants all records (the open's tail, the sequence count, `verify`
+  with and without `--full`, a range, a record checked in a transaction or as a release source, the
+  scrub, the usage tally's catch-up, a subscription's replay):
+  1. a missing sequence must have its bit, or it is refused with the code it always had
+     (`sequence_discontinuity` for most);
+  2. a record whose predecessor is there is checked against its stored hash, as ever;
+  3. one whose predecessor was reclaimed is checked against the predecessor hash in its own row, which
+     its tag covers;
+  4. a bit set for a record whose row is there is `ledger_index_mismatch`, with `table=ledger_reclaimed
+     sequence=<n>` in its detail;
+  5. the head's record always stays, so the stored rows still end at the head.
+- **A subscription's replay** ends at a lost record, that subscription alone, as it always did. A page
+  that finds no record after the lost one hands out what it read before it, and the next page is
+  refused (`subscription_replay_invalid`); one that reads a record after it is refused whole
+  (`sequence_discontinuity`, or `subscription_replay_invalid` when the sequence right before that
+  record is a reclaimed one).
+- **An unreadable row** of `ledger_reclaimed` (its form, its length, its tag or its count is wrong)
+  leaves its segment unknown: a record missing there is not reported, for nothing tells the two kinds
+  apart. It stops no start and no reader. Each pass of the scrub says it once, as
+  `ledger_reclaimed_unreadable` (warning), a record and the line `actingd:
+  ledger_reclaimed_unreadable table=ledger_reclaimed segment=<n> check=<…> first_sequence=<…>
+  last_sequence=<…>`. An offline read that passes over such a segment says how many there are:
+  `"reclaimed_unreadable_segments": <n>` in the `ledger` of `verify`'s receipt, with and without
+  `--full`, and in `actingledger`'s `open` report and export. A read of a page, a range or one event
+  type does not say it.
+- **What is no longer checked.** The identity of an imported prefix is taken over all its records: once
+  one of them is reclaimed, a complete read checks the import's completion record alone, and the storage
+  status says `"prefix_reclaimed": true`. The retention state that a complete read rebuilds applies the
+  records that are left as the writer's open does, and checks none of them against the earlier ones:
+  some of the checks go by a record that is named, others by which records there are at all, and these
+  would refuse a sound ledger. `verify --full`'s receipt and `actingledger`'s `open` report and export
+  say so, and why: `"retention_unchecked": "records_reclaimed"`. Where they do, a pass proves nothing
+  about how the retention records fit together.
+- Each of these members is left out of a receipt when there is nothing to say, so the receipts of a
+  ledger with every record are what they were.
+- **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
+  their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 
 ## 12 Start and shutdown order (AO-6; G16 from AO-3)
 
@@ -2261,6 +2328,7 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_check_table_not_begun` | info | no | `operation`, `check_table`, `check_read_bytes`, `check_read_ms`, `actual_bytes`, `wal_bytes_per_second`, `expected_bytes`, `limit_bytes`; the scrub's progress as in `ledger_check_progress` | The estimate before a table (§15), 0.12.205 |
 | `ledger_check_table_deferred` | warning | no | `operation`, `check_table`, `count`, `limit_count`, `check_tables_left` | A table put off in a row (§15), 0.12.205 |
 | `ledger_check_estimate_failed` | warning | no | `operation`, `check_table`, the cause linked | The estimate before a table (§15), 0.12.205 |
+| `ledger_reclaimed_unreadable` | warning | no | `operation`, `ledger_sequence`, `count` | Reclaimed records (§11.12), 0.12.206 |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

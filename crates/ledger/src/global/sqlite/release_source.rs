@@ -161,17 +161,9 @@ pub fn verify_release_source_reference(
     if reference.sequence > head.sequence {
         return Err(failure(LedgerCode::LedgerRecordMissing.code(), OPERATION));
     }
-    let previous = if reference.sequence == 1 {
-        None
-    } else {
-        let row = read_source_row(transaction.sql(), reference.sequence - 1)?;
-        let previous = previous_hash(&row)?;
-        let (_, projected) = verify_source_row(database, &row, previous)?;
-        verify_source_indexes(transaction.sql(), &projected)?;
-        Some(projected.hash)
-    };
+    let predecessor = source_predecessor(database, transaction.sql(), reference.sequence)?;
     let row = read_source_row(transaction.sql(), reference.sequence)?;
-    let (event, projected) = verify_source_row(database, &row, previous.as_deref())?;
+    let (event, projected) = verify_source_row(database, &row, predecessor.hash(&row)?)?;
     verify_source_indexes(transaction.sql(), &projected)?;
     if event.sequence() != reference.sequence
         || event.event_id() != &reference.event_id
@@ -299,8 +291,8 @@ fn verify_source_extent(
 }
 
 /// LN-DIAG (#422): one stored row, authenticated on its own, as a locator's row is
-/// ([`verify_release_source_reference`]): chained from its predecessor, which is checked against
-/// its own stored predecessor hash, and both with their links and artifacts.
+/// ([`verify_release_source_reference`]): chained from its predecessor (`source_predecessor`), and
+/// with its links and artifacts.
 fn authenticate_source_row(
     database: &RuntimeDatabase,
     connection: &Connection,
@@ -309,20 +301,57 @@ fn authenticate_source_row(
     let Some(SqlValue::Integer(stored)) = row.first() else {
         return Err(failure(LedgerCode::LedgerRecordMismatch.code(), OPERATION));
     };
-    let previous = match decode(*stored) {
+    let predecessor = match decode(*stored) {
         0 => return Err(failure(LedgerCode::SequenceDiscontinuity.code(), OPERATION)),
-        1 => None,
-        sequence => {
-            let predecessor = read_source_row(connection, sequence - 1)?;
-            let (_, projected) =
-                verify_source_row(database, &predecessor, previous_hash(&predecessor)?)?;
-            verify_source_indexes(connection, &projected)?;
-            Some(projected.hash)
-        }
+        sequence => source_predecessor(database, connection, sequence)?,
     };
-    let (event, projected) = verify_source_row(database, row, previous.as_deref())?;
+    let (event, projected) = verify_source_row(database, row, predecessor.hash(row)?)?;
     verify_source_indexes(connection, &projected)?;
     Ok((event, projected))
+}
+
+/// What comes before a stored record.
+enum SourcePredecessor {
+    /// Nothing: it is the first.
+    None,
+    /// The record before it, authenticated, by its hash.
+    Stored(String),
+    /// Workflow #285 R2: a reclaimed record.
+    Reclaimed,
+}
+
+impl SourcePredecessor {
+    /// The record hash the row after it, `row`, is chained with: after a reclaimed record the one
+    /// `row` holds itself, which its tag covers.
+    fn hash<'a>(&'a self, row: &'a SqlRow) -> GlobalLedgerResult<Option<&'a str>> {
+        match self {
+            Self::None => Ok(None),
+            Self::Stored(hash) => Ok(Some(hash)),
+            Self::Reclaimed => previous_hash(row),
+        }
+    }
+}
+
+/// The predecessor of the record at `sequence`, checked against its own stored predecessor hash,
+/// with its links and artifacts. One without its row is `ledger_record_missing` unless it is
+/// recorded as reclaimed.
+fn source_predecessor(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    sequence: u64,
+) -> GlobalLedgerResult<SourcePredecessor> {
+    let predecessor = sequence - 1;
+    if predecessor == 0 {
+        return Ok(SourcePredecessor::None);
+    }
+    let Some(row) = find_source_row(connection, predecessor)? else {
+        Reclaimed::of(database, connection)
+            .require((predecessor, predecessor), source_record_missing)?;
+        return Ok(SourcePredecessor::Reclaimed);
+    };
+    let (_, projected) = verify_source_row(database, &row, previous_hash(&row)?)?;
+    verify_source_indexes(connection, &projected)?;
+    Ok(SourcePredecessor::Stored(projected.hash))
 }
 
 struct SourceHead {
@@ -347,43 +376,26 @@ fn read_source_head(
     database: &RuntimeDatabase,
     connection: &Connection,
 ) -> GlobalLedgerResult<Option<SourceHead>> {
-    match (format_version(connection)?, table_count(connection)?) {
-        (UNSUPPORTED_FORMAT_VERSION, tables) if tables != 0 => {
-            return Err(unsupported_format());
-        }
-        (0, 0) => {
-            let declared: i64 = connection
-                .query_row(
-                    "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'ledger_*' OR tbl_name GLOB 'ledger_*'",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|error| sql_error(error, OPERATION))?;
-            if declared != 0 {
-                return Err(failure(
-                    LedgerCode::LedgerSchemaIncomplete.code(),
-                    OPERATION,
-                ));
-            }
-            return Ok(None);
-        }
-        (0 | FORMAL_FORMAT_VERSION, 4) => {}
-        _ => {
+    let Some(format) = stored_format(connection, OPERATION)? else {
+        let declared: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'ledger_*' OR tbl_name GLOB 'ledger_*'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| sql_error(error, OPERATION))?;
+        if declared != 0 {
             return Err(failure(
                 LedgerCode::LedgerSchemaIncomplete.code(),
                 OPERATION,
             ));
         }
-    }
+        return Ok(None);
+    };
     views::installed(connection)?;
     let meta = read_meta(connection)?;
     let marker = SqliteMarker::parse(&meta)?;
-    let expected_format = if marker.state == "ready" {
-        FORMAL_FORMAT_VERSION
-    } else {
-        0
-    };
-    if format_version(connection)? != expected_format {
+    if !marker.fits(format) {
         return Err(failure(
             LedgerCode::LedgerFormatMarkerMismatch.code(),
             OPERATION,
@@ -411,7 +423,15 @@ fn read_source_head(
     }))
 }
 
+fn source_record_missing() -> GlobalLedgerError {
+    failure(LedgerCode::LedgerRecordMissing.code(), OPERATION)
+}
+
 fn read_source_row(connection: &Connection, sequence: u64) -> GlobalLedgerResult<SqlRow> {
+    find_source_row(connection, sequence)?.ok_or_else(source_record_missing)
+}
+
+fn find_source_row(connection: &Connection, sequence: u64) -> GlobalLedgerResult<Option<SqlRow>> {
     let mut rows = read_rows(
         connection,
         &format!(
@@ -422,10 +442,8 @@ fn read_source_row(connection: &Connection, sequence: u64) -> GlobalLedgerResult
         &mut 0,
         true,
     )?;
-    if rows.len() != 1 {
-        return Err(failure(LedgerCode::LedgerRecordMissing.code(), OPERATION));
-    }
-    Ok(rows.remove(0))
+    // The sequence is the primary key: one row, or none.
+    Ok(rows.pop())
 }
 
 fn previous_hash(row: &SqlRow) -> GlobalLedgerResult<Option<&str>> {

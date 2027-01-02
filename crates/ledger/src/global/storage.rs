@@ -230,6 +230,20 @@ pub(super) trait DurableStorage: Send + 'static {
             .map(Some)
     }
 
+    /// Workflow #285 R2: one read of a subscription's replay: the committed records after `range.0`
+    /// through `range.1` (and the head), at most `rows`, read as a history page is, and how far the
+    /// read goes: to the last of them when there are `rows`, else to the range's end, or, when a record
+    /// missing after the last of them is no reclaimed one, no further than that last one (`range.0`
+    /// when there is none). One missing between two of them is `subscription_replay_invalid` unless it
+    /// is a reclaimed one. `None` when `work`'s bound stopped the read.
+    fn replay_rows_within(
+        &self,
+        range: (u64, u64),
+        rows: usize,
+        retention: &RetentionIndex,
+        work: &super::read_work::ReadWork,
+    ) -> GlobalLedgerResult<Option<ReplayedPage>>;
+
     /// LN-5 (§3.4): the sequence of the committed record with `event_id`, by its unique index.
     fn committed_sequence(&self, event_id: &EventId) -> GlobalLedgerResult<Option<u64>>;
 
@@ -315,6 +329,17 @@ pub(super) trait DurableStorage: Send + 'static {
         false
     }
     fn close(&mut self) -> GlobalLedgerResult<()>;
+}
+
+/// Workflow #285 R2: one page of a subscription's replay.
+pub(super) struct ReplayedPage {
+    /// The records after the page's start, in ledger order.
+    pub(super) events: Vec<PersistedEvent>,
+    /// Every sequence after the page's start through this one is one of `events` or a reclaimed
+    /// record. The next page starts after it. A page that ends before its range without being full
+    /// stands before a lost record: what was read before that one is handed out, and the next page goes
+    /// nowhere, which its subscriber refuses (`subscription_replay_invalid`).
+    pub(super) seen_through: u64,
 }
 
 /// Workflow #383 AO-2: one batch to commit: consecutive records from the store's next sequence,
@@ -2001,21 +2026,55 @@ impl<B: DurableStorage> EventStore<B> {
     /// The events after `range.0` through `range.1`, at most `page_events`, for a
     /// subscription's replay; #411 A51 (R2): within `work`'s budget,
     /// `ledger_read_budget_exceeded` of `operation` when it ran out. LN-5: read from the store.
+    /// Workflow #285 R2: with how far the page goes, which is past its last event where reclaimed
+    /// records follow it.
     pub(super) fn replay_page_within(
         &self,
         range: (u64, u64),
         page_events: usize,
         work: &super::read_work::ReadWork,
         operation: actingcommand_contract::outcome::Location,
-    ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
-        self.read_history(
-            &EventQuery::default(),
-            range,
-            Some(page_events),
-            range.1,
-            work,
-        )?
-        .ok_or_else(|| super::read_work::ReadWork::exceeded(operation))
+    ) -> GlobalLedgerResult<ReplayedPage> {
+        let mut replayed = ReplayedPage {
+            events: Vec::new(),
+            seen_through: range.0,
+        };
+        let through = range.1.min(self.backend.head());
+        while replayed.events.len() < page_events && replayed.seen_through < through {
+            // As `read_history` reads a page with a limit.
+            let rows = (page_events - replayed.events.len()).min(self.history_page_rows);
+            let Some(page) = self.backend.replay_rows_within(
+                (replayed.seen_through, through),
+                rows,
+                &self.retention,
+                work,
+            )?
+            else {
+                return Err(super::read_work::ReadWork::exceeded(operation));
+            };
+            #[cfg(test)]
+            if let Some(counter) = &self.history_rows_read {
+                counter.fetch_add(
+                    u64::try_from(page.events.len()).unwrap_or(u64::MAX),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+            }
+            let full = page.events.len() >= rows;
+            for mut event in page.events {
+                let going_on = work.visit();
+                self.retention.annotate_event(&mut event);
+                replayed.events.push(event);
+                if !going_on && replayed.events.len() < page_events {
+                    return Err(super::read_work::ReadWork::exceeded(operation));
+                }
+            }
+            replayed.seen_through = page.seen_through;
+            // The range has no record after these, whether the page went to its end or not.
+            if !full {
+                break;
+            }
+        }
+        Ok(replayed)
     }
 
     pub(super) fn close(mut self) -> GlobalLedgerResult<()> {
@@ -2150,6 +2209,26 @@ impl DurableStorage for SegmentStorage {
             .take(rows)
             .cloned()
             .collect())
+    }
+
+    fn replay_rows_within(
+        &self,
+        range: (u64, u64),
+        rows: usize,
+        retention: &RetentionIndex,
+        _work: &super::read_work::ReadWork,
+    ) -> GlobalLedgerResult<Option<ReplayedPage>> {
+        // It has every record through its head.
+        let events = self.history_page(
+            &HistorySelection::of(&EventQuery::default()),
+            range,
+            rows,
+            retention,
+        )?;
+        Ok(Some(ReplayedPage {
+            seen_through: events.last().map_or(range.1, PersistedEvent::sequence),
+            events,
+        }))
     }
 
     fn committed_sequence(&self, event_id: &EventId) -> GlobalLedgerResult<Option<u64>> {
@@ -2906,7 +2985,12 @@ fn recover_segments(
         parse_segment_records(snapshot, &mut next_sequence, &mut event_ids, &mut records)?;
     }
 
-    let events = super::retention::restore_records(records, verifier, |_| Ok(()))?;
+    let events = super::retention::restore_records(
+        records,
+        super::retention::ReplayedRecords::Every,
+        verifier,
+        |_| Ok(()),
+    )?;
 
     let mut pending_repairs = Vec::new();
     for repair in journal.unresolved() {

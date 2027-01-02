@@ -9,7 +9,7 @@
 
 use super::super::GlobalLedgerResult;
 use super::super::projection::LabKeys;
-use super::{RetentionIndex, material_references, referenced_frames};
+use super::{ReplayedRecords, RetentionIndex, material_references, referenced_frames};
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::LedgerEventRead;
 use actingcommand_contract::outcome::CodeStr;
@@ -1123,8 +1123,16 @@ impl super::super::GlobalLedgerEvidence {
         let (retention, indexes) = match self.frame_index.get() {
             Some(built) => built,
             None => {
+                // Workflow #285 R2: only an SQLite ledger has reclaimed records.
+                let records = if self.segment().is_some() {
+                    ReplayedRecords::Every
+                } else {
+                    ReplayedRecords::Stored
+                };
                 let built =
-                    RetentionIndex::from_events_with_indexes_checked(events, &mut |_| Ok(()))?;
+                    RetentionIndex::from_events_with_indexes_checked(events, records, &mut |_| {
+                        Ok(())
+                    })?;
                 // Another caller may have built it meanwhile; both copies are the same.
                 self.frame_index.get_or_init(|| built)
             }
@@ -1139,16 +1147,18 @@ impl super::super::GlobalLedgerEvidence {
     }
 }
 
-/// #422 LN-7c V: the full view of `events` (every verified record) at `now_unix_ms`, built once
-/// without the evidence opening's cache: the reference `ledger-maintenance verify` checks the
-/// frame cleaner's statements against. `check` is asked at each record, as the full build asks.
+/// #422 LN-7c V: the full view of `events` (every verified record the ledger still has) at
+/// `now_unix_ms`, built once without the evidence opening's cache: the reference
+/// `ledger-maintenance verify` checks the frame cleaner's statements against. `check` is asked at
+/// each record, as the full build asks.
 pub(in crate::global) fn full_frame_view(
     events: &[crate::PersistedEvent],
     now_unix_ms: u64,
     switches: FrameRetentionSwitches,
     check: &mut impl FnMut(usize) -> GlobalLedgerResult<()>,
 ) -> GlobalLedgerResult<FrameRetentionView> {
-    let (retention, indexes) = RetentionIndex::from_events_with_indexes_checked(events, check)?;
+    let (retention, indexes) =
+        RetentionIndex::from_events_with_indexes_checked(events, ReplayedRecords::Stored, check)?;
     let through = retention.through_sequence;
     retention.frame_view(
         &mut |keys| Ok(indexes.lab_related(keys, through)),

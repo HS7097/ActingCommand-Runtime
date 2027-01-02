@@ -102,7 +102,35 @@ pub enum LedgerStorageStatus {
         head_sequence: u64,
         head_sha256: Option<String>,
         migration: Option<Box<LedgerMigrationRecord>>,
+        /// Workflow #285 R2 (since 0.12.206): records of the imported prefix were reclaimed, so a
+        /// complete read could not compare the prefix's identity with `migration`'s. Left out
+        /// otherwise, as in the status of a read that compares no prefix.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        prefix_reclaimed: bool,
+        /// Workflow #285 R2 (since 0.12.206): of how many segments the read found the row that says
+        /// which of their records are reclaimed and could not trust it. A record missing in one of
+        /// them is not told from a lost one and was let through. Left out when there is none.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        reclaimed_unreadable_segments: u64,
+        /// Workflow #285 R2 (since 0.12.206): why a complete read did not check the retention records
+        /// against the earlier records they go by. Left out when it did, and in the status of a read
+        /// that builds no retention state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retention_unchecked: Option<LedgerRetentionUnchecked>,
     },
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// Workflow #285 R2 (since 0.12.206, `contracts/ledger-observer.md` §11.12): why a complete read did
+/// not check a ledger's retention records against the earlier records they go by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerRetentionUnchecked {
+    /// Some of the ledger's records are reclaimed, and those they go by may be among them.
+    RecordsReclaimed,
 }
 
 /// Only the head is authenticated. These lengths do not verify records or measure all history.
@@ -131,6 +159,16 @@ pub struct LedgerArchiveSegment {
     pub records: Vec<Vec<u8>>,
 }
 
+// Workflow #285 R1: what a reclaim would let go of a stopped ledger or of a marked copy of one.
+pub use super::sqlite::reclaim::{
+    LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimAnswer, LedgerReclaimBits,
+    LedgerReclaimClass, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
+    LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimKept, LedgerReclaimKind,
+    LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress,
+    LedgerReclaimRule, LedgerReclaimStartLine, LedgerReclaimStarts, LedgerReclaimUndecided,
+    LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
+};
+
 /// No journal writes occur until this same held file is moved into the final writer.
 pub struct LedgerMaintenance {
     root: PathBuf,
@@ -138,6 +176,9 @@ pub struct LedgerMaintenance {
     compatibility: Option<LockedWriterFile>,
     limits: MaintenanceLimits,
     deadline: Instant,
+    /// Workflow #285 R1: the root is a copy taken of a running Runtime's, whose writer record says
+    /// that its writer is at work: nobody is. Only the reclaim plan reads such a root.
+    copied: bool,
 }
 
 impl LedgerMaintenance {
@@ -188,7 +229,73 @@ impl LedgerMaintenance {
             compatibility,
             limits,
             deadline,
+            copied: false,
         })
+    }
+
+    /// Workflow #285 R1: the ledger's file lock alone, of a copy of a state root the caller knows for
+    /// one. Nothing is written to it, and its writer record is not asked whether the writer closed.
+    /// A root a Runtime runs on is refused all the same: it holds this lock.
+    pub fn acquire_copy(
+        root: &Path,
+        limits: MaintenanceLimits,
+        deadline: Instant,
+    ) -> GlobalLedgerResult<Self> {
+        limits.check(0, 0, deadline)?;
+        let root = root.canonicalize().map_err(|error| {
+            GlobalLedgerError::io(
+                LedgerCode::LedgerIo.code(),
+                LedgerLocation::ResolveMaintenanceRoot.location(),
+                &error,
+            )
+        })?;
+        let lock = LockedWriterFile::open(&root.join("ledger").join("writer.lock"), false)?;
+        Ok(Self {
+            root,
+            lock,
+            compatibility: None,
+            limits,
+            deadline,
+            copied: true,
+        })
+    }
+
+    /// Workflow #285 R1: the database of this stopped root, or of this copy, opened to be read without
+    /// the whole-file check. The deadline of the pass is looked at here for the last time.
+    pub fn open_for_reclaim(&self) -> GlobalLedgerResult<Arc<RuntimeDatabase>> {
+        if !self.copied {
+            self.lock.require_closed()?;
+        }
+        self.limits.check(0, 0, self.deadline)?;
+        let (database, _) = RuntimeDatabase::open_existing_for_usage(&self.root)?;
+        Ok(Arc::new(database))
+    }
+
+    /// Workflow #285 R1: whether a dump an earlier Runtime left waits for the next start of this root: in
+    /// the root itself, or in `fallback_dir`, where one is named by the path of the root it was written
+    /// for. That path is not known of a copy, so there only the copy itself is looked at.
+    pub fn dump_waits(&self, fallback_dir: Option<&Path>) -> GlobalLedgerResult<bool> {
+        let fallback = fallback_dir
+            .filter(|_| !self.copied)
+            .map(|directory| fallback_dump_path(directory, &self.root));
+        write_failure::dump_at(
+            &self.root.join(LEDGER_DUMP_FILE_NAME),
+            fallback.as_deref(),
+            LedgerLocation::LedgerReclaimPlan,
+        )
+    }
+
+    /// Workflow #285 R1 (`contracts/ledger-maintenance.md`, "What a reclaim would let go"): judges every
+    /// record of `database`, which [`Self::open_for_reclaim`] opened, and changes nothing. There is no
+    /// time limit: `look` is asked before it begins and while it runs, and stops it with `true`.
+    pub fn reclaim_plan(
+        &self,
+        database: &RuntimeDatabase,
+        inputs: &LedgerReclaimInputs,
+        look: impl FnMut(LedgerReclaimProgress) -> bool + Send + 'static,
+    ) -> GlobalLedgerResult<LedgerReclaimAnswer> {
+        self.require_root(database.root())?;
+        sqlite::reclaim::plan(database, inputs, look)
     }
 
     /// Freezes a Segment root as an import source. Workflow #375 R5a: it reads no artifact
@@ -512,6 +619,12 @@ impl LedgerMaintenance {
         self.validate_root(database.root())
     }
     fn validate_root(&self, root: &Path) -> GlobalLedgerResult<()> {
+        self.require_root(root)?;
+        self.limits.check(0, 0, self.deadline)?;
+        Ok(())
+    }
+    /// The root this pass holds, whatever the time.
+    fn require_root(&self, root: &Path) -> GlobalLedgerResult<()> {
         if root.canonicalize().map_err(|error| {
             GlobalLedgerError::io(
                 LedgerCode::LedgerIo.code(),
@@ -525,7 +638,6 @@ impl LedgerMaintenance {
                 LedgerLocation::MaintainLedger.location(),
             ));
         }
-        self.limits.check(0, 0, self.deadline)?;
         Ok(())
     }
 }
