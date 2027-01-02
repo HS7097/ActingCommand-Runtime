@@ -6,8 +6,11 @@
 // and for a frame the ArtifactStore), closes the writer as an offline reader finds a root, and
 // asserts the printed report and the result against the contracts each module names. No fixture
 // reads a clock: every event time is a fixed constant.
+//
+// #285 S2 (`whole_read`): the commands that read a ledger whole, and their limit.
 
 mod facts;
 mod fixture;
 mod material;
 mod views;
+mod whole_read;

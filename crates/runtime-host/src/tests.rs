@@ -1231,6 +1231,9 @@ mod gate_ln_verify;
 // `ledger-maintenance verify --structure`: the whole-file structure check on a stopped Runtime, to its
 // end or said to be interrupted.
 mod gate_ledger_structure;
+// #285 S2: the owner unlock, `verify --full` and a signature match never read a large ledger whole
+// by themselves.
+mod gate_285_s2;
 // #422 LN-WS: the incident's reads answer while an append commits behind them, and an append behind
 // a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;
