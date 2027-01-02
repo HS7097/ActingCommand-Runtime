@@ -23,6 +23,7 @@
 //   granted after it, and another window opens without one.
 // - ios_window_h8: a gesture known to have pressed nothing and a phone not read cost the person the
 //   picture, not the control.
+// - ios_window_h9: that age is the configuration's, its key read as the window opens.
 //
 // The key is a neutral fake; no identifier of a phone exists anywhere here.
 
@@ -37,7 +38,7 @@ use super::gate_live_view_s2::{
     assert_refused, connection, latest_frame, longest_lease, manual_clock, open_of, reader_of,
     recovery_off, send, status_of, writer_served,
 };
-use super::gate_live_view_s6::{answer, failed_press, held, on_frame, values};
+use super::gate_live_view_s6::{answer, failed_press, held, on_frame, section, values};
 use super::instance_workers::wait_until;
 use super::*;
 use actingcommand_contract::{
@@ -156,22 +157,40 @@ impl Phone {
         )
     }
 
-    /// The scheduler is as the daemon has it: a grant outlasts any gesture of these tests.
+    /// [`Self::start`] from a file whose `live_view.control` is `control`.
+    fn start_controlled(control: serde_json::Value) -> Self {
+        let root = TempDir::new().expect("tempdir");
+        let settings = config(&root)
+            .with_stuck_recovery(recovery_off(&[ALIAS]))
+            .with_config_manifest(section(json!({ "control": control })));
+        Self::start_as(root, instance_id(), manual_clock(), settings)
+    }
+
     fn start_on(
         root: TempDir,
         instance: InstanceId,
         clock: Arc<ManualRuntimeClock>,
         recovery: BTreeMap<String, InstanceStuckRecovery>,
     ) -> Self {
+        let settings = config(&root).with_stuck_recovery(recovery);
+        Self::start_as(root, instance, clock, settings)
+    }
+
+    /// The scheduler is as the daemon has it: a grant outlasts any gesture of these tests.
+    fn start_as(
+        root: TempDir,
+        instance: InstanceId,
+        clock: Arc<ManualRuntimeClock>,
+        settings: RuntimeHostConfig,
+    ) -> Self {
         let acib = ScriptedAcib::with(prepared());
         let registry =
             ExecutionBackendRegistry::new([ios_registration(ALIAS, instance, Arc::clone(&acib))])
                 .expect("the registry");
         let host = RuntimeHost::start(
-            config(&root)
+            settings
                 .with_scheduler(SchedulerConfig::default())
-                .with_runtime_clock(clock.clone())
-                .with_stuck_recovery(recovery),
+                .with_runtime_clock(clock.clone()),
             Arc::new(registry),
         )
         .expect("the start prepares the handset");
@@ -801,6 +820,47 @@ fn ios_window_h5_no_finger_lands_on_a_picture_over_ten_seconds_old_and_the_contr
             assert_eq!(phone.asked(), ["devices"], "{left_ms}");
         }
         phone.close();
+    }
+}
+
+/// How old the picture may be is the configuration's (since 0.12.206, `actingd-config` 84): with
+/// `live_view.control.ios_picture_max_age_ms` at twenty seconds a gesture's command starts within
+/// seventeen of the capture, the three it may take before its press off it as before, and at the least
+/// the key takes, four, within one. The other devices' key changes nothing here.
+#[test]
+fn ios_window_h9_the_configured_age_less_what_a_gesture_may_take_is_the_time_to_press() {
+    for (age_ms, starts_within_ms) in [(20_000, 17_000), (4_000, 1_000)] {
+        for (late_ms, sent) in [(starts_within_ms - 1, true), (starts_within_ms, false)] {
+            let case = format!("{age_ms} ms, pressed at {late_ms}");
+            let phone = Phone::start_controlled(json!({
+                "ios_picture_max_age_ms": age_ms,
+                "picture_max_age_ms": 500,
+            }));
+            let window = phone.window();
+            let control_id = phone.takes(&window);
+            let basis = phone.refreshed(&window, control_id, true);
+            let Answer::Refreshed {
+                expires_at_unix_ms, ..
+            } = basis
+            else {
+                panic!("a refreshed frame: {basis:?}");
+            };
+            let taken_at = phone.clock.sample().expect("time").unix_ms;
+            assert_eq!(expires_at_unix_ms, taken_at + starts_within_ms, "{case}");
+            phone.clock.advance(late_ms);
+            if sent {
+                phone.presses(&window, basis, TAP, "tap");
+                assert_eq!(phone.asked(), ["devices", "orientation", "tap"], "{case}");
+            } else {
+                assert_refused(
+                    &phone.call(&window, on_frame(basis, TAP)),
+                    "live_view_control_frame_stale",
+                );
+                assert!(phone.asked().is_empty(), "{case}: no gesture");
+                phone.assert_stays(&window, control_id);
+            }
+            phone.close();
+        }
     }
 }
 
