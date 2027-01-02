@@ -5136,7 +5136,7 @@ actingcommand_contract::outcome_codes! {
         ControlUnsupported => "live_view_control_unsupported": error / none,
         /// A gesture names a point outside the refreshed picture, before inverse sampling.
         ControlPointOutside => "live_view_control_point_outside": error / none,
-        /// Error (since 0.12.205; `runtime-client` 55). The window of an iPhone (`alias`) did not
+        /// Error (since 0.12.205; `runtime-client` 54). The window of an iPhone (`alias`) did not
         /// open, or its controller's refresh or gesture was not carried out and the control given
         /// back: the Runtime looked at the phone first and it was not as it has to be
         /// (`live_view_phone_state`). Why a look gave no answer is `ios_front_problem`, with

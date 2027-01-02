@@ -2656,7 +2656,7 @@ impl RuntimeClient {
     /// 0.12.182; `contracts/live-view.md`, "Refusals"). A read; since 0.12.194 the Runtime records
     /// that the view opened and that it ended ("The two records of a view" there).
     /// Send it only to a Runtime whose manifest declares `runtime-client` 34 or later, **47 or
-    /// later** with `request.window_for` and **55 or later** with `request.ios_window`: an earlier
+    /// later** with `request.window_for` and **54 or later** with `request.ios_window`: an earlier
     /// one does not know the request and drops the
     /// connection (`runtime_operation_unsupported`). For a video window use a dedicated
     /// [`Self::connect`] for its lifetime, not a clone; pass the selected instance's id with its
@@ -8209,7 +8209,7 @@ pub(super) fn receipt_response_timeout(
         RuntimeOperation::Input { action, .. } => {
             input_response_timeout(io_timeout, backend_open_timeout, action)
         }
-        // `runtime-client` 55: before an iPhone's window opens the Runtime looks at the phone.
+        // `runtime-client` 54: before an iPhone's window opens the Runtime looks at the phone.
         RuntimeOperation::OpenLiveView { request, .. } if request.ios_window => {
             Duration::from_millis(actingcommand_contract::IOS_WINDOW_OPEN_WAIT_MS)
                 .checked_add(io_timeout)

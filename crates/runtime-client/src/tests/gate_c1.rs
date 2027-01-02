@@ -299,7 +299,7 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
     };
     for (row, operation, expected) in [
         ("window open", open(false), io),
-        // Revision 55: the Runtime looks at an iPhone before its window opens.
+        // Revision 54: the Runtime looks at an iPhone before its window opens.
         (
             "iPhone window open",
             open(true),

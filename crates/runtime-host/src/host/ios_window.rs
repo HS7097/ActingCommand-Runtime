@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The window of an iPhone (since 0.12.205; `runtime-client` 55; `contracts/live-view.md`, "An
+//! The window of an iPhone (since 0.12.205; `runtime-client` 54; `contracts/live-view.md`, "An
 //! iPhone's window"): what the Runtime asks of the phone before the window opens and before each
 //! action of whoever controls it. Everything else is a window's as of any device: the lease, the one
 //! picture for one action, the records and the return.

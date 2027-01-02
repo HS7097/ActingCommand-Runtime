@@ -19,7 +19,7 @@
 //!   including while the managed stream opens or retries. They answer `stream` and `scrcpy`
 //!   from the start and wait `paused` `backend_not_streaming` when no other pause applies.
 //!   Losing the binding ends the window as `instance_removed`. An iPhone's window
-//!   (`runtime-client` 55, `ios_window.rs`) has no video: it answers `work` and
+//!   (`runtime-client` 54, `ios_window.rs`) has no video: it answers `work` and
 //!   `acib_screen_capture`, asks for no stream and waits so until it is controlled.
 //! - **A held window** shows only the frames its holder explicitly refreshes. Waiting for the
 //!   device does not change the video. A grant withdraws this window's demand alone and switches

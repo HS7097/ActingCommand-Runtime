@@ -5068,17 +5068,17 @@ ruling = "Conditional handset group binding (contracts/component-interfaces.md, 
 reason = "Renamed for the declared range [18, 52] and the row stating it; the floor stays 18."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so, in the same apps.toml row."
 
-# An iPhone's window (runtime-client [18, 55]).
+# An iPhone's window (runtime-client [18, 54]).
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_52"
-ruling = "An iPhone's window (contracts/component-interfaces.md, runtime-client revision 55: OpenLiveView.request.ios_window)"
-reason = "Renamed for the declared range [18, 55]; the previous console [18, 52] still pairs."
-covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_55, in the same apps.toml row."
+ruling = "An iPhone's window (contracts/component-interfaces.md, runtime-client revision 54: OpenLiveView.request.ios_window)"
+reason = "Renamed for the declared range [18, 54]; the previous console [18, 52] still pairs."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_54, in the same apps.toml row."
 
 [[retired]]
 fragment = "apps"
 test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_52_and_its_rows_say_so"
-ruling = "An iPhone's window (contracts/component-interfaces.md, runtime-client revision 55: OpenLiveView.request.ios_window)"
-reason = "Renamed for the declared range [18, 55] and the row stating it; the floor stays 18."
-covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_55_and_its_rows_say_so, in the same apps.toml row."
+ruling = "An iPhone's window (contracts/component-interfaces.md, runtime-client revision 54: OpenLiveView.request.ios_window)"
+reason = "Renamed for the declared range [18, 54] and the row stating it; the floor stays 18."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so, in the same apps.toml row."

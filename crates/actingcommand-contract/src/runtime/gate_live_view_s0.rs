@@ -25,7 +25,7 @@
 //   application holds is no pause (`device_held_by_member` is refused).
 // Revision 48: the separate window instruction keeps the UI off raw input and leases (c1),
 // bounds the frame and gesture (c2), and binds each successful result to the action (c3).
-// Revision 55: `ios_window` is on the wire only when it is true (c1); it needs `window_for` and a
+// Revision 54: `ios_window` is on the wire only when it is true (c1); it needs `window_for` and a
 // lease of 20 000 at least (c2); only with it a window may be answered without video (c3).
 // The aliases and names are made up; no Runtime, no clock.
 
@@ -83,7 +83,7 @@ fn window() -> LiveViewRequest {
     }
 }
 
-/// Revision 55: a window the caller can show of an iPhone too, with the shortest lease of one.
+/// Revision 54: a window the caller can show of an iPhone too, with the shortest lease of one.
 fn ios_window() -> LiveViewRequest {
     LiveViewRequest {
         ttl_ms: MIN_IOS_WINDOW_TTL_MS,
@@ -240,7 +240,7 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
             },
         }),
     );
-    // Revision 55: the member is there only when it says something.
+    // Revision 54: the member is there only when it says something.
     let ios = open(ios_window());
     round_trips(
         &ios,
@@ -512,7 +512,7 @@ fn live_view_s0_c2_an_open_past_a_bound_is_refused_by_the_member() {
             request(LiveViewEdge::default(), 60, MAX_LIVE_VIEW_TTL_MS + 1),
             "ttl_ms",
         ),
-        // Revision 55: no gesture on an iPhone fits a shorter lease, and an ordinary preview has
+        // Revision 54: no gesture on an iPhone fits a shorter lease, and an ordinary preview has
         // no use for the member.
         (
             LiveViewRequest {
@@ -663,7 +663,7 @@ fn live_view_s0_c3_the_answers_round_trip_hold_together_and_refuse_an_unknown_me
         assert!(!ordinary.matches_request(&video), "{ordinary:?}");
         assert!(!ordinary.matches_request(&ios_window()), "{ordinary:?}");
     }
-    // Revision 55: a window without video answers only who asked for it, and only an iPhone's. Any
+    // Revision 54: a window without video answers only who asked for it, and only an iPhone's. Any
     // other device's window answers such a caller as before.
     let without_video = LiveViewOpened {
         source: LiveViewSource::Work,

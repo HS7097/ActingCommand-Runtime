@@ -328,7 +328,7 @@ impl ViewDisplay {
         resumed
     }
 
-    /// An iPhone's window (`runtime-client` 55): nothing of it is a stream, neither a session's nor
+    /// An iPhone's window (`runtime-client` 54): nothing of it is a stream, neither a session's nor
     /// a managed one, so it asks for none and waits until it is controlled.
     pub(super) fn has_no_video(&self) -> bool {
         self.window
@@ -978,7 +978,7 @@ impl HostShared {
     /// An explicit window does not need a configured preview. Pin the device and the actual
     /// binding, not just the alias (a handset's public endpoint label survives a rebind).
     /// `takes_ios`: the request says it can show an iPhone's window, which has no video; without it
-    /// an iPhone has none, as before `runtime-client` 55.
+    /// an iPhone has none, as before `runtime-client` 54.
     pub(super) fn window_display(
         &self,
         registered: &RegisteredInstance,
