@@ -122,7 +122,8 @@ pub(crate) enum StepEnd {
     Ends(Outcome, Map<String, Value>),
     /// Workflow #513 hot slice 5 fix round 1: the operation is not over, its two files left as another
     /// hand's change made them and not agreeing (`super::config_swap::stays_apart`): it stays for `op
-    /// resume`, `install_operation_interrupted` caused by this refusal, with these members.
+    /// resume`, `install_operation_interrupted` caused by this refusal, with these members. Since
+    /// 0.12.205 also a `vision place` whose configuration is another hand's (`super::vision`).
     Stays(Outcome, Map<String, Value>),
 }
 
@@ -288,6 +289,8 @@ pub(crate) fn step(
         StepKind::PackItem => super::place::item_step(operation, n, loaded, notes),
         // Workflow #453 S9: the rescue module's `vision place`.
         StepKind::VisionFile => super::vision::file_step(operation, n),
+        // Since 0.12.205: and the `vision` section it writes with `--provider`.
+        StepKind::VisionConfig => super::vision::config_step(operation, n, loaded),
         // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
         // Workflow #513 B1-3b: and of its `instance remove`, whose hand-back notes its failure.
         // Workflow #513 B1-4: and of a `config replace` that changes one instance's entry.

@@ -88,7 +88,7 @@ const RELEASE_RECORD_SCHEMA: &str = "actingcommand.install-release.v1";
 const DEFAULT_STATE_FOLDER: &str = "state";
 /// Fix round 1: the vision root a start resolves below its install root when the configuration's
 /// `vision` section names no `root` (`contracts/vision-model-folders.md`, "Vision root").
-const DEFAULT_VISION_FOLDER: &str = "vision";
+pub(crate) const DEFAULT_VISION_FOLDER: &str = "vision";
 /// The members of the first configuration the command fills; every other value is the
 /// template's.
 const STATE_ROOT_MEMBER: &str = "state_root";

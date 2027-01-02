@@ -131,8 +131,9 @@ pub static READ_HERE: [Reads; 34] = [
     // `actingd vision check`, which declares no parameter.
     reads("vision manifest", &["provider"]),
     reads("vision check", &[]),
-    // Workflow #453 S9: the folder the files are placed from.
-    reads("vision place", &["from"]),
+    // Workflow #453 S9: the folder the files are placed from; since 0.12.205 also the provider, and
+    // the adapter of `directml`, of the `vision` section written where there is none.
+    reads("vision place", &["from", "provider", "directml_device"]),
     // External runners E2: a candidate configuration in place of the root's own, and the one runner
     // to check.
     reads("external-runner", &["config"]),

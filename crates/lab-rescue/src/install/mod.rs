@@ -269,6 +269,10 @@ mod gate_mcp_optional;
 // Test-only: Workflow #453 S9, the rescue row `vision place` on the fake host's actingd.
 #[cfg(test)]
 mod gate_453_s9;
+// Test-only: since 0.12.205, `vision place --provider` on a root whose configuration has no `vision`
+// section: the files and the section in one operation, all of it or none.
+#[cfg(test)]
+mod gate_453_p2;
 // Test-only: Workflow #463 S3-1, the packages the plan of `place` says enter or leave scheduling.
 #[cfg(test)]
 mod gate_463_s31;

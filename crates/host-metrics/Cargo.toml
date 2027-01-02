@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Since 0.12.205: `file_access::only_the_current_user`, an access a gate gives a file to see that a copy
+# of it gets it; the dev-dependency of the Lab's rescue module turns it on.
+test-support = []
+
 [dependencies]
 actingcommand-contract = { workspace = true }
 
@@ -19,5 +24,6 @@ actingcommand-contract = { workspace = true }
 # Since 0.12.195 (from the device crate): `Win32_NetworkManagement_IpHelper` for the owner of a
 # listening TCP socket.
 # Since 0.12.198: `Win32_System_JobObjects` for the job a process is in, `Win32_Security_Authorization` for
-# the current user's SID as text.
+# the current user's SID as text. Since 0.12.205 the latter's `Win32_Security` also for a file's access
+# control list (`file_access`).
 windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Security_Authorization", "Win32_Security_Cryptography"] }

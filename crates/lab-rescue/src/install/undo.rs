@@ -360,6 +360,11 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             };
         }
     };
+    // Since 0.12.205: so does a `vision place` whose configuration another hand changed since: its
+    // files are not taken from under a `vision` section that stays.
+    if kind == OperationKind::VisionPlace {
+        super::vision::refuse_undo(&operation)?;
+    }
     // External runners L3: so does a placed host a registered runner uses.
     if kind == OperationKind::RunnerHostPlace {
         super::runner_host::refuse_in_use(&operation)?;
@@ -707,6 +712,8 @@ pub(crate) fn reverse_step(
         }
         // Workflow #453 S9: a file of the rescue module's `vision place`, reversed as a swap.
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
+        // Since 0.12.205: the configuration it wrote a `vision` section into, put back in one rename.
+        StepKind::VisionConfig => super::vision::reverse_config(operation, step, ms2)?,
         // External runners L3: a version of a runner's host the rescue module placed.
         StepKind::PlaceHost => super::runner_host::reverse(operation, step, ms2)?,
         // Only the original binding transaction may reverse its file, after reconciliation.

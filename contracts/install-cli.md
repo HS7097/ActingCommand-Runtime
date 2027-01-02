@@ -3247,6 +3247,59 @@ The rescue face:
     `.abandoned-<ms2>`. Nothing is deleted, and no file the manifest does not name and no other
     folder under `models\` is touched. `leftovers` lists no item of a vision root, as it lists
     none of a game root.
+  - **A configuration without a `vision` section** (since 0.12.205), as a fresh root's: `vision
+    place --from <dir> --provider cpu|directml [--directml-device <identity>]` places the files and
+    writes the section, in the one operation.
+    - The files are those of the live build's `actingd vision manifest --provider <provider>`
+      (within its 30 s), compared here with what the default vision root `<root>\vision` holds; the
+      row creates that folder when it is not there (only here: nothing configured is resolved).
+      Files a person put there already are only checked, `--from` may name that folder itself, and a
+      complete one still gets its section.
+    - **`directml` names its adapter**, which its section must
+      ([actingd-check-config.md](actingd-check-config.md), "DirectML"). Without
+      `--directml-device` the one adapter a section can name on this machine is taken (`--adapters`,
+      [vision-model-folders.md](vision-model-folders.md), "The manifest"); with none or several the
+      row is `actingctl_usage_invalid` of `--directml-device` (`required`; `unusable` for one given
+      that no section can name), the answer's `adapters` listing them, before anything is written.
+      `gpu_fallback` is not written, so it is `cpu`.
+    - After the files, the step `vision_config`: the configuration with the section, every other
+      member as it was, written beside the live file, passed by the live build's check-config
+      (`--install-root <root>`), the version from before copied to `actingd.config.json.prev-<ms>`,
+      and the live file replaced in one rename, so that its path never goes without a whole file;
+      then `post_check`. The answer's `config` is `{path, section, config_sha256, backup}`.
+    - **A file laid out by hand is laid out anew, whole**: two spaces a level, one member or item a
+      line, no byte order mark, a number or an escape in its usual spelling. Every value, the order of
+      the members and the line ends stay; the version from before is kept byte for byte. A
+      configuration `new` wrote has that layout already.
+    - **The kept versions hold the salt, and a person deletes them.** `.prev-<ms>`,
+      `.rolledback-<ms2>` and `.abandoned-<ms2>` beside the configuration are whole versions of it,
+      `secret_fingerprint_salt` included; no row and no update ever deletes one (`undo` needs
+      `.prev-<ms>`, so delete that one once no undo is wanted). Each is made with the
+      access control list the configuration itself has, not the folder's, and so is the version put in
+      its place: none is open to more than the configuration was.
+    - **All or nothing.** A check-config that refuses it (`config_refused_by_target`) or does not
+      answer (`check_config_unanswered`), a live file another hand changed meanwhile
+      (`config_base_changed`; looked at again after check-config and right before the rename, so that
+      it is never written over) and a failed `post_check` (`post_check_failed`) take everything back
+      without being asked: the version from before over the configuration, then every placed file set
+      aside, a replaced one in its place. The operation ends refused, the answer `taken_back` `true`
+      with `kept` (the paths set aside) and no `next`. One stopped on the way goes on taking back
+      under `op resume`, and never ends as done. A step the machine fails (a full disk, a file held
+      open) leaves the operation unfinished as above, the configuration whole.
+    - **But never from under another hand's section.** A configuration another hand changed once the
+      section was in, or that another hand gave a `vision` section before, may name the placed files:
+      then nothing is taken back and nothing moved, and the operation stays unfinished,
+      `install_operation_interrupted` caused by `config_base_changed` (`path`), what else was found
+      (`post_check_failed`) its related link, with `taken_back` `false` and `next` naming `op resume`.
+      Put the file right (the operation's version again, or the one from before), then `op resume`.
+    - `undo` puts the version from before back over the configuration, the operation's own kept as
+      `.rolledback-<ms2>`, before it sets the files aside. With such a configuration of another hand
+      it is refused `config_base_changed`, and with the kept version gone `build_invalid`, nothing
+      moved.
+    - With a `vision` section already, both options only have to agree with it (`unusable` when one
+      does not, the answer's `provider` the section's); nothing else of the row changes. Without
+      `--provider`, a configuration without the section is refused as above, `next` the same row with
+      each provider (`cpu`, `directml`).
   - Until 0.12.62 it fell under the operating rule that kept the module's rows off the production
     root ("Journals across versions" below).
 - **The external runners of a configuration** (External runners E2, since 0.12.190;
@@ -4215,6 +4268,7 @@ table says, and its postconditions are unchanged.
 | `apply_binding` | The original command's terminal and the live registration confirm this one private binding change | [Reconcile by id](#conditional-handset-binding), never send again | Return only an unsent change with verified ownership; never reverse a committed apply |
 | `apply_group_binding` | One command terminal, the private file and the entire registered group agree | [Reconcile the original group move](#conditional-handset-group-binding), never send again | Never undo one member or reverse a committed group move |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
+| `vision_config` | Since 0.12.205 (`vision place --provider`): `actingd.config.json` is the version with the `vision` section; the one from before is kept as `.prev-<ms>` | check the part (written again when it is not whole), then replace the file in one rename; a finding recorded as `taken_back` goes on taking back | a copy of the operation's version → `.rolledback-<ms2>`, `.prev-<ms>` renamed over `actingd.config.json`; a part → `.abandoned-<ms2>`; refused while another hand's file is there that may name the placed files |
 | `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
 | `place_host` | External runners L3 (`external-runner host place`): the version's folder holds the attachment's files and no other, and the part is gone | the part held to the journal's digests, unpacked again when it is not whole, then the rename | the version's folder → `install\runner-hosts\<kind>-<version>.rolledback-<ms2>` when the part is gone |
@@ -4514,7 +4568,8 @@ the fragment registers, names the command.
     `post_check`, `release_hold`, `reverse_files`; the rescue module's place composite adds
     (Workflow #434 LAB-3, since 0.12.48) `pack_item`, its new row (Workflow #453 S4, since
     0.12.60) `write_config`, `create_state_root` and (fix round 1) `create_vision_root`, and its
-    vision place row (Workflow #453 S9, since 0.12.60) `vision_file`; the step `apply_change` of a
+    vision place row (Workflow #453 S9, since 0.12.60) `vision_file` and (since 0.12.205)
+    `vision_config`, whose journal a build before it refuses at load; the step `apply_change` of a
     `config_replace` without a restart (Workflow #513 B1-2, since 0.12.132; listed in 0.12.180);
     an update's `prune` (#503 INST-KEEP, since 0.12.133); a host's `place_host` (External runners L3,
     since 0.12.198).

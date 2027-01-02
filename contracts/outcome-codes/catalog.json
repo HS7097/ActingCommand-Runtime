@@ -11119,7 +11119,7 @@
     },
     "install_operation_kind": {
       "description": "The kind of installation operation recorded in current.json or the operation history; this is not an individual journal step.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "release_stage": {
           "description": "The installer stages a release for later use."
@@ -11152,7 +11152,7 @@
           "description": "The Lab's rescue module's new: a fresh installation root built from a release folder or a kept build folder, with its first configuration, its empty state root and, when the template names no vision root of its own, its empty vision root; off the watchdog's pass list. (Workflow #453 S4, since 0.12.60)"
         },
         "vision_place": {
-          "description": "The Lab's rescue module's vision place: the files of the configured vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. (Workflow #453 S9, since 0.12.60)"
+          "description": "The Lab's rescue module's vision place: the files of the vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. Since 0.12.205, for a configuration without a vision section and with a provider given, also that section written into the configuration, in the same operation. (Workflow #453 S9, since 0.12.60)"
         },
         "runner_host_place": {
           "description": "The Lab's rescue module's external-runner host place: one version of a host of external runners placed in a new folder of the root, whether or not a Runtime runs; no program file, configuration or registration is changed, so it is on the watchdog's pass list. (External runners L3, since 0.12.198)"
@@ -11161,7 +11161,7 @@
     },
     "install_step_kind": {
       "description": "The work specified by one installer journal step. Read the enclosing operation separately, and check the step state to see whether the work finished.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/lab-rescue/src/install/journal.rs",
         "enum": "StepKind"
@@ -11223,6 +11223,9 @@
         },
         "vision_file": {
           "description": "Stage, check and install one vision file, preserving an existing file and checking the result."
+        },
+        "vision_config": {
+          "description": "Write the vision section into a configuration that has none, after the vision files are in place: prepare the configuration with the section beside the live one, check it with the live build's check-config, keep a copy of the version from before and replace the live file in one rename."
         },
         "apply_change": {
           "description": "Ask the running Runtime to apply the swapped configuration for an instance addition or removal without restarting, then check status and the configuration fact snapshot."

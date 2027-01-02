@@ -38,14 +38,23 @@
 //! the loader's own rule (`invalid_model_folder_name`), at most `MAX_ASKED_MODELS` (64) of them,
 //! refused `invalid_arguments` before the configuration is read; a name asked about that no folder
 //! has is listed `asked` and `absent`.
+//!
+//! Since 0.12.205: `vision manifest --provider directml --adapters` also lists this machine's DXGI
+//! adapters, each with whether a `directml` section can name it (`usable`), for whoever writes that
+//! section into a configuration that has none (the rescue row `vision place --provider directml`):
+//! the section must name one, and check-config lists them only for a section already written. Only
+//! this option reads anything of the machine, through DXGI and the kernel graphics interface, as a
+//! start with a `directml` section does.
 
 use super::*;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{FileState, RawSource, VocabularyToken};
 use actingcommand_vision_ffi::{
-    DIRECTML_RUNTIME_PIN, DirectmlRuntimePin, OcrModelSpec, OnnxExecutionProvider,
-    VISION_MODELS_DIRECTORY, VISION_RUNTIME_DIRECTORY, VisionListingCode, VisionModelFamily,
+    AdapterSource, DIRECTML_RUNTIME_PIN, DirectmlDeviceSelector, DirectmlRuntimePin, DxgiAdapter,
+    OcrModelSpec, OnnxExecutionProvider, SystemAdapterSource, VISION_MODELS_DIRECTORY,
+    VISION_RUNTIME_DIRECTORY, VisionFfiResult, VisionListingCode, VisionModelFamily,
     invalid_model_folder_name, list_vision_models, ppocr_model_set_sha256,
+    resolve_directml_adapter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -58,9 +67,10 @@ use std::io::{ErrorKind, Read};
 /// which command answered.
 pub(super) const SCHEMA_VERSION: &str = "actingcommand.actingd.vision.v1";
 /// The developer text of a command line this subcommand does not take.
-const USAGE: &str = "actingd vision takes manifest --provider cpu|directml, or check --config \
-     <file> [--install-root <root>] [--model <model_ref>]..., --config and --install-root once, \
-     --model at most 64 times, each a model folder's name, each option with a value";
+const USAGE: &str = "actingd vision takes manifest --provider cpu|directml, then --adapters for \
+     directml only, or check --config <file> [--install-root <root>] [--model <model_ref>]..., \
+     --config and --install-root once, --model at most 64 times, each a model folder's name, each \
+     of these with a value";
 /// The providers a manifest is built for; a vision root of `cuda` has none.
 const MANIFEST_PROVIDERS: [OnnxExecutionProvider; 2] =
     [OnnxExecutionProvider::Cpu, OnnxExecutionProvider::Directml];
@@ -244,18 +254,77 @@ fn defect(detail: String) -> ActingdError {
 }
 
 /// `vision manifest --provider cpu|directml`: `vision_manifest_reported` with the manifest as
-/// `report`.
+/// `report`. Since 0.12.205: with `--adapters` after `directml`, this machine's adapters in it too
+/// ([`list_adapters`]).
 fn manifest_report(arguments: &[OsString], table: PinTable<'_>) -> Result<Reported, ActingdError> {
-    let provider = match arguments {
-        [_, _, flag, word] if flag == "--provider" => MANIFEST_PROVIDERS
-            .into_iter()
-            .find(|provider| word == provider.as_str())
-            .ok_or_else(invalid)?,
+    let (word, adapters) = match arguments {
+        [_, _, flag, word] if flag == "--provider" => (word, false),
+        [_, _, flag, word, option] if flag == "--provider" && option == "--adapters" => {
+            (word, true)
+        }
         _ => return Err(invalid()),
     };
+    let provider = MANIFEST_PROVIDERS
+        .into_iter()
+        .find(|provider| word == provider.as_str())
+        .ok_or_else(invalid)?;
+    if adapters && provider != OnnxExecutionProvider::Directml {
+        return Err(invalid());
+    }
     let manifest = manifest(table, provider)?;
-    let report = serde_json::to_value(&manifest).map_err(|_| encode_failed())?;
+    let mut report = serde_json::to_value(&manifest).map_err(|_| encode_failed())?;
+    if adapters {
+        list_adapters(&mut report, &SystemAdapterSource)?;
+    }
     Ok(Reported::new(Outcome::new(ActingdCode::VisionManifestReported)).with("report", report))
+}
+
+/// Since 0.12.205: the adapters one listing read, as a source of its own.
+struct Listed<'a>(&'a [DxgiAdapter]);
+
+impl AdapterSource for Listed<'_> {
+    fn adapters(&self) -> VisionFfiResult<Vec<DxgiAdapter>> {
+        Ok(self.0.to_vec())
+    }
+}
+
+/// Since 0.12.205: into `report`, `adapters`, every adapter of `source` in DXGI order as
+/// check-config reports it, with `usable`: whether a `directml` section that names its identity
+/// runs on it, decided as the engine decides it (`resolve_directml_adapter`), so that of one card's
+/// copies only the physical one is usable and of two cards of one identity neither is. A listing
+/// that fails is an empty `adapters` with the failure as `adapters_failure`.
+pub(super) fn list_adapters(
+    report: &mut Value,
+    source: &dyn AdapterSource,
+) -> Result<(), ActingdError> {
+    let listed = match source.adapters() {
+        Ok(listed) => listed,
+        Err(error) => {
+            let failure = error.os_cause().cloned().unwrap_or_else(|| {
+                Outcome::new(ContractCode::ForeignDataError)
+                    .raw_source(RawSource::Vision)
+                    .raw_text(error.message())
+            });
+            report["adapters"] = json!([]);
+            report["adapters_failure"] = envelope(&failure)?;
+            return Ok(());
+        }
+    };
+    let mut adapters = Vec::with_capacity(listed.len());
+    for adapter in &listed {
+        let named = DirectmlDeviceSelector {
+            expected_identity: adapter.identity(),
+        };
+        let usable = resolve_directml_adapter(&Listed(&listed), &named)
+            .decision
+            .is_ok_and(|chosen| chosen.dxgi_index == adapter.dxgi_index);
+        let mut entry = serde_json::to_value(check_config::DirectmlAdapterReport::of(adapter))
+            .map_err(|_| encode_failed())?;
+        entry["usable"] = Value::from(usable);
+        adapters.push(entry);
+    }
+    report["adapters"] = Value::Array(adapters);
+    Ok(())
 }
 
 /// What a vision root of `provider` must hold (module doc), from `table`.

@@ -16,7 +16,8 @@ use actingcommand_runtime_host::{
     inspect_standard_packs, preview_policy_catalog_transition, preview_standard_pack_schedule,
 };
 use actingcommand_vision_ffi::{
-    GpuFallback, GpuUnavailableReason, InvalidModelFolder, OnnxExecutionProvider, VisionListingCode,
+    DxgiAdapter, GpuFallback, GpuUnavailableReason, InvalidModelFolder, OnnxExecutionProvider,
+    VisionListingCode,
 };
 use config::InstanceBindingKey;
 use serde::Serialize;
@@ -892,9 +893,10 @@ struct DirectmlReport {
     nn_execution_provider: Token<OnnxExecutionProvider>,
 }
 
-/// One DXGI adapter as the listing observed it.
+/// One DXGI adapter as the listing observed it. Since 0.12.205 `vision manifest --adapters` lists
+/// the adapters so too.
 #[derive(Serialize)]
-struct DirectmlAdapterReport {
+pub(super) struct DirectmlAdapterReport {
     dxgi_index: u32,
     identity: String,
     /// Valid until the next boot; an observation, never compared.
@@ -905,6 +907,21 @@ struct DirectmlAdapterReport {
     paravirtualized: bool,
     /// `bus:device.function`, `null` when the kernel did not give it.
     pci_address: Option<String>,
+}
+
+impl DirectmlAdapterReport {
+    pub(super) fn of(adapter: &DxgiAdapter) -> Self {
+        Self {
+            dxgi_index: adapter.dxgi_index,
+            identity: adapter.identity(),
+            luid: adapter.luid.to_string(),
+            physical: adapter.physical(),
+            software: adapter.software(),
+            indirect_display: adapter.indirect_display(),
+            paravirtualized: adapter.paravirtualized(),
+            pci_address: adapter.pci_address().map(|address| address.to_string()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -932,16 +949,7 @@ fn directml_report(
             .resolution
             .adapters
             .iter()
-            .map(|adapter| DirectmlAdapterReport {
-                dxgi_index: adapter.dxgi_index,
-                identity: adapter.identity(),
-                luid: adapter.luid.to_string(),
-                physical: adapter.physical(),
-                software: adapter.software(),
-                indirect_display: adapter.indirect_display(),
-                paravirtualized: adapter.paravirtualized(),
-                pci_address: adapter.pci_address().map(|address| address.to_string()),
-            })
+            .map(DirectmlAdapterReport::of)
             .collect(),
         resolved: finding
             .resolution

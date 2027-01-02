@@ -1163,6 +1163,7 @@ pub(crate) fn run(
                 | StepKind::ReverseFiles
                 | StepKind::PackItem
                 | StepKind::VisionFile
+                | StepKind::VisionConfig
                 | StepKind::ApplyChange
                 | StepKind::Prune
         ) {
