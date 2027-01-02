@@ -563,9 +563,12 @@ impl Gate {
             Refusal::TargetUnknown => "the affected device could not be determined; name one \
                                       device explicitly and use only its own port forwards"
                 .to_owned(),
-            Refusal::RegistryUnavailable => "device registration could not be checked with the \
-                                             ActingCommand Runtime"
-                .to_owned(),
+            Refusal::RegistryUnavailable => format!(
+                "this device may be one managed by ActingCommand: it has the same port as a managed \
+                 device, which an unlisted client may not reach under another name, or the Runtime \
+                 did not answer or could not tell; a direct client must be on the gate's list by \
+                 path and SHA-256, or use {protected}"
+            ),
             Refusal::Untold(untold) => {
                 format!("the program that asks could not be told: {untold}")
             }
