@@ -55,6 +55,8 @@ fn diagnosis() -> Diagnosis {
         continuable: false,
         repeating: Vec::new(),
         suspended: Vec::new(),
+        suspended_total: None,
+        missing_lists: None,
         packs: Vec::new(),
         remedies: Vec::new(),
         reruns: Vec::new(),
