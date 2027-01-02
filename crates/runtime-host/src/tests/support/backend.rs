@@ -2427,6 +2427,7 @@ impl ExecutionBackendProvider for FakeProvider {
         instance_alias: &str,
         _width: u32,
         _height: u32,
+        _usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         let scripted = self.entries.get(instance_alias).and_then(|entry| {
             entry

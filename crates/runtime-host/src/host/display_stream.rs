@@ -13,7 +13,8 @@
 //!   binding. A view wants it while no session of the device hands a stream and the level allows
 //!   frames; it is opened only while no application of the device is fenced or lent, on a running
 //!   emulator or, for a window alone, a bound Android handset. The emulator is on as the latest
-//!   reading of any of the device's applications says (since 0.12.190).
+//!   reading of any of the device's applications says (since 0.12.190). A bound iPhone's window
+//!   (since 0.12.205) keeps its pin here and asks for no stream ([`ViewDisplay::has_no_video`]).
 //!   An emulator whose endpoint the configuration gives has no state the Runtime reads: it
 //!   counts as on, and an open that finds it off fails as any other does.
 //! - **A list that names nothing** (since 0.12.190). An entry of the list no application has, or
@@ -62,9 +63,11 @@
 use super::live_control::Control;
 use super::*;
 use crate::codes::LiveViewCode;
-use actingcommand_contract::{EmulatorInstanceAction, EmulatorRunningState, LiveViewEnd};
+use actingcommand_contract::{
+    DeviceSystem, EmulatorInstanceAction, EmulatorRunningState, LiveViewEnd,
+};
 use actingcommand_device::{DisplayStreamSettings, LiveStream, StreamCaptureCode};
-use actingcommand_execution_kernel::DisplayStreamFailure;
+use actingcommand_execution_kernel::{DisplayStreamFailure, HandsetEndpoint};
 use actingcommand_runtime_config::LiveViewDisplayStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{PoisonError, Weak};
@@ -323,6 +326,15 @@ impl ViewDisplay {
             });
         }
         resumed
+    }
+
+    /// An iPhone's window (`runtime-client` 54): nothing of it is a stream, neither a session's nor
+    /// a managed one, so it asks for none and waits until it is controlled.
+    pub(super) fn has_no_video(&self) -> bool {
+        self.window
+            .as_ref()
+            .and_then(|target| target.endpoint.handset())
+            .is_some_and(|phone| phone.keyed_binding().is_some())
     }
 
     pub(super) fn checks_video(&self) -> bool {
@@ -700,9 +712,7 @@ impl HostShared {
                 return Ok(false);
             }
             if endpoint.discovered_binding().is_none() {
-                return Ok(endpoint
-                    .handset()
-                    .is_none_or(|phone| phone.binding().is_some()));
+                return Ok(endpoint.handset().is_none_or(HandsetEndpoint::is_bound));
             }
             let mut state = device.state();
             if state.controls != 0
@@ -971,12 +981,20 @@ impl HostShared {
 
     /// An explicit window does not need a configured preview. Pin the device and the actual
     /// binding, not just the alias (a handset's public endpoint label survives a rebind).
+    /// `takes_ios`: the request says it can show an iPhone's window, which has no video; without it
+    /// an iPhone has none, as before `runtime-client` 54.
     pub(super) fn window_display(
         &self,
         registered: &RegisteredInstance,
         settings: &LiveViewDisplayStream,
+        takes_ios: bool,
     ) -> RuntimeHostResult<Option<ViewDisplay>> {
-        let Some(endpoint) = registered.bound_adb_endpoint() else {
+        let Some(endpoint) = registered.bound_adb_endpoint().filter(|endpoint| {
+            takes_ios
+                || endpoint
+                    .handset()
+                    .is_none_or(|phone| phone.system() != DeviceSystem::Ios)
+        }) else {
             return Ok(None);
         };
         let instance_id = registered.instance_id();
@@ -1042,7 +1060,7 @@ impl HostShared {
                             && application.unresolved_emulator().is_none()
                             && application.bound_adb_endpoint().is_some_and(|endpoint| {
                                 match (target.endpoint.handset(), endpoint.handset()) {
-                                    (Some(_), Some(phone)) => phone.binding().is_some(),
+                                    (Some(_), Some(phone)) => phone.is_bound(),
                                     (None, None) => endpoint == &target.endpoint,
                                     _ => false,
                                 }
@@ -1050,7 +1068,7 @@ impl HostShared {
                     })
                 })
                 && match target.endpoint.handset() {
-                    Some(handset) => handset.binding().is_some(),
+                    Some(handset) => handset.is_bound(),
                     None => on_running_emulator(named, applications()),
                 }
         };

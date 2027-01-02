@@ -722,10 +722,11 @@ incident = ["#429 R-15a"]
 # Conditional handset binding: revision 51 joins them; the refused row gives R* [18, 51].
 # Conditional handset group binding: revision 52 joins them; the refused row gives R* [18, 52].
 # Status with the instances' standby: revision 53 joins them; the refused row gives R* [18, 53].
+# An iPhone's window: revision 54 joins them; the refused row gives R* [18, 54].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_53",
+    "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_54",
     "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_a_console_that_reads_18_pairs_and_one_whose_max_is_below_18_is_refused",
 ]
 incident = ["#429 R-0b"]
@@ -2549,10 +2550,11 @@ incident = ["#479 F-2"]
 # Conditional handset binding: the update from [18, 50] and rollback pass; the refused row gives I [18, 51].
 # Conditional handset group binding: the update from [18, 51] and rollback pass; the refused row gives I [18, 52].
 # Status with the instances' standby: the update from [18, 52] and rollback pass; the refused row gives I [18, 53].
+# An iPhone's window: the update from [18, 52] and rollback pass; the refused row gives I [18, 54].
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_53_and_its_rows_say_so",
+    "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass",
     "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets_next",
     "actingcommand-lab-ops::lib::gate_480_pg2e::pg2e_an_overview_row_passes_the_pauses_mode_and_what_is_in_its_way",

@@ -100,6 +100,8 @@ pub(super) struct Control {
     /// Runtime's monotonic clock: [`REFRESHES_ALONE_MS`] counts from here. Set before `held`.
     gesture_at: AtomicU64,
     target_confirmed: AtomicBool,
+    /// The connection an iPhone was plugged in under at this takeover's first look at it.
+    cable: OnceLock<u32>,
     peer: Mutex<InputPeer>,
     frame: Mutex<Option<ControlFrame>>,
     // After an idle expiry the owner can still learn why it lost control. At most
@@ -173,6 +175,15 @@ impl Control {
 
     pub(super) fn view_expiry(&self) -> u64 {
         self.view_expiry.load(Ordering::Acquire)
+    }
+
+    pub(super) fn cable(&self) -> Option<u32> {
+        self.cable.get().copied()
+    }
+
+    /// Only the first look sets it: one operation at a time uses a control.
+    pub(super) fn pin_cable(&self, number: u32) {
+        self.cable.get_or_init(|| number);
     }
 
     pub(super) fn revoke(&self) {
@@ -542,6 +553,7 @@ impl HostShared {
             held: AtomicBool::new(false),
             gesture_at: AtomicU64::new(0),
             target_confirmed: AtomicBool::new(false),
+            cable: OnceLock::new(),
             peer: Mutex::default(),
             frame: Mutex::default(),
             ended: OnceLock::new(),
@@ -969,6 +981,7 @@ impl HostShared {
                 return Err(control_refusal(LiveViewCode::ControlUnavailable));
             }
         }
+        self.confirm_window_phone(request, control, token)?;
         let frame = self.capture_control_frame(request, token, control.connection, control)?;
         self.check_live_control(control, token)?;
         if self.runtime_clock_sample()?.unix_ms >= frame.expires_at_unix_ms {

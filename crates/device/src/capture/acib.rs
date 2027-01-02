@@ -67,6 +67,8 @@ mod application;
 mod front;
 mod input;
 mod picture;
+// The two read-only looks a person's window takes at an iOS handset before it acts on it.
+mod presence;
 
 pub use application::{
     ACIB_APPLICATION_DEADLINE_MS, ACIB_APPLICATION_WAIT_MS, ACIB_APPLICATION_WAY, ACIB_STOP_SIGNAL,
@@ -77,9 +79,14 @@ pub use front::{
     IosOrientation, observe_acib_application_front, observe_acib_front, observe_acib_orientation,
 };
 pub use input::{
-    ACIB_GESTURE_LIMIT_MS, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS, ACIB_TOUCH_RESERVE_MS,
-    ACIB_TOUCH_SETUP_MS, ACIB_TOUCH_WAIT_MARGIN_MS, AcibInputBackend, AcibTouchState,
-    acib_touch_deadline_ms, acib_touch_wait_ms, open_acib_touch,
+    ACIB_GESTURE_LIMIT_MS, ACIB_PROBE_DEADLINE_MS, ACIB_PROBE_WAIT_MS, ACIB_TAP_PRESS_MS,
+    ACIB_TOUCH_RESERVE_MS, ACIB_TOUCH_SETUP_MS, ACIB_TOUCH_WAIT_MARGIN_MS, ACIB_WINDOW_SETUP_MS,
+    AcibInputBackend, AcibTouchState, acib_touch_deadline_ms, acib_touch_wait_ms,
+    acib_window_lift_ms, open_acib_touch,
+};
+pub use presence::{
+    ACIB_CABLE_DEADLINE_MS, ACIB_CABLE_WAIT_MS, IosCable, IosScreenStream, observe_acib_cable,
+    observe_acib_screen_stream,
 };
 
 // Workflow #479 F-3a: the device crate's gate of this slice (exec gate map row "#479 F-3a").

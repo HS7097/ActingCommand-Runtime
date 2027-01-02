@@ -254,6 +254,7 @@ fn opened(
             fps_cap: CAP,
             fps_cap_reason: LiveViewFpsCapReason::Requested,
             expires_at_unix_ms: 7_000,
+            phone_unchecked: false,
         };
         ScriptedAnswer::completed(
             request,

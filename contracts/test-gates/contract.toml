@@ -298,6 +298,8 @@ incident = ["#308 SEL-L4a"]
 # Revision 48: LiveViewControl waits by action, including the longer of emulator confirmation
 # and phone cleanup before refresh, gesture duration and release cleanup (gate_c1).
 # An ordinary preview keeps its close budget.
+# Revision 54: an open with ios_window waits 12 s plus IO, which the look at the phone fits, as the
+# two before a controller's first picture fit the refresh's (gate_c1).
 [[gate]]
 key = "R1"
 coverage = "Y"
@@ -1530,6 +1532,9 @@ incident = ["#515 FOCUS-READ"]
 # Revision 48: LiveViewControl is a recorded UI instruction with a closed set of actions and
 # gestures (c1); nonzero view and sequences, coordinate and duration bounds (c2); capabilities,
 # answer identity and the committed input's terminal must match the request (c3).
+# Revision 54: ios_window is on the wire only when true (c1), needs window_for and a lease of 20000
+# at least (c2), and alone lets a window answer work and acib_screen_capture, which alone may say
+# phone_unchecked, on the wire only when true (c3).
 [[gate]]
 coverage = "Y"
 tests = [

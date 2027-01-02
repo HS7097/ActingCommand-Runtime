@@ -15,9 +15,10 @@
 use super::*;
 use crate::{
     AcibKeySalt, AcibProbePart, AcibProcess, DeviceResourceCloseOutcome, DeviceResourceClosePhase,
-    DeviceResourceKind, DeviceResourceQuiescence, DragWithPauseAndBrakeAction, IosFront,
-    IosFrontMismatch, IosFrontProblem, IosFrontUnknown, PathDragAction,
-    observe_acib_application_front, observe_acib_front, observe_acib_orientation,
+    DeviceResourceKind, DeviceResourceQuiescence, DragWithPauseAndBrakeAction, InputCheckPhase,
+    InputCheckStop, InputOperationCheck, IosCable, IosFront, IosFrontMismatch, IosFrontProblem,
+    IosFrontUnknown, IosScreenStream, PathDragAction, observe_acib_application_front,
+    observe_acib_cable, observe_acib_front, observe_acib_orientation, observe_acib_screen_stream,
     prepare_drag_with_pause_and_brake, prepare_path_drag,
 };
 use actingcommand_contract::outcome::Category;
@@ -411,7 +412,7 @@ fn orientation_of(
     touch: &AcibTouchState,
     frame: (u32, u32),
 ) -> DeviceResult<IosFrameOrientation> {
-    observe_acib_orientation(&source(launcher), KEY, frame, touch)
+    observe_acib_orientation(&source(launcher), KEY, frame, touch, false)
 }
 
 /// What is in front, asked for a frame of `frame`, through `launcher`.
@@ -1096,7 +1097,7 @@ fn ios_front_gate_t1_the_orientation_is_the_frames_or_the_frame_is_stale_or_it_i
 
     let nowhere = AcibCaptureSource::new(None, AcibKeySalt::new(SALT));
     assert_eq!(
-        observe_acib_orientation(&nowhere, KEY, LANDSCAPE, &touch).expect("no acib"),
+        observe_acib_orientation(&nowhere, KEY, LANDSCAPE, &touch, false).expect("no acib"),
         unread(IosFrontProblem::AcibMissing)
     );
 
@@ -2106,4 +2107,423 @@ fn ios_input_t8_a_read_again_that_tells_nothing_asks_no_more_and_keeps_a_child_n
         };
         assert_eq!(launcher.ended_at(), ended, "{case}");
     }
+}
+
+// ---- An iPhone's window (since 0.12.205; contracts/live-view.md, "An iPhone's window") ----
+
+/// `acib devices`' line of one phone: its number, its connection and its key under the salt.
+fn listed(device: u32, connection: &str, key: &str) -> String {
+    format!("{{\"device\":{device},\"connection\":\"{connection}\",\"device_key\":\"{key}\"}}")
+}
+
+/// `acib devices`' answer of `phones`.
+fn devices(phones: &[String]) -> String {
+    format!(
+        "{{\"command\":\"devices\",\"devices\":[{}]}}",
+        phones.join(",")
+    )
+}
+
+/// A phone is plugged in when its own key is listed over USB, and under that row's number: a phone
+/// of the same key listed over the network as well changes nothing, one listed over the network
+/// alone is not plugged in, and neither is one beside which another phone is. Its key twice over
+/// USB, every word `acib` answers for the whole command, an answer that is none, a child that ended
+/// without its answer or with another status, and one that had to be ended at its 5 s wait are each
+/// no answer, with its cause. The command names no key of its own, asks nothing of a phone and
+/// carries the salt in its environment alone. A child that cannot be ended is an error whose
+/// resources are unconfirmed.
+#[test]
+fn ios_window_t1_a_phone_is_plugged_in_only_as_its_own_key_is_listed_over_usb() {
+    const OTHER: &str = "sha256:479105a10000000000000000000000000000000000000000000000000000105b";
+    let unread = |problem| IosCable::Unread(IosFrontUnknown::of(problem));
+    let cases = [
+        (
+            Script::answering(
+                &devices(&[listed(7, "network", KEY), listed(4, "usb", KEY)]),
+                true,
+            ),
+            IosCable::Plugged(4),
+        ),
+        (
+            Script::answering(
+                &devices(&[listed(7, "network", KEY), listed(4, "usb", OTHER)]),
+                true,
+            ),
+            IosCable::Unplugged,
+        ),
+        (Script::answering(&devices(&[]), true), IosCable::Unplugged),
+        (
+            Script::answering(
+                &devices(&[listed(4, "usb", KEY), listed(5, "usb", KEY)]),
+                true,
+            ),
+            unread(IosFrontProblem::IosDeviceServiceUnreachable),
+        ),
+        (
+            Script::answering(
+                "{\"command\":\"devices\",\"problem\":\"usbmuxd_unreachable\",\"error\":\"withheld\"}",
+                false,
+            ),
+            IosCable::Unread(IosFrontUnknown {
+                problem: IosFrontProblem::IosDeviceServiceUnreachable,
+                acib_problem: Some(AcibProblem::UsbmuxdUnreachable),
+            }),
+        ),
+        (
+            Script::answering(
+                "{\"command\":\"devices\",\"problem\":\"neutral_word\"}",
+                false,
+            ),
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            Script::answering("{\"command\":\"devices\"}", true),
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            Script::answering(&devices(&[listed(4, "usb", KEY)]), false),
+            unread(IosFrontProblem::AcibAnswerIncomplete),
+        ),
+        (
+            Script::gone(),
+            unread(IosFrontProblem::AcibAnswerIncomplete),
+        ),
+        (
+            Script::hanging(true),
+            unread(IosFrontProblem::AcibNoAnswerInTime),
+        ),
+    ];
+    for (index, (script, expected)) in cases.into_iter().enumerate() {
+        let launcher = ScriptedLauncher::with(vec![script]);
+        let cable = observe_acib_cable(&source(&launcher), KEY).expect("an answer");
+        assert_eq!(cable, expected, "case {index}");
+        assert_eq!(
+            launcher.arguments(),
+            [[
+                "devices",
+                "--key-salt-env",
+                ACIB_KEY_SALT_VARIABLE,
+                "--timeout-ms",
+                "3000"
+            ]],
+            "case {index}"
+        );
+        assert_eq!(
+            launcher.salts.lock().expect("salts").as_slice(),
+            [SALT],
+            "case {index}"
+        );
+        let ended: &[Duration] = if expected == unread(IosFrontProblem::AcibNoAnswerInTime) {
+            &[Duration::from_secs(5)]
+        } else {
+            &[]
+        };
+        assert_eq!(launcher.ended_at(), ended, "case {index}");
+    }
+
+    let launcher = ScriptedLauncher::with(vec![Script::hanging(false)]);
+    let running = observe_acib_cable(&source(&launcher), KEY).expect_err("a child still running");
+    assert_eq!(
+        running.resource_quiescence(),
+        Some(DeviceResourceQuiescence::Unconfirmed)
+    );
+    assert_eq!(
+        observe_acib_cable(&AcibCaptureSource::new(None, AcibKeySalt::new(SALT)), KEY)
+            .expect("no acib"),
+        unread(IosFrontProblem::AcibMissing)
+    );
+}
+
+/// Whether a phone streams its screen is `acib hid-probe --usb-only`'s own word for it, and only
+/// where the line's problem and its occupancy say the same: idle (also when the touch part of the
+/// same line was not answered), occupied or unknown. Not listed over USB is not plugged in; a
+/// refusal of the whole command is its cause; an ordinary probe's line, which tells no occupancy,
+/// and two halves that disagree are no answer.
+#[test]
+fn ios_window_t2_a_screen_is_free_only_where_the_probe_says_so_twice() {
+    let unread = |problem| IosScreenStream::Unread(IosFrontUnknown::of(problem));
+    let line = |status: &str, rest: &str| {
+        format!(
+            "{{\"command\":\"hid_probe\",\"usb_only\":true,\"wait_ms\":4000,\"media_support\":{{\"outcome\":\"answered\"}},\"stream_status\":{{{status}}},{rest}}}"
+        )
+    };
+    let touch = "\"hid_surfaces\":{\"outcome\":\"answered\",\"touchscreen\":true}";
+    let problem = |word: &str| format!("{touch},\"problem\":\"{word}\"");
+    let idle = "\"outcome\":\"answered\",\"occupancy\":\"idle\",\"sessions\":0";
+    let occupied = "\"outcome\":\"answered\",\"occupancy\":\"occupied\",\"sessions\":2";
+    let cases = [
+        (line(idle, touch), true, IosScreenStream::Idle),
+        (
+            line(idle, "\"hid_surfaces\":{\"outcome\":\"no_answer\"}"),
+            false,
+            IosScreenStream::Idle,
+        ),
+        (
+            line(occupied, &problem("stream_occupied")),
+            false,
+            IosScreenStream::Streamed,
+        ),
+        (
+            line(
+                "\"outcome\":\"no_answer\",\"occupancy\":\"unknown\"",
+                &problem("stream_status_unknown"),
+            ),
+            false,
+            IosScreenStream::Unknown,
+        ),
+        (
+            "{\"command\":\"hid_probe\",\"problem\":\"usb_device_missing\"}".to_owned(),
+            false,
+            IosScreenStream::Unplugged,
+        ),
+        (
+            "{\"command\":\"hid_probe\",\"problem\":\"usb_device_ambiguous\"}".to_owned(),
+            false,
+            unread(IosFrontProblem::IosDeviceServiceUnreachable),
+        ),
+        (
+            "{\"command\":\"hid_probe\",\"problem\":\"tunnel_failed\"}".to_owned(),
+            false,
+            IosScreenStream::Unread(IosFrontUnknown {
+                problem: IosFrontProblem::IosTunnelFailed,
+                acib_problem: Some(AcibProblem::TunnelFailed),
+            }),
+        ),
+        (
+            line("\"outcome\":\"answered\"", touch),
+            true,
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            line(idle, &problem("stream_occupied")),
+            false,
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+        (
+            line(occupied, touch),
+            true,
+            unread(IosFrontProblem::AcibAnswerUnreadable),
+        ),
+    ];
+    for (answer, success, expected) in cases {
+        let launcher = ScriptedLauncher::with(vec![Script::answering(&answer, success)]);
+        assert_eq!(
+            observe_acib_screen_stream(&source(&launcher), KEY).expect("an answer"),
+            expected,
+            "{answer}"
+        );
+        assert_eq!(
+            launcher.arguments(),
+            [[
+                "hid-probe",
+                "--device-key",
+                KEY,
+                "--key-salt-env",
+                ACIB_KEY_SALT_VARIABLE,
+                "--usb-only",
+                "--timeout-ms",
+                "8000"
+            ]]
+        );
+    }
+}
+
+/// A window's check of its picture and its control: what each gesture asked it for, and whether it
+/// lets one go.
+struct WindowCheck {
+    asked: Mutex<Vec<Option<Duration>>>,
+    refuses: bool,
+}
+
+impl InputOperationCheck for WindowCheck {
+    fn check(&self, _phase: InputCheckPhase) -> DeviceResult<Duration> {
+        Err(DeviceError::fatal(
+            "nothing of a running gesture on an iPhone is asked",
+        ))
+    }
+
+    fn before_press(&self, planned: Option<Duration>) -> DeviceResult<()> {
+        self.asked.lock().expect("asked").push(planned);
+        if self.refuses {
+            return Err(
+                DeviceError::input_check_stopped(InputCheckStop::Lease, "neutral refusal")
+                    .with_input_unsupported(),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn window(refuses: bool) -> (Arc<WindowCheck>, InputExecutionContext) {
+    let check = Arc::new(WindowCheck {
+        asked: Mutex::default(),
+        refuses,
+    });
+    let context = InputExecutionContext {
+        geometry: None,
+        check: Arc::clone(&check) as Arc<dyn InputOperationCheck>,
+    };
+    (check, context)
+}
+
+/// A window's gesture asks its check right before its child starts, for the time until the gesture
+/// is lifted at the latest: 4 s and the press itself (a tap's 50 ms, a long tap's hold, a swipe's
+/// duration). Refused there, no child is started, and the picture's one reading is spent. Let go, a
+/// child that pressed nothing is not asked again: a window's picture buys one ask, and its failure
+/// is the refusal of an input nothing was sent of, as the one with no reading is. Nothing of this
+/// is asked of a gesture under no window.
+#[test]
+fn ios_window_t3_a_windows_gesture_is_judged_for_all_its_time_before_its_child_and_asks_once() {
+    let witness = witness();
+    let launcher = ScriptedLauncher::by_verb(vec![(
+        "orientation",
+        vec![
+            turned("landscape_right"),
+            turned("landscape_right"),
+            turned("landscape_right"),
+        ],
+    )]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    let (check, refusing) = window(true);
+    for gesture in 0..3 {
+        orientation_of(&launcher, &touch, LANDSCAPE).expect("the host's read");
+        let refused = match gesture {
+            0 => input.tap_in_frame(&witness, 10, 20, &refusing),
+            1 => input.long_tap_in_frame(&witness, 10, 20, 1_500, &refusing),
+            _ => input.swipe_in_frame(&witness, (10, 20), (30, 40), 300, &refusing),
+        }
+        .expect_err("the window's refusal");
+        assert_eq!(refused.input_check_stop(), Some(InputCheckStop::Lease));
+    }
+    assert_eq!(
+        check.asked.lock().expect("asked").as_slice(),
+        [4_050, 5_500, 4_300].map(|ms| Some(Duration::from_millis(ms)))
+    );
+    assert_eq!(launcher.verbs(), ["orientation"; 3], "nothing was started");
+    let spent = input
+        .tap_in_frame(&witness, 10, 20, &refusing)
+        .expect_err("no reading is left");
+    assert_eq!(problem_of(&spent), IosInputProblem::IosFrontUnread);
+    assert!(spent.input_unsupported());
+
+    let launcher = ScriptedLauncher::by_verb(vec![
+        (
+            "orientation",
+            vec![turned("landscape_right"), turned("landscape_right")],
+        ),
+        ("tap", vec![stream_not_started(), touched()]),
+    ]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    let (check, letting) = window(false);
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the host's read");
+    let failed = input
+        .tap_in_frame(&witness, 10, 20, &letting)
+        .expect_err("its one ask pressed nothing");
+    assert_eq!(problem_of(&failed), IosInputProblem::IosStreamStartFailed);
+    assert!(failed.input_unsupported());
+    assert!(launcher.pauses().is_empty(), "no second ask");
+    assert!(!touch.press_unsettled());
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the host's next read");
+    input
+        .tap_in_frame(&witness, 10, 20, &letting)
+        .expect("the next picture's gesture");
+    assert_eq!(
+        launcher.verbs(),
+        ["orientation", "tap", "orientation", "tap"]
+    );
+    assert_eq!(check.asked.lock().expect("asked").len(), 2);
+}
+
+/// What a window asks of its phone goes over USB alone: the read of the orientation and the gesture
+/// carry `--usb-only`, which neither does for any other input. Not listed over USB, or listed twice,
+/// the orientation is not read and leaves no reading, and the gesture pressed nothing, each with its
+/// cause. The gesture's command has three seconds before its press in place of six, and the Runtime
+/// ends it 2 s past its own deadline and no sooner; one that gave no answer by then may have
+/// pressed: it is no refusal of the window's, the press stays unsettled and a release follows.
+#[test]
+fn ios_window_t4_a_windows_read_and_gesture_go_over_usb_alone_within_their_own_time() {
+    let over_usb = |launcher: &ScriptedLauncher| {
+        launcher
+            .arguments()
+            .iter()
+            .map(|arguments| arguments.iter().any(|flag| flag == "--usb-only"))
+            .collect::<Vec<_>>()
+    };
+    let of_window = |launcher: &Arc<ScriptedLauncher>, touch: &AcibTouchState| {
+        observe_acib_orientation(&source(launcher), KEY, LANDSCAPE, touch, true).expect("an answer")
+    };
+    let missing = |command: &str, word: &str| {
+        Script::answering(
+            &format!("{{\"command\":\"{command}\",\"problem\":\"{word}\"}}"),
+            false,
+        )
+    };
+    let witness = witness();
+    for (word, unread, unpressed) in [
+        (
+            "usb_device_missing",
+            IosFrontProblem::IosDeviceNotListed,
+            IosInputProblem::IosDeviceNotListed,
+        ),
+        (
+            "usb_device_ambiguous",
+            IosFrontProblem::IosDeviceServiceUnreachable,
+            IosInputProblem::IosDeviceServiceUnreachable,
+        ),
+    ] {
+        let launcher = ScriptedLauncher::with(vec![
+            missing("orientation", word),
+            turned("landscape_right"),
+            missing("tap", word),
+        ]);
+        let touch = Arc::new(AcibTouchState::new());
+        let mut input = backend(&launcher, &touch);
+        let (_check, letting) = window(false);
+        assert_eq!(
+            of_window(&launcher, &touch),
+            IosFrameOrientation::Unread(IosFrontUnknown::of(unread)),
+            "{word}"
+        );
+        assert!(touch.take_reading().is_none(), "{word}");
+        of_window(&launcher, &touch);
+        let failed = input
+            .tap_in_frame(&witness, 10, 20, &letting)
+            .expect_err("no phone over USB");
+        assert_eq!(problem_of(&failed), unpressed, "{word}");
+        assert!(failed.input_unsupported(), "{word}");
+        assert!(!touch.press_unsettled(), "{word}");
+        assert_eq!(launcher.verbs(), ["orientation", "orientation", "tap"]);
+        assert_eq!(over_usb(&launcher), [true; 3], "{word}");
+    }
+
+    let launcher = ScriptedLauncher::with(vec![
+        turned("landscape_right"),
+        Script::hanging(true),
+        released(),
+    ]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    let (_check, letting) = window(false);
+    of_window(&launcher, &touch);
+    let unknown = input
+        .tap_in_frame(&witness, 10, 20, &letting)
+        .expect_err("no answer in time");
+    assert_eq!(problem_of(&unknown), IosInputProblem::AcibNoAnswerInTime);
+    assert!(!unknown.input_unsupported(), "it may have pressed");
+    assert!(touch.press_unsettled());
+    assert_eq!(launcher.verbs(), ["orientation", "tap", "release"]);
+    let arguments = launcher.arguments();
+    assert_eq!(value_of(&arguments[1], "--timeout-ms"), Some("6050"));
+    assert_eq!(launcher.ended_at(), [Duration::from_millis(8_050)]);
+
+    let launcher = ScriptedLauncher::with(vec![turned("landscape_right"), touched()]);
+    let touch = Arc::new(AcibTouchState::new());
+    let mut input = backend(&launcher, &touch);
+    orientation_of(&launcher, &touch, LANDSCAPE).expect("the host's read");
+    input.tap(&witness, 10, 20).expect("a run's tap");
+    assert_eq!(over_usb(&launcher), [false; 2], "no other input asks so");
+    let arguments = launcher.arguments();
+    assert_eq!(value_of(&arguments[1], "--timeout-ms"), Some("9050"));
 }

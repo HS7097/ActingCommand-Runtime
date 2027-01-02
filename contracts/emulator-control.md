@@ -1013,7 +1013,9 @@ failure started the ladder at once.
   (the instance's key held by a direct task run, a client lease, an application or input command
   or a Lab operation) starts no ladder and waits for a person at once while `rules.direct_runs` is
   `exempt` (M387 B1, coordinator ruling 4 of D1c); under `trigger` it goes to a ladder as a
-  routine fence does. Its return-home rung is skipped (`resource_fence`): it never prepares the
+  routine fence does. Since 0.12.205 a fence that met a look at an iPhone for its window
+  ([live-view.md](live-view.md), "An iPhone's window") starts none under either and waits for a
+  person at once. A fence's ladder skips its return-home rung (`resource_fence`): it never prepares the
   instance again. The application restart rung, after its stop, prepares the instance again on
   the key; the emulator restart rung prepares it in its readiness wait. Only a preparation whose
   self-check passes proves the close and lifts the fence (`resource_fence_lifted`, naming that

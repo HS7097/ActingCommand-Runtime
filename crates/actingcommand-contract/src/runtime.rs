@@ -286,6 +286,8 @@ pub use standby::*;
 // Revision 53 (Workflow #526 standby read): only a Status with `with_standby` gets the instances'
 // `standby`, or the status' `standby_unread` in their place (`standby.rs`). Earlier requests and
 // their answers keep their bytes: [18, 53].
+// Revision 54 (53 is another slice's): only an `OpenLiveView` with `request.ios_window` opens the
+// window of an iPhone, answered without video. Earlier requests keep their bytes: [18, 54].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";

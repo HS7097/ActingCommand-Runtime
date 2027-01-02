@@ -1298,7 +1298,9 @@ preparation").
   `drag`: the vertical brake's and the pause and brake's points with their pause at the second
   point, the path's with its corner hold at every inner point; fix round 2: `acib drag` takes 2 to
   32 points, as many as the Runtime's path drag sends); the reset is one `acib release`.
-  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press and the 3 s
+  `acib`'s own deadline is the gesture's length, 6 s for what comes before the press (3 s for a
+  gesture of a person's window, since 0.12.205, which goes over USB alone with the read before it:
+  `--usb-only`, [live-view.md](live-view.md), "An iPhone's window") and the 3 s
   `acib` keeps to end it; the Runtime waits 2 s longer and **never ends a touching child before
   that wait**, whatever its streams do, so it ends no gesture `acib` is still within. A failure is
   `input_backend_operation_failed` (`input_backend_open_failed` for the probe) caused by
@@ -1320,7 +1322,8 @@ preparation").
   hardware button (power and lock among them), keyboard, scroll, edge gesture or text is ever
   sent: `acib` has no command for one.
 - **An ask that pressed nothing is asked again** (Workflow #479 IOS-INPUT, since 0.12.136; the
-  coordinator's rulings of 12-05). A gesture's ask pressed nothing when its answer names a word of a
+  coordinator's rulings of 12-05), except a gesture of a person's window (since 0.12.205), which
+  buys one ask ([live-view.md](live-view.md), "An iPhone's window"). A gesture's ask pressed nothing when its answer names a word of a
   step before the press and its line names no `gesture` or one whose `pressed` is false: the
   causes `ios_device_not_listed`, `ios_device_service_unreachable`, `ios_not_paired`,
   `ios_tunnel_failed`, `ios_touch_service_failed`, `ios_touchscreen_not_listed`,

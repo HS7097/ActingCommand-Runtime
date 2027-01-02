@@ -366,7 +366,14 @@ impl HostShared {
             && super::foreground::coordinate_input(action)
             && let Some(frame) = input_frame
         {
-            self.require_ios_orientation(request, token, &resolved, action, run_links, frame)?;
+            self.require_ios_orientation(
+                request,
+                token,
+                &resolved,
+                action,
+                run_links,
+                (frame, live.is_some()),
+            )?;
         }
         let before_frame_id = input_frame.map(|frame| frame.frame_id).or(before_frame_id);
         // Workflow #387 D1c-F: every producer refused an invalid action before this point (a

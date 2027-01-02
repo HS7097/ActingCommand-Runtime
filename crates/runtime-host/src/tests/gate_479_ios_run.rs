@@ -48,12 +48,14 @@ use actingcommand_contract::{
     TaskGeometryConclusion, TaskGeometryPhase,
 };
 
-const ALIAS: &str = "neutral.iphone";
+// The handset's alias, its frame, its orientation, its press and a lease on it are shared with
+// `gate_535_ios_window` (`pub(super)`).
+pub(super) const ALIAS: &str = "neutral.iphone";
 /// The application the registration configures (`gate_479_f3a::stand_in_registration`).
 const BUNDLE: &str = "neutral.application";
 
 /// One frame of the scripted `acib`: a 2 x 1 picture, landscape.
-fn frame() -> Child {
+pub(super) fn frame() -> Child {
     Child::answering(answer(&picture([10, 20, 30, 40, 50, 60])), true)
 }
 
@@ -69,12 +71,12 @@ fn in_front() -> Child {
 }
 
 /// `line`, `acib`'s one line, of a child that ended with status 0 when `success`.
-fn line_answer(line: &str, success: bool) -> Child {
+pub(super) fn line_answer(line: &str, success: bool) -> Child {
     Child::answering(format!("{line}\n").into_bytes(), success)
 }
 
 /// Since 0.12.196: `acib orientation --via springboard`'s answer, the interface in `orientation`.
-fn turned(orientation: &str) -> Child {
+pub(super) fn turned(orientation: &str) -> Child {
     line_answer(
         &format!(
             "{{\"command\":\"orientation\",\"device\":3,\"candidates\":[{{\"via\":\"springboard\",\"orientation\":\"{orientation}\"}}]}}"
@@ -97,7 +99,7 @@ fn orientation_failed() -> Child {
 }
 
 /// A gesture's answer: pressed and lifted.
-fn touched() -> Child {
+pub(super) fn touched() -> Child {
     Child::answering(
         b"{\"command\":\"tap\",\"device\":3,\"gesture\":{\"cleared\":true,\"pressed\":true,\"reports\":1,\"ended\":\"completed\",\"released\":true}}\n".to_vec(),
         true,
@@ -157,7 +159,7 @@ fn verbs(acib: &ScriptedAcib) -> Vec<String> {
 }
 
 /// The arguments of the last child of `verb`.
-fn last_of(acib: &ScriptedAcib, verb: &str) -> Vec<String> {
+pub(super) fn last_of(acib: &ScriptedAcib, verb: &str) -> Vec<String> {
     acib.arguments
         .lock()
         .expect("arguments")
@@ -168,7 +170,7 @@ fn last_of(acib: &ScriptedAcib, verb: &str) -> Vec<String> {
         .unwrap_or_else(|| panic!("a child {verb}"))
 }
 
-fn value_of<'a>(arguments: &'a [String], flag: &str) -> Option<&'a str> {
+pub(super) fn value_of<'a>(arguments: &'a [String], flag: &str) -> Option<&'a str> {
     arguments
         .windows(2)
         .find(|pair| pair[0] == flag)
@@ -176,7 +178,7 @@ fn value_of<'a>(arguments: &'a [String], flag: &str) -> Option<&'a str> {
 }
 
 /// A lease of a person on `ALIAS`.
-fn lease(host: &RuntimeHost, ids: &IdentifierIssuer, connection: u64) -> LeaseToken {
+pub(super) fn lease(host: &RuntimeHost, ids: &IdentifierIssuer, connection: u64) -> LeaseToken {
     let lease = send(
         host,
         RuntimeOperation::acquire_lease(ALIAS, ids.mint_holder_id().expect("holder")),

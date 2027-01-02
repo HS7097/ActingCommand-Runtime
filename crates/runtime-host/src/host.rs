@@ -283,6 +283,9 @@ mod lifecycle;
 mod display_stream;
 #[cfg(test)]
 pub(crate) use display_stream::DisplayStreamForTest;
+// The window of an iPhone, which has no video: what is asked of the phone before it opens and before
+// each action of its controller.
+mod ios_window;
 // A window's control is bound to its own connection and one scheduler claim.
 mod live_control;
 mod live_input;

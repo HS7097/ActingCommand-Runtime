@@ -185,6 +185,7 @@
 // A conditional change of a handset binding: the same floor, from [18, 50] to [18, 51].
 // An explicit change of a complete named group: the same floor, from [18, 51] to [18, 52].
 // The instances' standby on request: the same floor, from [18, 52] to [18, 53].
+// An iPhone's window for a console that can show one: the same floor, from [18, 52] to [18, 54].
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -255,21 +256,22 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_53_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 53]));
+fn pg2e_the_build_declares_runtime_client_18_to_54_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 54]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(53).contains("declares [18, 53]"),
-        "the row of revision 53 states the range"
+        client_row(54).contains("declares [18, 54]"),
+        "the row of revision 54 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build whose status says nothing of the instances' standby.
+    // The build whose status says nothing of the instances' standby, and whose windows are an
+    // emulator's or an Android handset's only.
     let previous = with_client([18, 52]);
     let this = own();
     for (installer, live, target, operation) in [
@@ -311,7 +313,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 53]},
+                {"party": "I", "source": "declaration", "range": [18, 54]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

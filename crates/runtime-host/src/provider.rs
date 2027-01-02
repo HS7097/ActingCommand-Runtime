@@ -756,6 +756,12 @@ fn unbound_handset_refusal(operation: impl Into<Location>) -> DeviceError {
     )
 }
 
+/// Why a look at an iOS handset gave no answer when its registration names no source: it knows no
+/// `acib`.
+const fn acib_missing() -> actingcommand_device::IosFrontUnknown {
+    actingcommand_device::IosFrontUnknown::of(actingcommand_device::IosFrontProblem::AcibMissing)
+}
+
 /// Workflow #479 IOS-RUN: the ADB baseline of an iOS handset bound by `binding`: it has none, so a
 /// bound one has nothing to wait for; an unbound one is refused as every unbound handset is.
 fn ios_no_adb_baseline(binding: Option<&KeyedHandsetBinding>) -> DeviceResult<()> {
@@ -1081,12 +1087,13 @@ impl ExecutionBackendEntry {
 
     /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
     /// input"): the orientation of this iOS handset's interface for a frame of `width` x `height`,
-    /// by one read-only `acib orientation`, its reading kept for that frame's input. Refused as
-    /// [`Self::ios_screen_binding`].
+    /// by one read-only `acib orientation`, its reading kept for that frame's input; over USB alone
+    /// for an input of a person's window (`usb_only`). Refused as [`Self::ios_screen_binding`].
     fn observe_ios_orientation(
         &self,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         let binding = self.ios_screen_binding()?;
         let Some(source) = self.ios_capture.as_ref() else {
@@ -1102,6 +1109,7 @@ impl ExecutionBackendEntry {
             binding.device_key().as_str(),
             (width, height),
             &self.ios_touch,
+            usb_only,
         )
     }
 
@@ -1161,6 +1169,31 @@ impl ExecutionBackendEntry {
     fn observe_ios_application_front(&self) -> DeviceResult<actingcommand_device::IosFront> {
         let binding = self.ios_screen_binding()?;
         self.ios_application_front(&binding, &self.application_id())
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): whether this iOS handset is
+    /// plugged in now, by one read-only `acib devices`. Refused as [`Self::ios_screen_binding`].
+    fn observe_ios_cable(&self) -> DeviceResult<actingcommand_device::IosCable> {
+        let binding = self.ios_screen_binding()?;
+        match self.ios_capture.as_ref() {
+            Some(source) => {
+                actingcommand_device::observe_acib_cable(source, binding.device_key().as_str())
+            }
+            None => Ok(actingcommand_device::IosCable::Unread(acib_missing())),
+        }
+    }
+
+    /// Since 0.12.205 (the same section): whether this iOS handset streams its screen now, by one
+    /// read-only `acib hid-probe --usb-only`. Refused as [`Self::ios_screen_binding`].
+    fn observe_ios_screen_stream(&self) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        let binding = self.ios_screen_binding()?;
+        match self.ios_capture.as_ref() {
+            Some(source) => actingcommand_device::observe_acib_screen_stream(
+                source,
+                binding.device_key().as_str(),
+            ),
+            None => Ok(actingcommand_device::IosScreenStream::Unread(acib_missing())),
+        }
     }
 
     /// The capture configuration an open uses: the bound endpoint's, with the binding's index,
@@ -2979,9 +3012,10 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
         instance_alias: &str,
         width: u32,
         height: u32,
+        usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         match &*self.entry(instance_alias)? {
-            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height),
+            RegistryEntry::Real(entry) => entry.observe_ios_orientation(width, height, usb_only),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
                 "a fixture simulation instance has no iOS screen",
@@ -3010,6 +3044,32 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     ) -> DeviceResult<actingcommand_device::IosFront> {
         match &*self.entry(instance_alias)? {
             RegistryEntry::Real(entry) => entry.observe_ios_application_front(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS screen",
+            )),
+        }
+    }
+
+    fn observe_ios_cable(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosCable> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_cable(),
+            #[cfg(feature = "fixture-backends")]
+            RegistryEntry::Fixture(_) => Err(DeviceError::transient(
+                "a fixture simulation instance has no iOS cable",
+            )),
+        }
+    }
+
+    fn observe_ios_screen_stream(
+        &self,
+        instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        match &*self.entry(instance_alias)? {
+            RegistryEntry::Real(entry) => entry.observe_ios_screen_stream(),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => Err(DeviceError::transient(
                 "a fixture simulation instance has no iOS screen",

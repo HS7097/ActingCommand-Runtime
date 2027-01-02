@@ -29,7 +29,8 @@ same. Opening a window neither pauses work nor gives control of the device.
 
 - **Target.** The alias and id must still name the same instance (otherwise `instance_unknown`).
   The Runtime must have a bound Android handset or a resolved emulator it considers running
-  (otherwise `live_view_unsupported`). The window stays on that binding. Removing the instance,
+  (otherwise `live_view_unsupported`; for an iPhone see its own section). The window stays on that
+  binding. Removing the instance,
   losing the binding or replacing the device ends the window `instance_removed`, even if the
   alias is reused. This includes a changed emulator port or a discovered emulator that stops.
 - **Discovered emulators.** Before opening or reopening video for a window, and before a window
@@ -59,6 +60,67 @@ Send `window_for` only to a Runtime whose manifest includes revision 47. An earl
 the unknown member by closing the connection. An ordinary preview, including the Lab probe,
 omits the member and keeps its previous wire bytes and behaviour. The tap, original tier and
 configured stream rules below describe ordinary previews.
+
+## An iPhone's window (`runtime-client` 54)
+
+Since 0.12.205. An iPhone has no video yet. Its window waits, and whoever takes control sees and
+touches the phone by the existing screenshots and gestures of `acib`, under the lease rules below.
+
+- **Opening.** Beside `window_for` send `ios_window: true`, only to a Runtime whose manifest
+  includes revision 54, with a `ttl_ms` of 20 000 to 30 000. Without the member a bound iPhone's
+  window stays `live_view_unsupported`; for any other device it changes nothing. The open answers
+  `source: work` and `capture_backend: acib_screen_capture`. The window is `paused`
+  `backend_not_streaming` until it is controlled: say that there is no video, do not say that it is
+  coming.
+- **A phone that streams its screen.** The end of any of `acib`'s gestures stops every stream of
+  the phone, another program's too. So before the window opens the Runtime reads whether the phone
+  streams its screen (`acib hid-probe --usb-only`), for up to 12 s, and opens it only on a clear no.
+  Work that asks for the phone meanwhile waits in the queue and is granted right after the look, so
+  the two are never on the phone at once. While somebody has the phone already (work of the
+  Runtime, whose gestures stream, or another look) or it is fenced, the Runtime does not ask, the
+  window opens all the same and its answer says `phone_unchecked: true`: say that the phone was not
+  looked at yet. The first refresh of a takeover looks. A stream that a
+  Runtime killed in a gesture left behind is not recorded; the next start finds it here and refuses.
+- **The phone is there.** Nothing watches an iPhone's connection, so the Runtime looks for it over
+  USB before each refresh and each gesture (`acib devices`), and at the first refresh of a takeover
+  also whether its screen is streamed. A phone unplugged, or plugged in again since that first look,
+  has lost the control, as an Android handset whose link went down has. The read of the interface's
+  orientation and the gesture after it go over USB alone too (`--usb-only`): a phone unplugged in
+  between is not pressed over the network.
+- **One picture, one gesture.** No finger lands on a picture more than 10 s old, its age counted
+  from before its capture. Nothing calls a gesture's program back once it started, and it may take
+  3 s before its press, after which it presses nothing; so it starts only within 7 s of the capture
+  (3 s for the other devices), which is the `expires_at_unix_ms` of the refreshed picture. What the
+  looks before it take counts. Too old is `live_view_control_frame_stale`, no gesture started, and
+  the control stays: refresh. Which way the
+  interface is turned is read once right before the gesture; a phone turned since its picture is
+  refused `capture_frame_stale` and the control stays. **Nothing looks for another application or a
+  system dialog in front since the picture**, as for every input of an iOS handset
+  ([device-binding.md](device-binding.md), "What follows from it"): one of the same orientation gets
+  the press.
+- **An attempt that pressed nothing** is not repeated as a run's is. It is Denied, recorded
+  `not_performed`, and the control stays for a fresh picture: `live_view_control_frame_stale` when it
+  ran out of the time before its press, otherwise `input_backend_operation_failed`, both caused by
+  `input_ios_failed` with its `ios_input_problem`. A phone's input that could not be opened
+  (`input_backend_open_failed`) gives the control back as on any device.
+- **Time left.** For the same reason a gesture is sent only while the
+  grant and the window both last longer than the time to its latest lift: 4 s plus the press (50 ms
+  for a tap, `duration_ms` for the others). Renew the window before a gesture, not during one.
+- **Refusal.** A phone that is not ready is `live_view_phone_unready` (Denied), with `alias` and
+  `live_view_phone_state`: `screen_streamed`, `stream_unknown`, `not_on_usb`, `plugged_again` or
+  `unread` (why in `ios_front_problem` and `acib_problem`). At an open there is no window; under
+  control nothing was sent and the control was given back: take it over again. Only `unread`, which
+  says nothing of the phone, leaves the control where it is: refresh. To clear a stream
+  nobody owns, run a gesture of a task on the phone or safely reset its application.
+- **A look that cannot be ended** fences the instance (`instance_resources_fenced`, Failed, caused by
+  `live_view_phone_unready`), since its program may still be on the phone. No recovery ladder starts
+  for it, whatever `rules.direct_runs` says, since a ladder would end and start the application: the
+  instance waits for a person (`instance_resources_fence_awaiting_person`, `resource_fence` with
+  `awaiting_person` in the status), with the Runtime's own rechecks, and a self-check that passes
+  lifts the fence.
+
+Neither look changes anything on the phone, and no command of a window locks it, wakes it or
+presses its buttons.
 
 ## Window control (`runtime-client` 48)
 
@@ -144,7 +206,8 @@ An ordinary preview keeps its previous compatibility handling.
 
 **Which picture to use.** A grant lists four booleans in `capabilities`: `tap`, `long_tap`,
 `swipe`, `back`. At least one must be true. Capture and input must be paired on the same
-display (MuMu `nemu_ipc` or an Android handset's `acipb`). Neither equal sizes nor a display
+display (MuMu `nemu_ipc`, an Android handset's `acipb`, or an iPhone's `acib_screen_capture` with
+`acib_touch`, both of its main display). Neither equal sizes nor a display
 number alone establishes that. The grant applies only to this Runtime epoch and binding.
 Offer a gesture only when its flag is true, including for Back.
 
@@ -414,7 +477,7 @@ showing a frame adds no record and gives no authority to act on it.
 
 | Request | Members | Answer |
 |---|---|---|
-| `OpenLiveView` | `{instance_alias, request: {edge?, max_fps?, ttl_ms?, window_for?}}` | `LiveViewOpened {opened: {view_id, surface: {name, bytes, slots, slot_bytes, header_bytes, layout}, source, capture_backend, fps_cap, fps_cap_reason, expires_at_unix_ms}}` |
+| `OpenLiveView` | `{instance_alias, request: {edge?, max_fps?, ttl_ms?, window_for?, ios_window?}}` | `LiveViewOpened {opened: {view_id, surface: {name, bytes, slots, slot_bytes, header_bytes, layout}, source, capture_backend, fps_cap, fps_cap_reason, expires_at_unix_ms, phone_unchecked?}}` |
 | `RenewLiveView` | `{view_id}` | `LiveViewRenewed {renewed: {view_id, expires_at_unix_ms}}` |
 | `CloseLiveView` | `{view_id}` | `LiveViewClosed {closed: {view_id, frames_delivered, frames_dropped}}` |
 | `LiveViewStatus` | `{view_id?}` | `LiveViewStatusRead {status: {views: [{view_id, instance_alias, state, pause?, end?, until_unix_ms?, fps_cap, fps_cap_reason, frames_delivered, frames_dropped, last_frame_age_ms?}]}}` |
@@ -430,6 +493,11 @@ showing a frame adds no record and gives no authority to act on it.
   the `live_view` section's keys (S2).
 - `window_for`: an optional `InstanceId` (`instance_` followed by 32 lowercase hexadecimal digits).
   Its presence asks for a read-only video window, as above.
+- `ios_window`: an optional boolean with `window_for` (`runtime-client` 54): the console can show an
+  iPhone's window, which has no video. It raises the least `ttl_ms` to 20 000
+  (`MIN_IOS_WINDOW_TTL_MS`).
+- `phone_unchecked`: only of an iPhone's window, and only when true: the phone was not looked at
+  before the window opened ("An iPhone's window").
 - `surface.layout` is `actingcommand.live-view.v1` and `surface.slots` 3; `source` and
   `capture_backend` are closed words.
 - All four are general reads ([runtime-interface.md](runtime-interface.md), "New request kinds"); an
@@ -452,10 +520,10 @@ showing a frame adds no record and gives no authority to act on it.
 - `invalid_live_view_request` (Denied): an `OpenLiveView` asking for an original with `window_for`
   or exceeding a bound above. The contract type names the member
   (`LiveViewRequestInvalid::member`: `edge.kind` for that original, `edge.max_edge`,
-  `max_fps`, `ttl_ms`). runtime-client refuses such a request before it sends it
-  (`runtime_request_invalid`). An alias of the wrong form keeps `invalid_instance_alias`. A
-  request with a member of the wrong type, or one its structure does not have, does not decode,
-  and the Runtime ends the connection as for every request it cannot decode.
+  `max_fps`, `ttl_ms`, `ios_window` for one without `window_for`). runtime-client refuses such a
+  request before it sends it (`runtime_request_invalid`). An alias of the wrong form keeps
+  `invalid_instance_alias`. A request with a member of the wrong type, or one its structure does
+  not have, does not decode, and the Runtime ends the connection as for every request it cannot decode.
 - S2's refusals, each Denied, one code per cause, nothing recorded (operation `live_view_open`,
   `live_view_renew`, `live_view_close` or `live_view_status`): `live_view_streams_exhausted`
   (`limit_count`, `live_view.max_streams`); `live_view_unknown` (a renew or a close of a view not

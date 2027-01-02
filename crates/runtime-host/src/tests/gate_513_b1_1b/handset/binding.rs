@@ -989,11 +989,59 @@ fn hot6_b8_an_ios_handset_is_bound_prepared_and_let_go_without_a_watch() {
     wait_until(GATE_WAIT, || running.availability().0);
     running.watched(&[]);
 
+    // A window opened on the phone (0.12.205; while work holds it, so that nothing is asked of it) goes
+    // with its binding, as an Android handset's does.
+    #[cfg(windows)]
+    let (watcher, window) = {
+        use crate::tests::gate_live_view_s2::{connection, longest_lease, open_of};
+
+        let watcher = IdentifierIssuer::new().expect("the window's client");
+        let mut granted = None;
+        wait_until(GATE_WAIT, || {
+            let holder = watcher.mint_holder_id().expect("holder");
+            let (held, _, _) = ask(host, RuntimeOperation::acquire_lease(B, holder));
+            if let Some(RuntimeResult::LeaseGranted { token }) = held.result() {
+                granted = Some(token.clone());
+            }
+            granted.is_some()
+        });
+        let window = open_of(
+            host,
+            &watcher,
+            connection(5_135),
+            B,
+            actingcommand_contract::LiveViewRequest {
+                window_for: Some(b),
+                ios_window: true,
+                ..longest_lease()
+            },
+        );
+        let token = granted.expect("the lease on B");
+        let (released, _, _) = ask(host, RuntimeOperation::ReleaseLease { token });
+        assert_eq!(
+            released.state(),
+            RuntimeReceiptState::Completed,
+            "{released:?}"
+        );
+        (watcher, window)
+    };
+
     // The preparation lets its lease go after it wrote what it found: refused until then, asked again.
     wait_until(GATE_WAIT, || {
         let (receipt, _, _) = running.ask_to_bind(To::NoIphone);
         receipt.state() == RuntimeReceiptState::Completed
     });
+    #[cfg(windows)]
+    assert_eq!(
+        crate::tests::gate_live_view_s2::status_of(
+            host,
+            &watcher,
+            crate::tests::gate_live_view_s2::connection(5_135),
+            window.view_id,
+        )
+        .end,
+        Some(actingcommand_contract::LiveViewEnd::InstanceRemoved)
+    );
     assert_eq!(is_bound(), Some(ContractFactValue::Boolean(false)));
     assert_eq!(running.availability(), unavailable(UNBOUND));
     assert_eq!(running.opened(), (0, 0));

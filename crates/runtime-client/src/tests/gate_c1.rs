@@ -288,7 +288,23 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
         view_id: 7,
         action,
     };
+    let open = |ios_window| RuntimeOperation::OpenLiveView {
+        instance_alias: "node-01".to_owned(),
+        request: actingcommand_contract::LiveViewRequest {
+            ttl_ms: actingcommand_contract::MAX_LIVE_VIEW_TTL_MS,
+            window_for: Some(*ids.mint_instance_id().expect("instance id").transport()),
+            ios_window,
+            ..actingcommand_contract::LiveViewRequest::default()
+        },
+    };
     for (row, operation, expected) in [
+        ("window open", open(false), io),
+        // Revision 54: the Runtime looks at an iPhone before its window opens.
+        (
+            "iPhone window open",
+            open(true),
+            Duration::from_secs(12) + io,
+        ),
         ("window takeover", window(Action::TakeOver {}), backend_open),
         (
             "window poll",
@@ -426,6 +442,15 @@ fn gate_documented_operations_wait_their_contract_receipt_budget() {
             Duration::from_secs(60),
         ),
         Ok(Duration::from_secs(185))
+    );
+    // An iPhone's looks fit both waits: the one before its window opens, and the two before its
+    // controller's first picture, within the emulator check's part. Each child also has 1 s to end.
+    let look = |wait_ms| Duration::from_millis(wait_ms) + Duration::from_secs(1);
+    assert!(look(actingcommand_device::ACIB_FRONT_WAIT_MS) <= Duration::from_secs(12));
+    assert!(
+        look(actingcommand_device::ACIB_CABLE_WAIT_MS)
+            + look(actingcommand_device::ACIB_FRONT_WAIT_MS)
+            <= 2 * (actingcommand_device::MUMU_MANAGER_COMMAND_TIMEOUT + Duration::from_secs(1))
     );
 
     // The frozen IPC read/write timeout is 5 000 ms.

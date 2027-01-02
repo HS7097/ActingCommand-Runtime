@@ -2286,13 +2286,15 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
     /// input"): read-only, the orientation of the interface of the instance's iOS handset for a
     /// frame of `width` x `height`, the one the coordinate input about to be sent was decided on;
-    /// what is in front is not asked. Opens no device session. Providers without an iOS handset
-    /// keep this refusal.
+    /// what is in front is not asked. Since 0.12.205 an input of a person's window asks it of a
+    /// phone listed over USB alone (`usb_only`). Opens no device session. Providers without an iOS
+    /// handset keep this refusal.
     fn observe_ios_orientation(
         &self,
         _instance_alias: &str,
         _width: u32,
         _height: u32,
+        _usb_only: bool,
     ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
         Err(DeviceError::transient(
             "iOS orientation observation unsupported by this provider",
@@ -2327,6 +2329,32 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
     ) -> DeviceResult<actingcommand_device::IosFront> {
         Err(DeviceError::transient(
             "iOS foreground observation unsupported by this provider",
+        ))
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): read-only, whether the
+    /// instance's iOS handset is plugged into this host now, and the number of that connection. It
+    /// asks this host's device service alone and opens no device session. Providers without an iOS
+    /// handset keep this refusal.
+    fn observe_ios_cable(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosCable> {
+        Err(DeviceError::transient(
+            "iOS cable observation unsupported by this provider",
+        ))
+    }
+
+    /// Since 0.12.205 (`contracts/live-view.md`, "An iPhone's window"): read-only, whether the
+    /// instance's iOS handset streams its screen now; whose stream it is, the phone does not tell.
+    /// Nothing is started or stopped and no device session is opened. Providers without an iOS
+    /// handset keep this refusal.
+    fn observe_ios_screen_stream(
+        &self,
+        _instance_alias: &str,
+    ) -> DeviceResult<actingcommand_device::IosScreenStream> {
+        Err(DeviceError::transient(
+            "iOS screen stream observation unsupported by this provider",
         ))
     }
 
