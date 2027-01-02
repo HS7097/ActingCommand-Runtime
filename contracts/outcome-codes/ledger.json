@@ -8454,7 +8454,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.206",
-      "description": "Find the sequence a time stands at, or the first and last record of a run, by a few reads of single records on a read-only connection of its own."
+      "description": "Find the sequence a time stands at, the first and last record of a run, from which position on the facts can be told, or on which side of a position a record lies that may be reclaimed, by a few reads of single rows on a read-only connection of its own."
     }
   }
 }

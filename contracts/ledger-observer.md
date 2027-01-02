@@ -1430,7 +1430,10 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
     `done` or `partial`, with how many records and when.
   - `ledger_reclaim_state`: one row: the generation, which every change raises, the rules' version, up
     to where each class was reclaimed, the plan and who approved it, and the head of the ledger this
-    one was made from.
+    one was made from. `facts_before_sequence` is the last sequence whose fact records
+    (`fact.published`, `fact.invalidated`) may have been reclaimed: of those through it only the latest
+    of each key is sure to be there, every one after it is. NULL when none was reclaimed. A reclaiming
+    writes it in the transaction that takes the first of them out.
 - **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
   set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
   were never recorded. No row and no bit: damage.
@@ -1469,6 +1472,14 @@ damage for it. **No code makes such a ledger yet**: this section is how one is r
   about how the retention records fit together.
 - Each of these members is left out of a receipt when there is nothing to say, so the receipts of a
   ledger with every record are what they were.
+- **The facts at an earlier position** (Workflow #285 R3) are told from the position
+  `facts_before_sequence` names on, and refused before it; how is in
+  [instance-fact-store.md](instance-fact-store.md), "History without some records".
+- **What no reclaiming may take for them**, however old it is: the `fact.invalidated` that a tombstone
+  of the State names (`projection_entries`, namespace `fact.tombstone.v1`), which the fact store reads
+  wherever it meets the tombstone, at a start and at a publication too, and stops the Runtime without;
+  and an input's result (`input.committed`, `input.failed`), for the input boundaries are made of all
+  of them.
 - **What still wants every record.** The recovery of the planning signals (a reclaiming takes none from
   their checkpoint on) and `ledger-maintenance`'s archive plan, which measures whole segments.
 

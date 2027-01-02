@@ -2761,6 +2761,24 @@ tests = [
 ]
 incident = ["#285 R2"]
 
+# The facts at an earlier ledger position (#285 R3, since 0.12.206; contracts/instance-fact-store.md, "History without some records"), on ledgers written as the host writes them: with every record there, a candidate's and a formal ledger tell at every position what a replay of every record tells, read from the fact records, the inputs and the listed types alone (a); with the triggers reclaimed every position tells the same, the ones between a trigger and its fact.invalidated too, and so does a start's load (b); with publications and triggers reclaimed through a position, only the latest fact record of each key kept, every position from it on tells the same, a key whose fact.invalidated has lost its publication having no reading, and an earlier one is refused fact_history_reclaimed, not fatal, with that position (c); with reclaimed records on both sides of a position it is told where two later publications place the trigger and refused where nothing does (d); a Runtime whose ledger is without a trigger starts, projects its policy inputs around it as before, denies an earlier position in both projections and goes on (e). With older records of a key left beside the latest one, as a hold leaves them, every position from the kept one on tells the same and nothing is fatal: a snapshot published again with the record between gone, while two such publications after the kept position with nothing between them are fatal still (f); the record between ended by a trigger that is there and that the earlier publication lists too (g); the second publication gone as well, its fact.invalidated naming a trigger the first does not list (h); a fact.invalidated of another snapshot than the active reading's ends an older reading and leaves a newer one, told by its trigger or by nothing being gone between the two (i). A trigger of a type no reclaiming takes today is gone and every position tells the same (j); a trigger neither there nor reclaimed refuses the position sequence_discontinuity, not fatal (k)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_a_a_ledger_with_every_record_tells_what_a_replay_of_them_all_tells",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_b_a_fact_ends_where_its_reclaimed_trigger_ended_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_c_from_the_kept_position_on_the_facts_are_told_without_the_records_before_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_d_a_position_nothing_tells_the_side_of_a_reclaimed_trigger_for_is_refused",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_e_a_runtime_starts_without_a_trigger_and_denies_only_what_it_cannot_tell",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_f_a_snapshot_published_again_replaces_its_earlier_publication",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_g_a_trigger_that_ended_a_reclaimed_reading_does_not_end_the_one_before_it",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_h_the_end_of_a_reclaimed_publication_ends_the_earlier_one_of_its_snapshot",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_i_the_place_of_its_trigger_tells_whether_a_snapshot_ended_before_the_active_reading",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_j_a_fact_ends_where_its_trigger_ended_it_whatever_the_type_of_that",
+    "actingcommand-runtime-host::lib::tests::gate_285_r3::r3_k_a_lost_trigger_is_told_as_damage_not_as_reclaimed_and_stops_nothing",
+]
+incident = ["#285 R3"]
+
 # `ledger-maintenance verify --structure` (since 0.12.195; contracts/ledger-maintenance.md, "The structure of the whole file"), through RuntimeHost::verify_ledger_structure on a real closed root, no clock read: a sound file answers verified-structure, is looked at before the check begins and while it runs with steps that grow, and changes no file but the owner journal (s1); a damaged root page of one index is state_database_corrupt with the findings counted, one of them naming the index, complete (s2); while a Runtime runs on the root it is owner_conflict and nothing is checked, and the same root is checked once that Runtime closed (s3); a check stopped before it begins or in its middle is maintenance_check_interrupted, an error, the root given back each time, and one stopped after it found the damaged index names it and is not complete (s4). The first Ctrl+C asks to stop, the second one and a closed console end the process
 [[gate]]
 coverage = "Y"
