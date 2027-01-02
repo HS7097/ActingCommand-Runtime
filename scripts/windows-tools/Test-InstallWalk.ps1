@@ -18,7 +18,7 @@
 #   root's own programs are half swapped then.
 #
 # An upgrade is one way when this build may write a ledger revision the previous release does not read,
-# which both packages' manifests say (`speaks.ledger`). The installer takes a finished one back no more
+# which both packages' manifests say (`interfaces.speaks.ledger`). The installer takes a finished one back no more
 # (contracts/install-cli.md, "An undo once the build has started"), also one of a stopped root that
 # started nothing: its own check of the ledger has this build open the state root, which counts. So
 # `upgrade` then asserts that the undo is refused, by that one edge and with nothing changed, and that
@@ -162,7 +162,7 @@ function Read-Release {
             Sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
             Files = @($manifest['files'])
         }
-        $ledger = Get-Value $manifest @('speaks', 'ledger')
+        $ledger = Get-Value $manifest @('interfaces', 'speaks', 'ledger')
         if (@($ledger).Count -ne 2) {
             Stop-Walk "the $half manifest of the $Name build does not say which ledger revisions it speaks"
         }
