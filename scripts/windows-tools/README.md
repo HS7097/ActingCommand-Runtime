@@ -8,7 +8,8 @@ These scripts provide three fail-closed, on-demand paths for Windows work:
   below), the one implementation a resource repository's CI calls.
 
 They do not install global tools, change `PATH`, use system `%TEMP%`, or execute ADB,
-MuMu/Nemu, model, provider, or Runtime binaries.
+MuMu/Nemu, model, provider, or Runtime binaries. The install walk ("Install walk" below) is the
+exception: it runs the programs of a build, on a CI runner only.
 
 ## Exact build artifacts
 
@@ -223,6 +224,30 @@ skipped silently.
 host `example.invalid` and made-up files served from a local directory through a hidden test-only
 parameter, which the script refuses unless every address of the entries it reads is on that host.
 The `Test Windows artifact tooling` step of the Windows exact-SHA build runs it.
+
+## Install walk
+
+`Test-InstallWalk.ps1` (Workflow #453 P4, since 0.12.205) walks the ways an installation goes with
+the real programs, by the commands a person runs ([install-cli.md](../../contracts/install-cli.md)).
+The Windows exact-SHA build runs it on the two packages it staged, after their upload and before a
+release is published, in a step of its own per walk:
+
+| `-Walk` | What is done | What has to hold after it |
+|---|---|---|
+| `new` | this build's `new`, then the root's own `up` and `down` | the root holds exactly the packages' files; the Runtime runs, then is down by a formal close |
+| `upgrade` | a root the previous release's `new` built, run once; upgraded by the previous release's `deploy` while stopped, that upgrade taken back by `undo`; started again and upgraded while it runs | this build's files after each upgrade, the previous release's after the `undo`; the configuration file unchanged |
+| `interrupted` | the same kind of root; the `deploy` process killed once it renamed its first program file aside, then `undo`; killed the same way again, then `op resume` | while it is broken off: one unfinished operation that `op status` names, and `up` refused; then the previous release complete and running, or this build |
+
+`Get-PreviousRelease.ps1` fetches the release the last two start from: the published release with the
+highest version whose commit the built commit descends from. When it cannot be had the two walks are
+skipped, and a step named `UPGRADES NOT WALKED, …` says why, as a warning and in the run's summary;
+files that came but are not the release's fail the build. A walk that fails ends the build red with
+`install_walk_failed: …` and prints the last answer, the newest journals and the start logs, never the
+configuration file.
+
+There is no device and no instance, so nothing here shows that an upgrade hands back an application's
+pause. `-WorkRoot` is the walk's own folder; the processes that run from it are ended with the walk.
+Do not run it on a machine with an installation in use.
 
 ## Cleanup
 
