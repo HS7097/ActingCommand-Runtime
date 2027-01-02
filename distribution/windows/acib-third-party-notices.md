@@ -9,7 +9,9 @@ The table below is written by the Windows build from `Cargo.lock` with `cargo tr
 // Ported from pymobiledevice3
 ```
 
-`idevice` is published under the MIT license. pymobiledevice3 (https://github.com/doronz88/pymobiledevice3) is published under the GNU General Public License v3.0. Both are as each project's repository states its license, read on 2026-12-01.
+The module is built into `acib.exe`. Comments in two more modules built into it, `idevice/src/services/dvt/message.rs` and `idevice/src/services/dvt/remote_server.rs`, say that parts of them match or mirror pymobiledevice3.
+
+`idevice` declares `license = "MIT"` in its `Cargo.toml`; its `LICENSE.txt` at that tag is the MIT text with the line `Copyright 2026 Jackson Coxson`, and names no other project. pymobiledevice3 (https://github.com/doronz88/pymobiledevice3) declares `license = "GPL-3.0-or-later"` in its `pyproject.toml`; its `LICENSE` is the text of the GNU General Public License, version 3, 29 June 2007. Both were read in each project's repository on 2027-01-02. This file quotes what the projects state and draws no conclusion from it.
 
 ### rust_h265 0.5.0
 

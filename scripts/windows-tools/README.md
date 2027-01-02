@@ -34,6 +34,26 @@ MuMu/Nemu, model, provider, or Runtime binaries.
   `actingcommand-device-test.exe` was retired in Runtime v0.11.6 and is no longer
   built or staged.
 
+Since 0.12.205 (Workflow #441) each of the two also carries `LICENSE` and a
+`THIRD-PARTY-NOTICES.txt` of its own; the downloader takes an artifact with both or with
+neither. `Write-ThirdPartyNotices.ps1` writes the notices in the build, from two `cargo tree`
+outputs, the package sources cargo fetched, the standard license texts in
+`distribution/windows/license-texts` and the declaration
+`distribution/windows/third-party-notices.json`. It fails, naming every case at once, when a
+package holds no license text and the declaration's `packages_without_text` does not name it
+with its version and license. So a new program in an artifact needs a row under `programs`, and a
+new dependency without a license file, or a new version of one, needs its row under
+`packages_without_text`: the SPDX id of the license whose standard text stands for it (`text`),
+the copyright line upstream states, copied word for word, or `null` when it states none
+(`copyright`), and where that was read (`copyright_source`). A standard text is kept without the
+line its template holds for a copyright (`<year>`), and fails the build with it.
+`Assert-ReleaseLicenses.ps1` checks each staged artifact for the two files and for the name of
+every program. `Assert-ImageOrigin.ps1` reads the `Origin:` line of `NOTICE.md`, "Images and fonts
+of the documentation": while the origin is not stated, a release candidate and a release from
+v1.0.0 on fail before they build, and any other build gives a warning, a v0.Y.Z release published
+as a pre-release among them.
+`Test-ThirdPartyNotices.ps1` checks the three scripts against made-up crates and files.
+
 Before it compiles anything, the build fetches
 `https://dl.google.com/android/repository/platform-tools_r37.0.1-win.zip` (the only
 source: no other host, no cache, no fallback), requires HTTP 200 and the size and
@@ -66,7 +86,8 @@ exactly `actinglab.exe`, `actingledger.exe`, `actingcommand-vision-provider-chec
 the two MCP programs above that the manifest declares, and allows no directory other than
 `platform-tools`. A build since Workflow #434 LAB-7 declares `actinglab-mcp.exe`,
 `actingcommand-mcp-entry-g2.exe`, `acib.exe` and `acib-third-party-notices.md` (thirteen payloads;
-a manifest that declares either acib file requires both); a build from v0.12.18 to LAB-7 also
+a manifest that declares either acib file requires both, and since 0.12.205 one that declares
+`LICENSE` or `THIRD-PARTY-NOTICES.txt` requires both of those); a build from v0.12.18 to LAB-7 also
 declares the first entry `actingcommand-mcp-entry.exe`, which this verifier no longer takes; the
 layout name stays, so an artifact built before v0.12.18 still verifies with nine. A
 `platform-tools-v3` manifest built before
