@@ -2028,6 +2028,29 @@ is asked for the book.
   manifest in its program root declares 39; past a caller's budget (MCP's) its answer is cut, its
   last pools first, marked `pools_truncated: true`, and never written to a file.
 
+### Ledger hold request kinds
+
+Workflow #285 (since 0.12.206; `runtime-client` revision 56; [ledger-store.md](ledger-store.md), "Ledger
+holds"). Both are on the UI list.
+
+- `LedgerHold {action}` (general, instruction; G14): `add {name, target, reason}`, the target `{kind: run,
+  run_id}` or `{kind: range, instance_alias?, from_unix_ms, to_unix_ms}`; `release {name}`; or `import
+  {holds}`, whole holds as the view answers them. It answers `ledger_hold_changed {change}`: `holds`, those
+  made, let go or taken in, `unchanged`, how many of an import's were there already with the same contents,
+  `total` and `limit`. The change is one record of the fact `host.ledger_holds`; an import that changes
+  nothing records none.
+- Refused, nothing recorded, an import whole: a name in use, of an import by a hold of other contents
+  (`ledger_hold_name_taken`), no hold of the released name (`ledger_hold_unknown`), more than 256 in all
+  (`ledger_hold_limit_reached`), a run the ledger has no record of (`ledger_hold_run_unknown`), a time that is
+  not recorded at one end, or an import's that begins after the ledger's head
+  (`ledger_hold_range_unrecorded`), an application the Runtime does not have (`instance_unknown`), a name, a
+  reason or a pair of times that is none (`invalid_arguments`).
+- `LedgerHoldView` (general, read, from memory, recording nothing) answers `ledger_holds_read {view}`:
+  `holds`, each `{hold, instance_alias?}` with the alias its application has now, `unread_rows` and
+  `unread_names`, the rows that do not read whole, and `limit`.
+- A client sends them only to a Runtime whose manifest declares `runtime-client` 56 or later; one of 55 or
+  lower ends the connection, which the client reports as `runtime_operation_unsupported`.
+
 ### The variable values of a contained run
 
 Workflow #463 S3-8, S3-9 (register §1.444, since 0.12.68; `runtime-client` revision 11;

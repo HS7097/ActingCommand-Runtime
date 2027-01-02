@@ -4339,6 +4339,17 @@ tests = [
 ]
 incident = ["TASK-LIFT"]
 
+# Workflow #285, the Lab's rows of the ledger holds (0.12.206; contracts/lab-two-entries.md §9.3, "Ledger holds"), on the runtime client's scripted Runtime: ledger hold add of a run sends one LedgerHold and nothing else, of a time of one application one status read before it and the alias that read gave, release its name, each answering the Runtime's change (t1); export writes every hold of the view to the file it names and import of that file sends exactly those, list answers the view as it is (t2); a name, a reason, a run or a time that is none, a run beside a time, a file that is no export and an export into a folder are refused before the Runtime is reached (t3); from a root declaring 55 and from no root every row is refused before any connection, and the Runtime's refusal fails the row with its code (t4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t1_a_change_is_one_request_and_answers_the_runtimes",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t2_an_export_is_taken_in_again_as_it_was",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t3_what_the_words_say_wrong_is_refused_before_the_runtime",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_ledger_hold::ledger_hold_t4_an_older_runtime_is_asked_nothing_and_a_refusal_fails_the_row",
+]
+incident = ["#285"]
+
 # The coordinator's rulings of 12-20 on the kept session, items 7 and 8 (0.12.183; contracts/device-binding.md, "The ACIPB backends", "Keys and text"; contracts/lab-operations.json, the rows touch-probe and frame): on a scripted Runtime, touch-probe sends exactly one input, the reset, under the lease granted, then releases it; a committed reset answers available with action the reset and input_outcome its receipt (p1); a reset the Runtime failed (device_in_use, acipb_problem writer_busy) fails with that code and its values in details.outcome, its line exit 1 with that code and no status available, the lease still released after the one reset (p2). actinglab's frame --out <file> writes the frame to that file, its folder made, nothing left beside it, a file of that name replaced, answering {path, sha256, size} (t1); into a directory the frame goes as <hex>.png, byte for byte as the directory writer gives it (t2); a caller without a budget (actinglab) writes a file and one with a budget (MCP) its export directory, the row hands observe --export <out> as before, and a refused line is the same line either way, its developer text naming a file or a directory (t3); the change of 12-20: a caller without a budget whose out is a folder that exists gets the frame in it as <hex>.png, name, bytes and answer those of the directory writer, as before (t4)
 [[gate]]
 coverage = "Y"

@@ -8413,6 +8413,14 @@
       "status": "active",
       "since": "0.12.0",
       "description": "Read a spilled capture back from its dump offset and verify the line and capture sequence before flushing it."
+    },
+    "ledger_point_read": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Find the sequence a time stands at, or the first and last record of a run, by a few reads of single records on a read-only connection of its own."
     }
   }
 }

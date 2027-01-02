@@ -1700,3 +1700,13 @@ tests = [
     "actingcommand-adb-gate-link::lib::wmi::tests::a_gate_is_told_how_long_whoever_asked_waits",
 ]
 incident = ["a gate WMI starts after it was given up"]
+
+# Workflow #285, ledger holds, the contract's half (0.12.206; contracts/ledger-store.md, "Ledger holds"): one table of what a hold covers, a run and a range each asked with every combination of sequence, time, application and run known, unknown, inside and outside (c1); a row reads back as it was written, and one that does not read whole, a member more, less or of another type, holds the run or the range it names as far as it reads and nothing where it names neither (c2); the two requests, their answers and the exported file keep their bytes and refuse a name, a reason, a pair of times or a list that is none (c3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::ledger_hold::tests::hold_c1_what_a_hold_covers_case_by_case",
+    "actingcommand-contract::lib::ledger_hold::tests::hold_c2_a_row_that_does_not_read_whole_holds_as_far_as_it_reads",
+    "actingcommand-contract::lib::ledger_hold::tests::hold_c3_the_requests_their_answers_and_the_exported_file",
+]
+incident = ["#285"]

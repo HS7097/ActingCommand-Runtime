@@ -14,37 +14,37 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1844
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1847
 locations are not in it, and 14 of the header's 44 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4148 |
+| active | 4156 |
 | retired | 215 |
-| all | 4363 |
+| all | 4371 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
-| success | 127 |
+| success | 129 |
 | info | 303 |
-| warning | 288 |
-| error | 3358 |
+| warning | 289 |
+| error | 3363 |
 | fatal | 72 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4148 |
+| `common_causes` and `handling` both written | 4156 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 0 |
 | `settled` | 4148 |
-| `pending` | 0 |
-| all active codes | 4148 |
+| `pending` | 8 |
+| all active codes | 4156 |
 
 ## By owner
 
@@ -57,7 +57,7 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
 | [adb-gate-link](adb-gate-link.md) | 15 | 15 | 15 | 15 |
 | [artifact-store](artifact-store.md) | 78 | 77 | 77 | 77 |
-| [contract](contract.md) | 969 | 903 | 903 | 903 |
+| [contract](contract.md) | 971 | 905 | 905 | 903 |
 | [device](device.md) | 40 | 40 | 40 | 40 |
 | [display-adapter](display-adapter.md) | 6 | 6 | 6 | 6 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 224 |
@@ -75,9 +75,9 @@ locations are not in it, and 14 of the header's 44 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 14 | 14 | 14 | 14 |
 | [runtime-database](runtime-database.md) | 52 | 52 | 52 | 52 |
-| [runtime-host](runtime-host.md) | 1352 | 1262 | 1262 | 1262 |
+| [runtime-host](runtime-host.md) | 1358 | 1268 | 1268 | 1262 |
 | [runtime-state](runtime-state.md) | 176 | 172 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4363 | 4148 | 4148 | 4148 |
+| all | 4371 | 4156 | 4156 | 4148 |
