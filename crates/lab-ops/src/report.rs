@@ -20,7 +20,7 @@
 //!
 //! Workflow #285 (since 0.12.206; `contracts/ledger-observer.md` §11.12): what of a run's records was
 //! taken out of the ledger because its look-back is over is asked before the report says of a step, a
-//! target or a geometry observation it did not find that there was none ([`RunReport::absent`]), and
+//! target or a geometry observation it did not find that there was none (`RunReport::absent`), and
 //! stands in the run's section and its parts. A run nothing was taken out of is written as before,
 //! byte for byte.
 //!
