@@ -1697,6 +1697,9 @@ struct Adding {
     registered: bool,
     binding: Option<BindingChange>,
     moved: Option<Moved>,
+    /// Workflow #453 P3: what the answers that carry `record` note beside their outcome
+    /// (`instance_add::Added::notes`); none for `instance device`.
+    notes: Vec<Outcome>,
 }
 
 /// Since 0.12.201: what an `instance device` has beyond the [`Adding`] of its restart path: the record its
@@ -1749,6 +1752,7 @@ impl Adding {
             registered: false,
             binding,
             moved: None,
+            notes: added.notes(),
         }
     }
 
@@ -1782,6 +1786,7 @@ impl Adding {
                 kept: (!changed.screen_kept.is_empty())
                     .then(|| instance_device::kept_answer(&json!(changed.screen_kept))),
             }),
+            notes: Vec::new(),
         }
     }
 
@@ -2360,6 +2365,7 @@ fn commit(
             swapped
                 .members
                 .insert(adding.member.to_owned(), adding.record.clone());
+            swapped.outcome = plan::with_notes(swapped.outcome, &adding.notes);
         }
         return Ok(stopped(context, steps, swapped));
     }
@@ -2385,6 +2391,7 @@ fn commit(
                 add_next(&mut members, adding.pause_step(), pause_form(adding));
             }
             members.insert(adding.member.to_owned(), adding.record.clone());
+            let refusal = plan::with_notes(refusal, &adding.notes);
             return Ok(composite_exit(context, steps, refusal, members));
         }
     }
@@ -2400,7 +2407,10 @@ fn commit(
     if let Some(adding) = commit.adding {
         done = done.alias(adding.alias.clone()).game(adding.game.clone());
     }
-    let done = done.link(CauseRelation::Related, swapped.outcome.clone());
+    let mut done = done.link(CauseRelation::Related, swapped.outcome.clone());
+    if let Some(adding) = commit.adding {
+        done = plan::with_notes(done, &adding.notes);
+    }
     let mut members = noted;
     members.insert(
         "backup".to_owned(),
@@ -2547,6 +2557,7 @@ fn hot(
         .alias(adding.alias.clone())
         .game(adding.game.clone())
         .link(CauseRelation::Related, applied.outcome.clone());
+    let done = plan::with_notes(done, &adding.notes);
     let mut members = Map::new();
     members.insert(
         "backup".to_owned(),

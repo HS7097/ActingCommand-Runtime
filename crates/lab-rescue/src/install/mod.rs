@@ -136,6 +136,10 @@ mod gate_453_s3;
 // device` with the private binding file put in place beside the configuration.
 #[cfg(test)]
 mod gate_479_inst_h;
+// Test-only: Workflow #453 P3, the startup and recognition packages `instance add` without `--like`
+// takes from the game's bundle: the asked server's own, and what the answer says of one undeclared.
+#[cfg(test)]
+mod gate_453_p3;
 // Test-only: Workflow #434 LAB-5G6, the register's named test of a running MCP server under a
 // deploy.
 #[cfg(test)]

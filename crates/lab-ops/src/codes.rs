@@ -978,6 +978,12 @@ actingcommand_contract::outcome_vocabulary! {
         // the discovery having refused their entries alone (`count`, `names` their aliases). A note
         // of the operation's outcome, whether it is done or refused.
         EmulatorsUnresolved => "emulators_unresolved",
+        // Workflow #453 P3 (since 0.12.205; contracts/install-cli.md, "The packages its server
+        // declares"): `instance add` without `--like` took no startup package, no recognition
+        // package, or neither, because the game's bundle declares none for the server (`game`,
+        // `path` its `bundle.json`, `names` the entry's members left unwritten). A note of every
+        // answer that names the instance as added.
+        DefaultPackagesUndeclared => "default_packages_undeclared",
     }
 }
 

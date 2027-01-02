@@ -1373,8 +1373,23 @@ restore` ([lab-operations.json](lab-operations.json)).
     `start_paused`), and nothing else of it. Any other alias (no entry, another game or server, a
     handset's entry) is `instance_invalid` with `aliases` and `game`, before anything is written.
     `added` and the journal input then name `like` and `copied` (the members taken, by name).
-    Without `--like` an emulator's candidate, journal input and answer are those of before; a
+    Without `--like`: "The packages its server declares", next; a
     handset's `--like` is unchanged (its two members, from an entry of the same game).
+  - **The packages its server declares** (Workflow #453 P3, since 0.12.205; the coordinator's ruling, not
+    the owner's words). Without `--like`, the first application of a game included, `instance add` of an
+    emulator or a handset takes the startup package and the recognition package the game's `bundle.json`
+    declares for the asked server (`maintenance`, the uses `startup` and `recognition`;
+    [package-reference.md](package-reference.md)): the new entry names each as `startup_package` and
+    `recognition_package` `{package: <standard_packs.root>/<game>/<package_id>}`, the root as the
+    configuration writes it, where a `--like` entry's members go. Only that server's declarations are
+    read: another server's package is never taken in their place. `added` and the journal input name both,
+    `default_packages` `{startup_package, recognition_package}`, each the package's id or `null`. One the
+    server does not declare is `null` and not written, the instance added all the same, and every answer
+    of the command that has `added` notes the caveat `default_packages_undeclared` (`game`, `path` the
+    `bundle.json`, `names` the members not written). check-config judges the two as it judges any entry's: a declared
+    recognition package it refuses ends the command `config_refused_by_target`, nothing swapped. With
+    `--like` the candidate, the journal input and the answer are those of before, and a member the
+    `--like` entry does not name is not filled from the bundle.
   - **Requiring a hot addition or removal** (Workflow #513). Add `--hot-only` to
     `instance add <alias> …` or `instance remove <alias>` (Lab serve and MCP:
     `hot_only: true`). Only one ungrouped emulator is eligible. The default behavior
@@ -4541,6 +4556,9 @@ the fragment registers, names the command.
 - **An instance without an emulator** (since 0.12.200; "An instance the start left without an
   emulator"): `install_caveat` `emulators_unresolved` (`count`, `names` the aliases), a note of the
   outcome of every operation whose start left one, done or refused; no code, location or key is new.
+- **Workflow #453 P3** (since 0.12.205; "The packages its server declares"): `install_caveat`
+  `default_packages_undeclared` (`game`, `path`, `names`), a note of every answer of `instance add` that
+  has `added`; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

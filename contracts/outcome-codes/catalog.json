@@ -10903,7 +10903,7 @@
     },
     "install_caveat": {
       "description": "A qualification reported by an installation or rescue command, as a note or the primary result. Consult the operation's outcome and records for what completed.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "release_unconfirmed": {
           "description": "The command verified a release without release facts or accepted a local build. It did not establish that the build matches the published release and tag."
@@ -10988,6 +10988,9 @@
         },
         "check_not_evaluated": {
           "description": "The Lab's rescue module's place --check ran the checks after a placement over a bundle in place and some of its rows are not_evaluated (contracts/install-cli.md, \"place --check\"): game, count of those rows, names their ids. They prove nothing either way; each row's values say why (the Runtime stopped, the catalog not read, check-config without a digest, no actinglab.exe in tools\\). A note under the command's top, done or post_check_failed; nothing is written. (C2 fix round 1, since 0.12.145)"
+        },
+        "default_packages_undeclared": {
+          "description": "The Lab's rescue module's instance add without --like takes the startup and recognition packages the game's bundle.json declares for the server by its maintenance uses, and that server's declarations name none for one of them or both (contracts/install-cli.md, \"The packages its server declares\"): game, path that bundle.json, names the members of the entry left unwritten (startup_package, recognition_package). Result: the instance is added without them, and no other server's package was taken: without a startup package its application is not restarted by a recovery, without a recognition package its facts are not refreshed. A note under every answer of the command that names the instance as added. Operation: place a bundle that declares them, then write the two members into the entry (config replace), or add the instance --like one that has them. (Workflow #453 P3, since 0.12.205)"
         }
       }
     },

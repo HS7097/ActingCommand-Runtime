@@ -41,7 +41,8 @@
 //   recorded started again; when its kept file is gone too, the answer is `swap_not_reversed`
 //   naming it.
 // - `insth_l10_an_emulators_answer_is_the_one_of_before`: an emulator's `added`, its check-config
-//   step and its journal input have the members of 0.12.116, with a Runtime and without one.
+//   step and its journal input have the members of 0.12.116 (and `default_packages` since Workflow
+//   #453 P3), with a Runtime and without one.
 // Fix round 1 (the coordinator's ruling on the review of the first head):
 // - `l4` also: the binding file's part a refused check-config leaves is in the private folder and
 //   `leftovers` lists it; a refusal before it was staged leaves none.
@@ -123,8 +124,8 @@ fn key(tag: &str) -> String {
     format!("sha256:{tag}{}", "0".repeat(64 - tag.len()))
 }
 
-/// The key `devices` listed the phone by.
-fn listed_key() -> String {
+/// The key `devices` listed the phone by (Workflow #453 P3: `gate_453_p3` adds that phone too).
+pub(super) fn listed_key() -> String {
     key("479a")
 }
 
@@ -248,7 +249,7 @@ fn installed(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
 }
 
 /// The root with the Runtime running `neutral.a` and `neutral.b` (#503 INST-DISK: its gate's
-/// `instance device` runs on it too).
+/// `instance device` runs on it too; Workflow #453 P3: and `gate_453_p3`).
 pub(super) fn running(base: &Path, name: &str, host: &FakeHost) -> PathBuf {
     let root = installed(base, name, host);
     host.runtime.boot(&["neutral.a", "neutral.b"]);
@@ -1323,6 +1324,8 @@ fn insth_l10_an_emulators_answer_is_the_one_of_before() {
         "instance_index",
         "touch_backend",
         "capture_backend",
+        // Workflow #453 P3: `null` twice here, the fixture's bundle declaring neither package.
+        "default_packages",
         "capabilities_from",
         "pause_reason",
         "application_id",
@@ -1937,7 +1940,8 @@ fn instha_a1_an_android_handset_is_added_with_its_binding_running_or_not() {
         assert_eq!(bound["bound_via"], "cli", "{name}");
         assert!(host.acib_calls.borrow().is_empty(), "{name}");
 
-        // `added` names the two backends and the device, no index.
+        // `added` names the two backends and the device, no index (and, since Workflow #453 P3, the
+        // packages the bundle declares, here neither).
         let mut added = vec![
             "alias",
             "instance_id",
@@ -1946,6 +1950,7 @@ fn instha_a1_an_android_handset_is_added_with_its_binding_running_or_not() {
             "touch_backend",
             "capture_backend",
             "device",
+            "default_packages",
             "capabilities_from",
             "pause_reason",
             "application_id",
@@ -2323,8 +2328,9 @@ fn b0_e2_each_member_only_when_named_and_without_like_as_before() {
         config["instances"][1]["start_emulator"] = json!(false);
     });
 
-    // Without `--like`: the old file with the entry of before and its row, byte for byte; `added`
-    // names neither `like` nor `copied`.
+    // Without `--like`: the old file with the entry of before and its row, byte for byte (the
+    // fixture's bundle declares no package: `gate_453_p3` has one that does); `added` names neither
+    // `like` nor `copied`.
     let old = config_of(&root);
     let (line, exit) = rescue_line(
         &host,
@@ -2363,6 +2369,7 @@ fn b0_e2_each_member_only_when_named_and_without_like_as_before() {
             "instance_index",
             "touch_backend",
             "capture_backend",
+            "default_packages",
             "capabilities_from",
             "pause_reason",
             "application_id",

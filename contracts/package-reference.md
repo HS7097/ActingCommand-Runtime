@@ -780,7 +780,10 @@ facts and execution, consuming this same predicate incrementally.
 
 Consumers validate structure and actual material before deriving bindings: `startup`
 supplies the instance's existing `startup_package`; `recognition` supplies the instance's
-`recognition_package` (a location only, Workflow #384 D2-S2). Workflow #373 NAV-3a (M-373
+`recognition_package` (a location only, Workflow #384 D2-S2). Since 0.12.205 (Workflow #453 P3) the
+Lab's `instance add` without `--like` writes both of the instance's server into the new entry, so a
+server whose declarations name neither gives its first instance neither, and the answer says so
+([install-cli.md](install-cli.md), "The packages its server declares"). Workflow #373 NAV-3a (M-373
 §4.3): the Runtime itself reads an installed bundle as its game's registry ("Standard package
 root" below), so every listed package can be a prerequisite package and `return_home` names
 the game/server return-home package there; neither is copied into the configuration any more

@@ -407,9 +407,12 @@ pub(crate) fn change(
     {
         return Err(invalid());
     }
+    // Workflow #453 P3: what the answer of an instance added notes (`instance_add::Added::notes`).
+    let mut notes = Vec::new();
     let (mut record, bytes, id) = match edit {
         Edit::Add(asked) => {
             let composed = instance_add::compose_starting_paused(host, paths, &loaded, asked)?;
+            notes = composed.added.notes();
             (
                 composed.added.value(),
                 composed.bytes,
@@ -527,6 +530,9 @@ pub(crate) fn change(
     }
     if let Some(apply) = answer.members.get("apply") {
         steps.push(crate::rescue::step("apply", &answer.outcome, apply.clone()));
+    }
+    if answer.members.contains_key("added") {
+        answer.outcome = plan::with_notes(answer.outcome, &notes);
     }
     answer
         .members
