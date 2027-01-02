@@ -331,6 +331,16 @@ impl LedgerReclaimPlan {
     /// the member that is not as it was written, or `/plan/rule_version`: this build judges by other
     /// rules.
     pub fn read(folder: &Path) -> GlobalLedgerResult<(String, Self)> {
+        let (plan_sha256, plan) = Self::read_as_written(folder)?;
+        if plan.rule_version != RULE_VERSION {
+            return Err(mismatch("/plan/rule_version"));
+        }
+        Ok((plan_sha256, plan))
+    }
+
+    /// The same of a plan of any rules (Workflow #285 R5): which records went by it is told by its bits,
+    /// whatever this build would judge.
+    pub fn read_as_written(folder: &Path) -> GlobalLedgerResult<(String, Self)> {
         const SCHEMA: &str = "/schema";
         const SHA256: &str = "/plan_sha256";
         const BITS: &str = "/plan/bits";
@@ -345,9 +355,6 @@ impl LedgerReclaimPlan {
             .map_err(|error| mismatch(SHA256).with_detail(error.to_string()))?;
         if digest(&compact) != stored.plan_sha256 {
             return Err(mismatch(SHA256));
-        }
-        if plan.rule_version != RULE_VERSION {
-            return Err(mismatch("/plan/rule_version"));
         }
         let whole = plan.head_sequence.div_ceil(8);
         if (plan.bits.sequences, plan.bits.byte_count) != (plan.head_sequence, whole) {

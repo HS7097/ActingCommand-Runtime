@@ -5,7 +5,9 @@
 //! look-back and may go, and which stay whatever their age. It only reads: the plan is what the owner
 //! decides by. Nothing deletes a record either way: a new database is written beside the old one
 //! without the records of an approved plan ([`mod@build`]), and compared with it ([`mod@compare`]), and
-//! the old one is only read.
+//! the old one is only read. Since R5 a person puts the new one in the old one's place, and may put the
+//! old one back while nothing that may not be lost was written since ([`mod@place`]), or write records
+//! back from it ([`mod@restore`]).
 //!
 //! - **What may go** is told by the event type's class alone (`RetentionClass::of(type, false)`): the
 //!   steps and the observations. A summary never goes, at any severity: a failed task whose terminal
@@ -24,7 +26,9 @@
 mod build;
 mod compare;
 mod judge;
+mod place;
 mod plan;
+mod restore;
 
 pub(in crate::global) use build::build;
 pub use build::{
@@ -35,12 +39,18 @@ pub use compare::{
     LedgerReclaimCheck, LedgerReclaimCheckResult, LedgerReclaimCompareInputs,
     LedgerReclaimComparison, LedgerReclaimSide,
 };
+pub use place::{
+    LedgerReclaimLoss, LedgerReclaimOrigin, LedgerReclaimSince, LedgerReclaimStanding,
+};
+pub(in crate::global) use place::{since, standing};
 pub use plan::{
     LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimBits, LedgerReclaimClass,
     LedgerReclaimFileCounts, LedgerReclaimKept, LedgerReclaimKind, LedgerReclaimLines,
     LedgerReclaimPlan, LedgerReclaimRule, LedgerReclaimStartLine, LedgerReclaimUndecided,
     LedgerReclaimUnfinished, LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged,
 };
+pub(in crate::global) use restore::restore;
+pub use restore::{LedgerReclaimRestoreInputs, LedgerReclaimRestored, LedgerReclaimStretch};
 
 use super::sql_error;
 use crate::codes::{LedgerCode, LedgerLocation};
@@ -63,6 +73,8 @@ const PLAN: LedgerLocation = LedgerLocation::LedgerReclaimPlan;
 const WRITE: LedgerLocation = LedgerLocation::WriteLedgerReclaimPlan;
 const BUILD: LedgerLocation = LedgerLocation::LedgerReclaimBuild;
 const COMPARE: LedgerLocation = LedgerLocation::LedgerReclaimCompare;
+const UNDO: LedgerLocation = LedgerLocation::LedgerReclaimUndo;
+const RESTORE: LedgerLocation = LedgerLocation::LedgerReclaimRestore;
 /// The steps between two looks: a small part of a second's work.
 const STEPS_PER_LOOK: i32 = 10_000;
 /// The time between two looks of work that SQLite and the disk do without a step
@@ -258,10 +270,20 @@ pub enum LedgerReclaimPass {
     /// The plan is read, the root is taken and its files are listed, and a database is opened and its
     /// Runtime's own state read.
     Open,
+    /// The comparison is over, and the check of the structure, which began beside it, is waited for.
+    Wait,
+    /// What the new database was given since it was put in place is read, each record checked.
+    Since,
+    /// The write-ahead log of a database is copied into its file.
+    Merge,
+    /// The files of the databases are moved.
+    Move,
+    /// Reclaimed records are written back, each checked.
+    Restore,
 }
 
 impl LedgerReclaimPass {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 17] = [
         Self::Runs,
         Self::Named,
         Self::Records,
@@ -274,6 +296,11 @@ impl LedgerReclaimPass {
         Self::Structure,
         Self::Digest,
         Self::Open,
+        Self::Wait,
+        Self::Since,
+        Self::Merge,
+        Self::Move,
+        Self::Restore,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -290,6 +317,11 @@ impl LedgerReclaimPass {
             Self::Structure => "structure",
             Self::Digest => "digest",
             Self::Open => "open",
+            Self::Wait => "wait",
+            Self::Since => "since",
+            Self::Merge => "merge",
+            Self::Move => "move",
+            Self::Restore => "restore",
         }
     }
 }

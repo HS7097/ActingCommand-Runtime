@@ -31,7 +31,7 @@ use super::{
     COMPARE, LedgerReclaimAmount, LedgerReclaimFiles, LedgerReclaimPass, LedgerReclaimPlan,
     LedgerReclaimStarts, LedgerReclaimWatch,
 };
-use crate::codes::LedgerCode;
+use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::history::LabRelations;
 use crate::global::{
     DEFAULT_REPORT_CHECK_VM_STEPS, FrameRetentionSwitches, GlobalLedgerError, GlobalLedgerResult,
@@ -130,6 +130,45 @@ impl LedgerReclaimCheck {
             Self::SourceUnchanged => "source_unchanged",
         }
     }
+
+    /// What every new database passed that may be used (Workflow #285 R5): a log of a start's reads is
+    /// not always given, and the file itself is only held against one that passed before.
+    pub const OF_A_DATABASE_TO_USE: [Self; 13] = [
+        Self::SchemaSame,
+        Self::HeadSame,
+        Self::RecordsAccounted,
+        Self::RecordsSame,
+        Self::TablesSame,
+        Self::ReclaimedTold,
+        Self::UsageAccounted,
+        Self::NamedPresent,
+        Self::FramesSame,
+        Self::StartsSame,
+        Self::LatestPresent,
+        Self::StructureSound,
+        Self::SourceUnchanged,
+    ];
+
+    /// `ledger_reclaim_build_mismatch` of `failed` checks of which this is the first, `told` being what
+    /// each of them found.
+    pub(super) fn mismatch(
+        self,
+        operation: LedgerLocation,
+        failed: usize,
+        told: String,
+    ) -> GlobalLedgerError {
+        GlobalLedgerError::request(
+            LedgerCode::LedgerReclaimBuildMismatch.code(),
+            operation.location(),
+        )
+        .with_detail(told)
+        .with_outcome(
+            Outcome::new(LedgerCode::LedgerReclaimBuildMismatch)
+                .operation(operation)
+                .name(self.as_str())
+                .count(failed),
+        )
+    }
 }
 
 /// How a check came out.
@@ -204,19 +243,7 @@ impl LedgerReclaimComparison {
                 format!("{}: {found}", failed.check.as_str())
             })
             .collect::<Vec<_>>();
-        Some(
-            GlobalLedgerError::request(
-                LedgerCode::LedgerReclaimBuildMismatch.code(),
-                COMPARE.location(),
-            )
-            .with_detail(told.join("; "))
-            .with_outcome(
-                Outcome::new(LedgerCode::LedgerReclaimBuildMismatch)
-                    .operation(COMPARE)
-                    .name(first.check.as_str())
-                    .count(failed.len()),
-            ),
-        )
+        Some(first.check.mismatch(COMPARE, failed.len(), told.join("; ")))
     }
 }
 
@@ -540,17 +567,7 @@ impl Comparer<'_> {
         if let Some(found) = usage_difference(&stored, &counted) {
             return Ok(Some(found));
         }
-        // What the writer counted as it wrote the records is the one count that is not this walk's.
-        let whole = usage_tally::stored(self.old, 0)?
-            .segments
-            .into_iter()
-            .filter(|segment| segment.complete)
-            .collect::<Vec<_>>();
-        let of_those = counted
-            .into_iter()
-            .filter(|segment| whole.iter().any(|one| one.segment == segment.segment))
-            .collect::<Vec<_>>();
-        Ok(usage_difference(&of_those, &whole).map(|found| format!("counted_before {found}")))
+        counted_before(self.old, &counted)
     }
 
     fn named(&self, head: u64, removed: &Bits) -> Found {
@@ -860,6 +877,22 @@ fn only_in_one<T: Ord + Serialize>(
         views::key(first)?,
         old.symmetric_difference(new).count()
     )))
+}
+
+/// Where the old ledger had counted a segment whole otherwise than `counted`, a walk over its records, has
+/// it. What the writer counted as it wrote the records is the one count that is not a walk's.
+pub(super) fn counted_before(old: &Connection, counted: &[LedgerUsageSegment]) -> Found {
+    let whole = usage_tally::stored(old, 0)?
+        .segments
+        .into_iter()
+        .filter(|segment| segment.complete)
+        .collect::<Vec<_>>();
+    let of_those = counted
+        .iter()
+        .filter(|segment| whole.iter().any(|one| one.segment == segment.segment))
+        .cloned()
+        .collect::<Vec<_>>();
+    Ok(usage_difference(&of_those, &whole).map(|found| format!("counted_before {found}")))
 }
 
 /// The first segment two lists of them do not have the same of, with what each counted of it.

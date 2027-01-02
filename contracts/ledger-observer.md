@@ -1413,17 +1413,18 @@ A record whose look-back is over may one day be taken out of the ledger. Its seq
 ledger says that the record was reclaimed, so what is missing by plan is never taken for damage nor
 damage for it. One command makes such a ledger, offline and beside the one it is made from:
 `ledger-maintenance reclaim-build` ([ledger-maintenance.md](ledger-maintenance.md), "A database without
-the reclaimed records"). Nothing puts one in the place of a Runtime's own yet; this section is how one
-is read.
+the reclaimed records"). Another one, `reclaim-swap`, puts it in the place of a stopped Runtime's own,
+and only a person runs either; `reclaim-restore` writes records back into it. This section is how one is
+read.
 
 - **The format.** Such a ledger is SQLite format 3 (`user_version` 3): format 2 with four more tables.
   A ledger has the number and all four, or neither; anything else, and any later format, is
   `ledger_schema_incomplete`, as an older build answers format 3. New roots stay format 2, where
-  nothing here is read and nothing changes. The ledger's interface revision
-  ([component-interfaces.md](component-interfaces.md)) is not raised for reading format 3. It is
-  raised at the latest in the version that can put a ledger of format 3 in the place of a Runtime's
-  own: from then on one may be in use, and the installer compares the revisions alone, never the
-  format, so nothing else keeps it from going back to a build that refuses it.
+  nothing here is read and nothing changes. The ledger's interface revision 22
+  ([component-interfaces.md](component-interfaces.md)) is format 3, raised in the version that can put
+  a ledger of it in the place of a Runtime's own: from then on one may be in use, and the installer
+  compares the revisions alone, never the format, so nothing else keeps it from going back to a build
+  that refuses it.
   - `ledger_reclaimed`: a row for each segment of 65,536 sequences (§11.10) with reclaimed records:
     one bit for each sequence, how many are set, the version of the rules that chose them, the time,
     and a keyed tag over all of it.
@@ -1442,6 +1443,8 @@ is read.
     publication of each key and its last invalidation are sure to be there, every one after it is. NULL
     when none was reclaimed. A reclaiming writes it in the transaction that takes the first of them out;
     `reclaim-build` writes the plan's watermark itself, no one added to it or taken from it.
+    `reclaim-restore` leaves it where it is, whatever facts it writes back, until no record of any type
+    through it is missing: then it is NULL.
 - **What is not there** is one of four things. The row is there: the record is kept. No row, and its bit
   set: reclaimed. A run without records of a class, and no row for it in `ledger_reclaimed_runs`: they
   were never recorded. No row and no bit: damage.
@@ -1466,7 +1469,8 @@ is read.
   apart. It stops no start and no reader. Each pass of the scrub says it once, as
   `ledger_reclaimed_unreadable` (warning), a record and the line `actingd:
   ledger_reclaimed_unreadable table=ledger_reclaimed segment=<n> check=<…> first_sequence=<…>
-  last_sequence=<…>`. An offline read that passes over such a segment says how many there are:
+  last_sequence=<…>`. `reclaim-restore` writes such a row anew by the plan the records went by. An
+  offline read that passes over such a segment says how many there are:
   `"reclaimed_unreadable_segments": <n>` in the `ledger` of `verify`'s receipt, with and without
   `--full`, and in `actingledger`'s `open` report and export. A read of a page, a range or one event
   type does not say it.

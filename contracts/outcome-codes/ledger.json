@@ -2766,6 +2766,74 @@
       "common_causes": "A dump of records the ledger never took waits for the next start, or one of the four places the start line is the least of is not known: then the line is 1. Or a Runtime ran since the plan, and marks, facts or frames of today keep what the plan let go. The developer line has the numbers of the plan and of now, the four places and whether a dump waits.",
       "handling": "Read the developer line first. With dump_waits true or a place that is unknown, start a Runtime on the root and let it close cleanly, which takes the dump in and records the places; then run the same request again. Otherwise make a new plan of the ledger as it is now and have that one approved. Raise max_spared_percent only to carry the plan out although less goes."
     },
+    "ledger_reclaim_place_refused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "name": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "ledger-maintenance reclaim-swap or reclaim-undo (operation says which) did not put a database in the place of the state root's own, for it or the other one did not pass the check name; the words are those of the contract ledger-maintenance.md. No database file was moved by this run. Which folders have the files is in the developer line: a run that was cut before had moved them so far, and the same request goes on from there once the check passes.",
+      "common_causes": "log: the write-ahead log of the database in the state root holds something. source: the old database is not as it was when the new one was made from it, for a Runtime or another program wrote to it since, or the new one was made from a copy. head: a Runtime ran on the old database since. file or new_log: the new database was changed after it had passed, as it is once a Runtime ran on it. told: it was made by another build or from another ledger. dump: a dump of records the ledger never took waits for the next start.",
+      "handling": "Read the developer line, which says what was found. For log run the same request with merge_wal. For source, head, file, new_log or told of reclaim-swap nothing is lost: start the Runtime on the old database as it is, and make a new plan and a new database at the next stop. For dump start a Runtime on the root, which takes the dump in, and let it close; that moves the head, so a swap then needs a new database as well. Never move the files by hand to get past a check."
+    },
+    "ledger_reclaim_files_unexpected": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "The state root, the folder of the new database and the folder of the old one do not have the database files that reclaim-swap or reclaim-undo leaves at any of its steps, so the command does not know where it stands. The developer line lists what each of the three has. No file was moved.",
+      "common_causes": "A folder of the request is not the one the earlier run was given, a file was moved or copied by hand, the old database was already moved to another disk, or the database in the state root is not the one the folder's build.json tells of.",
+      "handling": "Compare the three places in the developer line with the table in the contract ledger-maintenance.md. Correct the folders of the request first. Do not start a Runtime while the state root has no database file, and delete nothing: the old database is in the one place or in the other."
+    },
+    "ledger_reclaim_undo_refused": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "count": "required",
+        "ledger_sequence": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "ledger-maintenance reclaim-undo did not put the old database back: since the swap the new one was given count records that are not only what a start says of itself or what the Runtime looked at of its own accord, the first of them at ledger_sequence. With the old database they would be lost. The report lists the first of them as records. No file was moved.",
+      "common_causes": "A task ran, somebody changed a setting, a pause or a hold, a client sent a command, a stored file was cleaned up, or an instance's facts were published, since the Runtime started on the new database.",
+      "handling": "Keep the new database: it has everything the old one had but the reclaimed records. Write the ones that are missed back with reclaim-restore. Going back all the same would lose what the listed records say, and no command does it."
+    },
+    "ledger_reclaim_source_mismatch": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "name": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "ledger-maintenance reclaim-restore wrote nothing back, for the two databases do not belong together: name is the check that did not pass. format: the ledger of the state root has every record. old_format: the other one has not. old_head: the other one does not end where this ledger says it was made from, or is of another state root. columns: the two have other columns. plan: the plan is not the one the records were reclaimed by.",
+      "common_causes": "old_dir names another old database, or one a Runtime ran on again after reclaim-undo, or the state root already has the old database back.",
+      "handling": "Name the folder reclaim-swap put the old database into, or a whole copy of it, and for plan the folder of the plan that was carried out. Do not edit a database to make it fit."
+    },
     "ledger_reclaim_plan_mismatch": {
       "category": "error",
       "ladder_class": "none",
@@ -8459,6 +8527,30 @@
       "status": "active",
       "since": "0.12.206",
       "description": "Comparing, for ledger-maintenance reclaim-build, a new database with the one it was made from: reading both anew, record by record and table by table, asking both what the next start and the frame cleaner would ask, and taking the digests of the files. It only reads."
+    },
+    "ledger_reclaim_swap": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Putting, for ledger-maintenance reclaim-swap, a database that passed reclaim-build in the place of a stopped state root's own: holding both against what build.json says, copying the old one's write-ahead log into it when the request says so, moving the old one into its folder and the new one into the state root."
+    },
+    "ledger_reclaim_undo": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Putting, for ledger-maintenance reclaim-undo, the old database back in its place: reading every record the new one was given since, holding both against what build.json says, and moving the new one into its folder and the old one into the state root."
+    },
+    "ledger_reclaim_restore": {
+      "owner": "ledger",
+      "layer": "store",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.206",
+      "description": "Writing reclaimed records back, for ledger-maintenance reclaim-restore, from the database the ledger was made from: holding the two against each other, writing rows of the reclaimed records anew by the plan, and writing each record with its rows, its bit and its counts in one transaction for each segment."
     },
     "ledger_attempt_watch": {
       "owner": "ledger",

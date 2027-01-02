@@ -160,16 +160,19 @@ pub struct LedgerArchiveSegment {
 }
 
 // Workflow #285 R1: what a reclaim would let go of a stopped ledger or of a marked copy of one; R4: the
-// database written anew without it, and its comparison with the one it was made from.
+// database written anew without it, and its comparison with the one it was made from; R5: what either
+// says of itself when one takes the other's place, and the records written back.
 pub use super::sqlite::reclaim::{
     LEDGER_RECLAIM_PLAN_SCHEMA, LedgerReclaimAmount, LedgerReclaimAnswer, LedgerReclaimApproval,
     LedgerReclaimBits, LedgerReclaimBuildInputs, LedgerReclaimBuilt, LedgerReclaimCheck,
     LedgerReclaimCheckResult, LedgerReclaimClass, LedgerReclaimCompareInputs,
     LedgerReclaimComparison, LedgerReclaimCutoffs, LedgerReclaimFileCounts, LedgerReclaimFiles,
     LedgerReclaimHold, LedgerReclaimInputs, LedgerReclaimJudged, LedgerReclaimKept,
-    LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimPass, LedgerReclaimPlan,
-    LedgerReclaimProgress, LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimStartLine,
-    LedgerReclaimStarts, LedgerReclaimStep, LedgerReclaimUndecided, LedgerReclaimUnfinished,
+    LedgerReclaimKind, LedgerReclaimLines, LedgerReclaimLoss, LedgerReclaimOrigin,
+    LedgerReclaimPass, LedgerReclaimPlan, LedgerReclaimProgress, LedgerReclaimRestoreInputs,
+    LedgerReclaimRestored, LedgerReclaimRule, LedgerReclaimSide, LedgerReclaimSince,
+    LedgerReclaimStanding, LedgerReclaimStartLine, LedgerReclaimStarts, LedgerReclaimStep,
+    LedgerReclaimStretch, LedgerReclaimUndecided, LedgerReclaimUnfinished,
     LedgerReclaimUnfinishedRuns, LedgerReclaimUnjudged, LedgerReclaimWatch,
 };
 
@@ -331,6 +334,44 @@ impl LedgerMaintenance {
     ) -> GlobalLedgerResult<Option<LedgerReclaimComparison>> {
         self.require_root(database.root())?;
         sqlite::reclaim::compare(database, built, inputs, watch)
+    }
+
+    /// Workflow #285 R5 (`contracts/ledger-maintenance.md`, "Putting the new database in its place"):
+    /// what `database`, read with the key of this root, says of itself, for `operation`. It may lie in
+    /// a folder beside the root: while the two are moved, the root has none of its own.
+    pub fn reclaim_standing(
+        &self,
+        database: &RuntimeDatabase,
+        operation: LedgerLocation,
+    ) -> GlobalLedgerResult<LedgerReclaimStanding> {
+        sqlite::reclaim::standing(database, operation)
+    }
+
+    /// Workflow #285 R5: what `database` was given after its record `after`, each record read and
+    /// checked, and the first `listed` of those that may not be lost with it. `None`: `watch` stopped
+    /// it.
+    pub fn reclaim_since(
+        &self,
+        database: &RuntimeDatabase,
+        after: u64,
+        listed: usize,
+        watch: &Arc<LedgerReclaimWatch>,
+    ) -> GlobalLedgerResult<Option<LedgerReclaimSince>> {
+        sqlite::reclaim::since(database, after, listed, watch)
+    }
+
+    /// Workflow #285 R5 (`contracts/ledger-maintenance.md`, "Writing reclaimed records back"): writes
+    /// back into `database`, this root's own opened to be written, what `inputs` name of `old`, the
+    /// database it was made from, which is only read. Stopped by `watch`, it says what it had written.
+    pub fn reclaim_restore(
+        &self,
+        database: &RuntimeDatabase,
+        old: &RuntimeDatabase,
+        inputs: &LedgerReclaimRestoreInputs<'_>,
+        watch: &Arc<LedgerReclaimWatch>,
+    ) -> GlobalLedgerResult<LedgerReclaimRestored> {
+        self.require_root(database.root())?;
+        sqlite::reclaim::restore(database, old, inputs, watch)
     }
 
     /// Freezes a Segment root as an import source. Workflow #375 R5a: it reads no artifact

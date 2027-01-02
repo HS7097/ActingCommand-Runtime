@@ -5,7 +5,8 @@
 //! recorded as reclaimed, one bit of `ledger_reclaimed`, and a ledger with such records is one of
 //! format 3 (`RECLAIMED_FORMAT_VERSION`), which has that table and the three beside it. Only
 //! `ledger-maintenance reclaim-build` makes such a ledger (Workflow #285 R4), in a folder beside the
-//! state root, where no Runtime runs on it; every ledger a Runtime creates is of format 2.
+//! state root, and `reclaim-swap` puts it in the place of a Runtime's own (Workflow #285 R5); every
+//! ledger a Runtime creates is of format 2.
 //!
 //! - **A sequence without its row** is one of two things to a reader that wants every sequence:
 //!   recorded here, and the read goes on; or not recorded, and it is the damage it always was, with
@@ -101,7 +102,7 @@ pub(super) const TABLES: [&str; 4] = [
 ];
 
 /// The bytes of a segment's bits.
-const SEGMENT_BYTES: usize = (SEGMENT_RECORDS / 8) as usize;
+pub(super) const SEGMENT_BYTES: usize = (SEGMENT_RECORDS / 8) as usize;
 const _: () = assert!(SEGMENT_BYTES as u64 * 8 == SEGMENT_RECORDS);
 
 /// The domain of a row's tag.
@@ -115,7 +116,7 @@ pub(super) const COUNT_STORED: &str =
     "SELECT COUNT(*) FROM ledger_events NOT INDEXED WHERE sequence>=?1 AND sequence<=?2";
 
 /// What the table holds of one segment.
-enum Stored {
+pub(super) enum Stored {
     /// No row: none of its sequences is reclaimed.
     Nothing,
     Bits {
@@ -214,6 +215,52 @@ pub(super) fn write_bits(
             tag
         ])?;
     }
+    Ok(())
+}
+
+/// What the table holds of `segment`, as `connection` reads it in its transaction (Workflow #285 R5).
+pub(super) fn stored_segment(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    segment: u64,
+) -> GlobalLedgerResult<Stored> {
+    let key = [SqlValue::Integer(
+        i64::try_from(segment).unwrap_or(i64::MAX),
+    )];
+    let row = read_rows_bound(connection, READ_SEGMENT, &key, None, &mut 0, false)?.pop();
+    Ok(row.map_or(Stored::Nothing, |row| Stored::of(database, segment, row)))
+}
+
+/// Writes the row of `segment` anew for `bits`, [`SEGMENT_BYTES`] of them, in the caller's transaction,
+/// whatever the row held; a segment none of whose bits is set loses its row (Workflow #285 R5).
+pub(super) fn put_segment(
+    database: &RuntimeDatabase,
+    connection: &Connection,
+    segment: u64,
+    bits: &[u8],
+    (rule_version, at_unix_ms): (u64, u64),
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "DELETE FROM ledger_reclaimed WHERE segment=?1",
+        [segment as i64],
+    )?;
+    let records = count_set(bits);
+    if records == 0 {
+        return Ok(());
+    }
+    let meta = (records, rule_version, at_unix_ms);
+    let tag = integrity_tag(database, segment, bits, meta);
+    connection.execute(
+        "INSERT INTO ledger_reclaimed (segment,bits,records,rule_version,at_unix_ms,integrity_tag) VALUES (?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![
+            segment as i64,
+            bits,
+            records as i64,
+            rule_version as i64,
+            encode(at_unix_ms),
+            tag
+        ],
+    )?;
     Ok(())
 }
 

@@ -21,6 +21,8 @@ mod open_count;
 mod read_rows;
 // Workflow #285 R4: a database written anew from another one, in a folder of its own.
 mod rebuild;
+// Workflow #285 R5: a database file put in the place of another one.
+mod replace;
 mod structure;
 mod table_reads;
 mod usage;
@@ -32,6 +34,9 @@ pub use error::{RuntimeDatabaseError, RuntimeDatabaseResult};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use open_count::{DatabaseOpenCounter, DatabaseOpens};
 pub use rebuild::{DatabaseRebuild, RebuildSettings};
+pub use replace::{
+    DatabaseFilesIn, admit_moves, merge_log, move_database_file, move_empty_sidecars,
+};
 pub use structure::{StructureCheck, StructureDamage, StructureProgress};
 pub use usage::DatabaseFileUsage;
 pub use wal::{CommitCheckpoint, WalCheckpointer, WalCopy};
@@ -300,7 +305,8 @@ impl RuntimeDatabase {
     /// `PRAGMA quick_check(1)`, whose time grows with the file. The start reads and authenticates
     /// only what it uses (the ledger's keyed meta row, its newest records and its indexes);
     /// `ledger-maintenance verify --full` and `verify --structure` keep the whole-file check.
-    /// #285 S2: `unlock-owner` opens through it too, for the one record it writes.
+    /// #285 S2: `unlock-owner` opens through it too, for the one record it writes; #285 R5:
+    /// `ledger-maintenance reclaim-restore`, which writes reclaimed records back.
     pub fn open_existing_for_start(root: &Path) -> RuntimeDatabaseResult<Self> {
         Self::open_existing_storage(root, false, false)
     }
@@ -315,37 +321,7 @@ impl RuntimeDatabase {
         require_regular_directory(root)?;
         let database_path = root.join(DATABASE_FILE);
         require_regular_file(&database_path)?;
-        let key_path = root.join(INTEGRITY_KEY_FILE);
-        require_regular_file(&key_path)?;
-        if fs::metadata(&key_path)
-            .map_err(|error| {
-                RuntimeDatabaseError::io(
-                    DatabaseCode::StateIntegrityKeyReadFailed.code(),
-                    DatabaseLocation::InspectExistingKey.location(),
-                    &error,
-                )
-            })?
-            .len()
-            != 32
-        {
-            return Err(failure(
-                DatabaseCode::StateIntegrityKeyInvalid.code(),
-                DatabaseLocation::OpenExistingDatabase.location(),
-            ));
-        }
-        let integrity_key = fs::read(&key_path).map_err(|error| {
-            RuntimeDatabaseError::io(
-                DatabaseCode::StateIntegrityKeyReadFailed.code(),
-                DatabaseLocation::OpenExistingDatabase.location(),
-                &error,
-            )
-        })?;
-        if integrity_key.len() != 32 {
-            return Err(failure(
-                DatabaseCode::StateIntegrityKeyInvalid.code(),
-                DatabaseLocation::OpenExistingDatabase.location(),
-            ));
-        }
+        let integrity_key = existing_integrity_key(root)?;
         let flags = if read_only {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         } else {
@@ -407,7 +383,7 @@ impl RuntimeDatabase {
             })?,
             database_path,
             connection: Mutex::new(connection),
-            integrity_key: integrity_key.into_boxed_slice(),
+            integrity_key,
             sync_relaxed: AtomicBool::new(false),
             connection_wait_peak_ns: AtomicU64::new(0),
             read_rows: OnceLock::new(),
@@ -670,6 +646,42 @@ fn require_regular_file(path: &Path) -> RuntimeDatabaseResult<()> {
         ));
     }
     Ok(())
+}
+
+/// The key of the state root `root`, which has one: none is made.
+fn existing_integrity_key(root: &Path) -> RuntimeDatabaseResult<Box<[u8]>> {
+    let key_path = root.join(INTEGRITY_KEY_FILE);
+    require_regular_file(&key_path)?;
+    if fs::metadata(&key_path)
+        .map_err(|error| {
+            RuntimeDatabaseError::io(
+                DatabaseCode::StateIntegrityKeyReadFailed.code(),
+                DatabaseLocation::InspectExistingKey.location(),
+                &error,
+            )
+        })?
+        .len()
+        != 32
+    {
+        return Err(failure(
+            DatabaseCode::StateIntegrityKeyInvalid.code(),
+            DatabaseLocation::OpenExistingDatabase.location(),
+        ));
+    }
+    let integrity_key = fs::read(&key_path).map_err(|error| {
+        RuntimeDatabaseError::io(
+            DatabaseCode::StateIntegrityKeyReadFailed.code(),
+            DatabaseLocation::OpenExistingDatabase.location(),
+            &error,
+        )
+    })?;
+    if integrity_key.len() != 32 {
+        return Err(failure(
+            DatabaseCode::StateIntegrityKeyInvalid.code(),
+            DatabaseLocation::OpenExistingDatabase.location(),
+        ));
+    }
+    Ok(integrity_key.into_boxed_slice())
 }
 
 fn load_or_create_integrity_key(

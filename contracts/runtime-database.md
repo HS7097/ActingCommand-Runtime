@@ -130,6 +130,17 @@ write-ahead log mode, closes it and waits until it is whole on the disk. The int
 `RuntimeDatabase::open_rebuilt(folder, operation)` opens the new file read-only with the key of the
 database it is called on.
 
+**A database put in the place of another one** (Workflow #285 R5, since 0.12.206; `ledger-maintenance
+reclaim-swap` and `reclaim-undo`, [ledger-maintenance.md](ledger-maintenance.md)). Whoever holds the root
+and has closed every connection moves a database file by its name alone: `move_database_file(from, to,
+operation)` never writes over one that is there, so the file is in one of the two folders at any moment.
+`move_empty_sidecars` moves the log and its index, and only while the log holds nothing. `admit_moves` tries
+beforehand, with an empty file, that one can be moved between the folders, which have to be on one volume.
+`merge_log(root, operation)` copies the log into the file once. `RuntimeDatabase::open_with_key_of(root,
+folder, operation)` opens the file in a folder read-only with the key of a root that may have no database
+itself. Where a system lets a program wait for a folder to be on the disk (not Windows, see below), each move
+waits for both.
+
 **Which ledger rows were read** (Workflow #285 R4, since 0.12.206). After
 `RuntimeDatabase::keep_read_rows` the sequences the Ledger notes with `note_read_row` are kept in memory,
 one bit for each, and `read_rows` gives them; until then noting one does nothing. Only a rehearsal asks for

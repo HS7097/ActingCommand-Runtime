@@ -179,6 +179,26 @@ impl RuntimeDatabase {
         folder: &Path,
         operation: Location,
     ) -> RuntimeDatabaseResult<RuntimeDatabase> {
+        Self::open_in(folder, self.integrity_key.clone(), operation)
+    }
+
+    /// Workflow #285 R5: the database in `folder`, opened to be read with the key of the state root
+    /// `root`, which may have no database itself: it is the one a file is put in the place of, and its
+    /// key stays where it is. Nothing of the file is checked here.
+    pub fn open_with_key_of(
+        root: &Path,
+        folder: &Path,
+        operation: Location,
+    ) -> RuntimeDatabaseResult<RuntimeDatabase> {
+        require_regular_directory(root)?;
+        Self::open_in(folder, existing_integrity_key(root)?, operation)
+    }
+
+    fn open_in(
+        folder: &Path,
+        integrity_key: Box<[u8]>,
+        operation: Location,
+    ) -> RuntimeDatabaseResult<RuntimeDatabase> {
         require_regular_directory(folder)?;
         let database_path = folder.join(DATABASE_FILE);
         require_regular_file(&database_path)?;
@@ -200,7 +220,7 @@ impl RuntimeDatabase {
             })?,
             database_path,
             connection: Mutex::new(connection),
-            integrity_key: self.integrity_key.clone(),
+            integrity_key,
             sync_relaxed: AtomicBool::new(false),
             connection_wait_peak_ns: AtomicU64::new(0),
             read_rows: OnceLock::new(),
