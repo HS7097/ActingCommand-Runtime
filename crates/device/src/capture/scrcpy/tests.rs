@@ -44,14 +44,14 @@ fn picture((width, height): (u32, u32), value: u8) -> StreamPicture {
     StreamPicture::rgb8(width, height, vec![value; (width * height * 3) as usize])
 }
 
-fn session_packet(width: u32, height: u32) -> Vec<u8> {
+pub(super) fn session_packet(width: u32, height: u32) -> Vec<u8> {
     let mut packet = 0x8000_0000u32.to_be_bytes().to_vec();
     packet.extend_from_slice(&width.to_be_bytes());
     packet.extend_from_slice(&height.to_be_bytes());
     packet
 }
 
-fn media_packet(pts: u64, config: bool, payload: &[u8]) -> Vec<u8> {
+pub(super) fn media_packet(pts: u64, config: bool, payload: &[u8]) -> Vec<u8> {
     let flags = if config { CONFIG_PACKET_FLAG } else { pts };
     let mut packet = flags.to_be_bytes().to_vec();
     packet.extend_from_slice(&(payload.len() as u32).to_be_bytes());

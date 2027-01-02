@@ -143,6 +143,10 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 // Since 0.12.205: the Lab's probe of a window's control, on this gate's phone (s6_l1, s6_l2) and on its
 // paired emulator (s6_l3).
 mod lab_control;
+// Since 0.12.206: a control that acts on a window's video, and the frames the window keeps for a press
+// (s6_p1, s6_p2).
+mod press_frames;
+
 // Since 0.12.206: what a window goes by is the configuration's (s6_k1, s6_k2).
 mod control_settings;
 

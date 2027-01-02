@@ -1600,7 +1600,8 @@ fn live_view_surface_reaches_no_file_store_or_ledger() {
 /// else. The tap's, the stream handle's and the hub's sources, and (S6, since 0.12.185) those of
 /// the stream managed for the views, name no file, no frame store, artifact or capture pipeline, no
 /// record write, no export and no print. Since S5 (0.12.194) a view's open and its end are
-/// recorded, by a source of their own that names no frame, no picture, no stream and no surface.
+/// recorded, by a source of their own that names no frame, no picture, no stream and no surface. What
+/// a window keeps of its frames for a press (since 0.12.206) it keeps in memory alone.
 #[test]
 fn live_view_hub_and_tap_reach_no_file_store_or_record() {
     let root = workspace_root();
@@ -1612,6 +1613,7 @@ fn live_view_hub_and_tap_reach_no_file_store_or_record() {
         "crates/device/src/capture/scrcpy/display.rs",
         "crates/execution-kernel/src/display_stream.rs",
         "crates/runtime-host/src/host/live_view.rs",
+        "crates/runtime-host/src/host/live_press.rs",
         "crates/runtime-host/src/host/display_stream.rs",
     ] {
         let path = root.join(file);
