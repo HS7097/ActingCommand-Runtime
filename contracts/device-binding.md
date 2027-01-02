@@ -217,14 +217,14 @@ Otherwise nothing is pressed, the session and its lease go on, and the refusal s
 differs (the display before the size, the size before the rotation) with the screen as it was read,
 its display's number too. A handset's display is the one its InputBridge's `capabilities` name
 (`display_id`, Android's number of it, 0 the main one); an answer that names none, or none that can
-be read, is not taken for the main display, and nothing else of that answer changes.
-A handset turned by half a turn keeps its size, so its rotation alone tells; Nemu reads none. A
-handset whose screen changed after it was read refuses the press itself (`layout_changed`): that
-presses nothing and keeps the session too, with no screen read to tell. The
-screen can be read alone too: that opens the touch and takes no frame, and only the session that
-read it is pressed through; one that waits for its owner's close after a failure presses nothing
-and is left to that close (`execution_session_close_pending`). Every other input and every other touch refuses before anything is
-sent. No request uses it yet, and the press on a frame is unchanged.
+be read, is not taken for the main display, and nothing else of that answer changes. A handset
+turned by half a turn keeps its size, so its rotation alone tells; Nemu reads none. A handset whose
+screen changed after it was read refuses the press itself (`layout_changed`): that presses nothing
+and keeps the session too, with no screen read to tell. The screen can be read alone too: that
+opens the touch and takes no frame, and only the session that read it is pressed through; one that
+waits for its owner's close after a failure presses nothing and is left to that close
+(`execution_session_close_pending`). Every other input and every other touch refuses before
+anything is sent. No request uses it yet, and the press on a frame is unchanged.
 
 ## The ACIPB backends (Workflow #515 ACIPB-WIRE)
 

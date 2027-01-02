@@ -241,9 +241,10 @@ impl NemuIpcSession {
     /// Opens the paired owner. With a frame budget (a Capture command's open) the capture view
     /// primes its first frame through the owner exactly like an explicit capture backend
     /// (Workflow #317 sc2): the report's `capture_check` and frame dimensions come from that
-    /// frame and the first `capture()` returns it. Without one (an Input command's open, which
-    /// has no committed frame and fails afterwards) nothing is acquired. #503 NEMU-VER: it reads
-    /// no `MuMuManager version`; its caller has read it for the binding
+    /// frame and the first `capture()` returns it. Without one no frame is acquired: an Input
+    /// command's open, whose input on a frame has none committed and fails afterwards, and since
+    /// 0.12.206 the open of a screen's read, after which a press on a named screen goes on. #503
+    /// NEMU-VER: it reads no `MuMuManager version`; its caller has read it for the binding
     /// ([`read_nemu_input_version`]).
     pub fn open(
         capture: CaptureBackendConfig,
@@ -982,10 +983,9 @@ impl NemuIpcWorkerState {
         perform_on_screen(self, events, screen, context, stopped)
     }
 
-    /// Since 0.12.206: the display the connection addresses now and its size.
+    /// Since 0.12.206: the display the connection addresses now and its size ([`read_display`]).
     pub(super) fn input_screen(&mut self) -> DeviceResult<InputScreenState> {
-        let size = self.probe_resolution()?;
-        Ok(screen_state(self, size))
+        read_display(self)
     }
 
     /// HS-4 (#402): the reset.
@@ -1068,6 +1068,8 @@ trait NemuTouchPort {
         context: &InputExecutionContext,
         stopped: &AtomicBool,
     ) -> DeviceResult<(u32, u32)>;
+    /// Since 0.12.206: the same with no input to check, as the open's resolution probe.
+    fn touch_probe(&mut self) -> DeviceResult<(u32, u32)>;
     /// Looks the native call up; a call the library lacks fails before any check.
     fn touch_require(&self, call: NemuTouchCall) -> DeviceResult<()>;
     /// Redirects the vendor output for the native call that follows.
@@ -1124,6 +1126,10 @@ impl NemuTouchPort for NemuIpcWorkerState {
         stopped: &AtomicBool,
     ) -> DeviceResult<(u32, u32)> {
         self.probe_resolution_with_input(Some((context, stopped)))
+    }
+
+    fn touch_probe(&mut self) -> DeviceResult<(u32, u32)> {
+        self.probe_resolution()
     }
 
     fn touch_require(&self, call: NemuTouchCall) -> DeviceResult<()> {
@@ -1348,6 +1354,13 @@ fn screen_fence<P: NemuTouchPort>(
         .with_input_screen_change(change)),
         None => Ok(size),
     }
+}
+
+/// Since 0.12.206: the screen's read: the display `port` addresses now, looked up as before every
+/// capture and every touch, and its size. Nothing is pressed.
+fn read_display<P: NemuTouchPort>(port: &mut P) -> DeviceResult<InputScreenState> {
+    let size = port.touch_probe()?;
+    Ok(screen_state(port, size))
 }
 
 /// Since 0.12.206: the display `port` addresses, just resolved, of `size`.

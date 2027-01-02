@@ -2,9 +2,13 @@
 
 //! Since 0.12.206 (`contracts/device-binding.md`, "A press on a named screen"): the Nemu input's
 //! gestures on the screen their caller names, with no frame, and its read of that screen, on HS-4's
-//! fake device (`super::gate_hs4`). Nothing here loads the vendor library, sleeps or reads a clock.
+//! fake device (`super::gate_hs4`), by the functions alone and through a paired session's view and
+//! worker. Nothing here loads the vendor library (the last test's worker is given one of the
+//! system's), sleeps or reads a clock.
 
-use super::gate_hs4::{Call, DISPLAY, FakeDevice, HEIGHT, MAIN_DISPLAY, WIDTH, context, running};
+use super::gate_hs4::{
+    Call, DISPLAY, FakeDevice, HEIGHT, MAIN_DISPLAY, WIDTH, context, input_config, running,
+};
 use super::*;
 use crate::{InputScreenChange, InputScreenPart};
 
@@ -248,9 +252,8 @@ fn screen_press_nemu_5_the_read_says_which_display_and_what_size() {
     ] {
         let mut device = FakeDevice::new();
         device.package_display = package_display;
-        resolve_display(&mut device, None).expect("the display");
         assert_eq!(
-            screen_state(&device, device.size),
+            read_display(&mut device).expect("the screen"),
             answered(WIDTH, HEIGHT, display)
         );
         assert!(device.calls.is_empty());
@@ -288,4 +291,188 @@ fn screen_press_nemu_6_the_way_on_a_frame_is_as_it_was() {
     assert_eq!(error.input_screen_change(), None);
     assert!(!error.input_unsupported());
     assert!(device.calls.is_empty(), "{:?}", device.calls);
+}
+
+/// A scheduler-shaped step witness, test-only like the device crate's other gates' own.
+#[cfg(test)]
+fn step_witness() -> FencedWrite {
+    let issuer = actingcommand_contract::IdentifierIssuer::new().expect("ids");
+    actingcommand_contract::issue_fenced_write(
+        actingcommand_contract::LeaseToken::new(
+            *issuer.mint_owner_epoch().expect("epoch").transport(),
+            *issuer.mint_lease_id().expect("lease").transport(),
+            *issuer.mint_instance_id().expect("instance").transport(),
+            *issuer.mint_holder_id().expect("holder").transport(),
+            100,
+        )
+        .expect("test step token"),
+        1,
+        std::num::NonZeroU64::new(1).expect("step"),
+        actingcommand_contract::FencedWritePurpose::Business,
+    )
+}
+
+/// The input view of a paired session with `worker`, or of a closed one. `closed`: as far as the
+/// session knows it is closed already, so that nothing waits for its worker at the end.
+fn view_of(worker: Option<NemuIpcWorker>, closed: bool) -> NemuInputView {
+    let config = input_config();
+    NemuInputView {
+        typing: NemuTyping::new(&config),
+        owner: Arc::new(NemuIpcSession {
+            backend: Mutex::new(NemuIpcBackend {
+                worker,
+                frame_width: WIDTH,
+                frame_height: HEIGHT,
+                vendor_stdio: Vec::new(),
+                close_result: closed.then(|| Ok(DeviceResourceCloseOutcome::confirmed(0))),
+            }),
+            input_config: config,
+            resources: Arc::new(crate::DeviceCloseOccurrence::default()),
+        }),
+        serial: "neutral".to_owned(),
+        detached: false,
+    }
+}
+
+/// A session's worker on `device`: it answers a read of the screen and a gesture on a named one by
+/// the functions the worker on the vendor library runs for them, and nothing else, and ends with
+/// the session.
+fn worker(device: &Arc<Mutex<FakeDevice>>) -> NemuIpcWorker {
+    let (tx, rx) = mpsc::channel();
+    let poisoned = Arc::new(AtomicBool::new(false));
+    let (device, stopped) = (Arc::clone(device), Arc::clone(&poisoned));
+    let handle = thread::spawn(move || {
+        while let Ok(command) = rx.recv() {
+            let mut device = device.lock().expect("the fake device");
+            match command {
+                NemuIpcCommand::ReadScreen(response) => response
+                    .send(read_display(&mut *device))
+                    .expect("the view waits for the screen"),
+                NemuIpcCommand::InputOnScreen {
+                    events,
+                    screen,
+                    context,
+                    response,
+                } => response
+                    .send(perform_on_screen(
+                        &mut *device,
+                        &events,
+                        screen,
+                        &context,
+                        &stopped,
+                    ))
+                    .expect("the view waits for the gesture"),
+                _ => panic!("a press on a named screen asks the session for nothing else"),
+            }
+        }
+        Ok(())
+    });
+    NemuIpcWorker {
+        tx,
+        handle: Some(handle),
+        timeout: Duration::from_millis(5_000),
+        poisoned,
+        close_result: Some(Ok(DeviceResourceCloseOutcome::confirmed(0))),
+        resources: Arc::default(),
+    }
+}
+
+// From the view to its session's worker and back. The read answers the display as it is each time. The
+// gesture goes as the view planned it, the tap held as long as the pair's, on the screen it is for; its
+// refusal comes back with what differs, and the same worker takes the next one. An input no named
+// screen takes never reaches the worker, and a closed session's failure is no such refusal.
+#[test]
+fn screen_press_nemu_7_the_view_reads_and_presses_through_its_sessions_worker() {
+    let witness = step_witness();
+    let device = Arc::new(Mutex::new(on_the_main_display()));
+    let lock = || device.lock().expect("the fake device");
+    let mut view = view_of(Some(worker(&device)), true);
+    let tap = InputAction::Tap { x: 120, y: 80 };
+    assert_eq!(
+        view.read_screen().expect("the screen"),
+        answered(WIDTH, HEIGHT, MAIN_DISPLAY)
+    );
+
+    lock().package_display = DISPLAY;
+    let elsewhere = answered(WIDTH, HEIGHT, DISPLAY);
+    assert_eq!(view.read_screen().expect("the screen now"), elsewhere);
+    let error = view
+        .press_on_screen(&witness, &tap, SCREEN, &context(None))
+        .expect_err("on another display");
+    assert_eq!(
+        error.input_screen_change(),
+        Some(InputScreenChange {
+            part: InputScreenPart::Display,
+            now: elsewhere,
+        })
+    );
+    assert!(error.input_unsupported());
+    assert_eq!(error.resource_quiescence(), None);
+    let error = view
+        .press_on_screen(&witness, &InputAction::Reset, SCREEN, &context(None))
+        .expect_err("no gesture");
+    assert!(error.input_unsupported());
+    assert!(lock().calls.is_empty());
+
+    lock().package_display = MAIN_DISPLAY;
+    let held = InputAction::LongTap {
+        x: 120,
+        y: 80,
+        duration_ms: HOLD_MS,
+    };
+    for action in [&tap, &held] {
+        view.press_on_screen(&witness, action, SCREEN, &context(None))
+            .expect("through the same worker");
+    }
+    assert_eq!(
+        lock().calls,
+        [[Call::Down(120, 80), Call::Wait(50), Call::Up], PRESSED].concat()
+    );
+
+    let mut closed = view_of(None, true);
+    let read = closed.read_screen().map(|_| ());
+    let pressed = closed.press_on_screen(&witness, &tap, SCREEN, &context(None));
+    for answer in [read, pressed] {
+        let error = answer.expect_err("the session is closed");
+        assert_eq!(error.message(), "Nemu session is closed");
+        assert!(!error.input_unsupported());
+    }
+}
+
+// The session's own worker, given a library of the system's that has none of the vendor's calls: the
+// read and the gesture each reach that library through the worker's own commands, and each fails at the
+// first call it lacks. That is no refusal of an input: the session closes, nothing having been connected.
+#[cfg(windows)]
+#[test]
+fn screen_press_nemu_8_the_sessions_own_worker_asks_its_library_for_both() {
+    let worker = NemuIpcWorker::spawn(
+        PathBuf::from("neutral"),
+        PathBuf::from("kernel32.dll"),
+        1,
+        MAIN_DISPLAY,
+        Duration::from_millis(5_000),
+        FakeDevice::new().input,
+    );
+    let mut view = view_of(Some(worker), false);
+    let read = view.read_screen().map(|_| ());
+    let pressed = view.press_on_screen(
+        &step_witness(),
+        &InputAction::Tap { x: 120, y: 80 },
+        SCREEN,
+        &context(None),
+    );
+    for answer in [read, pressed] {
+        let error = answer.expect_err("not the vendor's library");
+        assert!(
+            error
+                .message()
+                .starts_with("Nemu IPC DLL is missing symbol nemu_connect"),
+            "{error:?}"
+        );
+        assert!(!error.input_unsupported());
+        assert_eq!(error.input_screen_change(), None);
+    }
+    view.owner
+        .close_once(DeviceCloseAuthority::LocalOnly, None)
+        .expect("nothing was connected");
 }
